@@ -1,0 +1,7 @@
+[kiri] exec round trip 0.9 ms; reading 34.3 MB of files
+[kiri] hot (second read)             :    0.4,    0.2,    0.1 ms
+[kiri] after dropping guest caches   :    6.5,    7.9,    5.9 ms
+[kiri] after 5 s idle                :   13.9,   55.9,   23.9 ms
+[kiri] after 15 s idle               :   26.0,   28.6,   29.3 ms
+[kiri] after 30 s idle               :   21.3,   20.0,   23.5 ms
+[kiri] after 60 s idle               :   23.1,   20.3,   23.4 ms

@@ -1,0 +1,5 @@
+wrote and freed 768 MB in the guest (the write took 677.1 ms); footprint 889.0 MB
+idle 0.2 s (footprint 889.0 -> 889.0 MB): allocating 128 MB took 125.1 ms, again 71.4 ms
+idle 20.0 s (footprint 893.0 -> 893.0 MB): allocating 128 MB took 86.9 ms, again 44.3 ms
+idle 45.0 s (footprint 896.0 -> 896.0 MB): allocating 128 MB took 62.8 ms, again 66.3 ms
+idle 90.0 s (footprint 899.0 -> 899.0 MB): allocating 128 MB took 71.0 ms, again 64.2 ms

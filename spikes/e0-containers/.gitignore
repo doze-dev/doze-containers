@@ -1,0 +1,11 @@
+# Built outputs: reproducible from vz/vzharness.swift, kernel/ and the notes in REPORT.md.
+vz/vzharness
+vz/Image*
+vz/initramfs*
+vz/vm.state
+vz/rootfs/
+vz/*.tar
+kernel/config-*
+mnt-tree/
+native-work/
+__pycache__/

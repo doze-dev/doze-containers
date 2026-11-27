@@ -1,0 +1,20 @@
+[kiri] valkey: image valkey/valkey:9-alpine pulled in 8.6s
+[kiri] valkey: first start (includes data init) ready in 309 ms
+  valkey restart: start call returns n= 15  min      3.5  p50      6.3  p90      7.5  max      7.8  ms
+  valkey restart: first answer     n= 15  min     10.5  p50     15.8  p90     21.7  max    312.5  ms
+  valkey create+start: first answer n=  6  min     11.9  p50     15.8  p90     18.8  max     25.3  ms
+[kiri] nginx: image nginx:alpine pulled in 9.9s
+[kiri] nginx: first start (includes data init) ready in 212 ms
+  nginx restart: start call returns n= 15  min      3.1  p50      6.8  p90      8.0  max      8.3  ms
+  nginx restart: first answer      n= 15  min     10.3  p50     14.8  p90     17.5  max     17.7  ms
+  nginx create+start: first answer n=  6  min     14.9  p50     21.9  p90     26.1  max     33.3  ms
+[kiri] postgres: image postgres:17-alpine pulled in 28.6s
+[kiri] postgres: first start (includes data init) ready in 681 ms
+  postgres restart: start call returns n= 15  min      3.4  p50      5.1  p90      6.3  max      6.7  ms
+  postgres restart: first answer   n= 15  min     30.4  p50     35.3  p90     38.5  max     38.9  ms
+  postgres create+start: first answer n=  6  min    523.0  p50    531.4  p90    543.4  max    692.8  ms
+[kiri] node: image node:22-alpine pulled in 15.6s
+[kiri] node: first start (includes data init) ready in 223 ms
+  node restart: start call returns n= 15  min      4.6  p50      7.9  p90     10.6  max     44.9  ms
+  node restart: first answer       n= 15  min     25.5  p50     39.4  p90    315.4  max    490.6  ms
+  node create+start: first answer  n=  6  min     26.2  p50     32.7  p90     36.2  max     40.1  ms

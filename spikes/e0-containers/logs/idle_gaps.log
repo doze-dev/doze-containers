@@ -1,0 +1,18 @@
+journals cover 33 days; 733 sleep->wake gaps; wake causes {'command': 662, 'dependency': 105, 'connection': 51, 'watch': 11}
+gap (minutes): p10 0.01  p25 0.05  p50 1.18  p75 151.6  p90 2292  p99 11792
+awake spells (minutes): n 746  p25 0.9  p50 3.3  p75 10.0  p90 509.0
+
+warm window T | returns that find it warm | cold returns (per day) | warm minutes held per day
+            0 |     0 of 733 (  0%) |  733 (22.1/day) |         0
+            1 |   361 of 733 ( 49%) |  372 (11.2/day) |        13
+            2 |   385 of 733 ( 53%) |  348 (10.5/day) |        24
+            5 |   427 of 733 ( 58%) |  306 ( 9.2/day) |        53
+           10 |   458 of 733 ( 62%) |  275 ( 8.3/day) |        98
+           15 |   478 of 733 ( 65%) |  255 ( 7.7/day) |       138
+           20 |   501 of 733 ( 68%) |  232 ( 7.0/day) |       175
+           30 |   511 of 733 ( 70%) |  222 ( 6.7/day) |       243
+           45 |   531 of 733 ( 72%) |  202 ( 6.1/day) |       338
+           60 |   540 of 733 ( 74%) |  193 ( 5.8/day) |       427
+          120 |   543 of 733 ( 74%) |  190 ( 5.7/day) |       772
+          240 |   571 of 733 ( 78%) |  162 ( 4.9/day) |      1410
+          inf |   733 of 733 (100%) |    0 ( 0.0/day) |     16391

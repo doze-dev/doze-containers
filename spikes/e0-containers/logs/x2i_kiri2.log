@@ -1,0 +1,12 @@
+[kiri2] idle   0.2 s
+    total (host)            12,    11,   118,    11,     8
+    start call returns       4,     3,     3,     3,     3
+    call -> entrypoint      -1,     9,     8,     9,    -1
+    entrypoint -> ready     10,     0,   110,     0,     0
+    ready -> host port       3,     2,    -0,     2,     9
+[kiri2] idle  25.0 s
+    total (host)           310,   314,   300,   332,   311
+    start call returns       8,    12,     8,    30,     7
+    call -> entrypoint      -1,     5,    -2,    23,     4
+    entrypoint -> ready    210,   260,   290,   200,   150
+    ready -> host port     102,    49,    12,   109,   157

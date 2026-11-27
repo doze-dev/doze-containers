@@ -1,0 +1,7 @@
+[ab-control] valkey idle   0.2 s after stop: start call 5, 4 ms; first answer 308, 9 ms
+[ab-control] valkey idle   2.0 s after stop: start call 6, 5 ms; first answer 13, 13 ms
+[ab-control] valkey idle   5.0 s after stop: start call 6, 9 ms; first answer 15, 17 ms
+[ab-control] valkey idle  10.0 s after stop: start call 10, 9 ms; first answer 21, 312 ms
+[ab-control] valkey idle  20.0 s after stop: start call 8, 19 ms; first answer 315, 310 ms
+[ab-control] valkey idle  40.0 s after stop: start call 12, 16 ms; first answer 617, 318 ms
+[ab-control] valkey idle  75.0 s after stop: start call 32, 10 ms; first answer 334, 312 ms

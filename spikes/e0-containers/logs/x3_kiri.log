@@ -1,0 +1,12 @@
+[kiri] tree: 21000 files, 38 MB
+[kiri] copy bind -> volume: 4.86 s
+[kiri] copy volume -> container layer: 0.72 s
+[kiri] bind mount       walk   1597 ms  read   3657 ms  require(3000)   1419 ms
+[kiri] bind mount       walk   1011 ms  read   2671 ms  require(3000)    951 ms
+[kiri] bind mount       walk   1067 ms  read   3635 ms  require(3000)   1053 ms
+[kiri] named volume     walk    177 ms  read    788 ms  require(3000)     94 ms
+[kiri] named volume     walk     37 ms  read     67 ms  require(3000)     70 ms
+[kiri] named volume     walk     37 ms  read     70 ms  require(3000)     80 ms
+[kiri] container layer  walk     72 ms  read    776 ms  require(3000)    107 ms
+[kiri] container layer  walk     40 ms  read     81 ms  require(3000)     84 ms
+[kiri] container layer  walk     41 ms  read     82 ms  require(3000)     79 ms

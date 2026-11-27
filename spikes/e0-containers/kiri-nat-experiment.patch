@@ -1,0 +1,31 @@
+diff --git a/crates/kiri/src/daemon/ports.rs b/crates/kiri/src/daemon/ports.rs
+index 01cc23c..b7e7837 100644
+--- a/crates/kiri/src/daemon/ports.rs
++++ b/crates/kiri/src/daemon/ports.rs
+@@ -69,6 +69,15 @@ static NAT_IN_USE: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+ /// would be sent again only after 1 s: the connection goes over vsock
+ /// instead, where the agent connects within the guest.
+ const NAT_CONNECT: Duration = Duration::from_millis(300);
++/// DOZE EXPERIMENT (not upstream): `DOZE_XP_NAT=off` skips the NAT connect entirely, `DOZE_XP_NAT=<ms>` changes its timeout.
++fn nat_connect_timeout() -> Option<Duration> {
++    static V: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
++    *V.get_or_init(|| match std::env::var("DOZE_XP_NAT").ok().as_deref() {
++        Some("off") => None,
++        Some(ms) => ms.parse::<u64>().ok().map(Duration::from_millis).or(Some(NAT_CONNECT)),
++        None => Some(NAT_CONNECT),
++    })
++}
+ /// After a connect found no route (a VPN, or macOS's Local Network
+ /// permission not given), or two in a row had no answer, connections go
+ /// over vsock this long before the NAT network is tried again.
+@@ -718,8 +727,9 @@ fn relay(client: TcpStream, vm: &VmLink, ip: [u8; 4], port: u16, nat: Option<Soc
+     if cfg!(target_os = "linux") {
+         return relay_direct(client, ip, port);
+     }
++    let nat = if nat_connect_timeout().is_none() { None } else { nat };
+     if let Some(addr) = nat.filter(|_| nat_usable() && nat_budget()) {
+-        match TcpStream::connect_timeout(&addr, NAT_CONNECT) {
++        match TcpStream::connect_timeout(&addr, nat_connect_timeout().unwrap_or(NAT_CONNECT)) {
+             Ok(guest) => {
+                 NAT_TIMEOUTS.store(0, Ordering::Relaxed);
+                 return relay_tcp(client, guest);

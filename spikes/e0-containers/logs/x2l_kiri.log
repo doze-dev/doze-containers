@@ -1,0 +1,8 @@
+defaults: THP=[always] madvise never zswap=Y reporting_order=-1 pagesize=4096 swappiness=60 swaps=1 hugepagesz=
+MemTotal: 8211244 kB;MemFree: 71716 kB;MemAvailable: 0 kB;Cached: 3280 kB;SwapTotal: 0 kB;AnonHugePages: 0 kB;
+baseline (THP always, zswap on, reporting default)     :   314,   144,   313 ms   [THP=[always] madvise never zswap=Y order=-1]
+THP never                                              :   313,    22,   318 ms   [THP=always madvise [never] zswap=Y order=-1]
+zswap off                                              :   313,   159,   320 ms   [THP=[always] madvise never zswap=N order=-1]
+free-page reporting only for 4 MB+ blocks (order 10)   :   321,   622,   316 ms   [THP=[always] madvise never zswap=Y order=10]
+THP never + zswap off + reporting order 10             :   442,    23,    59 ms   [THP=always madvise [never] zswap=N order=10]
+baseline again (all reset)                             :   321,   318,    38 ms   [THP=[always] madvise never zswap=Y order=10]

@@ -1,0 +1,9 @@
+[kiri] start: nothing running                       daemon rss   11.6 MB   VM footprint      0.0 MB
+[kiri] 10 idle alpine containers                    daemon rss   21.3 MB   VM footprint    251.0 MB
+[kiri] + one container holding 1.5 GB               daemon rss   13.2 MB   VM footprint   1787.0 MB
+[kiri] 1.5 GB container stopped, +3 s               daemon rss   13.8 MB   VM footprint   1048.0 MB
+[kiri] ... +30 s                                    daemon rss   13.4 MB   VM footprint    281.0 MB
+[kiri] ... +60 s                                    daemon rss   13.3 MB   VM footprint    281.0 MB
+[kiri] all containers removed, +5 s                 daemon rss   14.1 MB   VM footprint    281.0 MB
+[kiri] ... +30 s                                    daemon rss   13.4 MB   VM footprint    281.0 MB
+[kiri] after idle sleep                             daemon rss   14.1 MB   VM footprint      0.0 MB

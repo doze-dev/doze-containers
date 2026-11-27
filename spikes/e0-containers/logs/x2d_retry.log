@@ -1,0 +1,7 @@
+[retry-nat-on] valkey idle   0.2 s after stop: start call 7, 5 ms; first answer 308, 12 ms
+[retry-nat-on] valkey idle   2.0 s after stop: start call 4, 4 ms; first answer 11, 11 ms
+[retry-nat-on] valkey idle   5.0 s after stop: start call 8, 11 ms; first answer 16, 24 ms
+[retry-nat-on] valkey idle  10.0 s after stop: start call 10, 17 ms; first answer 21, 319 ms
+[retry-nat-on] valkey idle  20.0 s after stop: start call 59, 21 ms; first answer 434, 364 ms
+[retry-nat-on] valkey idle  40.0 s after stop: start call 23, 18 ms; first answer 325, 360 ms
+[retry-nat-on] valkey idle  75.0 s after stop: start call 46, 29 ms; first answer 349, 355 ms

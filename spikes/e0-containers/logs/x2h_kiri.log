@@ -1,0 +1,5 @@
+[kiri] valkey           after 25 s idle: 341, 326, 239 ms
+[kiri] valkey+tmpfs     after 25 s idle: 369, 374, 80 ms
+[kiri] valkey, no port  after 25 s idle: 252, 233, 316 ms
+[kiri] nginx            after 25 s idle: 401, 189, 764 ms
+[kiri] alpine nc        after 25 s idle: 25, 24, 30 ms

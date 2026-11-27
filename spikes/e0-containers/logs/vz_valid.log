@@ -1,0 +1,13 @@
+idle 0.2 s, VM running: first trivial command 22.5 ms, second 21.4 ms; CPU burst first 39.7 ms, again 39.4 ms
+idle 20.0 s, VM running: first trivial command 22.2 ms, second 21.7 ms; CPU burst first 39.9 ms, again 43.4 ms
+idle 45.0 s, VM running: first trivial command 28.5 ms, second 20.7 ms; CPU burst first 40.4 ms, again 42.7 ms
+guest RAM 1024 MB, 256 MB of data in tmpfs, balloon 0 MB; host RSS 344.0 MB
+paused 0 s: host RSS 344.0 -> 344.0 MB paused; after resume: trivial command 21.6 ms, read all data 25.7 ms (again: 24.1 ms); resume call to ping 76.4 ms total
+paused 20 s: host RSS 344.0 -> 344.0 MB paused; after resume: trivial command 29.1 ms, read all data 27.0 ms (again: 24.4 ms); resume call to ping 86.4 ms total
+paused 60 s: host RSS 344.0 -> 326.0 MB paused; after resume: trivial command 22.0 ms, read all data 26.3 ms (again: 24.1 ms); resume call to ping 78.2 ms total
+paused 120 s: host RSS 326.0 -> 326.0 MB paused; after resume: trivial command 27.1 ms, read all data 29.9 ms (again: 26.5 ms); resume call to ping 92.5 ms total
+guest RAM 1024 MB, 256 MB of data in tmpfs, balloon 384 MB; host RSS 348.0 MB
+paused 0 s: host RSS 349.0 -> 349.0 MB paused; after resume: trivial command 21.2 ms, read all data 24.1 ms (again: 24.2 ms); resume call to ping 75.6 ms total
+paused 20 s: host RSS 349.0 -> 349.0 MB paused; after resume: trivial command 22.8 ms, read all data 35.1 ms (again: 26.4 ms); resume call to ping 91.3 ms total
+paused 60 s: host RSS 349.0 -> 331.0 MB paused; after resume: trivial command 33.4 ms, read all data 33.9 ms (again: 25.4 ms); resume call to ping 97.5 ms total
+paused 120 s: host RSS 331.0 -> 331.0 MB paused; after resume: trivial command 30.4 ms, read all data 38.5 ms (again: 26.2 ms); resume call to ping 99.2 ms total

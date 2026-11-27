@@ -1,0 +1,7 @@
+== initramfs: valkey
+idle 0.2 s, VM running, real valkey-server start to PONG: 140.3, 41.4, 36.5, 40.6, 139.3 ms
+idle 25.0 s, VM running, real valkey-server start to PONG: 187.7, 271.4, 192.0, 180.0, 202.9 ms
+== initramfs: valkey-quiet
+idle 0.2 s, VM running, real valkey-server start to PONG: 164.2, 57.3, 167.9, 38.1, 143.3 ms
+idle 25.0 s, VM running, real valkey-server start to PONG: 162.9, 220.3, 214.9, 473.4, 196.4 ms
+ALL_DONE

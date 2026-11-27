@@ -1,0 +1,10 @@
+guest RAM 1024 MB, 256 MB of data in tmpfs, balloon 0 MB; host RSS 105.0 MB
+paused 0 s: host RSS 149.0 -> 155.0 MB paused; after resume: trivial command 0.2 ms, read all data 3.7 ms (again: 0.3 ms); resume call to ping 11.6 ms total
+paused 20 s: host RSS 205.0 -> 194.0 MB paused; after resume: trivial command 1.2 ms, read all data 0.9 ms (again: 0.7 ms); resume call to ping 8.8 ms total
+paused 60 s: host RSS 256.0 -> 263.0 MB paused; after resume: trivial command 0.9 ms, read all data 0.6 ms (again: 0.8 ms); resume call to ping 9.7 ms total
+paused 120 s: host RSS 299.0 -> 306.0 MB paused; after resume: trivial command 0.8 ms, read all data 0.3 ms (again: 0.3 ms); resume call to ping 9.4 ms total
+guest RAM 1024 MB, 256 MB of data in tmpfs, balloon 384 MB; host RSS 348.0 MB
+paused 0 s: host RSS 348.0 -> 348.0 MB paused; after resume: trivial command 0.3 ms, read all data 18.5 ms (again: 1.6 ms); resume call to ping 26.4 ms total
+paused 20 s: host RSS 348.0 -> 348.0 MB paused; after resume: trivial command 0.8 ms, read all data 19.1 ms (again: 0.3 ms); resume call to ping 25.9 ms total
+paused 60 s: host RSS 348.0 -> 348.0 MB paused; after resume: trivial command 0.9 ms, read all data 22.6 ms (again: 0.4 ms); resume call to ping 30.6 ms total
+paused 120 s: host RSS 348.0 -> 329.0 MB paused; after resume: trivial command 1.3 ms, read all data 20.9 ms (again: 1.0 ms); resume call to ping 30.0 ms total

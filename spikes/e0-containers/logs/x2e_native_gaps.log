@@ -1,0 +1,6 @@
+native valkey after   0.2 s idle in the client: first answer 16, 14 ms
+native valkey after   5.0 s idle in the client: first answer 22, 12 ms
+native valkey after  10.0 s idle in the client: first answer 7, 33 ms
+native valkey after  20.0 s idle in the client: first answer 18, 18 ms
+native valkey after  40.0 s idle in the client: first answer 18, 24 ms
+native valkey after  75.0 s idle in the client: first answer 20, 10 ms

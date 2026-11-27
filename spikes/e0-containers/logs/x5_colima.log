@@ -1,0 +1,3 @@
+[colima] GET, new connection each  n=1500  min      0.6  p50      0.8  p90      1.1  max      7.1  ms
+[colima] GET, keep-alive           n=1500  min      0.3  p50      0.4  p90      0.4  max      3.3  ms
+[colima] 400 MB through the published port: 373 MB/s, 427 MB/s, 429 MB/s

@@ -1,0 +1,7 @@
+[kiri-vmjson] valkey idle   0.2 s after stop: start call 4, 5 ms; first answer 306, 13 ms
+[kiri-vmjson] valkey idle   2.0 s after stop: start call 6, 5 ms; first answer 18, 13 ms
+[kiri-vmjson] valkey idle   5.0 s after stop: start call 4, 6 ms; first answer 12, 20 ms
+[kiri-vmjson] valkey idle  10.0 s after stop: start call 15, 28 ms; first answer 26, 330 ms
+[kiri-vmjson] valkey idle  20.0 s after stop: start call 10, 30 ms; first answer 317, 236 ms
+[kiri-vmjson] valkey idle  40.0 s after stop: start call 26, 18 ms; first answer 329, 325 ms
+[kiri-vmjson] valkey idle  75.0 s after stop: start call 23, 24 ms; first answer 325, 332 ms

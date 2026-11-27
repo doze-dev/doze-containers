@@ -1,0 +1,5 @@
+guest holds 512 MB of data; host RSS 279.9 MB
+save: 736.4 ms, file 570.4 MB
+restore 1: restoreMachineState 912.6 ms, resume 0.2 ms, guest answered a command 913.9 ms after restore began; host RSS 1489.7 MB
+restore 2: restoreMachineState 880.8 ms, resume 0.2 ms, guest answered a command 881.8 ms after restore began; host RSS 1529.0 MB
+restore 3: restoreMachineState 867.1 ms, resume 0.2 ms, guest answered a command 868.3 ms after restore began; host RSS 1720.0 MB

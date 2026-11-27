@@ -1,0 +1,15 @@
+== kernel: Image-mini (quiet guest)
+boot 1: start() returned 240.4 ms, guest READY at 343.9 ms
+boot 2: start() returned 149.9 ms, guest READY at 219.5 ms
+boot 3: start() returned 127.5 ms, guest READY at 201.3 ms
+boot to READY: min 201.3 p50 219.5 max 343.9 ms (n=3, 2048 MB guest)
+idle 0.2 s, VM running, real valkey-server start to PONG: 144.6, 143.1, 41.2, 40.0, 40.0 ms
+idle 25.0 s, VM running, real valkey-server start to PONG: 169.7, 208.4, 680.8, 222.6, 209.2 ms
+== kernel: Image-mem (quiet guest)
+boot 1: start() returned 370.3 ms, guest READY at 466.7 ms
+boot 2: start() returned 297.8 ms, guest READY at 407.2 ms
+boot 3: start() returned 180.1 ms, guest READY at 264.5 ms
+boot to READY: min 264.5 p50 407.2 max 466.7 ms (n=3, 2048 MB guest)
+idle 0.2 s, VM running, real valkey-server start to PONG: 218.2, 63.0, 51.0, 164.7, 54.1 ms
+idle 25.0 s, VM running, real valkey-server start to PONG: 235.3, 235.2, 189.8, 238.8, 160.1 ms
+ALL_DONE

@@ -1,0 +1,86 @@
+{
+ "label": "kiri",
+ "files": 21000,
+ "cases": {
+  "bind mount": [
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 1597,
+    "read_ms": 3657,
+    "require_ms": 1419,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 1011,
+    "read_ms": 2671,
+    "require_ms": 951,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 1067,
+    "read_ms": 3635,
+    "require_ms": 1053,
+    "modules": 3000
+   }
+  ],
+  "named volume": [
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 177,
+    "read_ms": 788,
+    "require_ms": 94,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 37,
+    "read_ms": 67,
+    "require_ms": 70,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 37,
+    "read_ms": 70,
+    "require_ms": 80,
+    "modules": 3000
+   }
+  ],
+  "container layer": [
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 72,
+    "read_ms": 776,
+    "require_ms": 107,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 40,
+    "read_ms": 81,
+    "require_ms": 84,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 41,
+    "read_ms": 82,
+    "require_ms": 79,
+    "modules": 3000
+   }
+  ]
+ },
+ "copy_bind_to_volume_s": 4.855028333,
+ "copy_volume_to_layer_s": 0.7240902079999998
+}

@@ -1,0 +1,76 @@
+{
+ "0.2": [
+  {
+   "call_return": 0.003165006637573242,
+   "call_to_entry": null,
+   "entry_to_ready": null,
+   "ready_to_host": 0.6628677845001221,
+   "total": 0.3056650161743164
+  },
+  {
+   "call_return": 0.0022008419036865234,
+   "call_to_entry": null,
+   "entry_to_ready": null,
+   "ready_to_host": 0.3616197109222412,
+   "total": 0.006060123443603516
+  },
+  {
+   "call_return": 0.002092123031616211,
+   "call_to_entry": null,
+   "entry_to_ready": null,
+   "ready_to_host": 1.36137056350708,
+   "total": 0.005867958068847656
+  },
+  {
+   "call_return": 0.002118825912475586,
+   "call_to_entry": null,
+   "entry_to_ready": null,
+   "ready_to_host": 1.361633539199829,
+   "total": 0.005921840667724609
+  },
+  {
+   "call_return": 0.0025758743286132812,
+   "call_to_entry": null,
+   "entry_to_ready": null,
+   "ready_to_host": 1.3620150089263916,
+   "total": 0.006348848342895508
+  }
+ ],
+ "25.0": [
+  {
+   "call_return": 0.009046077728271484,
+   "call_to_entry": null,
+   "entry_to_ready": null,
+   "ready_to_host": 26.37882375717163,
+   "total": 0.02122807502746582
+  },
+  {
+   "call_return": 0.01839900016784668,
+   "call_to_entry": null,
+   "entry_to_ready": null,
+   "ready_to_host": 52.691650390625,
+   "total": 0.32277679443359375
+  },
+  {
+   "call_return": 0.009532928466796875,
+   "call_to_entry": null,
+   "entry_to_ready": null,
+   "ready_to_host": 77.67200303077698,
+   "total": 0.312985897064209
+  },
+  {
+   "call_return": 0.008659124374389648,
+   "call_to_entry": null,
+   "entry_to_ready": null,
+   "ready_to_host": 102.55584764480591,
+   "total": 0.19661426544189453
+  },
+  {
+   "call_return": 0.00501704216003418,
+   "call_to_entry": null,
+   "entry_to_ready": null,
+   "ready_to_host": 128.67017245292664,
+   "total": 0.3062310218811035
+  }
+ ]
+}

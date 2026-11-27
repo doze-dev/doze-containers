@@ -1,0 +1,12 @@
+[colima] tree: 21000 files, 38 MB
+[colima] copy bind -> volume: 3.74 s
+[colima] copy volume -> container layer: 0.66 s
+[colima] bind mount       walk   1043 ms  read   3452 ms  require(3000)   1752 ms
+[colima] bind mount       walk   1087 ms  read   4000 ms  require(3000)   1835 ms
+[colima] bind mount       walk   1392 ms  read   3729 ms  require(3000)   1538 ms
+[colima] named volume     walk    113 ms  read    153 ms  require(3000)    134 ms
+[colima] named volume     walk     63 ms  read    120 ms  require(3000)    168 ms
+[colima] named volume     walk     78 ms  read    130 ms  require(3000)    116 ms
+[colima] container layer  walk    217 ms  read    191 ms  require(3000)    151 ms
+[colima] container layer  walk     63 ms  read    111 ms  require(3000)    112 ms
+[colima] container layer  walk     59 ms  read    120 ms  require(3000)    146 ms

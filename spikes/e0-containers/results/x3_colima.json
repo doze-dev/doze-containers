@@ -1,0 +1,86 @@
+{
+ "label": "colima",
+ "files": 21000,
+ "cases": {
+  "bind mount": [
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 1043,
+    "read_ms": 3452,
+    "require_ms": 1752,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 1087,
+    "read_ms": 4000,
+    "require_ms": 1835,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 1392,
+    "read_ms": 3729,
+    "require_ms": 1538,
+    "modules": 3000
+   }
+  ],
+  "named volume": [
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 113,
+    "read_ms": 153,
+    "require_ms": 134,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 63,
+    "read_ms": 120,
+    "require_ms": 168,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 78,
+    "read_ms": 130,
+    "require_ms": 116,
+    "modules": 3000
+   }
+  ],
+  "container layer": [
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 217,
+    "read_ms": 191,
+    "require_ms": 151,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 63,
+    "read_ms": 111,
+    "require_ms": 112,
+    "modules": 3000
+   },
+   {
+    "files": 21000,
+    "bytes": 38103780,
+    "walk_ms": 59,
+    "read_ms": 120,
+    "require_ms": 146,
+    "modules": 3000
+   }
+  ]
+ },
+ "copy_bind_to_volume_s": 3.735523542,
+ "copy_volume_to_layer_s": 0.6610707079999996
+}

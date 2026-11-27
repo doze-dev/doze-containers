@@ -1,0 +1,20 @@
+[colima] valkey: image valkey/valkey:9-alpine pulled in 13.0s
+[colima] valkey: first start (includes data init) ready in 85 ms
+  valkey restart: start call returns n= 15  min     64.6  p50     75.3  p90     81.7  max     90.4  ms
+  valkey restart: first answer     n= 15  min     70.7  p50     78.8  p90     85.6  max     94.0  ms
+  valkey create+start: first answer n=  6  min     76.9  p50     81.5  p90     87.7  max    102.8  ms
+[colima] nginx: image nginx:alpine pulled in 16.2s
+[colima] nginx: first start (includes data init) ready in 132 ms
+  nginx restart: start call returns n= 15  min     65.1  p50     81.8  p90     95.2  max     99.5  ms
+  nginx restart: first answer      n= 15  min     72.5  p50     89.7  p90    100.4  max    109.0  ms
+  nginx create+start: first answer n=  6  min    115.9  p50    126.2  p90    128.0  max    132.6  ms
+[colima] postgres: image already present
+[colima] postgres: first start (includes data init) ready in 810 ms
+  postgres restart: start call returns n= 15  min     66.8  p50     82.8  p90    136.3  max    139.1  ms
+  postgres restart: first answer   n= 15  min     91.2  p50    112.5  p90    175.5  max    201.4  ms
+  postgres create+start: first answer n=  6  min    649.2  p50    683.1  p90    744.4  max    752.7  ms
+[colima] node: image node:22-alpine pulled in 18.6s
+[colima] node: first start (includes data init) ready in 133 ms
+  node restart: start call returns n= 15  min     74.6  p50     83.3  p90    101.9  max    107.2  ms
+  node restart: first answer       n= 15  min     86.4  p50    108.7  p90    130.9  max    140.9  ms
+  node create+start: first answer  n=  6  min    111.2  p50    124.2  p90    129.6  max    147.2  ms

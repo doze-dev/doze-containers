@@ -1,0 +1,11 @@
+boot: READY at 172.4 ms; host RSS of the VM process 118.0 MB (guest has 2048 MB)
+pause: 0.2 ms; guest ticks frozen while paused: true; RSS paused 118.0 MB
+resume: call returned in 0.2 ms; first guest tick 56.2 ms after resume
+guest wrote 1 GB to tmpfs: host RSS 118.0 -> 197.0 MB (done)
+guest freed it: host RSS after 2 s 1138.0 MB (does macOS get it back by itself? no)
+balloon to 256 MB: host RSS 1138.0 -> 912.0 MB; settled: false
+paused with balloon inflated: host RSS 912.0 MB
+resume from inflated: first tick 44.3 ms
+save/restore supported by this configuration
+save state: 584.0 ms, file 28.8 MB
+restore: 495.9 ms, resume then first tick 105.2 ms; total 601.4 ms

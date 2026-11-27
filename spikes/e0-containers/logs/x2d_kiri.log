@@ -1,0 +1,7 @@
+[kiri] valkey idle   0.2 s after stop: start call 8, 11 ms; first answer 311, 24 ms
+[kiri] valkey idle   2.0 s after stop: start call 8, 10 ms; first answer 24, 22 ms
+[kiri] valkey idle   5.0 s after stop: start call 7, 10 ms; first answer 18, 19 ms
+[kiri] valkey idle  10.0 s after stop: start call 20, 18 ms; first answer 41, 321 ms
+[kiri] valkey idle  20.0 s after stop: start call 26, 12 ms; first answer 329, 303 ms
+[kiri] valkey idle  40.0 s after stop: start call 33, 75 ms; first answer 335, 378 ms
+[kiri] valkey idle  75.0 s after stop: start call 28, 68 ms; first answer 331, 371 ms

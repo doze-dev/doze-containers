@@ -1,0 +1,12 @@
+[kiri] daemon rss before any VM: 9.8 MB; new VMs: 0
+[kiri] cold: pull alpine (incl. VM boot + unpack) 3670 ms; first run 721 ms
+[kiri] after first run: VM rss 288 MB; daemon rss 25.4 MB
+[kiri] warm create                 n= 30  min      0.6  p50      1.0  p90      1.2  max      2.1  ms
+[kiri] warm start->exit            n= 30  min      3.8  p50     30.5  p90     46.6  max     50.8  ms
+[kiri] warm total                  n= 30  min      5.0  p50     31.5  p90     47.3  max     52.1  ms
+[kiri] idle 1: VM gone after 64.2 s; daemon rss 16.2 MB
+[kiri] wake 1: first run after sleep 359 ms (create 236, start->exit 123)
+[kiri] idle 2: VM gone after 59.8 s; daemon rss 16.1 MB
+[kiri] wake 2: first run after sleep 377 ms (create 249, start->exit 128)
+[kiri] idle 3: VM gone after 60.0 s; daemon rss 16.1 MB
+[kiri] wake 3: first run after sleep 311 ms (create 184, start->exit 127)

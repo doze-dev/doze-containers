@@ -1,0 +1,50 @@
+{
+ "label": "kiri",
+ "rows": [
+  [
+   "start: nothing running",
+   11.609375,
+   0
+  ],
+  [
+   "10 idle alpine containers",
+   21.3125,
+   251.0
+  ],
+  [
+   "+ one container holding 1.5 GB",
+   13.234375,
+   1787.0
+  ],
+  [
+   "1.5 GB container stopped, +3 s",
+   13.8125,
+   1048.0
+  ],
+  [
+   "... +30 s",
+   13.375,
+   281.0
+  ],
+  [
+   "... +60 s",
+   13.328125,
+   281.0
+  ],
+  [
+   "all containers removed, +5 s",
+   14.078125,
+   281.0
+  ],
+  [
+   "... +30 s",
+   13.40625,
+   281.0
+  ],
+  [
+   "after idle sleep",
+   14.109375,
+   0
+  ]
+ ]
+}

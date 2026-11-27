@@ -1,0 +1,10 @@
+=== guest RAM 512 MB
+save: 309.0 ms, file 17.3 MB
+restore 1: restoreMachineState 183.6 ms, resume 0.2 ms, guest answered a command 185.1 ms after restore began; host RSS 588.8 MB
+restore 3: restoreMachineState 144.1 ms, resume 0.2 ms, guest answered a command 145.8 ms after restore began; host RSS 588.7 MB
+boot to READY: min 99.7 p50 103.3 max 104.6 ms (n=5, 512 MB guest)
+=== guest RAM 8192 MB
+save: 1613.7 ms, file 71.3 MB
+restore 1: restoreMachineState 1244.1 ms, resume 0.2 ms, guest answered a command 1245.6 ms after restore began; host RSS 1767.8 MB
+restore 3: restoreMachineState 1359.0 ms, resume 0.2 ms, guest answered a command 1360.3 ms after restore began; host RSS 2249.0 MB
+boot to READY: min 138.1 p50 138.8 max 146.0 ms (n=5, 8192 MB guest)

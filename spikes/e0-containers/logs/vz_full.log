@@ -1,0 +1,21 @@
+boot: READY at 132.9 ms; host RSS of the VM process 145.9 MB (guest has 2048 MB)
+pause: 0.4 ms; guest ticks frozen while paused: true; RSS paused 146.0 MB
+resume: call returned in 0.2 ms; first guest tick 63.6 ms after resume
+guest wrote 1 GB to tmpfs: host RSS 146.0 -> 146.0 MB (done)
+guest freed it: host RSS after 2 s 1052.2 MB (does macOS get it back by itself? no)
+  balloon +0.3 s: host RSS 875.8 MB
+  balloon +0.6 s: host RSS 712.2 MB
+  balloon +0.9 s: host RSS 500.4 MB
+  balloon +1.2 s: host RSS 345.1 MB
+  balloon +1.5 s: host RSS 320.6 MB
+  balloon +1.8 s: host RSS 312.7 MB
+  balloon +2.1 s: host RSS 273.1 MB
+  balloon +2.4 s: host RSS 115.4 MB
+  balloon +2.8 s: host RSS 104.3 MB
+  balloon +3.0 s: host RSS 104.3 MB
+balloon to 256 MB: host RSS 1052.2 -> 104.3 MB; settled: true
+paused with balloon inflated: host RSS 104.4 MB
+resume from inflated: first tick 67.0 ms
+save/restore supported by this configuration
+save state: 869.0 ms, file 28.8 MB
+save/restore: Error Domain=VZErrorDomain Code=12 "The virtual machine failed to restore with error “invalid argument”." UserInfo={NSLocalizedFailure=An error occurred while restoring the virtual machine., NSLocalizedFailureReason=The virtual machine failed to restore with error “invalid argument”.}

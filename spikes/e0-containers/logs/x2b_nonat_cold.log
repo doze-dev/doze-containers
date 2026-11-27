@@ -1,0 +1,22 @@
+Traceback (most recent call last):
+  File "~/Code/doze-dev/kiri-fork/doze-experiments/x2b_asleep.py", line 62, in <module>
+    main()
+  File "~/Code/doze-dev/kiri-fork/doze-experiments/x2b_asleep.py", line 25, in main
+    cleanup(sock)
+  File "~/Code/doze-dev/kiri-fork/doze-experiments/lib.py", line 97, in cleanup
+    for c in api(sock, "GET", f"/containers/json?all=true&filters={flt}"):
+  File "~/Code/doze-dev/kiri-fork/doze-experiments/lib.py", line 30, in api
+    c.request(method, path, data, h)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/client.py", line 1257, in request
+    self._send_request(method, url, body, headers, encode_chunked)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/client.py", line 1303, in _send_request
+    self.endheaders(body, encode_chunked=encode_chunked)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/client.py", line 1252, in endheaders
+    self._send_output(message_body, encode_chunked=encode_chunked)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/client.py", line 1012, in _send_output
+    self.send(msg)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/client.py", line 952, in send
+    self.connect()
+  File "~/Code/doze-dev/kiri-fork/doze-experiments/lib.py", line 19, in connect
+    s.connect(self.path)
+FileNotFoundError: [Errno 2] No such file or directory

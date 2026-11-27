@@ -1,0 +1,12 @@
+[kiri] idle   0.2 s
+    total (host)           306,     6,     6,     6,     6
+    start call returns       3,     2,     2,     2,     3
+    call -> entrypoint   n/a, n/a, n/a, n/a, n/a
+    entrypoint -> ready  n/a, n/a, n/a, n/a, n/a
+    ready -> host port     663,   362,  1361,  1362,  1362
+[kiri] idle  25.0 s
+    total (host)            21,   323,   313,   197,   306
+    start call returns       9,    18,    10,     9,     5
+    call -> entrypoint   n/a, n/a, n/a, n/a, n/a
+    entrypoint -> ready  n/a, n/a, n/a, n/a, n/a
+    ready -> host port   26379, 52692, 77672, 102556, 128670

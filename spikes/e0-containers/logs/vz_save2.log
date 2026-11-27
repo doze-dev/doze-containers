@@ -1,0 +1,14 @@
+=== data 32 MB, balloon 256 MB
+guest holds 32 MB of data; host RSS 169.2 MB
+balloon to 256 MB: host RSS 173.8 MB
+save: 442.5 ms, file 62.9 MB
+restore 1: restoreMachineState 312.6 ms, resume 0.1 ms, guest answered a command 313.3 ms after restore began; host RSS 2152.7 MB
+restore 2: restoreMachineState 299.8 ms, resume 0.1 ms, guest answered a command 300.5 ms after restore began; host RSS 2152.6 MB
+restore 3: restoreMachineState 329.3 ms, resume 0.1 ms, guest answered a command 330.3 ms after restore began; host RSS 2151.7 MB
+=== data 0 MB, balloon 192 MB
+guest holds 0 MB of data; host RSS 146.2 MB
+balloon to 192 MB: host RSS 151.9 MB
+save: 481.7 ms, file 28.3 MB
+restore 1: restoreMachineState 303.7 ms, resume 0.1 ms, guest answered a command 304.9 ms after restore began; host RSS 2135.0 MB
+restore 2: restoreMachineState 268.9 ms, resume 0.1 ms, guest answered a command 269.9 ms after restore began; host RSS 2135.0 MB
+restore 3: restoreMachineState 257.8 ms, resume 0.1 ms, guest answered a command 258.8 ms after restore began; host RSS 2135.2 MB

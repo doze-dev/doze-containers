@@ -1,0 +1,11 @@
+733 returns over 34 days = 22/day. Share of returns within 5 s of stopping: 27%
+
+ warm window |   Kiri today: wait/day, waits >0.3 s/day |   target runtime: wait/day, waits >0.3 s/day | memory held (avg MB over the day)
+       0 min |   10.5 s,  15.9 waits                |    7.6 s,  21.8 waits                    |      0
+       1 min |    8.8 s,  11.1 waits                |    4.3 s,  11.1 waits                    |      3
+       5 min |    8.1 s,   9.1 waits                |    3.7 s,   9.1 waits                    |     10
+      15 min |    7.6 s,   7.6 waits                |    3.2 s,   7.6 waits                    |     26
+      30 min |    7.3 s,   6.6 waits                |    2.9 s,   6.6 waits                    |     47
+      60 min |    7.0 s,   5.7 waits                |    2.7 s,   5.7 waits                    |     82
+     240 min |    6.6 s,   4.8 waits                |    2.4 s,   4.8 waits                    |    270
+      always |    5.0 s,   0.0 waits                |    0.9 s,   0.0 waits                    |    280

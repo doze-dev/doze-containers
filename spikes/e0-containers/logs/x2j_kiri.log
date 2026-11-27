@@ -1,0 +1,43 @@
+[kiri] strace -- version 6.19
+[kiri] idle   0.2 s, plain fresh valkey-server in the running container, time to ready: 117, 118, 7 ms
+[kiri] idle   0.2 s, under strace #1: 115 ms
+    trace: 540 syscalls over 112 ms (strace slows it)
+    slow syscall  103.0 ms  epoll_pwait(7, [], 10128, 100, NULL, 8) = 0
+    slow syscall    0.7 ms  <... wait4 resumed>, NULL, 0, NULL) = 93
+    slow syscall    0.2 ms  epoll_pwait(7, 0xffff96210000, 10128, 100, NULL, 8) = -1 EINTR (Interrupted system call)
+    slow syscall    0.2 ms  execve("/usr/local/bin/valkey-server", ["valkey-server", "--save", "", "--appendonly", "no
+    gap    0.5 ms between '<... read resumed>, "\\1\\0\\0\\0", 4) = 4' and '<... wait4 resumed>, NULL, 0, NULL) = 93'
+    gap    0.5 ms between 'mmap(NULL, 2621440, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_AN' and 'getpid()        = 80'
+    gap    0.3 ms between 'mmap(NULL, 2097152, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_AN' and 'brk(NULL)       = 0xaaaab7960000'
+    gap    0.3 ms between 'mmap(NULL, 2097152, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_AN' and 'sched_getaffinity(0, 128, [0 1]) = 8'
+[kiri] idle   0.2 s, under strace #2: 115 ms
+    trace: 540 syscalls over 111 ms (strace slows it)
+    slow syscall  101.5 ms  epoll_pwait(7, [], 10128, 100, NULL, 8) = 0
+    slow syscall    1.0 ms  <... wait4 resumed>, NULL, 0, NULL) = 131
+    slow syscall    0.2 ms  epoll_pwait(7, 0xffffb0210000, 10128, 100, NULL, 8) = -1 EINTR (Interrupted system call)
+    slow syscall    0.2 ms  <... read resumed>, "\1\0\0\0", 4) = 4
+    gap    0.8 ms between '<... read resumed>, "\\1\\0\\0\\0", 4) = 4' and '<... wait4 resumed>, NULL, 0, NULL) = 131'
+    gap    0.5 ms between 'mmap(NULL, 2621440, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_AN' and 'getpid()        = 116'
+    gap    0.3 ms between 'mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONY' and 'munmap(0xffffb0a85000, 4096) = 0'
+    gap    0.3 ms between 'mprotect(0xffffb100b000, 40960, PROT_READ) = 0' and 'mprotect(0xffffb0ebe000, 462848, PROT_READ) = 0'
+[kiri] idle  25.0 s, plain fresh valkey-server in the running container, time to ready: 260, 253, 262 ms
+[kiri] idle  25.0 s, under strace #1: 231 ms
+    trace: 540 syscalls over 148 ms (strace slows it)
+    slow syscall   92.6 ms  epoll_pwait(7, [], 10128, 92, NULL, 8) = 0
+    slow syscall    7.6 ms  epoll_pwait(7, 0xffff8c210000, 10128, 100, NULL, 8) = -1 EINTR (Interrupted system call)
+    slow syscall    6.2 ms  <... wait4 resumed>, NULL, 0, NULL) = 287
+    slow syscall    2.2 ms  execve("/usr/local/bin/valkey-server", ["valkey-server", "--save", "", "--appendonly", "no
+    gap    4.7 ms between '<... read resumed>, "\\1\\0\\0\\0", 4) = 4' and '<... wait4 resumed>, NULL, 0, NULL) = 287'
+    gap    2.7 ms between 'rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0' and '<... read resumed>, "\\1\\0\\0\\0", 4) = 4'
+    gap    2.6 ms between 'mmap(NULL, 16384, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANON' and 'mprotect(0xffff8d0b9000, 40960, PROT_READ) = 0'
+    gap    1.4 ms between 'mmap(NULL, 2621440, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_AN' and 'getpid()        = 245'
+[kiri] idle  25.0 s, under strace #2: 292 ms
+    trace: 540 syscalls over 206 ms (strace slows it)
+    slow syscall  104.9 ms  epoll_pwait(7, [], 10128, 97, NULL, 8) = 0
+    slow syscall    2.6 ms  openat(AT_FDCWD, "/lib/libcrypto.so.3", O_RDONLY|O_LARGEFILE|O_CLOEXEC) = -1 ENOENT (No su
+    slow syscall    2.0 ms  execve("/usr/local/bin/valkey-server", ["valkey-server", "--save", "", "--appendonly", "no
+    slow syscall    2.0 ms  <... wait4 resumed>, NULL, 0, NULL) = 355
+    gap   12.0 ms between 'mmap(0xaaaad6560000, 4096, PROT_NONE, MAP_PRIVATE|MAP_FIXED|' and 'openat(AT_FDCWD, "/etc/ld-musl-aarch64.path", O_RDONLY|O_LAR'
+    gap    9.5 ms between 'set_tid_address(0xffffb599be88) = 320' and 'brk(NULL)       = 0xaaaad6560000'
+    gap    5.2 ms between 'openat(AT_FDCWD, "/etc/ld-musl-aarch64.path", O_RDONLY|O_LAR' and 'openat(AT_FDCWD, "/lib/libssl.so.3", O_RDONLY|O_LARGEFILE|O_'
+    gap    3.6 ms between 'brk(0xaaaad6562000) = 0xaaaad6562000' and 'mmap(0xaaaad6560000, 4096, PROT_NONE, MAP_PRIVATE|MAP_FIXED|'
