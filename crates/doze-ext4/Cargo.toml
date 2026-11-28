@@ -1,0 +1,21 @@
+[package]
+name = "doze-ext4"
+version = "0.0.0"
+description = "Formats an empty ext4 file system into a disk image for Doze Containers' data disk. Only formats: never reads, repairs or resizes. No randomness, no clock."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Every byte of disk goes through the seam, so the formatter runs on the simulated disk in tests.
+doze-fs = { path = "../doze-fs" }
+thiserror = "2"
+
+[dev-dependencies]
+doze-fs = { path = "../doze-fs", features = ["sim"] }
+proptest = "1"

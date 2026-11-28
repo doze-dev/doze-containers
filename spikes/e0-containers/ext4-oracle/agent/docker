@@ -1,0 +1,19 @@
+#!/bin/bash
+# A stand-in for `docker` on PATH while the guest agent's own tests run: guest-boot/mkdata.sh makes its data disk
+# with `docker run ... mke2fs`, and this turns that one call into our mkdisk, with the options mkdata.sh gives
+# mke2fs (label doze-data, 1% reserved, a 64 MiB journal). Every other call goes to the real docker. Nothing of the
+# agent's is edited; a hook in mkdata.sh would make this file unnecessary.
+case " $* " in
+*" --name doze-guest-mkfs-"*)
+  dir=""; prev=""
+  for arg in "$@"; do [ "$prev" = "-v" ] && dir=${arg%%:*}; prev=$arg; done
+  script="${!#}"
+  name=$(printf '%s\n' "$script" | sed -n 's|^truncate -s [^ ]* /w/\(.*\)$|\1|p' | head -1)
+  size=$(printf '%s\n' "$script" | sed -n 's|^truncate -s \([^ ]*\) /w/.*$|\1|p' | head -1)
+  [ -n "$dir" ] && [ -n "$name" ] && [ -n "$size" ] || { echo "docker shim: could not read mkdata.sh's command" >&2; exit 1; }
+  { echo "image=$dir/$name size=$size"
+    DOZE_EXT4_RESERVED=1 DOZE_EXT4_JOURNAL_BLOCKS=16384 "$DOZE_EXT4_MKDISK" "$dir/$name" "$size" doze-data; } >> "$DOZE_EXT4_SHIM_LOG" || exit 1
+  echo "doze-ext4 mkdisk, in place of mke2fs"
+  exit 0 ;;
+esac
+exec "$DOZE_EXT4_REAL_DOCKER" "$@"
