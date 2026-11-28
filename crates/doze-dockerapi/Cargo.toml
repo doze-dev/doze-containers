@@ -1,0 +1,22 @@
+[package]
+name = "doze-dockerapi"
+version = "0.0.0"
+description = "The Docker Engine API as a wire contract for Doze Containers: routes, versions, stream codecs, bodies and the small parsers. No sockets, no server, no engine."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Only for `Reference`: a pull's `fromImage` and `tag` become one checked image reference.
+doze-oci = { path = "../doze-oci" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+proptest = "1"
