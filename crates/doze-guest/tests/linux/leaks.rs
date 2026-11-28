@@ -1,0 +1,243 @@
+//! Nothing accumulates: mounts, cgroups, descriptors, processes and zombies are counted before and after.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use doze_containers_proto::guest::Op;
+use doze_runspec::ContainerRequest;
+
+use crate::{Agent, request, rootfs};
+
+/// Everything of the agent's that a leak would show up in.
+#[derive(Debug, PartialEq, Eq)]
+struct Census {
+    mounts: usize,
+    fds: BTreeSet<String>,
+    cgroups: Vec<String>,
+    state: Vec<String>,
+    threads: usize,
+    children: Vec<String>,
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+fn census(agent: &Agent) -> Census {
+    let proc_dir = format!("/proc/{}", agent.pid());
+    let fds = names(Path::new(&format!("{proc_dir}/fd")))
+        .into_iter()
+        .map(|fd| {
+            format!(
+                "{fd} -> {}",
+                std::fs::read_link(format!("{proc_dir}/fd/{fd}"))
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            )
+        })
+        .collect();
+    let mut children = Vec::new();
+    for task in names(Path::new(&format!("{proc_dir}/task"))) {
+        let list =
+            std::fs::read_to_string(format!("{proc_dir}/task/{task}/children")).unwrap_or_default();
+        for child in list.split_whitespace() {
+            let stat = std::fs::read_to_string(format!("/proc/{child}/stat")).unwrap_or_default();
+            children.push(stat.split(' ').take(3).collect::<Vec<_>>().join(" "));
+        }
+    }
+    Census {
+        mounts: std::fs::read_to_string(format!("{proc_dir}/mountinfo"))
+            .unwrap()
+            .lines()
+            .count(),
+        fds,
+        cgroups: names(&agent.cgroup)
+            .into_iter()
+            .filter(|n| agent.cgroup.join(n).is_dir())
+            .collect(),
+        state: names(&agent.state.join("c")),
+        threads: names(Path::new(&format!("{proc_dir}/task"))).len(),
+        children,
+    }
+}
+
+/// The agent's threads wind down a moment after the last exit is reported; give them that moment.
+fn settled(agent: &Agent, want: &Census) -> Census {
+    let mut now = census(agent);
+    for _ in 0..300 {
+        if now == *want {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        now = census(agent);
+    }
+    now
+}
+
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn two_hundred_cycles_leak_nothing() {
+    let mut agent = Agent::start("cycles");
+    // One cycle first: whatever is made once and kept (there should be nothing) is in the baseline.
+    agent.run("warm", &request("true"));
+    let before = census(&agent);
+    assert_eq!(before.cgroups, Vec::<String>::new());
+    assert_eq!(before.state, Vec::<String>::new());
+    assert_eq!(before.children, Vec::<String>::new());
+    for n in 0..200 {
+        let id = format!("c{n}");
+        let (exit, out, _) = match n % 4 {
+            0 => agent.run(&id, &request("echo hi")),
+            1 => agent.run(
+                &id,
+                &ContainerRequest {
+                    tty: true,
+                    ..request("echo hi")
+                },
+            ),
+            2 => agent.run(
+                &id,
+                &ContainerRequest {
+                    init: Some(true),
+                    user: Some("app".into()),
+                    ..request("echo hi")
+                },
+            ),
+            _ => {
+                // A start that fails, then one that works, then an exec, then a kill.
+                agent.prepare(&id);
+                agent
+                    .begin(
+                        &id,
+                        &ContainerRequest {
+                            command: Some(vec!["nosuch".into()]),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap_err();
+                let main = agent.begin(&id, &request("echo hi; sleep 100")).unwrap();
+                let side = agent.exec(&id, &request("true")).unwrap();
+                agent.wait(&side);
+                agent.signal(&id, 9, true);
+                let done = agent.wait(&main);
+                agent.release(&id);
+                (
+                    doze_guest::client::Exit {
+                        code: 0,
+                        oom: false,
+                    },
+                    done.1,
+                    done.2,
+                )
+            }
+        };
+        assert_eq!(exit.code, 0, "cycle {n}");
+        assert!(out.starts_with("hi"), "cycle {n}: {out:?}");
+        agent.client.output.clear();
+        agent.client.exits.clear();
+    }
+    let after = settled(&agent, &before);
+    assert_eq!(after, before, "after 200 cycles");
+    let mine = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+    assert!(
+        !mine.contains("doze-guest-test/cycles"),
+        "no mount of the agent's is left:\n{mine}"
+    );
+    agent.shutdown();
+}
+
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn prepare_is_undone_exactly() {
+    let mut agent = Agent::start("undo");
+    let mounts = || {
+        std::fs::read_to_string("/proc/self/mountinfo")
+            .unwrap()
+            .lines()
+            .filter(|l| l.contains("doze-guest-test/undo"))
+            .count()
+    };
+    assert_eq!(mounts(), 0);
+    agent.prepare("a");
+    agent.prepare_layers("b", &[rootfs()], true).unwrap();
+    assert_eq!(
+        mounts(),
+        4,
+        "per container: its writable tmpfs and its overlay"
+    );
+    assert!(agent.state.join("c/a/root/bin/sh").exists());
+    // Twice is refused, and changes nothing.
+    assert_eq!(
+        agent
+            .prepare_layers("a", &[rootfs()], false)
+            .unwrap_err()
+            .code,
+        doze_containers_proto::ErrorCode::Unchanged
+    );
+    assert_eq!(mounts(), 4);
+    // A prepare that fails half way leaves nothing: the second layer does not exist.
+    let fault = agent
+        .prepare_layers("bad", &[rootfs(), "/no/such/layer".into()], false)
+        .unwrap_err();
+    assert!(
+        fault.message.contains("/no/such/layer"),
+        "{}",
+        fault.message
+    );
+    assert_eq!(mounts(), 4);
+    assert!(!agent.state.join("c/bad").exists());
+    agent.release("a");
+    agent.release("b");
+    assert_eq!(mounts(), 0);
+    assert_eq!(names(&agent.state.join("c")), Vec::<String>::new());
+    assert_eq!(
+        agent
+            .call(Op::Release {
+                container: "a".into()
+            })
+            .unwrap_err()
+            .code,
+        doze_containers_proto::ErrorCode::NotFound
+    );
+    agent.shutdown();
+}
+
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn more_layers_than_one_option_string_holds() {
+    // 300 layers: their paths together are several pages of text, which mount(2)'s one page of options could not
+    // carry. Each layer has its own file and a shared one; the top layer's copy of the shared one must win.
+    let base = Path::new("/run/doze-guest-test/many-layers");
+    let mut layers = vec![rootfs()];
+    for n in 0..300 {
+        let dir = base.join(format!("layer-number-{n:04}"));
+        std::fs::create_dir_all(dir.join("stack")).unwrap();
+        std::fs::write(dir.join("stack").join(format!("own-{n}")), "").unwrap();
+        std::fs::write(dir.join("stack/shared"), format!("{n}\n")).unwrap();
+        layers.push(dir.display().to_string());
+    }
+    assert!(layers.iter().map(String::len).sum::<usize>() > 2 * 4096);
+    let mut agent = Agent::start("many");
+    agent
+        .prepare_layers("c", &layers, false)
+        .unwrap_or_else(|fault| panic!("{}", fault.message));
+    let stdio = agent
+        .begin(
+            "c",
+            &request("ls /stack | wc -l; cat /stack/shared; ls /bin/sh"),
+        )
+        .unwrap();
+    let (exit, out, err) = agent.wait(&stdio);
+    assert_eq!(
+        (exit.code, out.as_str()),
+        (0, "301\n299\n/bin/sh\n"),
+        "{err}"
+    );
+    agent.release("c");
+    agent.shutdown();
+}

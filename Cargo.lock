@@ -2894,6 +2894,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "doze-compose"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "yaml-rust2",
+]
+
+[[package]]
 name = "doze-config"
 version = "0.0.0"
 dependencies = [
@@ -2907,6 +2918,25 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tokio",
+]
+
+[[package]]
+name = "doze-containers-policy"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
+name = "doze-containers-proto"
+version = "0.0.0"
+dependencies = [
+ "doze-oci",
+ "doze-runspec",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3052,6 +3082,21 @@ version = "0.0.0"
 dependencies = [
  "doze-fs",
  "rustix",
+]
+
+[[package]]
+name = "doze-guest"
+version = "0.0.0"
+dependencies = [
+ "doze-containers-proto",
+ "doze-oci",
+ "doze-runspec",
+ "libc",
+ "proptest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3353,10 +3398,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "doze-registry"
+version = "0.0.0"
+dependencies = [
+ "doze-fs",
+ "doze-oci",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "doze-resp"
 version = "0.0.0"
 dependencies = [
  "tokio",
+]
+
+[[package]]
+name = "doze-runspec"
+version = "0.0.0"
+dependencies = [
+ "doze-oci",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

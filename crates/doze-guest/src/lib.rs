@@ -1,0 +1,66 @@
+//! The Doze Containers guest agent: PID 1 in the VM (or a child of the engine on Linux), and the container runtime.
+//!
+//! There is no runc, no containerd and no dockerd under this. The engine tells the agent what to mount and what to
+//! start over the guest protocol (`doze-containers-proto`); the agent does it with Linux system calls (`clone3`
+//! into new namespaces and a cgroup, the new mount API, `pivot_root`, capabilities, `execve`) and reports what
+//! exits. It holds no policy: every decision was made on the host by `doze-runspec`, and arrives as data.
+//!
+//! The crate is in two halves.
+//!
+//! **Pure, on every system** (and unit-tested on macOS):
+//! - [`agent`]: the protocol's rules and the agent's only state, over the [`runtime::Runtime`] trait.
+//! - [`link`] and [`mux`]: the control channel behind a trait, and the temporary framing that carries standard
+//!   streams on the one console until vsock gives each stream its own connection.
+//! - [`plan`]: the run plan (`doze-runspec`'s plans that the protocol does not carry yet) and the child's
+//!   configuration.
+//! - [`steps`] and [`mountopts`]: the order of everything the child does, and mount options as kernel arguments.
+//! - [`cgroupfs`]: a cgroup v2 directory as files under an injected path.
+//! - [`failure`]: how a failure before `execve` reaches the engine, in Docker's wording.
+//! - [`capmask`], [`probe`], [`netlink`], [`ids`]: capability masks, the kernel-feature probe, the one netlink
+//!   message, and the names that become paths.
+//! - [`client`]: the engine's side of the channel, small and blocking, as the tests and the VM harness use it.
+//!
+//! **Linux only**: `sys` (every `unsafe` block of the crate, each a thin wrapper with its invariant written
+//! down) and `linux` (the real runtime, the child, PID 1's duties). `NOTES.md` lists the unsafe blocks, what each
+//! test ring covers, and what is not verified.
+
+pub mod agent;
+pub mod capmask;
+pub mod cgroupfs;
+pub mod client;
+pub mod failure;
+pub mod ids;
+pub mod link;
+pub mod mountopts;
+pub mod mux;
+pub mod netlink;
+pub mod plan;
+pub mod probe;
+pub mod runtime;
+pub mod steps;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+mod sys;
+
+#[cfg(test)]
+mod agent_tests;
+
+/// The binary's entry point: PID 1 of the VM, a child of the engine (`--stdio`), or the first moments of a
+/// container's process (`--child`, which the agent runs itself).
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn run_main() -> std::process::ExitCode {
+    linux::main()
+}
+
+/// The binary's entry point on a system that is not Linux: it says so.
+#[cfg(not(target_os = "linux"))]
+#[must_use]
+pub fn run_main() -> std::process::ExitCode {
+    eprintln!(
+        "doze-guest runs on Linux only: it is the container runtime inside the Doze Containers VM"
+    );
+    std::process::ExitCode::from(2)
+}

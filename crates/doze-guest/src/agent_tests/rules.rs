@@ -1,0 +1,330 @@
+//! Each rule of the protocol, one test a rule.
+
+use doze_containers_proto::ErrorCode;
+use doze_containers_proto::guest::{Answer, Event, Frame, Op};
+
+use super::*;
+use crate::agent::{Agent, Phase};
+use crate::plan::tests::spec;
+use crate::runtime::ExitStatus;
+
+#[test]
+#[allow(clippy::too_many_lines)] // WHY: one scripted life of a container, read top to bottom
+fn a_container_lives_and_dies_in_order() {
+    let mut agent = Agent::new(Fake::default());
+    assert_eq!(ask(&mut agent, prepare("c1")), Ok(Answer::Done {}));
+    assert_eq!(agent.phase("c1"), Some(Phase::Prepared));
+    let pid = started(ask(&mut agent, start("c1", "t1")));
+    assert_eq!(
+        agent.phase("c1"),
+        Some(Phase::Running { pid, frozen: false })
+    );
+    assert!(agent.tracks(pid));
+    let exec_pid = started(ask(&mut agent, exec("c1", "t2")));
+    assert_eq!(
+        ask(
+            &mut agent,
+            Op::Signal {
+                container: "c1".into(),
+                signal: 15,
+                all: false
+            }
+        ),
+        Ok(Answer::Done {})
+    );
+    assert_eq!(
+        ask(
+            &mut agent,
+            Op::Signal {
+                container: "c1".into(),
+                signal: 9,
+                all: true
+            }
+        ),
+        Ok(Answer::Done {})
+    );
+
+    agent.runtime().running.remove(&exec_pid);
+    let exited = agent.exited(exec_pid, ExitStatus::Code(3)).unwrap();
+    assert_eq!(
+        exited,
+        Frame::Event(Event::Exited {
+            container: "c1".into(),
+            stdio: ticket("t2"),
+            exit_code: 3,
+            oom: false
+        })
+    );
+    assert!(
+        matches!(agent.phase("c1"), Some(Phase::Running { .. })),
+        "an exec ending does not end the container"
+    );
+
+    agent.runtime().running.remove(&pid);
+    let exited = agent.exited(pid, ExitStatus::Signal(9)).unwrap();
+    assert_eq!(
+        exited,
+        Frame::Event(Event::Exited {
+            container: "c1".into(),
+            stdio: ticket("t1"),
+            exit_code: 137,
+            oom: false
+        })
+    );
+    assert_eq!(agent.phase("c1"), Some(Phase::Exited));
+    assert_eq!(
+        ask(
+            &mut agent,
+            Op::Release {
+                container: "c1".into()
+            }
+        ),
+        Ok(Answer::Done {})
+    );
+    assert_eq!(agent.phase("c1"), None);
+    assert_eq!(
+        agent.runtime().calls,
+        [
+            "prepare c1 2 false",
+            "start c1 [\"sh\"] t1 caps=14",
+            "exec c1 101 [\"ps\"] t2",
+            "signal 101 15",
+            "signal_all c1 9",
+            "release c1",
+        ]
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // WHY: one scripted life of a container, read top to bottom
+fn each_thing_is_refused_in_the_wrong_state() {
+    let mut agent = Agent::new(Fake::default());
+    assert_eq!(
+        code(ask(&mut agent, start("nope", "t"))),
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        code(ask(&mut agent, exec("nope", "t"))),
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Release {
+                container: "nope".into()
+            }
+        )),
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Freeze {
+                container: "nope".into()
+            }
+        )),
+        ErrorCode::NotFound
+    );
+    assert_eq!(code(ask(&mut agent, prepare("../etc"))), ErrorCode::Invalid);
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Prepare {
+                container: "c".into(),
+                layers: vec![],
+                read_only: false
+            }
+        )),
+        ErrorCode::Invalid
+    );
+
+    ask(&mut agent, prepare("c")).unwrap();
+    assert_eq!(code(ask(&mut agent, prepare("c"))), ErrorCode::Unchanged);
+    assert_eq!(code(ask(&mut agent, exec("c", "t"))), ErrorCode::Conflict);
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Signal {
+                container: "c".into(),
+                signal: 9,
+                all: false
+            }
+        )),
+        ErrorCode::Conflict
+    );
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Thaw {
+                container: "c".into()
+            }
+        )),
+        ErrorCode::Conflict
+    );
+    assert_eq!(
+        code(ask(&mut agent, start("c", "has space"))),
+        ErrorCode::Invalid
+    );
+    let mut empty = spec(&["x"]);
+    empty.argv.clear();
+    let no_command = Op::Start {
+        container: "c".into(),
+        spec: Box::new(empty),
+        stdio: ticket("t"),
+    };
+    assert_eq!(
+        ask(&mut agent, no_command).unwrap_err().message,
+        "no command specified"
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // WHY: one scripted life of a container, read top to bottom
+fn a_running_container_refuses_what_only_a_stopped_one_allows() {
+    let mut agent = Agent::new(Fake::default());
+    ask(&mut agent, prepare("c")).unwrap();
+    let pid = started(ask(&mut agent, start("c", "t")));
+    assert_eq!(code(ask(&mut agent, start("c", "t9"))), ErrorCode::Conflict);
+    assert_eq!(
+        code(ask(&mut agent, exec("c", "t"))),
+        ErrorCode::Invalid,
+        "a ticket in use"
+    );
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Release {
+                container: "c".into()
+            }
+        )),
+        ErrorCode::Conflict
+    );
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Thaw {
+                container: "c".into()
+            }
+        )),
+        ErrorCode::Unchanged
+    );
+    ask(
+        &mut agent,
+        Op::Freeze {
+            container: "c".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(agent.phase("c"), Some(Phase::Running { pid, frozen: true }));
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Freeze {
+                container: "c".into()
+            }
+        )),
+        ErrorCode::Unchanged
+    );
+    assert_eq!(
+        code(ask(&mut agent, exec("c", "t2"))),
+        ErrorCode::Conflict,
+        "exec into a paused container"
+    );
+    ask(
+        &mut agent,
+        Op::Thaw {
+            container: "c".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Resize {
+                stdio: ticket("zz"),
+                cols: 1,
+                rows: 1
+            }
+        )),
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        ask(
+            &mut agent,
+            Op::Resize {
+                stdio: ticket("t"),
+                cols: 80,
+                rows: 24
+            }
+        ),
+        Ok(Answer::Done {})
+    );
+}
+
+#[test]
+fn a_runtime_refusal_changes_nothing() {
+    let mut agent = Agent::new(Fake::default());
+    agent.runtime().refuse.insert("prepare");
+    assert_eq!(code(ask(&mut agent, prepare("c"))), ErrorCode::Host);
+    assert_eq!(agent.phase("c"), None);
+    agent.runtime().refuse.clear();
+    ask(&mut agent, prepare("c")).unwrap();
+    agent.runtime().refuse.insert("start");
+    assert_eq!(code(ask(&mut agent, start("c", "t"))), ErrorCode::Host);
+    assert_eq!(agent.phase("c"), Some(Phase::Prepared));
+    agent.runtime().refuse.clear();
+    let pid = started(ask(&mut agent, start("c", "t")));
+    agent.runtime().refuse.extend(["freeze", "exec", "release"]);
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Freeze {
+                container: "c".into()
+            }
+        )),
+        ErrorCode::Host
+    );
+    assert_eq!(
+        agent.phase("c"),
+        Some(Phase::Running { pid, frozen: false })
+    );
+    assert_eq!(code(ask(&mut agent, exec("c", "t2"))), ErrorCode::Host);
+    // The ticket of the exec that never started is free again.
+    agent.runtime().refuse.remove("exec");
+    started(ask(&mut agent, exec("c", "t2")));
+    agent.runtime().running.clear();
+    agent.exited(pid, ExitStatus::Code(0)).unwrap();
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Release {
+                container: "c".into()
+            }
+        )),
+        ErrorCode::Conflict,
+        "the exec has not been reaped"
+    );
+    agent.exited(pid + 1, ExitStatus::Signal(9)).unwrap();
+    assert_eq!(
+        code(ask(
+            &mut agent,
+            Op::Release {
+                container: "c".into()
+            }
+        )),
+        ErrorCode::Host
+    );
+    assert_eq!(
+        agent.phase("c"),
+        Some(Phase::Exited),
+        "a failed release can be asked again"
+    );
+    agent.runtime().refuse.clear();
+    ask(
+        &mut agent,
+        Op::Release {
+            container: "c".into(),
+        },
+    )
+    .unwrap();
+}

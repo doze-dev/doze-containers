@@ -1,0 +1,302 @@
+//! Exits, signals, memory, freezing and exec.
+
+use std::time::Duration;
+
+use doze_containers_proto::ErrorCode;
+use doze_containers_proto::guest::Op;
+use doze_runspec::{ContainerRequest, Resources};
+
+use crate::{Agent, lines, request};
+
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn exit_codes_signals_and_failures_to_start() {
+    let mut agent = Agent::start("exits");
+    for code in [0, 1, 7, 255] {
+        let (exit, _, _) = agent.run("c", &request(&format!("exit {code}")));
+        assert_eq!((exit.code, exit.oom), (code, false));
+    }
+    agent.prepare("c");
+    let fault = agent
+        .begin(
+            "c",
+            &ContainerRequest {
+                command: Some(vec!["nosuch".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(
+        fault.message,
+        "unable to start container process: exec: \"nosuch\": executable file not found in $PATH"
+    );
+    assert_eq!(
+        (fault.code, fault.hint.as_deref()),
+        (ErrorCode::NotFound, Some("exit-code=127"))
+    );
+    let fault = agent
+        .begin(
+            "c",
+            &ContainerRequest {
+                command: Some(vec!["/etc/passwd".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(
+        fault.message,
+        "unable to start container process: exec: \"/etc/passwd\": permission denied"
+    );
+    assert_eq!(fault.hint.as_deref(), Some("exit-code=126"));
+    let fault = agent
+        .begin(
+            "c",
+            &ContainerRequest {
+                command: Some(vec!["/etc".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(
+        fault.message.contains("is a directory") && fault.hint.as_deref() == Some("exit-code=126"),
+        "{}",
+        fault.message
+    );
+
+    // Killed from outside: 128 plus the signal. A handler's exit code when there is one.
+    let spin = agent.begin("c", &request("while :; do :; done")).unwrap();
+    assert_eq!(
+        agent
+            .call(Op::Release {
+                container: "c".into()
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
+    agent.signal("c", 9, false);
+    assert_eq!(agent.wait(&spin).0.code, 137);
+    let trap = agent
+        .begin(
+            "c",
+            &request("trap 'echo got; exit 3' TERM; echo up; while :; do sleep 0.05; done"),
+        )
+        .unwrap();
+    agent
+        .client
+        .wait_output(&trap, |o| o.stdout.starts_with(b"up"))
+        .unwrap();
+    agent.signal("c", 15, false);
+    let (exit, out, _) = agent.wait(&trap);
+    assert_eq!((exit.code, out.as_str()), (3, "up\ngot\n"));
+    assert_eq!(
+        agent
+            .call(Op::Signal {
+                container: "c".into(),
+                signal: 15,
+                all: false
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
+
+    // To all: every process in the cgroup, with SIGKILL through cgroup.kill and any other signal one by one.
+    let many = agent
+        .begin("c", &request("sleep 100 & sleep 100 & echo up; wait"))
+        .unwrap();
+    agent
+        .client
+        .wait_output(&many, |o| !o.stdout.is_empty())
+        .unwrap();
+    assert_eq!(agent.stats("c").pids, 3);
+    agent.signal("c", 9, true);
+    assert_eq!(agent.wait(&many).0.code, 137);
+    let many = agent.begin("c", &request("trap 'exit 5' USR1; sh -c 'trap \"exit 6\" USR1; while :; do sleep 0.05; done' & echo up; while :; do sleep 0.05; done")).unwrap();
+    agent
+        .client
+        .wait_output(&many, |o| !o.stdout.is_empty())
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    agent.signal("c", 10, true);
+    assert_eq!(agent.wait(&many).0.code, 5);
+
+    // With an init: the program is not process 1, a signal is passed on, and orphans are reaped.
+    let init = ContainerRequest {
+        init: Some(true),
+        ..request(
+            "echo $$; (sleep 0.1 &) ; sleep 0.3; grep -l '^State:.Z' /proc/[0-9]*/status | wc -l; sleep 100",
+        )
+    };
+    let with_init = agent.begin("c", &init).unwrap();
+    agent
+        .client
+        .wait_output(&with_init, |o| {
+            o.stdout.iter().filter(|b| **b == b'\n').count() >= 2
+        })
+        .unwrap();
+    agent.signal("c", 15, false);
+    let (exit, out, _) = agent.wait(&with_init);
+    assert_eq!(exit.code, 143);
+    assert_ne!(lines(&out)[0], "1");
+    assert_eq!(lines(&out)[1], "0", "the init reaped the orphan: {out}");
+    agent.release("c");
+    agent.shutdown();
+}
+
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn a_container_over_its_memory_is_killed_and_reported_as_oom() {
+    let mut agent = Agent::start("oom");
+    let small = ContainerRequest {
+        resources: Resources {
+            memory: 16 << 20,
+            memory_swap: 16 << 20,
+            ..Default::default()
+        },
+        ..request("tail /dev/zero")
+    };
+    let (exit, _, _) = agent.run("c", &small);
+    assert_eq!((exit.code, exit.oom), (137, true));
+    // The flag is this run's: the same container, started again and exiting by itself, is not an OOM.
+    agent.prepare("c");
+    let stdio = agent.begin("c", &small).unwrap();
+    assert!(agent.wait(&stdio).0.oom);
+    let stdio = agent.begin("c", &request("exit 4")).unwrap();
+    let (exit, _, _) = agent.wait(&stdio);
+    assert_eq!((exit.code, exit.oom), (4, false));
+    agent.release("c");
+    agent.shutdown();
+}
+
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn freeze_stops_the_cpu_and_thaw_starts_it() {
+    let mut agent = Agent::start("freeze");
+    agent.prepare("c");
+    let spin = agent.begin("c", &request("while :; do :; done")).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    agent
+        .call(Op::Freeze {
+            container: "c".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(agent.cgroup.join("c/cgroup.events"))
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("frozen")),
+        Some("frozen 1")
+    );
+    let frozen = agent.stats("c").cpu_usec;
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        agent.stats("c").cpu_usec,
+        frozen,
+        "no CPU time while frozen"
+    );
+    assert!(frozen > 100_000);
+    assert_eq!(
+        agent
+            .call(Op::Freeze {
+                container: "c".into()
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::Unchanged
+    );
+    assert_eq!(
+        agent.exec("c", &request("true")).unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    agent
+        .call(Op::Thaw {
+            container: "c".into(),
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        agent.stats("c").cpu_usec > frozen + 100_000,
+        "it runs again"
+    );
+    // A frozen container can still be killed.
+    agent
+        .call(Op::Freeze {
+            container: "c".into(),
+        })
+        .unwrap();
+    agent.signal("c", 9, true);
+    assert_eq!(agent.wait(&spin).0.code, 137);
+    agent.release("c");
+    agent.shutdown();
+}
+
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn exec_joins_a_running_container() {
+    let mut agent = Agent::start("exec");
+    agent.prepare("c");
+    let main = agent
+        .begin(
+            "c",
+            &ContainerRequest {
+                hostname: Some("joined".into()),
+                ..request("echo marker > /tmp/seen; while :; do sleep 0.05; done")
+            },
+        )
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let inside = agent.exec("c", &request("hostname; cat /tmp/seen; tr '\\0' ' ' < /proc/1/cmdline | cut -c1-10; echo $$; cat /proc/self/cgroup; readlink /proc/self/ns/net; readlink /proc/1/ns/net; grep CapEff /proc/self/status | tr -d '\\t'")).unwrap();
+    let (exit, out, err) = agent.wait(&inside);
+    let got = lines(&out);
+    assert_eq!(exit.code, 0, "{err}");
+    assert_eq!(&got[..3], ["joined", "marker", "/bin/sh -c"], "{out}");
+    assert_ne!(got[3], "1");
+    assert_eq!(got[4], "0::/", "in the container's cgroup");
+    assert_eq!(got[5], got[6], "in its network namespace");
+    assert_eq!(got[7], "CapEff:00000000a80425fb");
+    assert_eq!(
+        agent.stats("c").pids,
+        2,
+        "the exec has gone from the cgroup"
+    );
+    let user = agent
+        .exec(
+            "c",
+            &ContainerRequest {
+                user: Some("app".into()),
+                working_dir: Some("/tmp".into()),
+                ..request("id -u; pwd; exit 9")
+            },
+        )
+        .unwrap();
+    let (exit, out, _) = agent.wait(&user);
+    assert_eq!((exit.code, out.as_str()), (9, "1000\n/tmp\n"));
+    let fault = agent
+        .exec(
+            "c",
+            &ContainerRequest {
+                command: Some(vec!["nosuch".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(fault.hint.as_deref(), Some("exit-code=127"));
+    let fault = agent
+        .exec(
+            "c",
+            &ContainerRequest {
+                working_dir: Some("/not/there".into()),
+                ..request("true")
+            },
+        )
+        .unwrap_err();
+    assert!(fault.message.contains("chdir to cwd"), "{}", fault.message);
+    // An exec that outlives the container dies with it, and both exits are reported.
+    let long = agent.exec("c", &request("sleep 100")).unwrap();
+    agent.signal("c", 9, false);
+    assert_eq!(agent.wait(&main).0.code, 137);
+    assert_eq!(agent.wait(&long).0.code, 137);
+    agent.release("c");
+    agent.shutdown();
+}

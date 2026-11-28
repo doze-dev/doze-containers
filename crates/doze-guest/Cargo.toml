@@ -1,0 +1,60 @@
+[package]
+name = "doze-guest"
+version = "0.0.0"
+description = "The Doze Containers guest agent: PID 1 in the VM (or a child of the engine on Linux) and the container runtime. Mounts what it is told, starts what it is told with clone3 into namespaces and a cgroup, reports exits."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The workspace table forbids `unsafe`, and a forbidden lint cannot be relaxed per crate, so this crate repeats the
+# table with `unsafe_code = "deny"`, as doze-os does. Every unsafe block is in `src/sys/`, allowed there block by
+# block with a SAFETY line; NOTES.md lists them all. Keep the rest in step with the workspace table.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+too_many_lines = "deny"
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+
+[dependencies]
+# The guest protocol this agent speaks, and the plans it executes. Both are data and pure functions.
+doze-containers-proto = { path = "../doze-containers-proto" }
+doze-runspec = { path = "../doze-runspec" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The syscalls. rustix where it has a safe call; libc for clone3, execve, fork, mount_setattr, the signal mask
+# and the loop-device ioctls, all behind src/sys/.
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.6", features = ["fs", "mount", "net", "pipe", "process", "pty", "stdio", "system", "termios", "thread", "time"] }
+libc = "0.2"
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
+# Image configs for the VM test's ProcessSpecs (examples/vmtest.rs reads doze-oci's fixtures).
+doze-oci = { path = "../doze-oci" }
+
+[[bin]]
+name = "doze-guest"
+path = "src/main.rs"
+test = false
+doc = false

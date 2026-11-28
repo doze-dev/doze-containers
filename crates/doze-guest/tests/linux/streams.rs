@@ -1,0 +1,128 @@
+//! Standard streams, a terminal, and the two ways the agent itself ends.
+
+use std::time::Duration;
+
+use doze_containers_proto::ErrorCode;
+use doze_containers_proto::guest::{Answer, Op};
+use doze_runspec::ContainerRequest;
+
+use crate::{Agent, request};
+
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn streams_carry_input_output_and_a_terminal() {
+    let mut agent = Agent::start("streams");
+    agent.prepare("c");
+    let cat = agent
+        .begin(
+            "c",
+            &ContainerRequest {
+                open_stdin: true,
+                command: Some(vec!["cat".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let blob: Vec<u8> = (0..200_000u32).map(|n| (n % 251) as u8).collect();
+    agent.client.input(&cat, &blob).unwrap();
+    agent.client.close_input(&cat).unwrap();
+    assert_eq!(agent.wait(&cat).0.code, 0);
+    assert_eq!(
+        agent.client.output[&cat.0].stdout, blob,
+        "200 kB of every byte value, there and back"
+    );
+    let closed = agent
+        .begin("c", &request("cat; echo end-of-input"))
+        .unwrap();
+    assert_eq!(
+        agent.wait(&closed).1,
+        "end-of-input\n",
+        "without open_stdin, input is /dev/null"
+    );
+    let both = agent
+        .begin("c", &request("echo out; echo err >&2"))
+        .unwrap();
+    let (_, out, err) = agent.wait(&both);
+    assert_eq!((out.as_str(), err.as_str()), ("out\n", "err\n"));
+
+    let tty = ContainerRequest {
+        tty: true,
+        open_stdin: true,
+        ..request(
+            "tty; test -t 0 && test -t 1 && test -t 2 && echo all-three; stat -c %t:%T /dev/console; read x; stty size; echo $TERM",
+        )
+    };
+    let term = agent.begin("c", &tty).unwrap();
+    agent
+        .client
+        .wait_output(&term, |o| o.stdout.windows(9).any(|w| w == b"all-three"))
+        .unwrap();
+    agent
+        .call(Op::Resize {
+            stdio: term.clone(),
+            cols: 132,
+            rows: 43,
+        })
+        .unwrap();
+    agent.client.input(&term, b"\n").unwrap();
+    let exit = agent.client.wait_exit(&term, 1).unwrap();
+    let out = agent.client.stdout(&term);
+    assert_eq!(exit.code, 0);
+    // 88:0 is /dev/pts/0's device number: /dev/console is the terminal itself.
+    for part in [
+        "/dev/pts/0\r\nall-three\r\n",
+        "88:0\r\n",
+        "43 132\r\nxterm\r\n",
+    ] {
+        assert!(out.contains(part), "{part:?} in {out:?}");
+    }
+    assert_eq!(
+        agent
+            .call(Op::Resize {
+                stdio: both,
+                cols: 1,
+                rows: 1
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    agent.release("c");
+    agent.shutdown();
+}
+
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn the_agent_leaves_nothing_running_when_it_goes() {
+    for by_shutdown in [true, false] {
+        let mut agent = Agent::start(if by_shutdown {
+            "end-shutdown"
+        } else {
+            "end-closed"
+        });
+        agent.prepare("c");
+        agent
+            .begin("c", &request("while :; do sleep 0.05; done"))
+            .unwrap();
+        let procs = agent.cgroup.join("c/cgroup.procs");
+        assert_eq!(std::fs::read_to_string(&procs).unwrap().lines().count(), 2);
+        if by_shutdown {
+            assert_eq!(agent.call(Op::Shutdown), Ok(Answer::Done {}));
+        } else {
+            // The engine goes away without a word: the channel closes.
+            drop(agent.client.replace_writer(Box::new(std::io::sink())));
+        }
+        assert!(agent.child.wait().unwrap().success());
+        for _ in 0..200 {
+            if std::fs::read_to_string(&procs).is_ok_and(|p| p.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            std::fs::read_to_string(&procs).unwrap(),
+            "",
+            "its containers are killed"
+        );
+    }
+}

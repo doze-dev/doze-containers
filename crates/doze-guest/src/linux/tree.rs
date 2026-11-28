@@ -1,0 +1,186 @@
+//! Mounts by descriptor: every destination inside a container is opened once, confined to the container's root,
+//! and mounted on through that descriptor, so no path is ever looked up twice.
+
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+
+use rustix::fs::{
+    CWD, FileType, Mode, OFlags, ResolveFlags, fstat, mkdirat, openat, openat2, readlinkat,
+};
+use rustix::io::Errno;
+use rustix::mount::{
+    FsMountFlags, FsOpenFlags, MountAttrFlags, MoveMountFlags, OpenTreeFlags, fsconfig_create,
+    fsconfig_set_flag, fsconfig_set_string, fsmount, fsopen, move_mount, open_tree,
+};
+
+use crate::failure::ChildError;
+use crate::ids::{follow, split_last};
+use crate::mountopts::{ATTR_ATIME_MASK, MountOptions};
+use crate::sys::{self, AttrChange};
+
+/// A kernel refusal as the child's error for `step`.
+pub(crate) fn refused(step: impl AsRef<str>, errno: Errno) -> ChildError {
+    ChildError::step(step.as_ref(), errno.raw_os_error())
+}
+
+/// An `std::io` failure as the child's error for `step`.
+pub(crate) fn failed(step: impl AsRef<str>, error: &std::io::Error) -> ChildError {
+    match error.raw_os_error() {
+        Some(errno) => ChildError::step(step.as_ref(), errno),
+        None => ChildError::other(step.as_ref(), error),
+    }
+}
+
+/// Opens `relative` under `root` as a path descriptor, never leaving `root` whatever symlinks the image holds.
+/// With `strict`, a symlink anywhere in the path is an error instead.
+pub(crate) fn resolve(
+    root: BorrowedFd<'_>,
+    relative: &str,
+    strict: bool,
+) -> Result<OwnedFd, Errno> {
+    let path = if relative.is_empty() { "." } else { relative };
+    let mut how = ResolveFlags::IN_ROOT;
+    if strict {
+        how |= ResolveFlags::NO_SYMLINKS;
+    }
+    openat2(
+        root,
+        path,
+        OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        how,
+    )
+}
+
+/// How many dangling symlinks [`ensure`] follows before it gives up (a loop of them would never end).
+const HOPS: u8 = 40;
+
+/// [`resolve`], making the directories on the way (and the file or directory at the end) that are missing.
+///
+/// A dangling symlink in the way is followed by text, inside the root ([`follow`]), and what it points at is
+/// made: an image may ship `/etc/resolv.conf` as a link to a file that only exists at run time.
+pub(crate) fn ensure(
+    root: BorrowedFd<'_>,
+    relative: &str,
+    file: bool,
+    strict: bool,
+) -> Result<OwnedFd, Errno> {
+    ensure_within(root, relative, file, strict, HOPS)
+}
+
+fn ensure_within(
+    root: BorrowedFd<'_>,
+    relative: &str,
+    file: bool,
+    strict: bool,
+    hops: u8,
+) -> Result<OwnedFd, Errno> {
+    match resolve(root, relative, strict) {
+        Err(Errno::NOENT) => {}
+        other => return other,
+    }
+    let (parent_path, leaf) = split_last(relative);
+    let parent = ensure_within(root, parent_path, false, strict, hops)?;
+    let made = if file {
+        let flags =
+            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        openat(&parent, leaf, flags, Mode::from_raw_mode(0o644)).map(drop)
+    } else {
+        mkdirat(&parent, leaf, Mode::from_raw_mode(0o755))
+    };
+    match made {
+        Ok(()) => resolve(root, relative, strict),
+        Err(Errno::EXIST) => match resolve(root, relative, strict) {
+            // It exists and it does not: a symlink to nothing.
+            Err(Errno::NOENT) if hops > 0 && !strict => {
+                let target = readlinkat(&parent, leaf, Vec::new())?;
+                let next = follow(parent_path, &target.to_string_lossy());
+                ensure_within(root, &next, file, strict, hops - 1)
+            }
+            Err(Errno::NOENT) => Err(Errno::LOOP),
+            other => other,
+        },
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether a descriptor is a directory.
+pub(crate) fn is_dir(fd: BorrowedFd<'_>) -> Result<bool, Errno> {
+    Ok(FileType::from_raw_mode(fstat(fd)?.st_mode) == FileType::Directory)
+}
+
+fn attr_flags(bits: u64) -> MountAttrFlags {
+    MountAttrFlags::from_bits_retain(u32::try_from(bits).unwrap_or(0))
+}
+
+/// A new, detached mount of a kernel file system (`fsopen`, `fsconfig`, `fsmount`).
+pub(crate) fn new_mount(
+    fstype: &str,
+    source: &str,
+    options: &MountOptions,
+) -> Result<OwnedFd, Errno> {
+    let fs = fsopen(fstype, FsOpenFlags::FSOPEN_CLOEXEC)?;
+    fsconfig_set_string(&fs, "source", source)?;
+    for (key, value) in &options.params {
+        match value {
+            Some(value) => fsconfig_set_string(&fs, key.as_str(), value.as_str())?,
+            None => fsconfig_set_flag(&fs, key.as_str())?,
+        }
+    }
+    fsconfig_create(&fs)?;
+    fsmount(
+        &fs,
+        FsMountFlags::FSMOUNT_CLOEXEC,
+        attr_flags(options.attrs),
+    )
+}
+
+/// A detached copy of the mount (or the tree of mounts) at a path of the caller's view.
+pub(crate) fn grab(path: &str, recursive: bool) -> Result<OwnedFd, Errno> {
+    let mut flags = OpenTreeFlags::OPEN_TREE_CLONE | OpenTreeFlags::OPEN_TREE_CLOEXEC;
+    if recursive {
+        flags |= OpenTreeFlags::AT_RECURSIVE;
+    }
+    open_tree(CWD, path, flags)
+}
+
+/// A detached copy of the mount a descriptor is on, showing what the descriptor shows.
+pub(crate) fn grab_fd(fd: BorrowedFd<'_>, recursive: bool) -> Result<OwnedFd, Errno> {
+    let mut flags = OpenTreeFlags::OPEN_TREE_CLONE
+        | OpenTreeFlags::OPEN_TREE_CLOEXEC
+        | OpenTreeFlags::AT_EMPTY_PATH;
+    if recursive {
+        flags |= OpenTreeFlags::AT_RECURSIVE;
+    }
+    open_tree(fd, "", flags)
+}
+
+/// Applies a bind mount's options (read-only and the like, and propagation) to a detached tree.
+pub(crate) fn set_options(tree: BorrowedFd<'_>, options: &MountOptions) -> std::io::Result<()> {
+    if options.attrs != 0 || options.atime {
+        let clear = if options.atime { ATTR_ATIME_MASK } else { 0 };
+        let change = AttrChange {
+            set: options.attrs,
+            clear,
+            propagation: 0,
+            recursive: options.recursive,
+        };
+        sys::mount_setattr(tree, change)?;
+    }
+    if let Some((propagation, recursive)) = options.propagation {
+        sys::mount_setattr(
+            tree,
+            AttrChange {
+                propagation,
+                recursive,
+                ..AttrChange::default()
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Attaches a detached mount at the place a descriptor refers to.
+pub(crate) fn attach(mount: impl AsFd, at: impl AsFd) -> Result<(), Errno> {
+    let flags = MoveMountFlags::MOVE_MOUNT_F_EMPTY_PATH | MoveMountFlags::MOVE_MOUNT_T_EMPTY_PATH;
+    move_mount(mount.as_fd(), "", at.as_fd(), "", flags)
+}
