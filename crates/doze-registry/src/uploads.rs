@@ -80,7 +80,8 @@ impl<F: Fs> Registry<F> {
 
     /// Finds a session of this repository and holds it for the request.
     pub(crate) fn session(&self, name: &str, id: &str) -> Result<(Session, Held<'_>), ApiError> {
-        let held = self.sessions.hold(id).ok_or_else(|| {
+        let wait = std::time::Duration::from_millis(self.config.session_wait_ms);
+        let held = self.sessions.hold_within(id, wait).ok_or_else(|| {
             ApiError::new(
                 409,
                 ErrorCode::BlobUploadInvalid,

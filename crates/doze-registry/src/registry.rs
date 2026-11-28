@@ -50,6 +50,9 @@ pub struct Config {
     pub max_sessions: usize,
     /// How long an upload session may go untouched before it is removed.
     pub session_max_age_ms: i64,
+    /// How long a request waits for another request on the same upload session to finish before it is refused
+    /// with 409. A client that abandons a chunk and resends it at once arrives while the first is still held.
+    pub session_wait_ms: u64,
     /// How long garbage collection leaves alone a manifest nothing points at and a blob nothing refers to, counted
     /// from when it was last pushed, mounted or asked after.
     pub gc_grace_ms: i64,
@@ -67,6 +70,7 @@ impl Default for Config {
             max_upload_bytes: 16 * 1024 * 1024 * 1024,
             max_sessions: 64,
             session_max_age_ms: 24 * 60 * 60 * 1000,
+            session_wait_ms: 10_000,
             gc_grace_ms: 24 * 60 * 60 * 1000,
             max_target_bytes: 1024,
             max_header_bytes: 16 * 1024,

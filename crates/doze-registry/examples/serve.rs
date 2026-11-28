@@ -186,6 +186,23 @@ fn reason(status: u16) -> &'static str {
 }
 
 /// Serves requests on one connection until the client closes it or something makes carrying on unsafe.
+/// One line for a request: for uploads, also what the client said it was sending and where the upload now stands.
+fn log<F, S: ToString>(head: &Head, sent: [Option<S>; 3], response: &doze_registry::Response<F>) {
+    let sent = sent
+        .map(|v| v.map_or("-".to_owned(), |v| v.to_string()))
+        .join(" ");
+    let stands = response
+        .headers
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case("Range"))
+        .map_or("-".to_owned(), |(_, v)| v.to_string());
+    println!(
+        "{} {} -> {} [sent {sent}] [range {stands}]",
+        head.method, head.target, response.status
+    );
+}
+
+#[allow(clippy::too_many_lines)] // one request loop, read top to bottom
 fn connection(registry: &Registry<RealFs>, stream: TcpStream) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(120)))?;
     stream.set_nodelay(true)?;
@@ -234,7 +251,11 @@ fn connection(registry: &Registry<RealFs>, stream: TcpStream) -> io::Result<()> 
             || drained > MAX_DRAIN
             || header("Connection").is_some_and(|v| v == "close");
         if std::env::var_os("SERVE_LOG").is_some() {
-            println!("{} {} -> {}", head.method, head.target, response.status);
+            log(
+                &head,
+                ["Content-Range", "Content-Length", "Transfer-Encoding"].map(header),
+                &response,
+            );
         }
         let mut text = format!(
             "HTTP/1.1 {} {}\r\n",

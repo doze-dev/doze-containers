@@ -27,7 +27,8 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use doze_fs::fs::{Fs, FsFile, create_dirs_durably, read_file, write_durably};
 use doze_oci::Digest;
@@ -83,12 +84,15 @@ pub(crate) struct Sessions<F: Fs> {
     root: PathBuf,
     next: AtomicU64,
     busy: Mutex<BTreeSet<String>>,
+    /// Told whenever a session is let go, for a request waiting its turn on one.
+    freed: Condvar,
 }
 
 /// Holds a session for one request; another request for the same session is refused until this is dropped.
 #[derive(Debug)]
 pub(crate) struct Held<'a> {
     busy: &'a Mutex<BTreeSet<String>>,
+    freed: &'a Condvar,
     id: String,
 }
 
@@ -98,6 +102,7 @@ impl Drop for Held<'_> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.id);
+        self.freed.notify_all();
     }
 }
 
@@ -118,6 +123,7 @@ impl<F: Fs> Sessions<F> {
             root: root.to_owned(),
             next: AtomicU64::new(0),
             busy: Mutex::new(BTreeSet::new()),
+            freed: Condvar::new(),
         };
         for entry in sessions.fs.list_dir(root)? {
             if !entry.is_dir {
@@ -251,13 +257,32 @@ impl<F: Fs> Sessions<F> {
 
     /// Takes a session for one request, or `None` if another request has it.
     pub(crate) fn hold(&self, id: &str) -> Option<Held<'_>> {
-        let fresh = self
-            .busy
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.to_owned());
-        fresh.then(|| Held {
+        self.hold_within(id, Duration::ZERO)
+    }
+
+    /// Takes a session for one request, waiting up to `wait` for a request that has it to let go.
+    ///
+    /// The wait is for a client that gave a chunk up half-sent and sends it again at once (regclient does): the
+    /// first request still has the session until the server sees its connection close, a few milliseconds later.
+    /// Refusing the second at once makes the client ask where the upload stands and fail on the answer.
+    pub(crate) fn hold_within(&self, id: &str, wait: Duration) -> Option<Held<'_>> {
+        let deadline = Instant::now() + wait;
+        let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        while busy.contains(id) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            busy = self
+                .freed
+                .wait_timeout(busy, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        busy.insert(id.to_owned());
+        Some(Held {
             busy: &self.busy,
+            freed: &self.freed,
             id: id.to_owned(),
         })
     }
@@ -395,5 +420,41 @@ fn copy(body: &mut dyn Read, file: &impl FsFile, pos: u64, room: u64) -> Result<
         file.write_all_at(chunk, pos.saturating_add(written))
             .map_err(AppendError::Disk)?;
         written = end;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use doze_fs::sim::SimFs;
+
+    #[test]
+    fn a_held_session_is_waited_for_but_not_for_ever() {
+        let sessions = Sessions::open(SimFs::new(), Path::new("/uploads")).unwrap();
+        let id = "00000000-0000-0000-0000-000000000000";
+        let held = sessions.hold(id).unwrap();
+        assert!(
+            sessions.hold(id).is_none(),
+            "taken, and no waiting asked for"
+        );
+        assert!(
+            sessions
+                .hold_within(id, Duration::from_millis(30))
+                .is_none(),
+            "taken for longer than the wait"
+        );
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                drop(held);
+            });
+            let started = Instant::now();
+            assert!(
+                sessions.hold_within(id, Duration::from_secs(10)).is_some(),
+                "let go while we waited"
+            );
+            assert!(started.elapsed() < Duration::from_secs(5));
+        });
+        assert!(sessions.hold(id).is_some(), "and free again after");
     }
 }

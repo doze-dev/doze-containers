@@ -151,3 +151,24 @@ suite (with `OCI_AUTOMATIC_CROSSMOUNT=0`) expects 202. Fixed: no `from`, no moun
 - **Two requests on one upload session at once** (the 409) has no test.
 - **Time going backwards.** Ages are computed with saturating arithmetic from the injected clock; a clock that jumps
   back makes sessions and links look younger, never older. Not tested.
+
+## Large and many-chunk uploads from a real client (2026-11-28)
+
+Run by hand with regclient's `regctl` (image `ghcr.io/regclient/regctl:alpine`) against `examples/serve.rs`:
+
+- A 2.5 GiB blob of random bytes pushed in 640 chunks of 4 MiB (`--blob-chunk 4194304`): 20 s up, 9 s down, the
+  bytes read back hash to what was sent.
+- The whole of `postgres:16` (16 platforms, 153 blobs) copied in 4 MiB chunks from Docker Hub, and then six times
+  from one instance of this registry to another in 1 MiB chunks: about 7,400 chunk requests, the index digest equal
+  to Docker Hub's every time, no upload session left behind.
+
+**A bug this found.** regclient sometimes gives a chunk up half-sent and sends it again at once. The first request
+still held the upload session until the server saw its connection close, so the second was answered 409 on the spot.
+The client then asked where the upload stood and, for an upload with nothing in it yet, read our `Range: 0-0` as
+"one byte received", resent from byte 1 and was refused with 416 until it gave up: one image copy in four failed.
+A request for a session another request holds now waits for it (`Config::session_wait_ms`, 10 s by default) before
+answering 409. With that, no 409 or 416 was seen in eight further copies.
+
+Not changed: an empty upload still reports `Range: 0-0`, which is what the reference registry sends and what the
+conformance suite accepts, though it cannot be told from "one byte". Not verified: uploads over 2.5 GiB; a client
+that really does send two chunks of one upload at the same time.
