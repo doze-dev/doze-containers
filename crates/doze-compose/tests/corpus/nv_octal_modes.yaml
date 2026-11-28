@@ -1,0 +1,29 @@
+services:
+  app:
+    image: busybox
+    configs:
+      - source: plain
+        target: /a
+        mode: 0440
+      - source: plain
+        target: /b
+        mode: "0440"
+      - source: plain
+        target: /c
+        mode: 288
+      - source: plain
+        target: /d
+        mode: 0o440
+    volumes:
+      - type: tmpfs
+        target: /scratch
+        tmpfs:
+          mode: 01777
+          size: 1048576
+      - type: tmpfs
+        target: /scratch2
+        tmpfs:
+          mode: 511
+configs:
+  plain:
+    content: hello

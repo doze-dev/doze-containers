@@ -1,0 +1,103 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   },
+   "monitoring": {
+    "ipam": {},
+    "name": "proj_monitoring"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "depends_on": {
+     "db": {
+      "condition": "service_started",
+      "required": true
+     },
+     "prometheus": {
+      "condition": "service_started",
+      "required": true
+     }
+    },
+    "entrypoint": null,
+    "image": "acme/app",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "bind": {},
+      "source": "/proj/app",
+      "target": "/app",
+      "type": "bind"
+     }
+    ]
+   },
+   "db": {
+    "build": {
+     "context": "/proj/infra",
+     "dockerfile": "Dockerfile.pg"
+    },
+    "command": null,
+    "entrypoint": null,
+    "environment": {
+     "POSTGRES_PASSWORD": "overridden-by-the-including-file"
+    },
+    "image": "postgres:15",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "bind": {},
+      "source": "/proj/infra/initdb",
+      "target": "/docker-entrypoint-initdb.d",
+      "type": "bind"
+     },
+     {
+      "source": "dbdata",
+      "target": "/var/lib/postgresql/data",
+      "type": "volume",
+      "volume": {}
+     }
+    ]
+   },
+   "prometheus": {
+    "command": null,
+    "entrypoint": null,
+    "image": "prom/prometheus:v2.53",
+    "networks": {
+     "monitoring": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "9090",
+      "target": 9090
+     }
+    ],
+    "volumes": [
+     {
+      "bind": {},
+      "read_only": true,
+      "source": "/proj/monitoring/prometheus.yml",
+      "target": "/etc/prometheus/prometheus.yml",
+      "type": "bind"
+     }
+    ]
+   }
+  },
+  "volumes": {
+   "dbdata": {
+    "name": "proj_dbdata"
+   }
+  }
+ },
+ "ok": true
+}

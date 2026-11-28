@@ -1,0 +1,5 @@
+include:
+  - inc/compose.yaml
+services:
+  shared:
+    image: same

@@ -1,0 +1,48 @@
+services:
+  trainer:
+    image: pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime
+    command: python train.py
+    deploy:
+      resources:
+        limits:
+          cpus: "8"
+          memory: 32g
+          pids: 2048
+        reservations:
+          cpus: 0.5
+          memory: 512M
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 2m
+    ulimits:
+      memlock: -1
+      nofile:
+        soft: 65536
+        hard: 1048576
+    ipc: host
+    shm_size: 8gb
+  inference:
+    image: ollama/ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0", "GPU-3a23c669"]
+              capabilities: [gpu, compute]
+              options:
+                virtualization: "false"
+            - capabilities: ["tpu"]
+              count: 2
+    runtime: nvidia
+    gpus: all
+    devices:
+      - /dev/dri:/dev/dri
+      - /dev/ttyUSB0:/dev/ttyUSB0:rw
+      - /dev/fuse

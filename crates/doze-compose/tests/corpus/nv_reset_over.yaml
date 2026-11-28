@@ -1,0 +1,12 @@
+services:
+  app:
+    command: !reset null
+    environment:
+      A: !reset null
+      C: 3
+    volumes: !override ["./c:/c"]
+    depends_on: !reset null
+    healthcheck: !reset null
+    deploy:
+      resources: !override
+        reservations: {memory: 64m}

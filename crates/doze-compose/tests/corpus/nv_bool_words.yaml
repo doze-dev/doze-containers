@@ -1,0 +1,6 @@
+# YAML 1.1 boolean words where a boolean is expected.
+services:
+  app:
+    image: busybox
+    tty: yes
+    init: on

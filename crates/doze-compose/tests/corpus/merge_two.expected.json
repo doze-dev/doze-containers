@@ -1,0 +1,125 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "back": {
+    "ipam": {},
+    "name": "proj_back"
+   },
+   "front": {
+    "ipam": {},
+    "name": "proj_front"
+   }
+  },
+  "services": {
+   "db": {
+    "command": null,
+    "entrypoint": null,
+    "image": "postgres:16",
+    "networks": {
+     "back": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5432",
+      "target": 5432
+     }
+    ]
+   },
+   "web": {
+    "build": {
+     "context": "/proj/web",
+     "dockerfile": "Dockerfile"
+    },
+    "cap_add": [
+     "NET_BIND_SERVICE",
+     "SYS_PTRACE"
+    ],
+    "command": [
+     "serve",
+     "--debug"
+    ],
+    "dns": [
+     "1.1.1.1",
+     "8.8.8.8"
+    ],
+    "entrypoint": [
+     "/entrypoint.sh"
+    ],
+    "environment": {
+     "DEBUGGER": null,
+     "FEATURE_X": "off",
+     "LOG_LEVEL": "debug"
+    },
+    "healthcheck": {
+     "interval": "30s",
+     "test": [
+      "NONE"
+     ]
+    },
+    "image": "acme/web:1.4",
+    "labels": {
+     "com.acme.debug": "true",
+     "com.acme.tier": "frontend"
+    },
+    "logging": {
+     "driver": "json-file",
+     "options": {
+      "max-file": "3",
+      "max-size": "10m"
+     }
+    },
+    "networks": {
+     "back": {
+      "aliases": [
+       "web-internal"
+      ]
+     },
+     "front": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "8080",
+      "target": 80
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "9229",
+      "target": 9229
+     }
+    ],
+    "volumes": [
+     {
+      "bind": {},
+      "source": "/proj/config.dev",
+      "target": "/etc/web",
+      "type": "bind"
+     },
+     {
+      "source": "web-data",
+      "target": "/data",
+      "type": "volume",
+      "volume": {}
+     },
+     {
+      "bind": {},
+      "source": "/proj/src",
+      "target": "/app/src",
+      "type": "bind"
+     }
+    ]
+   }
+  },
+  "volumes": {
+   "web-data": {
+    "name": "proj_web-data"
+   }
+  }
+ },
+ "ok": true
+}

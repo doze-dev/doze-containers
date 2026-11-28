@@ -1,0 +1,50 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "mine": {
+    "command": null,
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "shared": {
+    "command": null,
+    "entrypoint": null,
+    "environment": {
+     "ONLY": "included",
+     "WHO": "main"
+    },
+    "image": "from-main",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "bind": {},
+      "source": "/proj/inc/local",
+      "target": "/local",
+      "type": "bind"
+     }
+    ]
+   },
+   "theirs": {
+    "command": null,
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

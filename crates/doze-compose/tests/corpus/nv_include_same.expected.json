@@ -1,0 +1,22 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "shared": {
+    "command": null,
+    "entrypoint": null,
+    "image": "same",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

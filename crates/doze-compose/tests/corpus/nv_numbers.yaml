@@ -1,0 +1,23 @@
+# Numbers, booleans and odd spellings where Compose wants text.
+services:
+  app:
+    image: busybox:1.36
+    environment:
+      DECIMAL: 1.10
+      HEX: 0x10
+      EXP: 1e3
+      OCTAL: 0755
+      BIG: 12345678901234567890
+      TRUTH: true
+      NEGATIVE: -5
+      QUOTED: "1.10"
+    labels:
+      version: 1.10
+      count: 3
+      on: true
+    sysctls:
+      net.core.somaxconn: 1024
+    expose:
+      - 8000
+    ports:
+      - 8001

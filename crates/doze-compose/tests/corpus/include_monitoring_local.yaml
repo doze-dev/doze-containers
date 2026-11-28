@@ -1,0 +1,5 @@
+# Lives at monitoring/compose.local.yaml, merged over compose.yaml of the same include.
+services:
+  prometheus:
+    ports: ["9090:9090"]
+    networks: [monitoring]

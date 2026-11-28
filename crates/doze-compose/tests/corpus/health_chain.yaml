@@ -1,0 +1,50 @@
+# A chain of start conditions: migrate runs to completion after the database is healthy, then the API
+# starts, then the gateway once the API is healthy.
+services:
+  gateway:
+    image: nginx:1.27
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    ports: ["80:80", "443:443"]
+  api:
+    image: acme/api:1
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      metrics:
+        condition: service_started
+        required: false
+    healthcheck:
+      test: curl -f http://localhost:8080/healthz || exit 1
+      interval: 10s
+      timeout: 2s
+      retries: 3
+      start_period: 1m
+      start_interval: 500ms
+    init: true
+  migrate:
+    image: acme/api:1
+    command: ["./migrate", "up"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: mysql:8
+    healthcheck:
+      test: [CMD, mysqladmin, ping, -h, localhost]
+      interval: 1m30s
+  legacy:
+    image: acme/legacy
+    healthcheck:
+      disable: true
+    links:
+      - "db:database"
+    network_mode: "service:gateway"
+  metrics:
+    image: prom/statsd-exporter
+    profiles: [observability]

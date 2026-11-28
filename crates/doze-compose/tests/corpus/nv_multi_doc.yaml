@@ -1,0 +1,9 @@
+services:
+  a:
+    image: busybox
+---
+services:
+  b:
+    image: busybox
+  a:
+    command: second

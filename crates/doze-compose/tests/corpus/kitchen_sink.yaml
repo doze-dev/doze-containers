@@ -1,0 +1,146 @@
+# One service with nearly every key, and every kind of top-level resource.
+name: sink
+services:
+  everything:
+    image: acme/everything:1.2.3
+    platform: linux/arm64/v8
+    pull_policy: if_not_present
+    container_name: the-one
+    hostname: sink
+    domainname: example.internal
+    user: "1000:1000"
+    working_dir: /srv
+    entrypoint: ["/sbin/tini", "--"]
+    command: run --flag "two words" 'single $$quoted'
+    stop_signal: SIGINT
+    stop_grace_period: 45s
+    init: true
+    privileged: false
+    read_only: true
+    stdin_open: true
+    tty: true
+    restart: on-failure:5
+    scale: 1
+    cpus: 1.5
+    mem_limit: 512m
+    mem_reservation: 128m
+    memswap_limit: -1
+    shm_size: 64mb
+    pid: host
+    ipc: shareable
+    cap_add: [NET_ADMIN]
+    cap_drop: [MKNOD, AUDIT_WRITE]
+    security_opt:
+      - seccomp=unconfined
+      - label:disable
+    sysctls:
+      net.core.somaxconn: 1024
+      net.ipv4.tcp_syncookies: 0
+    ulimits:
+      nproc: 65535
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "db.local=10.0.0.5"
+      - "v6.local=[::1]"
+      - "v6colon.local:::1"
+    dns: [1.1.1.1, 9.9.9.9]
+    dns_search: example.internal
+    dns_opt: ["ndots:2"]
+    labels:
+      - "com.example.description=Kitchen sink"
+      - com.example.empty
+    annotations:
+      com.example.note: kept
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: 3
+    networks:
+      frontend:
+        aliases: [sink, everything.local]
+        ipv4_address: 172.28.0.10
+        ipv6_address: 2001:db8::10
+        priority: 100
+      backend:
+    expose: [9000]
+    devices:
+      - /dev/null:/dev/nully:r
+    links:
+      - helper
+    env_file:
+      - ./common.env
+      - path: ./override.env
+        required: false
+      - path: ./raw.env
+        format: raw
+    environment:
+      - MODE=production
+      - EMPTY=
+      - FROM_HOST
+    develop:
+      watch:
+        - path: ./src
+          action: sync
+          target: /srv/src
+          ignore:
+            - node_modules/
+        - path: package.json
+          action: rebuild
+    cgroup_parent: /doze
+    oom_score_adj: -500
+    group_add: [audio]
+    userns_mode: host
+    x-doze:
+      note: an extension inside a service
+  helper:
+    image: busybox
+    command: ""
+    networks: [backend]
+
+networks:
+  frontend:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-front
+    enable_ipv6: true
+    attachable: true
+    labels:
+      com.example.net: front
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.28.0.0/16
+          ip_range: 172.28.5.0/24
+          gateway: 172.28.5.254
+          aux_addresses:
+            host1: 172.28.1.5
+        - subnet: 2001:db8::/64
+      options:
+        foo: bar
+  backend:
+    internal: true
+    name: shared-backend
+  outside:
+    external: true
+  legacy_outside:
+    external:
+      name: really-old-name
+
+volumes:
+  plain:
+  named:
+    name: my-volume
+    labels:
+      keep: "yes"
+  nfs:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: addr=10.0.0.1,rw
+      device: ":/exports/data"
+  shared:
+    external: true
+
+x-top-level:
+  anything: [1, 2]

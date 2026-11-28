@@ -1,0 +1,26 @@
+# The same thing twice in one file.
+services:
+  app:
+    image: busybox
+    volumes:
+      - ./a:/data
+      - ./b:/data:ro
+      - named:/keep
+    ports:
+      - "80:80"
+      - "80:80"
+      - "81:80"
+    environment:
+      - A=1
+      - A=2
+    cap_add: [NET_ADMIN, NET_ADMIN, SYS_TIME]
+    dns: [1.1.1.1, 1.1.1.1]
+    expose: [90, "90"]
+    labels:
+      - x=1
+      - x=2
+    env_file:
+      - same.env
+      - same.env
+volumes:
+  named:

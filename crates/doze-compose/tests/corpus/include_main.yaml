@@ -1,0 +1,16 @@
+include:
+  - infra/compose.yaml
+  - path:
+      - monitoring/compose.yaml
+      - monitoring/compose.local.yaml
+    project_directory: monitoring
+    env_file: monitoring/dev.env
+services:
+  app:
+    image: acme/app
+    depends_on: [db, prometheus]
+    volumes:
+      - ./app:/app
+  db:
+    environment:
+      POSTGRES_PASSWORD: overridden-by-the-including-file

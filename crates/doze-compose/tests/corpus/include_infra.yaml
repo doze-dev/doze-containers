@@ -1,0 +1,13 @@
+# Lives at infra/compose.yaml; its own .env sets PG_TAG.
+services:
+  db:
+    image: postgres:${PG_TAG:-latest}
+    environment:
+      POSTGRES_PASSWORD: from-infra
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d
+      - dbdata:/var/lib/postgresql/data
+    build:
+      dockerfile: Dockerfile.pg
+volumes:
+  dbdata:

@@ -1,0 +1,43 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "list": {
+    "command": null,
+    "entrypoint": null,
+    "extra_hosts": [
+     "a.local=10.0.0.1",
+     "host.docker.internal=host-gateway",
+     "multi.local=10.0.0.2",
+     "multi.local=10.0.0.3",
+     "v6.local=::1",
+     "v6c.local=::1"
+    ],
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "map": {
+    "command": null,
+    "entrypoint": null,
+    "extra_hosts": [
+     "b.local=10.0.0.4",
+     "c.local=10.0.0.5",
+     "c.local=::2"
+    ],
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

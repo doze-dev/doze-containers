@@ -1,0 +1,16 @@
+services:
+  app:
+    image: busybox
+    command: [a]
+    environment: {A: 1, B: 2}
+    volumes: ["./a:/a", "./b:/b"]
+    depends_on: [db]
+    healthcheck:
+      test: [CMD, a]
+      interval: 5s
+    deploy:
+      replicas: 2
+      resources:
+        limits: {cpus: "1"}
+  db:
+    image: busybox

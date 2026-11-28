@@ -1,0 +1,4 @@
+{
+ "error": "dependency cycle detected: a -> b -> c -> a",
+ "ok": false
+}

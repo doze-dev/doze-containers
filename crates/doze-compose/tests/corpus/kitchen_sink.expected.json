@@ -1,0 +1,211 @@
+{
+ "config": {
+  "name": "sink",
+  "networks": {
+   "backend": {
+    "internal": true,
+    "ipam": {},
+    "name": "shared-backend"
+   },
+   "frontend": {
+    "attachable": true,
+    "driver": "bridge",
+    "driver_opts": {
+     "com.docker.network.bridge.name": "br-front"
+    },
+    "enable_ipv6": true,
+    "ipam": {
+     "config": [
+      {
+       "aux_addresses": {
+        "host1": "172.28.1.5"
+       },
+       "gateway": "172.28.5.254",
+       "ip_range": "172.28.5.0/24",
+       "subnet": "172.28.0.0/16"
+      },
+      {
+       "subnet": "2001:db8::/64"
+      }
+     ],
+     "driver": "default",
+     "options": {
+      "foo": "bar"
+     }
+    },
+    "labels": {
+     "com.example.net": "front"
+    },
+    "name": "sink_frontend"
+   }
+  },
+  "services": {
+   "everything": {
+    "annotations": {
+     "com.example.note": "kept"
+    },
+    "cap_add": [
+     "NET_ADMIN"
+    ],
+    "cap_drop": [
+     "MKNOD",
+     "AUDIT_WRITE"
+    ],
+    "cgroup_parent": "/doze",
+    "command": [
+     "run",
+     "--flag",
+     "two words",
+     "single $$quoted"
+    ],
+    "container_name": "the-one",
+    "cpus": 1.5,
+    "depends_on": {
+     "helper": {
+      "condition": "service_started",
+      "required": true,
+      "restart": true
+     }
+    },
+    "develop": {
+     "watch": [
+      {
+       "action": "sync",
+       "exec": {
+        "command": null
+       },
+       "ignore": [
+        "node_modules/"
+       ],
+       "path": "/proj/src",
+       "target": "/srv/src"
+      },
+      {
+       "action": "rebuild",
+       "exec": {
+        "command": null
+       },
+       "path": "/proj/package.json"
+      }
+     ]
+    },
+    "devices": [
+     {
+      "permissions": "r",
+      "source": "/dev/null",
+      "target": "/dev/nully"
+     }
+    ],
+    "dns": [
+     "1.1.1.1",
+     "9.9.9.9"
+    ],
+    "dns_opt": [
+     "ndots:2"
+    ],
+    "dns_search": [
+     "example.internal"
+    ],
+    "domainname": "example.internal",
+    "entrypoint": [
+     "/sbin/tini",
+     "--"
+    ],
+    "environment": {
+     "EMPTY": "",
+     "FROM_HOST": null,
+     "MODE": "production",
+     "QUOTED": "a b",
+     "RAW": "\"kept $$AS_IS\"",
+     "SHARED": "raw"
+    },
+    "expose": [
+     "9000"
+    ],
+    "extra_hosts": [
+     "db.local=10.0.0.5",
+     "host.docker.internal=host-gateway",
+     "v6.local=::1",
+     "v6colon.local=::1"
+    ],
+    "group_add": [
+     "audio"
+    ],
+    "hostname": "sink",
+    "image": "acme/everything:1.2.3",
+    "init": true,
+    "ipc": "shareable",
+    "labels": {
+     "com.example.description": "Kitchen sink",
+     "com.example.empty": ""
+    },
+    "links": [
+     "helper"
+    ],
+    "logging": {
+     "driver": "json-file",
+     "options": {
+      "max-file": "3",
+      "max-size": "10m"
+     }
+    },
+    "mem_limit": "536870912",
+    "mem_reservation": "134217728",
+    "memswap_limit": "-1",
+    "networks": {
+     "backend": null,
+     "frontend": {
+      "aliases": [
+       "sink",
+       "everything.local"
+      ],
+      "ipv4_address": "172.28.0.10",
+      "ipv6_address": "2001:db8::10",
+      "priority": 100
+     }
+    },
+    "oom_score_adj": -500,
+    "pid": "host",
+    "platform": "linux/arm64/v8",
+    "pull_policy": "missing",
+    "read_only": true,
+    "restart": "on-failure:5",
+    "scale": 1,
+    "security_opt": [
+     "seccomp=unconfined",
+     "label:disable"
+    ],
+    "shm_size": "67108864",
+    "stdin_open": true,
+    "stop_grace_period": "45s",
+    "stop_signal": "SIGINT",
+    "sysctls": {
+     "net.core.somaxconn": "1024",
+     "net.ipv4.tcp_syncookies": "0"
+    },
+    "tty": true,
+    "ulimits": {
+     "nproc": 65535
+    },
+    "user": "1000:1000",
+    "userns_mode": "host",
+    "working_dir": "/srv"
+   },
+   "helper": {
+    "command": [],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "backend": null
+    }
+   }
+  },
+  "x-top-level": {
+   "anything": [
+    1,
+    2
+   ]
+  }
+ },
+ "ok": true
+}

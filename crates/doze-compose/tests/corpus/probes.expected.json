@@ -1,0 +1,3557 @@
+{
+ "p001": {
+  "error": "validating /proj/compose.yaml: services.web.image must be a string",
+  "ok": false
+ },
+ "p002": {
+  "error": "validating /proj/compose.yaml: services.web.container_name must be a string",
+  "ok": false
+ },
+ "p003": {
+  "error": "validating /proj/compose.yaml: services.web.hostname must be a string",
+  "ok": false
+ },
+ "p004": {
+  "error": "validating /proj/compose.yaml: services.web.domainname must be a string",
+  "ok": false
+ },
+ "p005": {
+  "error": "validating /proj/compose.yaml: services.web.user must be a string",
+  "ok": false
+ },
+ "p006": {
+  "error": "validating /proj/compose.yaml: services.web.working_dir must be a string",
+  "ok": false
+ },
+ "p007": {
+  "error": "validating /proj/compose.yaml: services.web.stop_signal must be a string",
+  "ok": false
+ },
+ "p008": {
+  "error": "validating /proj/compose.yaml: services.web.restart must be a string",
+  "ok": false
+ },
+ "p009": {
+  "error": "validating /proj/compose.yaml: services.web.platform must be a string",
+  "ok": false
+ },
+ "p010": {
+  "error": "validating /proj/compose.yaml: services.web.pull_policy must be a string",
+  "ok": false
+ },
+ "p011": {
+  "error": "validating /proj/compose.yaml: services.web.network_mode must be a string",
+  "ok": false
+ },
+ "p012": {
+  "error": "validating /proj/compose.yaml: services.web.pid must be a null or string",
+  "ok": false
+ },
+ "p013": {
+  "error": "validating /proj/compose.yaml: services.web.ipc must be a string",
+  "ok": false
+ },
+ "p014": {
+  "error": "validating /proj/compose.yaml: services.web.command must be a null",
+  "ok": false
+ },
+ "p015": {
+  "error": "validating /proj/compose.yaml: services.web.command.1 must be a string",
+  "ok": false
+ },
+ "p016": {
+  "error": "validating /proj/compose.yaml: services.web.entrypoint.1 must be a string",
+  "ok": false
+ },
+ "p017": {
+  "error": "validating /proj/compose.yaml: services.web.command must be a null",
+  "ok": false
+ },
+ "p018": {
+  "error": "services.web.profiles.[0]: unexpected type int",
+  "ok": false
+ },
+ "p019": {
+  "error": "services.web.cap_add.[0]: unexpected type int",
+  "ok": false
+ },
+ "p020": {
+  "error": "services.web.dns.[0]: unexpected type int",
+  "ok": false
+ },
+ "p021": {
+  "error": "validating /proj/compose.yaml: services.web.dns must be a string",
+  "ok": false
+ },
+ "p022": {
+  "error": "services.web.dns_search.[0]: unexpected type int",
+  "ok": false
+ },
+ "p023": {
+  "error": "validating /proj/compose.yaml: services.web.security_opt.0 must be a string",
+  "ok": false
+ },
+ "p024": {
+  "error": "validating /proj/compose.yaml: services.web.tmpfs must be a string",
+  "ok": false
+ },
+ "p025": {
+  "error": "services.web.tmpfs.[0]: unexpected type int",
+  "ok": false
+ },
+ "p026": {
+  "error": "services.web.links.[0]: unexpected type int",
+  "ok": false
+ },
+ "p027": {
+  "error": "validating /proj/compose.yaml: services.web.env_file must be a string",
+  "ok": false
+ },
+ "p028": {
+  "error": "validating /proj/compose.yaml: services.web.volumes.0 must be a string",
+  "ok": false
+ },
+ "p029": {
+  "error": "validating /proj/compose.yaml: services.web.devices.0 must be a string",
+  "ok": false
+ },
+ "p030": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "expose": [
+      "80",
+      "81"
+     ],
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p031": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "mem_limit": "1024",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p032": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "mem_limit": "1024",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p033": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "shm_size": "1610612736"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p034": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p035": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p036": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "mem_limit": "10240",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p037": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "mem_limit": "10240",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p038": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "mem_limit": "10240",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p039": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].mem_limit' invalid suffix: 'x'",
+  "ok": false
+ },
+ "p040": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "cpus": 0.5,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p041": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "cpus": 2,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p042": {
+  "error": "error while interpolating services.web.cpus: failed to cast to expected type: strconv.ParseFloat: parsing \"fast\": invalid syntax",
+  "ok": false
+ },
+ "p043": {
+  "error": "validating /proj/compose.yaml: services.web.stop_grace_period must be a string",
+  "ok": false
+ },
+ "p044": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].stop_grace_period' time: missing unit in duration \"10\"",
+  "ok": false
+ },
+ "p045": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "stop_grace_period": "10s"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p046": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "stop_grace_period": "1h30m0s"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p047": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "stop_grace_period": "24h0m0s"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p048": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "stop_grace_period": "168h0m0s"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p049": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "stop_grace_period": "-5s"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p050": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].stop_grace_period' time: unknown unit \"m \" in duration \"1m 30s\"",
+  "ok": false
+ },
+ "p051": {
+  "error": "validating /proj/compose.yaml: services.web.stop_grace_period must be a string",
+  "ok": false
+ },
+ "p052": {
+  "error": "validating /proj/compose.yaml: services.web.healthcheck.test.1 must be a string",
+  "ok": false
+ },
+ "p053": {
+  "error": "healthcheck.test must start either by \"CMD\", \"CMD-SHELL\" or \"NONE\"",
+  "ok": false
+ },
+ "p054": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "healthcheck": {
+      "test": [
+       "NONE"
+      ]
+     },
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p055": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "healthcheck": {},
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p056": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "healthcheck": {
+      "retries": 3
+     },
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p057": {
+  "error": "error while interpolating services.web.healthcheck.retries: failed to cast to expected type: strconv.Atoi: parsing \"many\": invalid syntax",
+  "ok": false
+ },
+ "p058": {
+  "error": "validating /proj/compose.yaml: services.web.healthcheck.interval must be a string",
+  "ok": false
+ },
+ "p059": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "healthcheck": {
+      "interval": "0s"
+     },
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p060": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "deploy": {
+      "placement": {},
+      "replicas": 2,
+      "resources": {}
+     },
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p061": {
+  "error": "services.web.deploy.replicas: must be greater than or equal to 0",
+  "ok": false
+ },
+ "p062": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].deploy.resources.limits.cpus' strconv.ParseFloat: parsing \"fast\": invalid syntax",
+  "ok": false
+ },
+ "p063": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "deploy": {
+      "placement": {},
+      "resources": {
+       "limits": {
+        "cpus": 1
+       }
+      }
+     },
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p064": {
+  "error": "validating /proj/compose.yaml: services.web.deploy.resources.limits.memory must be a string",
+  "ok": false
+ },
+ "p065": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "deploy": {
+      "placement": {},
+      "resources": {
+       "limits": {
+        "pids": 5
+       }
+      }
+     },
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p066": {
+  "error": "services.web.deploy.resources.reservations.devices.[]: \"count\" and \"device_ids\" attributes are exclusive",
+  "ok": false
+ },
+ "p067": {
+  "error": "validating /proj/compose.yaml: services.web.deploy.resources.reservations.devices.0 missing property 'capabilities'",
+  "ok": false
+ },
+ "p068": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "deploy": {
+      "placement": {},
+      "resources": {
+       "reservations": {
+        "devices": [
+         {
+          "capabilities": [
+           "gpu"
+          ],
+          "count": 2
+         }
+        ]
+       }
+      }
+     },
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p069": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].deploy.resources.reservations.devices[0].count' invalid value \"some\", the only value allowed is 'all' or a number",
+  "ok": false
+ },
+ "p070": {
+  "error": "validating /proj/compose.yaml: services.web.build must be a string",
+  "ok": false
+ },
+ "p071": {
+  "error": "validating /proj/compose.yaml: services.web.build must be a string",
+  "ok": false
+ },
+ "p072": {
+  "error": "validating /proj/compose.yaml: services.web.build.context must be a string",
+  "ok": false
+ },
+ "p073": {
+  "error": "validating /proj/compose.yaml: services.web.build.target must be a string",
+  "ok": false
+ },
+ "p074": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "build": {
+      "args": {
+       "A": "1",
+       "B": "true"
+      },
+      "context": "/proj",
+      "dockerfile": "Dockerfile"
+     },
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p075": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "build": {
+      "args": {
+       "A": "1"
+      },
+      "context": "/proj",
+      "dockerfile": "Dockerfile"
+     },
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p076": {
+  "error": "validating /proj/compose.yaml: services.web.build.shm_size must be a integer or string",
+  "ok": false
+ },
+ "p077": {
+  "error": "services.web.build.tags.[0]: unexpected type int",
+  "ok": false
+ },
+ "p078": {
+  "error": "services.web.labels.[0]: unexpected type int",
+  "ok": false
+ },
+ "p079": {
+  "error": "validating /proj/compose.yaml: services.web.labels.a must be a boolean, null, number or string",
+  "ok": false
+ },
+ "p080": {
+  "error": "validating /proj/compose.yaml: services.web.labels.a must be a boolean, null, number or string",
+  "ok": false
+ },
+ "p081": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "labels": {
+      "a": "1.5",
+      "b": "true",
+      "c": ""
+     },
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p082": {
+  "error": "services.web.environment.[0]: unexpected type int",
+  "ok": false
+ },
+ "p083": {
+  "error": "validating /proj/compose.yaml: services.web.environment.A must be a boolean, null, number or string",
+  "ok": false
+ },
+ "p084": {
+  "error": "validating /proj/compose.yaml: services.web.environment.A must be a boolean, null, number or string",
+  "ok": false
+ },
+ "p085": {
+  "error": "validating /proj/compose.yaml: services.web.environment must be a mapping",
+  "ok": false
+ },
+ "p086": {
+  "error": "validating /proj/compose.yaml: services.web.extra_hosts.a must be a string",
+  "ok": false
+ },
+ "p087": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].extra_hosts' invalid additional host, missing IP: nohost",
+  "ok": false
+ },
+ "p088": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "extra_hosts": [
+      "a=1.2.3.4",
+      "b=::1"
+     ],
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p089": {
+  "error": "validating /proj/compose.yaml: services.web.extra_hosts must be a mapping",
+  "ok": false
+ },
+ "p090": {
+  "error": "validating /proj/compose.yaml: services.web.logging.driver must be a string",
+  "ok": false
+ },
+ "p091": {
+  "error": "validating /proj/compose.yaml: services.web.logging.options.b must be a null, number or string",
+  "ok": false
+ },
+ "p092": {
+  "error": "services.web.networks.default.aliases.[0]: unexpected type int",
+  "ok": false
+ },
+ "p093": {
+  "error": "validating /proj/compose.yaml: services.web.networks.default.priority must be a number",
+  "ok": false
+ },
+ "p094": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "ulimits": {
+      "nofile": 1024
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p095": {
+  "error": "validating /proj/compose.yaml: services.web.ulimits.nofile must be a integer or string",
+  "ok": false
+ },
+ "p096": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "ulimits": {
+      "nofile": {
+       "hard": 2,
+       "soft": 1
+      }
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p097": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "sysctls": {
+      "a": "1"
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p098": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "sysctls": {
+      "a": "true"
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p099": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "scale": 2
+    }
+   }
+  },
+  "ok": true
+ },
+ "p100": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "init": true,
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p101": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "privileged": true
+    }
+   }
+  },
+  "ok": true
+ },
+ "p102": {
+  "error": "error while interpolating services.web.privileged: failed to cast to expected type: invalid boolean: maybe",
+  "ok": false
+ },
+ "p103": {
+  "error": "validating /proj/compose.yaml: services.web.tty must be a boolean or string",
+  "ok": false
+ },
+ "p104": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "read_only": true
+    }
+   }
+  },
+  "ok": true
+ },
+ "p105": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "ports": [
+      {
+       "mode": "ingress",
+       "protocol": "tcp",
+       "published": "8080",
+       "target": 80
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p106": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "ports": [
+      {
+       "mode": "ingress",
+       "protocol": "tcp",
+       "published": "8080",
+       "target": 80
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p107": {
+  "error": "error while interpolating services.web.ports.[].target: failed to cast to expected type: strconv.Atoi: parsing \"http\": invalid syntax",
+  "ok": false
+ },
+ "p108": {
+  "error": "service ports services.web.ports.[0] is missing a target port",
+  "ok": false
+ },
+ "p109": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "ports": [
+      {
+       "mode": "ingress",
+       "protocol": "tcp",
+       "published": "a-b",
+       "target": 80
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p110": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "ports": [
+      {
+       "mode": "ingress",
+       "protocol": "tcp",
+       "published": "8000-8010",
+       "target": 80
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p111": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "ports": [
+      {
+       "mode": "ingress",
+       "protocol": "icmp",
+       "target": 80
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p112": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "ports": [
+      {
+       "mode": "weird",
+       "protocol": "tcp",
+       "target": 80
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p113": {
+  "error": "invalid containerPort: http",
+  "ok": false
+ },
+ "p114": {
+  "error": "validating /proj/compose.yaml: services.web.ports must be a array",
+  "ok": false
+ },
+ "p115": {
+  "error": "invalid IP address: 1.2.3",
+  "ok": false
+ },
+ "p116": {
+  "error": "invalid proto: icmp",
+  "ok": false
+ },
+ "p117": {
+  "error": "invalid ranges specified for container and host Ports: 1-2 and 1-3",
+  "ok": false
+ },
+ "p118": {
+  "error": "invalid IP address: localhost",
+  "ok": false
+ },
+ "p119": {
+  "error": "invalid containerPort: 70000",
+  "ok": false
+ },
+ "p120": {
+  "error": "invalid containerPort: 90-80",
+  "ok": false
+ },
+ "p121": {
+  "error": "services.web.ports: invalid type float64 for port",
+  "ok": false
+ },
+ "p122": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "ports": [
+      {
+       "host_ip": "::1",
+       "mode": "ingress",
+       "protocol": "tcp",
+       "published": "80",
+       "target": 80
+      },
+      {
+       "host_ip": "::1",
+       "mode": "ingress",
+       "protocol": "tcp",
+       "published": "81",
+       "target": 81
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p123": {
+  "error": "invalid spec: ab::c: empty section between colons",
+  "ok": false
+ },
+ "p124": {
+  "error": "invalid spec: ab:/c:ro:z: too many colons",
+  "ok": false
+ },
+ "p125": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "volumes": [
+      {
+       "bind": {},
+       "source": "/proj/a",
+       "target": "/b",
+       "type": "bind"
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p126": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "volumes": [
+      {
+       "bind": {},
+       "source": "/proj/a",
+       "target": "rel",
+       "type": "bind"
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p127": {
+  "error": "validating /proj/compose.yaml: services.web.volumes.0.type value must be one of 'bind', 'volume', 'tmpfs', 'cluster', 'npipe', 'image'",
+  "ok": false
+ },
+ "p128": {
+  "error": "invalid mount config for type \"bind\": field Source must not be empty",
+  "ok": false
+ },
+ "p129": {
+  "error": "service volume services.web.volumes.[0] is missing a mount target",
+  "ok": false
+ },
+ "p130": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].volumes[0].tmpfs.size' invalid size: 'big'",
+  "ok": false
+ },
+ "p131": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].volumes[0].tmpfs.mode' expected type 'uint32', got unconvertible type 'string'",
+  "ok": false
+ },
+ "p132": {
+  "error": "validating /proj/compose.yaml: services.web.volumes.0 must be a string",
+  "ok": false
+ },
+ "p133": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "volumes": [
+      {
+       "read_only": true,
+       "source": "/proj/a",
+       "target": "/x",
+       "type": "bind"
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p134": {
+  "error": "service \"web\" refers to undefined secret : invalid compose project",
+  "ok": false
+ },
+ "p135": {
+  "error": "validating /proj/compose.yaml: services.web.depends_on.db.condition value must be one of 'service_started', 'service_healthy', 'service_completed_successfully'",
+  "ok": false
+ },
+ "p136": {
+  "error": "validating /proj/compose.yaml: services.web.depends_on must be a array",
+  "ok": false
+ },
+ "p137": {
+  "error": "dependency cycle detected: web -> web",
+  "ok": false
+ },
+ "p138": {
+  "error": "dependency cycle detected: web -> web",
+  "ok": false
+ },
+ "p139": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].command' invalid command line string",
+  "ok": false
+ },
+ "p140": {
+  "error": "validating /proj/compose.yaml: services.web.command must be a null",
+  "ok": false
+ },
+ "p141": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].command' invalid command line string",
+  "ok": false
+ },
+ "p142": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].command' invalid command line string",
+  "ok": false
+ },
+ "p143": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": [
+      "echo",
+      "2x"
+     ],
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p144": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": [
+      "echo"
+     ],
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p145": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": [
+      "echo",
+      "22"
+     ],
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p146": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": [
+      "echo",
+      "a\tb"
+     ],
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p147": {
+  "error": "confusing device mapping, please use long syntax: a:b:c:d",
+  "ok": false
+ },
+ "p148": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "devices": [
+      {
+       "permissions": "xyz",
+       "source": "/dev/a",
+       "target": "/dev/b"
+      }
+     ],
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p149": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "devices": [
+      {
+       "permissions": "rwm",
+       "source": "/dev/a",
+       "target": "rwm"
+      }
+     ],
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p150": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "devices": [
+      {
+       "permissions": "rwm",
+       "target": "/dev/b"
+      }
+     ],
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p151": {
+  "error": "validating /proj/compose.yaml: services.web.develop.watch.0.action value must be one of 'rebuild', 'sync', 'restart', 'sync+restart', 'sync+exec'",
+  "ok": false
+ },
+ "p152": {
+  "error": "services.web.develop.watch: target is required for non-rebuild actions: invalid compose project",
+  "ok": false
+ },
+ "p153": {
+  "error": "validating /proj/compose.yaml: services.web.develop.watch.0 missing property 'path'",
+  "ok": false
+ },
+ "p154": {
+  "error": "environment path attribute services.web.env_file.[0] is missing",
+  "ok": false
+ },
+ "p155": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p156": {
+  "error": "validating /proj/compose.yaml: services.web.profiles must be a array",
+  "ok": false
+ },
+ "p157": {
+  "config": {
+   "name": "proj",
+   "services": {}
+  },
+  "ok": true
+ },
+ "p158": {
+  "error": "validating /proj/compose.yaml: services.web.stop_grace_period must be a string",
+  "ok": false
+ },
+ "p159": {
+  "error": "service \"web\" refers to undefined network missing: invalid compose project",
+  "ok": false
+ },
+ "p160": {
+  "error": "service web declares mutually exclusive `network_mode` and `networks`: invalid compose project",
+  "ok": false
+ },
+ "p161": {
+  "error": "service \"web\" depends on undefined service \"ghost\": invalid compose project",
+  "ok": false
+ },
+ "p162": {
+  "error": "service \"web\" depends on undefined service \"ghost\": invalid compose project",
+  "ok": false
+ },
+ "p163": {
+  "error": "service \"web\" depends on undefined service \"ghost\": invalid compose project",
+  "ok": false
+ },
+ "p164": {
+  "error": "services.scale: can't set container_name and web as container name must be unique: invalid compose project",
+  "ok": false
+ },
+ "p165": {
+  "error": "services.deploy.replicas: can't set container_name and web as container name must be unique: invalid compose project",
+  "ok": false
+ },
+ "p166": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "container_name": "bad name!",
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p167": {
+  "error": "services.web: can't set distinct values on 'scale' and 'deploy.replicas': invalid compose project",
+  "ok": false
+ },
+ "p168": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "hostname": "has space",
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p169": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "UPPER/Case:tag",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p170": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "bad image name!!",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p171": {
+  "error": "service \"web\" has neither an image nor a build context specified: invalid compose project",
+  "ok": false
+ },
+ "p172": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "restart": "sometimes"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p173": {
+  "error": "validating /proj/compose.yaml: services.web.pull_policy 'sometimes' does not match pattern 'always|never|build|if_not_present|missing|refresh|daily|weekly|every_([0-9]+[wdhms])+'",
+  "ok": false
+ },
+ "p174": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "platform": "weird"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p175": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "ipc": "weird",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p176": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "cap_add": [
+      "NOT_A_CAP"
+     ],
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p177": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p178": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "mac_address": "02:42:ac:11:00:02",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p179": {
+  "error": "validating /proj/compose.yaml: services.web.oom_score_adj must be a string",
+  "ok": false
+ },
+ "p180": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "mem_swappiness": "500",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p181": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "cpu_shares": 5,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p182": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "user": "1000:1000"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p183": {
+  "error": "validating /proj/compose.yaml: secrets.s additional properties 'content' not allowed",
+  "ok": false
+ },
+ "p184": {
+  "error": "secrets.s: one of file|environment must be set",
+  "ok": false
+ },
+ "p185": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p186": {
+  "error": "validating /proj/compose.yaml: networks.n.ipam.config must be a array",
+  "ok": false
+ },
+ "p187": {
+  "error": "error while interpolating volumes.v.external: failed to cast to expected type: invalid boolean: perhaps",
+  "ok": false
+ },
+ "p188": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "volumes": [
+      {
+       "target": "v:/v",
+       "type": "volume",
+       "volume": {}
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p189": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "volumes": [
+      {
+       "target": "v:/v",
+       "type": "volume",
+       "volume": {}
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p190": {
+  "error": "volumes.v: conflicting parameters \"external\" and \"driver\" specified",
+  "ok": false
+ },
+ "p191": {
+  "error": "validating /proj/compose.yaml: volumes.v.name must be a string",
+  "ok": false
+ },
+ "p192": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "n": {
+     "driver_opts": {
+      "a": "1"
+     },
+     "internal": true,
+     "ipam": {},
+     "labels": {
+      "a": "b"
+     },
+     "name": "proj_n"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "n": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p193": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "n": {
+     "driver": "bridge",
+     "external": true,
+     "ipam": {},
+     "name": "n"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "n": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p194": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "n": {
+     "ipam": {},
+     "name": "My Net"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "n": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p195": {
+  "error": "yaml: construct errors: line 1: cannot construct !!seq into cli.named",
+  "ok": false
+ },
+ "p196": {
+  "error": "services must be a mapping",
+  "ok": false
+ },
+ "p197": {
+  "error": "services.web must be a mapping",
+  "ok": false
+ },
+ "p198": {
+  "error": "service \"web\" has neither an image nor a build context specified: invalid compose project",
+  "ok": false
+ },
+ "p199": {
+  "error": "validating /proj/compose.yaml: services.web must be a mapping",
+  "ok": false
+ },
+ "p200": {
+  "error": "validating /proj/compose.yaml: services additional properties 'bad name!' not allowed",
+  "ok": false
+ },
+ "p201": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "Web_1.a-b": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p202": {
+  "config": {
+   "name": "proj",
+   "services": {}
+  },
+  "ok": true
+ },
+ "p203": {
+  "error": "services must be a mapping",
+  "ok": false
+ },
+ "p204": {
+  "error": "validating /proj/compose.yaml: name must be a string",
+  "ok": false
+ },
+ "p205": {
+  "error": "yaml: construct errors: line 1: cannot construct !!seq into string",
+  "ok": false
+ },
+ "p206": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p207": {
+  "config": {
+   "name": "ok_name-1",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "ok_name-1_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p208": {
+  "error": "validating /proj/compose.yaml: version must be a string",
+  "ok": false
+ },
+ "p209": {
+  "error": "validating /proj/compose.yaml:  additional properties 'verison' not allowed",
+  "ok": false
+ },
+ "p210": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   },
+   "x-top": 1
+  },
+  "ok": true
+ },
+ "p211": {
+  "error": "validating /proj/compose.yaml: volumes additional properties 'bad vol!' not allowed",
+  "ok": false
+ },
+ "p212": {
+  "error": "failed to parse /proj/compose.yaml: yaml: construct errors: line 1: line 4: mapping key \"image\" already defined at line 3",
+  "ok": false
+ },
+ "p213": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "three": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "user": "u"
+    },
+    "two": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    },
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p214": {
+  "error": "Circular reference:\n  web in /proj/compose.yaml\n  extends web in /proj/compose.yaml",
+  "ok": false
+ },
+ "p215": {
+  "error": "cannot extend service \"web\" in /proj/compose.yaml: service \"ghost\" not found",
+  "ok": false
+ },
+ "p216": {
+  "error": "open /proj/gone.yaml: no such file or directory",
+  "ok": false
+ },
+ "p217": {
+  "error": "extends.web.service is required",
+  "ok": false
+ },
+ "p218": {
+  "error": "Circular reference:\n  b in /proj/compose.yaml\n  extends a in /proj/compose.yaml\n  extends b in /proj/compose.yaml",
+  "ok": false
+ },
+ "p219": {
+  "error": "open /proj/missing.yaml: no such file or directory",
+  "ok": false
+ },
+ "p220": {
+  "error": "`include` must be a list, got map[path:a.yaml]",
+  "ok": false
+ },
+ "p221": {
+  "error": "include cycle detected:\n/proj/compose.yaml\n include /proj/compose.yaml",
+  "ok": false
+ },
+ "p222": {
+  "error": "dependency cycle detected: a -> a",
+  "ok": false
+ },
+ "p223": {
+  "error": "service \"web\" refers to undefined secret nope: invalid compose project",
+  "ok": false
+ },
+ "p224": {
+  "error": "service \"web\" refers to undefined config nope: invalid compose project",
+  "ok": false
+ },
+ "p225": {
+  "error": "service \"web\" refers to undefined build secret nope: invalid compose project",
+  "ok": false
+ },
+ "p226": {
+  "error": "invalid interpolation format for services.web.environment.A.\nYou may need to escape any $ with another $.\n${",
+  "ok": false
+ },
+ "p227": {
+  "error": "invalid interpolation format for services.web.environment.A.\nYou may need to escape any $ with another $.\n${}",
+  "ok": false
+ },
+ "p228": {
+  "error": "invalid interpolation format for services.web.environment.A.\nYou may need to escape any $ with another $.\n${ A}",
+  "ok": false
+ },
+ "p229": {
+  "error": "invalid interpolation format for services.web.environment.A.\nYou may need to escape any $ with another $.\n${1A}",
+  "ok": false
+ },
+ "p230": {
+  "error": "invalid interpolation format for services.web.environment.A.\nYou may need to escape any $ with another $.\n${A:}",
+  "ok": false
+ },
+ "p231": {
+  "error": "invalid interpolation format for services.web.environment.A.\nYou may need to escape any $ with another $.\n${A/x}",
+  "ok": false
+ },
+ "p232": {
+  "error": "invalid interpolation format for services.web.environment.A.\nYou may need to escape any $ with another $.\n${A:-a\nb}",
+  "ok": false
+ },
+ "p233": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "environment": {
+      "A": "x}"
+     },
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p234": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "environment": {
+      "A": "{"
+     },
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p235": {
+  "error": "invalid interpolation format for services.web.environment.A.\nYou may need to escape any $ with another $.\n{b} ${C:-c",
+  "ok": false
+ },
+ "p236": {
+  "error": "error while interpolating services.web.environment.A: required variable A is missing a value",
+  "ok": false
+ },
+ "p237": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "environment": {
+      "$${K}": "v"
+     },
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p238": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "labels": {
+      "a": "$$"
+     },
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p239": {
+  "error": "configs.c: file|environment|content attributes are mutually exclusive",
+  "ok": false
+ },
+ "p240": {
+  "error": "configs.c: file|environment|content attributes are mutually exclusive",
+  "ok": false
+ },
+ "p241": {
+  "error": "validating /proj/compose.yaml: json: unsupported value: +Inf",
+  "ok": false
+ },
+ "p242": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "labels": {
+      "a": "1"
+     },
+     "networks": {
+      "default": null
+     },
+     "user": "1000"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p243": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": [
+      "echo",
+      "$$(date)",
+      "$$(date)"
+     ],
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p244": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": [
+      "echo",
+      "a\nb",
+      "c\\d"
+     ],
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p245": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "healthcheck": {
+      "test": [
+       "CMD-SHELL",
+       "echo a\\nb"
+      ]
+     },
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p246": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "volumes": [
+      {
+       "bind": {},
+       "source": "/proj/b",
+       "target": "/x",
+       "type": "bind"
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p247": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "ports": [
+      {
+       "host_ip": "0.0.0.0",
+       "mode": "ingress",
+       "protocol": "tcp",
+       "published": "80",
+       "target": 80
+      },
+      {
+       "mode": "ingress",
+       "protocol": "udp",
+       "published": "80",
+       "target": 80
+      },
+      {
+       "mode": "ingress",
+       "protocol": "tcp",
+       "published": "80",
+       "target": 80
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p248": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "secrets": {
+    "s": {
+     "file": "/proj/f",
+     "name": "proj_s"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "secrets": [
+      {
+       "source": "s",
+       "target": "/run/secrets/s"
+      }
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p249": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": {
+       "aliases": [
+        "a",
+        "b"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p250": {
+  "error": "validating /proj/compose.yaml: services.web.security_opt items at 0 and 1 are equal",
+  "ok": false
+ },
+ "p251": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "extra_hosts": [
+      "a=1.1.1.1",
+      "a=2.2.2.2"
+     ],
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p252": {
+  "error": "service \"web\" depends on undefined service \"db\": invalid compose project",
+  "ok": false
+ },
+ "p253": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "two": {
+     "command": null,
+     "entrypoint": null,
+     "image": "y",
+     "networks": {
+      "default": null
+     }
+    },
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "mem_limit": "5",
+     "networks": {
+      "default": null
+     },
+     "user": "u"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p254": {
+  "error": "top-level object must be a mapping",
+  "ok": false
+ },
+ "p255": {
+  "error": "top-level object must be a mapping",
+  "ok": false
+ },
+ "p256": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "build": {
+      "context": "/proj",
+      "dockerfile": "Dockerfile"
+     },
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p257": {
+  "error": "error while interpolating services.web.privileged: failed to cast to expected type: invalid boolean: 1\nerror while interpolating services.web.read_only: failed to cast to expected type: invalid boolean: T",
+  "ok": false
+ },
+ "p258": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "healthcheck": {
+      "interval": "1.5s",
+      "timeout": "1µs"
+     },
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "stop_grace_period": "1h30m0s"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p259": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].stop_grace_period' time: missing unit in duration \"1.5\"",
+  "ok": false
+ },
+ "p260": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "mem_limit": "2147483648",
+     "mem_reservation": "1048576",
+     "memswap_limit": "3221225472",
+     "networks": {
+      "default": null
+     },
+     "shm_size": "1610612736"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p261": {
+  "error": "decoding failed due to the following error(s):\n\n'services[web].shm_size' strconv.ParseFloat: parsing \"1 000\": invalid syntax",
+  "ok": false
+ },
+ "p262": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "scale": 0
+    }
+   }
+  },
+  "ok": true
+ },
+ "p263": {
+  "config": {
+   "name": "proj",
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "network_mode": "none",
+     "restart": "on-failure:3"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p264": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "tty": true
+    }
+   }
+  },
+  "ok": true
+ },
+ "p265": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "tty": true
+    }
+   }
+  },
+  "ok": true
+ },
+ "p266": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "tty": true
+    }
+   }
+  },
+  "ok": true
+ },
+ "p267": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p268": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p269": {
+  "error": "error while interpolating services.web.tty: failed to cast to expected type: invalid boolean: 0",
+  "ok": false
+ },
+ "p270": {
+  "error": "error while interpolating services.web.tty: failed to cast to expected type: invalid boolean: t",
+  "ok": false
+ },
+ "p271": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p272": {
+  "error": "error while interpolating services.web.tty: failed to cast to expected type: invalid boolean:",
+  "ok": false
+ },
+ "p273": {
+  "error": "validating /proj/compose.yaml: services.web.volumes_from items at 0 and 1 are equal",
+  "ok": false
+ },
+ "p274": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "two": {
+     "command": null,
+     "entrypoint": null,
+     "image": "y",
+     "networks": {
+      "default": null
+     }
+    },
+    "web": {
+     "command": null,
+     "depends_on": {
+      "two": {
+       "condition": "service_started",
+       "required": true
+      }
+     },
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     },
+     "volumes_from": [
+      "two:ro",
+      "container:outside"
+     ]
+    }
+   }
+  },
+  "ok": true
+ },
+ "p275": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "two": {
+     "command": null,
+     "entrypoint": null,
+     "image": "y",
+     "networks": {
+      "default": null
+     }
+    },
+    "web": {
+     "command": null,
+     "depends_on": {
+      "two": {
+       "condition": "service_started",
+       "required": true,
+       "restart": true
+      }
+     },
+     "entrypoint": null,
+     "image": "x",
+     "links": [
+      "two:alias",
+      "two"
+     ],
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p276": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "two": {
+     "command": null,
+     "entrypoint": null,
+     "image": "y",
+     "networks": {
+      "default": null
+     }
+    },
+    "web": {
+     "command": null,
+     "depends_on": {
+      "two": {
+       "condition": "service_started",
+       "required": true,
+       "restart": true
+      }
+     },
+     "entrypoint": null,
+     "image": "x",
+     "ipc": "service:two",
+     "networks": {
+      "default": null
+     },
+     "pid": "service:two"
+    }
+   }
+  },
+  "ok": true
+ },
+ "p277": {
+  "error": "validating /proj/compose.yaml: services.web.container_name 'c' does not match pattern '[a-zA-Z0-9][a-zA-Z0-9_.-]+'",
+  "ok": false
+ },
+ "p278": {
+  "error": "validating /proj/compose.yaml: services.web.container_name 'c' does not match pattern '[a-zA-Z0-9][a-zA-Z0-9_.-]+'",
+  "ok": false
+ },
+ "p279": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "healthcheck": {
+      "interval": "5s",
+      "test": [
+       "NONE"
+      ]
+     },
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p280": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "entrypoint": null,
+     "healthcheck": {
+      "disable": true,
+      "test": [
+       "CMD",
+       "a"
+      ]
+     },
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p281": {
+  "config": {
+   "name": "proj",
+   "services": {}
+  },
+  "ok": true
+ },
+ "p282": {
+  "config": {
+   "name": "proj",
+   "networks": {
+    "default": {
+     "ipam": {},
+     "name": "proj_default"
+    }
+   },
+   "services": {
+    "web": {
+     "command": null,
+     "devices": [
+      {
+       "permissions": "rwm",
+       "source": "/dev/b",
+       "target": "/dev/x"
+      }
+     ],
+     "entrypoint": null,
+     "image": "x",
+     "networks": {
+      "default": null
+     }
+    }
+   }
+  },
+  "ok": true
+ },
+ "p283": {
+  "error": "env file /proj/a.env not found: stat /proj/a.env: no such file or directory",
+  "ok": false
+ }
+}

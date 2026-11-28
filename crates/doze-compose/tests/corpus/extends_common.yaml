@@ -1,0 +1,16 @@
+# Lives at common/services.yaml in the project.
+services:
+  hardened:
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs: /tmp
+  proxy:
+    extends: hardened
+    image: envoyproxy/envoy:v1.31
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    build:
+      context: ./proxy
+    env_file:
+      - proxy.env

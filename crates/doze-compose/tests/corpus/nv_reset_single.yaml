@@ -1,0 +1,8 @@
+# Tags in a file that has nothing before it.
+services:
+  app:
+    image: busybox
+    ports: !reset ["80:80"]
+    environment: !override
+      A: 1
+    command: !reset null

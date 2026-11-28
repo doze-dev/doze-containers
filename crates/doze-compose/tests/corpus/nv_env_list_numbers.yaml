@@ -1,0 +1,10 @@
+services:
+  app:
+    image: busybox
+    environment:
+      - DECIMAL=1.10
+      - HEX=0x10
+    extra_hosts:
+      - "a.local:10.0.0.1"
+    labels:
+      - version=1.10

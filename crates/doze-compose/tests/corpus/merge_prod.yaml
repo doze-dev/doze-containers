@@ -1,0 +1,10 @@
+services:
+  web:
+    ports: !reset []
+    entrypoint: !reset null
+    environment: !override
+      LOG_LEVEL: warn
+    logging:
+      driver: syslog
+    volumes: !override
+      - web-data:/data

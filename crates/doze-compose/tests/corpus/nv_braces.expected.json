@@ -1,0 +1,40 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "environment": {
+     "ALT": "alt||alt|",
+     "CASE": "none",
+     "DASH": "|d|d",
+     "DIGIT": "$$1 and $$-",
+     "EMPTY_DEFAULT": "",
+     "ESCAPED": "$${SET}",
+     "JSON_DEFAULT": "{}",
+     "JSON_OBJECT": "{\"a\": 1}",
+     "LONE": "cost 5$$",
+     "NESTED": "deep",
+     "NESTED_SET": "pre-value-post",
+     "QUESTION_OK": "value",
+     "SPACE_DEFAULT": "a b",
+     "TRAILING": "ab}",
+     "TRIPLE": "$$value",
+     "TWO": "valuevalue"
+    },
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

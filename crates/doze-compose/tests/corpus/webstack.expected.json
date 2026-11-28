@@ -1,0 +1,259 @@
+{
+ "config": {
+  "name": "shop",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "shop_default"
+   }
+  },
+  "services": {
+   "cache": {
+    "command": [
+     "redis-server",
+     "--save",
+     "60",
+     "1",
+     "--loglevel",
+     "warning"
+    ],
+    "entrypoint": null,
+    "expose": [
+     "6379"
+    ],
+    "image": "redis:7",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "source": "redis",
+      "target": "/data",
+      "type": "volume",
+      "volume": {}
+     }
+    ]
+   },
+   "db": {
+    "command": null,
+    "entrypoint": null,
+    "environment": {
+     "POSTGRES_DB": "shop",
+     "POSTGRES_PASSWORD": "shop",
+     "POSTGRES_USER": "shop"
+    },
+    "healthcheck": {
+     "interval": "5s",
+     "retries": 10,
+     "start_period": "20s",
+     "test": [
+      "CMD-SHELL",
+      "pg_isready -U shop -d shop"
+     ],
+     "timeout": "3s"
+    },
+    "image": "postgres:16-alpine",
+    "networks": {
+     "default": null
+    },
+    "ports": [
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5432",
+      "target": 5432
+     }
+    ],
+    "shm_size": "268435456",
+    "volumes": [
+     {
+      "source": "pgdata",
+      "target": "/var/lib/postgresql/data",
+      "type": "volume",
+      "volume": {}
+     },
+     {
+      "bind": {},
+      "read_only": true,
+      "source": "/proj/docker/initdb",
+      "target": "/docker-entrypoint-initdb.d",
+      "type": "bind"
+     }
+    ]
+   },
+   "web": {
+    "build": {
+     "args": {
+      "RUBY_VERSION": "3.3"
+     },
+     "cache_from": [
+      "ghcr.io/acme/shop:cache"
+     ],
+     "context": "/proj",
+     "dockerfile": "docker/Dockerfile",
+     "target": "runtime"
+    },
+    "command": [
+     "bundle",
+     "exec",
+     "rails",
+     "server",
+     "-b",
+     "0.0.0.0",
+     "-p",
+     "3000"
+    ],
+    "depends_on": {
+     "cache": {
+      "condition": "service_started",
+      "required": true
+     },
+     "db": {
+      "condition": "service_healthy",
+      "required": true
+     }
+    },
+    "entrypoint": null,
+    "environment": {
+     "APP_HOST": "dev.local",
+     "DATABASE_URL": "postgres://shop:shop@db:5432/shop",
+     "RAILS_ENV": "development",
+     "REDIS_URL": "redis://cache:6379/0",
+     "SECRET_KEY_BASE": "abc"
+    },
+    "image": "ghcr.io/acme/shop:dev",
+    "labels": {
+     "traefik.enable": "true",
+     "traefik.http.routers.shop.rule": "Host(`shop.localhost`)"
+    },
+    "networks": {
+     "default": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "3000",
+      "target": 3000
+     }
+    ],
+    "restart": "unless-stopped",
+    "stdin_open": true,
+    "tty": true,
+    "volumes": [
+     {
+      "bind": {},
+      "source": "/proj",
+      "target": "/app",
+      "type": "bind"
+     },
+     {
+      "source": "bundle",
+      "target": "/usr/local/bundle",
+      "type": "volume",
+      "volume": {}
+     },
+     {
+      "bind": {},
+      "source": "/proj/tmp/pids",
+      "target": "/app/tmp/pids",
+      "type": "bind"
+     }
+    ]
+   },
+   "worker": {
+    "build": {
+     "args": {
+      "RUBY_VERSION": "3.3"
+     },
+     "cache_from": [
+      "ghcr.io/acme/shop:cache"
+     ],
+     "context": "/proj",
+     "dockerfile": "docker/Dockerfile",
+     "target": "runtime"
+    },
+    "command": [
+     "bundle",
+     "exec",
+     "sidekiq",
+     "-C",
+     "config/sidekiq.yml"
+    ],
+    "depends_on": {
+     "cache": {
+      "condition": "service_started",
+      "required": true
+     },
+     "db": {
+      "condition": "service_healthy",
+      "required": true
+     }
+    },
+    "deploy": {
+     "placement": {},
+     "replicas": 2,
+     "resources": {}
+    },
+    "entrypoint": null,
+    "environment": {
+     "APP_HOST": "dev.local",
+     "DATABASE_URL": "postgres://shop:shop@db:5432/shop",
+     "RAILS_ENV": "development",
+     "REDIS_URL": "redis://cache:6379/0",
+     "SECRET_KEY_BASE": "abc",
+     "SIDEKIQ_CONCURRENCY": "5"
+    },
+    "image": "ghcr.io/acme/shop:dev",
+    "networks": {
+     "default": null
+    },
+    "restart": "unless-stopped",
+    "stop_grace_period": "1m30s"
+   }
+  },
+  "volumes": {
+   "bundle": {
+    "name": "shop_bundle"
+   },
+   "pgdata": {
+    "name": "shop_pgdata"
+   },
+   "redis": {
+    "name": "shop-redis-data"
+   }
+  },
+  "x-app": {
+   "build": {
+    "args": {
+     "GIT_SHA": null,
+     "RUBY_VERSION": "3.3"
+    },
+    "cache_from": [
+     "ghcr.io/acme/shop:cache"
+    ],
+    "context": ".",
+    "dockerfile": "docker/Dockerfile",
+    "target": "runtime"
+   },
+   "depends_on": {
+    "cache": {
+     "condition": "service_started"
+    },
+    "db": {
+     "condition": "service_healthy"
+    }
+   },
+   "env_file": ".env.app",
+   "environment": {
+    "DATABASE_URL": "postgres://shop:shop@db:5432/shop",
+    "RAILS_ENV": "development",
+    "REDIS_URL": "redis://cache:6379/0"
+   },
+   "image": "ghcr.io/acme/shop:dev",
+   "restart": "unless-stopped"
+  }
+ },
+ "ok": true
+}

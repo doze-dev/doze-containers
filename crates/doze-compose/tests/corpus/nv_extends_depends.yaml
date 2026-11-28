@@ -1,0 +1,29 @@
+services:
+  base:
+    image: busybox
+    depends_on:
+      db:
+        condition: service_healthy
+    links: [db]
+    networks: [back]
+    profiles: [tools]
+    ports: ["80:80"]
+    healthcheck:
+      test: [CMD, "true"]
+    container_name: base-one
+    volumes_from: [db]
+    restart: always
+  child:
+    extends: base
+    command: child
+    depends_on: [cache]
+    container_name: child-one
+    profiles: []
+  db:
+    image: busybox
+    healthcheck:
+      test: [CMD, "true"]
+  cache:
+    image: busybox
+networks:
+  back:

@@ -1,0 +1,22 @@
+services:
+  short:
+    build: ./svc
+  long:
+    build:
+      args:
+        SET_HERE: v
+        FROM_HOST:
+        NOT_ANYWHERE:
+  inline:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM scratch
+  remote:
+    build: https://github.com/acme/repo.git#main
+  home:
+    build:
+      context: ~/src
+      additional_contexts:
+        lib: ../lib
+        img: docker-image://alpine

@@ -1,0 +1,8 @@
+# Lives at monitoring/compose.yaml.
+services:
+  prometheus:
+    image: prom/prometheus:${PROM_TAG}
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+networks:
+  monitoring:

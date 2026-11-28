@@ -1,0 +1,4 @@
+{
+ "error": "invalid interpolation format for services.app.environment.BAD.\nYou may need to escape any $ with another $.\n${SET:=x}",
+ "ok": false
+}

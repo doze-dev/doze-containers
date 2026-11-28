@@ -1,0 +1,7 @@
+networks:
+  net:
+    ipam:
+      config:
+        - subnet: 10.1.0.0/16
+          ip_range: 10.1.5.0/24
+        - subnet: 10.3.0.0/16

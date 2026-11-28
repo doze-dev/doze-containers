@@ -1,0 +1,35 @@
+{
+ "config": {
+  "name": "myprojv2",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "myprojv2_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "source": "data",
+      "target": "/data",
+      "type": "volume",
+      "volume": {}
+     }
+    ]
+   }
+  },
+  "volumes": {
+   "data": {
+    "name": "myprojv2_data"
+   }
+  }
+ },
+ "ok": true
+}

@@ -1,0 +1,358 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "edge": {
+    "command": null,
+    "entrypoint": null,
+    "expose": [
+     "3000",
+     "8000-8010",
+     "53/udp"
+    ],
+    "image": "acme/edge",
+    "networks": {
+     "default": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "target": 3000
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "target": 8000
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "target": 3001
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "target": 3002
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "target": 3003
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "target": 3004
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "target": 3005
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "8000",
+      "target": 8000
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "9090",
+      "target": 8080
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "9091",
+      "target": 8081
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "49100",
+      "target": 22
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "8000-9000",
+      "target": 80
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "8001",
+      "target": 8001
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5000",
+      "target": 5000
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5001",
+      "target": 5001
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5002",
+      "target": 5002
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5003",
+      "target": 5003
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5004",
+      "target": 5004
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5005",
+      "target": 5005
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5006",
+      "target": 5006
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5007",
+      "target": 5007
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5008",
+      "target": 5008
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5009",
+      "target": 5009
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5010",
+      "target": 5010
+     },
+     {
+      "host_ip": "127.0.0.1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "target": 5000
+     },
+     {
+      "mode": "ingress",
+      "protocol": "udp",
+      "published": "6060",
+      "target": 6060
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "12400-12500",
+      "target": 1240
+     },
+     {
+      "host_ip": "::1",
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "6001",
+      "target": 6001
+     },
+     {
+      "host_ip": "::",
+      "mode": "ingress",
+      "protocol": "udp",
+      "published": "53",
+      "target": 53
+     },
+     {
+      "app_protocol": "http",
+      "host_ip": "127.0.0.1",
+      "mode": "host",
+      "name": "web",
+      "protocol": "tcp",
+      "published": "8080",
+      "target": 80
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "8443-8450",
+      "target": 443
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "target": 9000
+     }
+    ],
+    "tmpfs": [
+     "/run",
+     "/tmp:size=64m,mode=1777"
+    ],
+    "volumes": [
+     {
+      "bind": {},
+      "source": "/var/run/postgres/postgres.sock",
+      "target": "/var/run/postgres/postgres.sock",
+      "type": "bind"
+     },
+     {
+      "source": "dbdata",
+      "target": "/var/lib/postgresql/data",
+      "type": "volume",
+      "volume": {}
+     },
+     {
+      "target": "/anonymous/data",
+      "type": "volume",
+      "volume": {}
+     },
+     {
+      "bind": {},
+      "source": "/proj/relative",
+      "target": "/rel",
+      "type": "bind"
+     },
+     {
+      "bind": {},
+      "read_only": true,
+      "source": "/sibling",
+      "target": "/sibling",
+      "type": "bind"
+     },
+     {
+      "bind": {},
+      "read_only": true,
+      "source": "/home/dev/.aws",
+      "target": "/root/.aws",
+      "type": "bind"
+     },
+     {
+      "bind": {},
+      "source": "/proj",
+      "target": "/workspace",
+      "type": "bind"
+     },
+     {
+      "bind": {
+       "selinux": "z"
+      },
+      "source": "/proj/code",
+      "target": "/code",
+      "type": "bind"
+     },
+     {
+      "bind": {
+       "propagation": "rshared",
+       "selinux": "Z"
+      },
+      "source": "/proj/priv",
+      "target": "/priv",
+      "type": "bind"
+     },
+     {
+      "source": "cache",
+      "target": "/cache",
+      "type": "volume",
+      "volume": {
+       "nocopy": true
+      }
+     },
+     {
+      "bind": {},
+      "source": "/proj/rw",
+      "target": "/rw",
+      "type": "bind"
+     },
+     {
+      "bind": {
+       "create_host_path": false,
+       "propagation": "rslave",
+       "selinux": "z"
+      },
+      "read_only": true,
+      "source": "/proj/static",
+      "target": "/opt/app/static",
+      "type": "bind"
+     },
+     {
+      "source": "dbdata",
+      "target": "/backup",
+      "type": "volume",
+      "volume": {
+       "nocopy": true,
+       "subpath": "backups"
+      }
+     },
+     {
+      "target": "/run/scratch",
+      "tmpfs": {
+       "mode": 1023,
+       "size": "67108864"
+      },
+      "type": "tmpfs"
+     },
+     {
+      "source": "/var/run/docker.sock",
+      "target": "/var/run/docker.sock",
+      "type": "bind"
+     }
+    ]
+   }
+  },
+  "volumes": {
+   "cache": {
+    "external": true,
+    "name": "cache"
+   },
+   "dbdata": {
+    "driver": "local",
+    "driver_opts": {
+     "device": "/mnt/fast",
+     "o": "bind",
+     "type": "none"
+    },
+    "name": "proj_dbdata"
+   }
+  }
+ },
+ "ok": true
+}

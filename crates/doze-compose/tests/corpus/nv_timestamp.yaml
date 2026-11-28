@@ -1,0 +1,5 @@
+services:
+  app:
+    image: busybox
+    environment:
+      BUILD_DATE: 2024-01-01

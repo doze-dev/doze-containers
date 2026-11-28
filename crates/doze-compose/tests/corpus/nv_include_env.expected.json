@@ -1,0 +1,58 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "deeper": {
+    "build": {
+     "context": "/proj/other/deeper",
+     "dockerfile": "Dockerfile"
+    },
+    "command": null,
+    "entrypoint": null,
+    "image": "deeper:custom-deep",
+    "networks": {
+     "default": null
+    }
+   },
+   "inc": {
+    "command": null,
+    "entrypoint": null,
+    "image": "inc:from-main-dotenv-inc-main-dotenv-host",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "bind": {},
+      "source": "/proj/inc/data",
+      "target": "/data",
+      "type": "bind"
+     }
+    ]
+   },
+   "main": {
+    "command": null,
+    "entrypoint": null,
+    "image": "main:from-main-dotenv-none",
+    "networks": {
+     "default": null
+    }
+   },
+   "other": {
+    "command": null,
+    "entrypoint": null,
+    "image": "other:from-main-dotenv-custom-none",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

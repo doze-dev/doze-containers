@@ -1,0 +1,4 @@
+{
+ "error": "service \"app\" refers to undefined volume nowhere: invalid compose project",
+ "ok": false
+}

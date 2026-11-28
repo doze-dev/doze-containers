@@ -1,0 +1,22 @@
+services:
+  app:
+    image: busybox
+    pull_policy: if_not_present
+    scale: 3
+    mem_limit: 1gb
+    shm_size: 64m
+    memswap_limit: -1
+    cpus: 0.5
+    ulimits:
+      nofile: 1024
+      nproc: {soft: 10, hard: 20}
+    stop_signal: SIGUSR1
+    cap_add: [ALL]
+    cap_drop: [NET_RAW]
+    tmpfs: /run
+    dns: 8.8.8.8
+  repl:
+    image: busybox
+    scale: 2
+    deploy:
+      replicas: 2

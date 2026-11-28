@@ -1,0 +1,37 @@
+# What a command string becomes.
+services:
+  and:
+    image: busybox
+    command: echo a && echo b
+  semicolon:
+    image: busybox
+    command: echo a; echo b
+  redirect:
+    image: busybox
+    command: run 2>/dev/null
+  pipe:
+    image: busybox
+    command: cat /etc/hosts | wc -l
+  quotes:
+    image: busybox
+    command: sh -c "echo 'in single' && echo \"escaped\"" tail
+  backslash:
+    image: busybox
+    command: echo a\ b c\\d 'e\f' "g\nh"
+  empty_args:
+    image: busybox
+    command: echo "" '' end
+  subst:
+    image: busybox
+    command: echo $$(date +%s) `uname -a` $$HOME
+  entry:
+    image: busybox
+    entrypoint: /bin/sh -c 'exec "$$@"' --
+    command: ""
+  health:
+    image: busybox
+    healthcheck:
+      test: curl -f http://localhost && echo ok
+  blank:
+    image: busybox
+    command: "   "

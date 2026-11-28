@@ -1,0 +1,12 @@
+services:
+  app:
+    image: busybox
+    devices:
+      - /dev/a
+      - /dev/b:/dev/bb
+      - /dev/c:rw
+      - /dev/d:/dev/dd:r
+      - vendor.com/class=name
+      - source: /dev/e
+        target: /dev/ee
+        permissions: rw

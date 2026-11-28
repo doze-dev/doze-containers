@@ -1,0 +1,8 @@
+services:
+  app:
+    image: busybox
+    command: [a, b]
+    entrypoint: [e]
+    user: root
+    environment: {A: 1}
+    ports: ["80:80"]

@@ -1,0 +1,13 @@
+services:
+  app:
+    image: busybox
+    depends_on:
+      tool:
+        condition: service_started
+        required: false
+      ghost:
+        condition: service_started
+        required: false
+  tool:
+    image: busybox
+    profiles: [tools]

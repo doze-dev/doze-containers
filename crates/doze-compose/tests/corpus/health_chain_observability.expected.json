@@ -1,0 +1,148 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "api": {
+    "command": null,
+    "depends_on": {
+     "db": {
+      "condition": "service_healthy",
+      "required": true
+     },
+     "metrics": {
+      "condition": "service_started",
+      "required": false
+     },
+     "migrate": {
+      "condition": "service_completed_successfully",
+      "required": true
+     }
+    },
+    "entrypoint": null,
+    "healthcheck": {
+     "interval": "10s",
+     "retries": 3,
+     "start_interval": "500ms",
+     "start_period": "1m0s",
+     "test": [
+      "CMD-SHELL",
+      "curl -f http://localhost:8080/healthz || exit 1"
+     ],
+     "timeout": "2s"
+    },
+    "image": "acme/api:1",
+    "init": true,
+    "networks": {
+     "default": null
+    }
+   },
+   "db": {
+    "command": null,
+    "entrypoint": null,
+    "healthcheck": {
+     "interval": "1m30s",
+     "test": [
+      "CMD",
+      "mysqladmin",
+      "ping",
+      "-h",
+      "localhost"
+     ]
+    },
+    "image": "mysql:8",
+    "networks": {
+     "default": null
+    }
+   },
+   "gateway": {
+    "command": null,
+    "depends_on": {
+     "api": {
+      "condition": "service_healthy",
+      "required": true,
+      "restart": true
+     }
+    },
+    "entrypoint": null,
+    "image": "nginx:1.27",
+    "networks": {
+     "default": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "80",
+      "target": 80
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "443",
+      "target": 443
+     }
+    ]
+   },
+   "legacy": {
+    "command": null,
+    "depends_on": {
+     "db": {
+      "condition": "service_started",
+      "required": true,
+      "restart": true
+     },
+     "gateway": {
+      "condition": "service_started",
+      "required": true,
+      "restart": true
+     }
+    },
+    "entrypoint": null,
+    "healthcheck": {
+     "disable": true
+    },
+    "image": "acme/legacy",
+    "links": [
+     "db:database"
+    ],
+    "network_mode": "service:gateway"
+   },
+   "metrics": {
+    "command": null,
+    "entrypoint": null,
+    "image": "prom/statsd-exporter",
+    "networks": {
+     "default": null
+    },
+    "profiles": [
+     "observability"
+    ]
+   },
+   "migrate": {
+    "command": [
+     "./migrate",
+     "up"
+    ],
+    "depends_on": {
+     "db": {
+      "condition": "service_healthy",
+      "required": true
+     }
+    },
+    "entrypoint": null,
+    "image": "acme/api:1",
+    "networks": {
+     "default": null
+    },
+    "restart": "no"
+   }
+  }
+ },
+ "ok": true
+}

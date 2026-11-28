@@ -1,0 +1,85 @@
+# A typical web application: an app built from source, a worker from the same build, Postgres and Redis.
+version: "3.9"
+name: Shop
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+    target: runtime
+    args:
+      RUBY_VERSION: "3.3"
+      GIT_SHA:
+    cache_from:
+      - ghcr.io/acme/shop:cache
+  image: ghcr.io/acme/shop:dev
+  env_file: .env.app
+  environment: &app-env
+    DATABASE_URL: postgres://shop:shop@db:5432/shop
+    REDIS_URL: redis://cache:6379/0
+    RAILS_ENV: development
+  restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+    cache:
+      condition: service_started
+
+services:
+  web:
+    <<: *app
+    command: bundle exec rails server -b 0.0.0.0 -p 3000
+    ports:
+      - "3000:3000"
+    volumes:
+      - .:/app:cached
+      - bundle:/usr/local/bundle
+      - ./tmp/pids:/app/tmp/pids
+    stdin_open: true
+    tty: true
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.shop.rule: Host(`shop.localhost`)
+
+  worker:
+    <<: *app
+    command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
+    environment:
+      <<: *app-env
+      SIDEKIQ_CONCURRENCY: 5
+    deploy:
+      replicas: 2
+    stop_grace_period: 1m30s
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+      POSTGRES_DB: shop
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+    ports:
+      - "127.0.0.1:5432:5432"
+    shm_size: 256mb
+
+  cache:
+    image: redis:7
+    command: redis-server --save 60 1 --loglevel warning
+    volumes:
+      - redis:/data
+    expose:
+      - 6379
+
+volumes:
+  pgdata:
+  bundle:
+  redis:
+    name: shop-redis-data

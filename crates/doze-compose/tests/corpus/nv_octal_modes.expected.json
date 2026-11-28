@@ -1,0 +1,67 @@
+{
+ "config": {
+  "configs": {
+   "plain": {
+    "content": "hello",
+    "name": "proj_plain"
+   }
+  },
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "configs": [
+     {
+      "mode": "0440",
+      "source": "plain",
+      "target": "/a"
+     },
+     {
+      "mode": "0440",
+      "source": "plain",
+      "target": "/b"
+     },
+     {
+      "mode": "0440",
+      "source": "plain",
+      "target": "/c"
+     },
+     {
+      "mode": "0440",
+      "source": "plain",
+      "target": "/d"
+     }
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "target": "/scratch",
+      "tmpfs": {
+       "mode": 1023,
+       "size": "1048576"
+      },
+      "type": "tmpfs"
+     },
+     {
+      "target": "/scratch2",
+      "tmpfs": {
+       "mode": 511
+      },
+      "type": "tmpfs"
+     }
+    ]
+   }
+  }
+ },
+ "ok": true
+}

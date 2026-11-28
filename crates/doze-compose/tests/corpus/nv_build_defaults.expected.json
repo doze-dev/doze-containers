@@ -1,0 +1,77 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "home": {
+    "build": {
+     "additional_contexts": {
+      "img": "docker-image://alpine",
+      "lib": "/lib"
+     },
+     "context": "/home/dev/src",
+     "dockerfile": "Dockerfile"
+    },
+    "command": null,
+    "entrypoint": null,
+    "networks": {
+     "default": null
+    }
+   },
+   "inline": {
+    "build": {
+     "context": "/proj",
+     "dockerfile_inline": "FROM scratch\n"
+    },
+    "command": null,
+    "entrypoint": null,
+    "networks": {
+     "default": null
+    }
+   },
+   "long": {
+    "build": {
+     "args": {
+      "FROM_HOST": "host-arg",
+      "SET_HERE": "v"
+     },
+     "context": "/proj",
+     "dockerfile": "Dockerfile"
+    },
+    "command": null,
+    "entrypoint": null,
+    "networks": {
+     "default": null
+    }
+   },
+   "remote": {
+    "build": {
+     "context": "https://github.com/acme/repo.git#main",
+     "dockerfile": "Dockerfile"
+    },
+    "command": null,
+    "entrypoint": null,
+    "networks": {
+     "default": null
+    }
+   },
+   "short": {
+    "build": {
+     "context": "/proj/svc",
+     "dockerfile": "Dockerfile"
+    },
+    "command": null,
+    "entrypoint": null,
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

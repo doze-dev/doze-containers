@@ -1,0 +1,4 @@
+{
+ "error": "service \"e2e\" depends on undefined service \"mailhog\": invalid compose project",
+ "ok": false
+}

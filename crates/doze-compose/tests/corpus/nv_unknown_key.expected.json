@@ -1,0 +1,4 @@
+{
+ "error": "validating /proj/compose.yaml: services.app additional properties 'imagee' not allowed",
+ "ok": false
+}

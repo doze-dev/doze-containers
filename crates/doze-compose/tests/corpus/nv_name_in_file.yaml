@@ -1,0 +1,4 @@
+name: "My Proj"
+services:
+  app:
+    image: busybox

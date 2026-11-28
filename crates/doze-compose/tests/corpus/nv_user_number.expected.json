@@ -1,0 +1,4 @@
+{
+ "error": "validating /proj/compose.yaml: services.app.user must be a string",
+ "ok": false
+}

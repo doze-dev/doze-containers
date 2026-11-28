@@ -1,0 +1,4 @@
+services:
+  a: {image: busybox, depends_on: [b]}
+  b: {image: busybox, depends_on: [c]}
+  c: {image: busybox, depends_on: [a]}

@@ -1,0 +1,50 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "environment": {
+     "BIG": "12345678901234567890",
+     "DECIMAL": "1.1",
+     "EXP": "1000",
+     "HEX": "16",
+     "NEGATIVE": "-5",
+     "OCTAL": "493",
+     "QUOTED": "1.10",
+     "TRUTH": "true"
+    },
+    "expose": [
+     "8000"
+    ],
+    "image": "busybox:1.36",
+    "labels": {
+     "count": "3",
+     "on": "true",
+     "version": "1.1"
+    },
+    "networks": {
+     "default": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "target": 8001
+     }
+    ],
+    "sysctls": {
+     "net.core.somaxconn": "1024"
+    }
+   }
+  }
+ },
+ "ok": true
+}

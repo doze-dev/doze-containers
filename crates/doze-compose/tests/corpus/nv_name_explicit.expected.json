@@ -1,0 +1,35 @@
+{
+ "config": {
+  "name": "given-1",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "given-1_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "source": "data",
+      "target": "/data",
+      "type": "volume",
+      "volume": {}
+     }
+    ]
+   }
+  },
+  "volumes": {
+   "data": {
+    "name": "given-1_data"
+   }
+  }
+ },
+ "ok": true
+}

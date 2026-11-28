@@ -1,0 +1,4 @@
+{
+ "error": "validating /proj/compose.yaml: services.app.healthcheck.interval must be a string",
+ "ok": false
+}

@@ -1,0 +1,2064 @@
+[
+ {
+  "name": "webstack",
+  "files": [
+   "webstack.yaml"
+  ],
+  "extra": {
+   ".env.app": "SECRET_KEY_BASE=abc\nRAILS_ENV=test\nAPP_HOST=${HOST_NAME}\n"
+  },
+  "env": {
+   "HOST_NAME": "dev.local"
+  }
+ },
+ {
+  "name": "health_chain",
+  "files": [
+   "health_chain.yaml"
+  ]
+ },
+ {
+  "name": "health_chain_observability",
+  "files": [
+   "health_chain.yaml"
+  ],
+  "profiles": [
+   "observability"
+  ]
+ },
+ {
+  "name": "profiles_none",
+  "files": [
+   "profiles.yaml"
+  ]
+ },
+ {
+  "name": "profiles_debug",
+  "files": [
+   "profiles.yaml"
+  ],
+  "profiles": [
+   "debug"
+  ]
+ },
+ {
+  "name": "profiles_mail_test",
+  "files": [
+   "profiles.yaml"
+  ],
+  "profiles": [
+   "mail",
+   "test"
+  ]
+ },
+ {
+  "name": "profiles_test_only",
+  "files": [
+   "profiles.yaml"
+  ],
+  "profiles": [
+   "test"
+  ]
+ },
+ {
+  "name": "profiles_all",
+  "files": [
+   "profiles.yaml"
+  ],
+  "profiles": [
+   "*"
+  ]
+ },
+ {
+  "name": "merge_two",
+  "files": [
+   "merge_base.yaml",
+   "merge_override.yaml"
+  ],
+  "env": {
+   "TAG": "1.4"
+  }
+ },
+ {
+  "name": "merge_three",
+  "files": [
+   "merge_base.yaml",
+   "merge_override.yaml",
+   "merge_prod.yaml"
+  ]
+ },
+ {
+  "name": "extends",
+  "files": [
+   "extends_main.yaml"
+  ],
+  "extra": {
+   "common/services.yaml": "@extends_common.yaml",
+   "common/proxy.env": "PROXY_MODE=strict\n"
+  }
+ },
+ {
+  "name": "interpolation",
+  "files": [
+   "interpolation.yaml"
+  ],
+  "env": {
+   "TAG": "2.0",
+   "DB_PASSWORD": "s3cret",
+   "USER_NAME": "ada",
+   "DEBUG": "1",
+   "FALLBACK_URL": "http://fallback",
+   "REPLICAS": "3",
+   "PASSTHROUGH": "from-host",
+   "METRICS_BIND": ""
+  }
+ },
+ {
+  "name": "interpolation_missing",
+  "files": [
+   "interpolation.yaml"
+  ],
+  "env": {
+   "TAG": "1"
+  }
+ },
+ {
+  "name": "interpolation_named",
+  "files": [
+   "interpolation.yaml"
+  ],
+  "env": {
+   "TAG": "2.0",
+   "DB_PASSWORD": "s3cret",
+   "USER_NAME": "ada",
+   "DEBUG": "1",
+   "FALLBACK_URL": "http://fallback",
+   "REPLICAS": "3",
+   "PASSTHROUGH": "from-host",
+   "METRICS_BIND": "",
+   "STACK_NAME": "My Stack"
+  }
+ },
+ {
+  "name": "interpolation_env_name",
+  "files": [
+   "interpolation.yaml"
+  ],
+  "env": {
+   "TAG": "2.0",
+   "DB_PASSWORD": "s3cret",
+   "USER_NAME": "ada",
+   "DEBUG": "1",
+   "FALLBACK_URL": "http://fallback",
+   "REPLICAS": "3",
+   "PASSTHROUGH": "from-host",
+   "METRICS_BIND": "",
+   "COMPOSE_PROJECT_NAME": "from-env"
+  }
+ },
+ {
+  "name": "interpolation_bad_env_name",
+  "files": [
+   "interpolation.yaml"
+  ],
+  "env": {
+   "TAG": "2.0",
+   "DB_PASSWORD": "s3cret",
+   "USER_NAME": "ada",
+   "DEBUG": "1",
+   "FALLBACK_URL": "http://fallback",
+   "REPLICAS": "3",
+   "PASSTHROUGH": "from-host",
+   "METRICS_BIND": "",
+   "COMPOSE_PROJECT_NAME": "Not Valid"
+  }
+ },
+ {
+  "name": "gpu",
+  "files": [
+   "gpu.yaml"
+  ]
+ },
+ {
+  "name": "configs_secrets",
+  "files": [
+   "configs_secrets.yaml"
+  ],
+  "env": {
+   "API_TOKEN": "t0ken",
+   "MOTD": "hello"
+  }
+ },
+ {
+  "name": "ports_volumes",
+  "files": [
+   "ports_volumes.yaml"
+  ]
+ },
+ {
+  "name": "kitchen_sink",
+  "files": [
+   "kitchen_sink.yaml"
+  ],
+  "extra": {
+   "common.env": "MODE=from-file\nSHARED=common\nFROM_HOST=file-value\nQUOTED=\"a b\" # note\n",
+   "raw.env": "RAW=\"kept $AS_IS\"\n# comment\nSHARED=raw\n"
+  }
+ },
+ {
+  "name": "include",
+  "files": [
+   "include_main.yaml"
+  ],
+  "extra": {
+   "infra/compose.yaml": "@include_infra.yaml",
+   "infra/.env": "PG_TAG=15\nPROM_TAG=ignored-here\n",
+   "monitoring/compose.yaml": "@include_monitoring.yaml",
+   "monitoring/compose.local.yaml": "@include_monitoring_local.yaml",
+   "monitoring/dev.env": "PROM_TAG=v2.53\n"
+  }
+ },
+ {
+  "name": "nv_numbers",
+  "files": [
+   "nv_numbers.yaml"
+  ]
+ },
+ {
+  "name": "nv_floats",
+  "files": [
+   "nv_floats.yaml"
+  ]
+ },
+ {
+  "name": "nv_timestamp",
+  "files": [
+   "nv_timestamp.yaml"
+  ]
+ },
+ {
+  "name": "nv_env_list_numbers",
+  "files": [
+   "nv_env_list_numbers.yaml"
+  ]
+ },
+ {
+  "name": "nv_user_number",
+  "files": [
+   "nv_user_number.yaml"
+  ]
+ },
+ {
+  "name": "nv_yes_on_off",
+  "files": [
+   "nv_yes_on_off.yaml"
+  ]
+ },
+ {
+  "name": "nv_bool_words",
+  "files": [
+   "nv_bool_words.yaml"
+  ]
+ },
+ {
+  "name": "nv_bool_strings",
+  "files": [
+   "nv_bool_strings.yaml"
+  ]
+ },
+ {
+  "name": "nv_octal_modes",
+  "files": [
+   "nv_octal_modes.yaml"
+  ]
+ },
+ {
+  "name": "nv_bare_duration",
+  "files": [
+   "nv_bare_duration.yaml"
+  ]
+ },
+ {
+  "name": "nv_durations",
+  "files": [
+   "nv_durations.yaml"
+  ]
+ },
+ {
+  "name": "nv_shell_split",
+  "files": [
+   "nv_shell_split.yaml"
+  ]
+ },
+ {
+  "name": "nv_shell_bad",
+  "files": [
+   "nv_shell_bad.yaml"
+  ]
+ },
+ {
+  "name": "nv_braces",
+  "files": [
+   "nv_braces.yaml"
+  ],
+  "env": {
+   "SET": "value",
+   "EMPTY": ""
+  }
+ },
+ {
+  "name": "nv_brace_open",
+  "files": [
+   "nv_brace_open.yaml"
+  ],
+  "env": {
+   "SET": "value",
+   "EMPTY": ""
+  }
+ },
+ {
+  "name": "nv_brace_bad_op",
+  "files": [
+   "nv_brace_bad_op.yaml"
+  ],
+  "env": {
+   "SET": "value",
+   "EMPTY": ""
+  }
+ },
+ {
+  "name": "nv_brace_unclosed",
+  "files": [
+   "nv_brace_unclosed.yaml"
+  ],
+  "env": {
+   "SET": "value",
+   "EMPTY": ""
+  }
+ },
+ {
+  "name": "nv_required_missing",
+  "files": [
+   "nv_required_missing.yaml"
+  ]
+ },
+ {
+  "name": "nv_dotenv",
+  "files": [
+   "nv_dotenv.yaml"
+  ],
+  "extra": {
+   ".env": "# a comment\n\nPLAIN=plain\nSPACED =  spaced value  \nINLINE=value # comment\nHASH=value#nocomment\nDQ=\"double quoted\"\nSQ='single quoted'\nDQ_COMMENT=\"quoted # kept\" # dropped\nESCAPES=\"tab\\there\\nnew \\\"q\\\" back\\\\slash\"\nDOLLAR=\"price \\$5\"\nSQ_DOLLAR='lit $PLAIN ${PLAIN}'\nREF=${PLAIN}/sub\nREF_DEFAULT=${NOPE:-dflt}\nexport EXPORTED=yes\nCOLON: colon value\nEMPTY=\nMULTI=\"line one\nline two\"\nHOST_WINS=from-file\nFROM_HOST_REF=${HOST_VAR}\nLATER=${DEFINED_BELOW}\nDEFINED_BELOW=below\nSQ_ESC='it\\'s'\nOCT=\"a\\0101b\"\nEQ=a=b=c\nINHERITED\n"
+  },
+  "env": {
+   "HOST_WINS": "from-host",
+   "HOST_VAR": "hv"
+  }
+ },
+ {
+  "name": "nv_dotenv_bad",
+  "files": [
+   "nv_plain.yaml"
+  ],
+  "extra": {
+   ".env": "A=1\nB=\"open\n"
+  }
+ },
+ {
+  "name": "nv_dotenv_bad_key",
+  "files": [
+   "nv_plain.yaml"
+  ],
+  "extra": {
+   ".env": "A=1\nB%D=2\n"
+  }
+ },
+ {
+  "name": "nv_env_precedence",
+  "files": [
+   "nv_env_precedence.yaml"
+  ],
+  "extra": {
+   "first.env": "FROM_FILE=first\nBOTH=first\nSHARED=first\nBARE_UNSET_IN_FILE=file-value\nBARE_SET=file\nINTERP=${HOSTV}-${FROM_ENVIRONMENT}-${FROM_FILE}\nQUOTED=\"a b\"\n",
+   "second.env": "SHARED=second\n"
+  },
+  "env": {
+   "BARE_SET": "host",
+   "HOSTV": "h"
+  }
+ },
+ {
+  "name": "nv_env_raw",
+  "files": [
+   "nv_env_raw.yaml"
+  ],
+  "extra": {
+   "raw.env": "RAW=\"kept $AS_IS\"\n# comment\nSHARED=raw\nexport EXP=1\nSQ='single'\nTRAIL=x  \nEQ=a=b\nINTERP=${HOME}\n"
+  }
+ },
+ {
+  "name": "nv_env_missing",
+  "files": [
+   "nv_env_missing.yaml"
+  ]
+ },
+ {
+  "name": "nv_ipam_merge",
+  "files": [
+   "nv_ipam_base.yaml",
+   "nv_ipam_over.yaml"
+  ]
+ },
+ {
+  "name": "nv_unique_single",
+  "files": [
+   "nv_unique_single.yaml"
+  ],
+  "extra": {
+   "same.env": "S=1\n"
+  }
+ },
+ {
+  "name": "nv_reset_single",
+  "files": [
+   "nv_reset_single.yaml"
+  ]
+ },
+ {
+  "name": "nv_reset_merge",
+  "files": [
+   "nv_reset_base.yaml",
+   "nv_reset_over.yaml"
+  ]
+ },
+ {
+  "name": "nv_null_override",
+  "files": [
+   "nv_null_override_base.yaml",
+   "nv_null_override_over.yaml"
+  ]
+ },
+ {
+  "name": "nv_extends_depends",
+  "files": [
+   "nv_extends_depends.yaml"
+  ],
+  "profiles": [
+   "tools"
+  ]
+ },
+ {
+  "name": "nv_include_conflict",
+  "files": [
+   "nv_include_conflict.yaml"
+  ],
+  "extra": {
+   "inc/compose.yaml": "@nv_include_conflict_inc.yaml"
+  }
+ },
+ {
+  "name": "nv_include_same",
+  "files": [
+   "nv_include_same.yaml"
+  ],
+  "extra": {
+   "inc/compose.yaml": "@nv_include_same_inc.yaml"
+  }
+ },
+ {
+  "name": "nv_extends_nested",
+  "files": [
+   "nv_extends_nested.yaml"
+  ],
+  "extra": {
+   "a/svc.yaml": "services:\n  svc:\n    extends:\n      file: ../b/base.yaml\n      service: base\n    environment:\n      LEVEL: a\n      FROM_A: 'yes'\n    volumes:\n      - ./a-data:/a\n    build: ./ctx\n",
+   "b/base.yaml": "services:\n  base:\n    image: base:${TAG:-none}\n    environment:\n      LEVEL: b\n      FROM_B: 'yes'\n    volumes:\n      - ./b-data:/b\n    env_file: b.env\n",
+   "b/b.env": "IN_B_ENV=1\n"
+  },
+  "env": {
+   "TAG": "9"
+  }
+ },
+ {
+  "name": "nv_include_env",
+  "files": [
+   "nv_include_env.yaml"
+  ],
+  "extra": {
+   ".env": "TAG=from-main-dotenv\nSHARED=main-dotenv\n",
+   "inc/compose.yaml": "services:\n  inc:\n    image: \"inc:${TAG:-none}-${ONLY_INC:-none}-${SHARED:-none}-${HOSTV:-none}\"\n    volumes:\n      - ./data:/data\n",
+   "inc/.env": "TAG=from-inc-dotenv\nONLY_INC=inc\nHOSTV=inc-dotenv\nSHARED=inc-dotenv\n",
+   "other/compose.yaml": "include:\n  - deeper/compose.yaml\nservices:\n  other:\n    image: \"other:${TAG:-none}-${CUSTOM:-none}-${NOT_READ:-none}\"\n",
+   "other/.env": "NOT_READ=other-dotenv\n",
+   "other/custom.env": "CUSTOM=custom\n",
+   "other/deeper/compose.yaml": "services:\n  deeper:\n    image: \"deeper:${CUSTOM:-none}-${DEEP:-none}\"\n    build:\n      context: .\n",
+   "other/deeper/.env": "DEEP=deep\n"
+  },
+  "env": {
+   "HOSTV": "host"
+  }
+ },
+ {
+  "name": "nv_name_in_file",
+  "files": [
+   "nv_name_in_file.yaml"
+  ]
+ },
+ {
+  "name": "nv_name_explicit_bad",
+  "files": [
+   "nv_plain.yaml"
+  ],
+  "project_name": "Bad Name"
+ },
+ {
+  "name": "nv_name_explicit",
+  "files": [
+   "nv_plain.yaml"
+  ],
+  "project_name": "given-1"
+ },
+ {
+  "name": "nv_name_from_dir",
+  "files": [
+   "nv_plain.yaml"
+  ],
+  "dir": "/My Proj.v2"
+ },
+ {
+  "name": "nv_name_dir_unusable",
+  "files": [
+   "nv_plain.yaml"
+  ],
+  "dir": "/..."
+ },
+ {
+  "name": "nv_long_bind",
+  "files": [
+   "nv_long_bind.yaml"
+  ]
+ },
+ {
+  "name": "nv_devices",
+  "files": [
+   "nv_devices.yaml"
+  ]
+ },
+ {
+  "name": "nv_empty",
+  "files": [
+   "nv_empty.yaml"
+  ]
+ },
+ {
+  "name": "nv_comment_only",
+  "files": [
+   "nv_comment_only.yaml"
+  ]
+ },
+ {
+  "name": "nv_no_services",
+  "files": [
+   "nv_no_services.yaml"
+  ]
+ },
+ {
+  "name": "nv_cycle",
+  "files": [
+   "nv_cycle.yaml"
+  ]
+ },
+ {
+  "name": "nv_profile_dep",
+  "files": [
+   "nv_profile_dep.yaml"
+  ]
+ },
+ {
+  "name": "nv_profile_dep_optional",
+  "files": [
+   "nv_profile_dep_optional.yaml"
+  ]
+ },
+ {
+  "name": "nv_no_image",
+  "files": [
+   "nv_no_image.yaml"
+  ]
+ },
+ {
+  "name": "nv_mode_and_networks",
+  "files": [
+   "nv_mode_and_networks.yaml"
+  ]
+ },
+ {
+  "name": "nv_undefined_volume",
+  "files": [
+   "nv_undefined_volume.yaml"
+  ]
+ },
+ {
+  "name": "nv_undefined_network",
+  "files": [
+   "nv_undefined_network.yaml"
+  ]
+ },
+ {
+  "name": "nv_unknown_key",
+  "files": [
+   "nv_unknown_key.yaml"
+  ]
+ },
+ {
+  "name": "nv_extra_hosts",
+  "files": [
+   "nv_extra_hosts.yaml"
+  ]
+ },
+ {
+  "name": "nv_multi_doc",
+  "files": [
+   "nv_multi_doc.yaml"
+  ]
+ },
+ {
+  "name": "nv_build_defaults",
+  "files": [
+   "nv_build_defaults.yaml"
+  ],
+  "env": {
+   "FROM_HOST": "host-arg"
+  }
+ },
+ {
+  "name": "nv_secret_targets",
+  "files": [
+   "nv_secret_targets.yaml"
+  ],
+  "env": {
+   "S_VALUE": "sv"
+  }
+ },
+ {
+  "name": "nv_pull_scale",
+  "files": [
+   "nv_pull_scale.yaml"
+  ]
+ },
+ {
+  "name": "p001",
+  "group": "probes",
+  "text": "services: {web: {image: 123}}\n"
+ },
+ {
+  "name": "p002",
+  "group": "probes",
+  "text": "services: {web: {image: x, container_name: 123}}\n"
+ },
+ {
+  "name": "p003",
+  "group": "probes",
+  "text": "services: {web: {image: x, hostname: 123}}\n"
+ },
+ {
+  "name": "p004",
+  "group": "probes",
+  "text": "services: {web: {image: x, domainname: 123}}\n"
+ },
+ {
+  "name": "p005",
+  "group": "probes",
+  "text": "services: {web: {image: x, user: 123}}\n"
+ },
+ {
+  "name": "p006",
+  "group": "probes",
+  "text": "services: {web: {image: x, working_dir: 123}}\n"
+ },
+ {
+  "name": "p007",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_signal: 9}}\n"
+ },
+ {
+  "name": "p008",
+  "group": "probes",
+  "text": "services: {web: {image: x, restart: 1}}\n"
+ },
+ {
+  "name": "p009",
+  "group": "probes",
+  "text": "services: {web: {image: x, platform: 1}}\n"
+ },
+ {
+  "name": "p010",
+  "group": "probes",
+  "text": "services: {web: {image: x, pull_policy: 1}}\n"
+ },
+ {
+  "name": "p011",
+  "group": "probes",
+  "text": "services: {web: {image: x, network_mode: 1}}\n"
+ },
+ {
+  "name": "p012",
+  "group": "probes",
+  "text": "services: {web: {image: x, pid: 1}}\n"
+ },
+ {
+  "name": "p013",
+  "group": "probes",
+  "text": "services: {web: {image: x, ipc: 1}}\n"
+ },
+ {
+  "name": "p014",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: 123}}\n"
+ },
+ {
+  "name": "p015",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: [sleep, 10]}}\n"
+ },
+ {
+  "name": "p016",
+  "group": "probes",
+  "text": "services: {web: {image: x, entrypoint: [run, 1]}}\n"
+ },
+ {
+  "name": "p017",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: true}}\n"
+ },
+ {
+  "name": "p018",
+  "group": "probes",
+  "text": "services: {web: {image: x, profiles: [1]}}\n"
+ },
+ {
+  "name": "p019",
+  "group": "probes",
+  "text": "services: {web: {image: x, cap_add: [1]}}\n"
+ },
+ {
+  "name": "p020",
+  "group": "probes",
+  "text": "services: {web: {image: x, dns: [1]}}\n"
+ },
+ {
+  "name": "p021",
+  "group": "probes",
+  "text": "services: {web: {image: x, dns: 1}}\n"
+ },
+ {
+  "name": "p022",
+  "group": "probes",
+  "text": "services: {web: {image: x, dns_search: [1]}}\n"
+ },
+ {
+  "name": "p023",
+  "group": "probes",
+  "text": "services: {web: {image: x, security_opt: [1]}}\n"
+ },
+ {
+  "name": "p024",
+  "group": "probes",
+  "text": "services: {web: {image: x, tmpfs: 1}}\n"
+ },
+ {
+  "name": "p025",
+  "group": "probes",
+  "text": "services: {web: {image: x, tmpfs: [1]}}\n"
+ },
+ {
+  "name": "p026",
+  "group": "probes",
+  "text": "services: {web: {image: x, links: [1]}}\n"
+ },
+ {
+  "name": "p027",
+  "group": "probes",
+  "text": "services: {web: {image: x, env_file: 1}}\n"
+ },
+ {
+  "name": "p028",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [1]}}\n"
+ },
+ {
+  "name": "p029",
+  "group": "probes",
+  "text": "services: {web: {image: x, devices: [1]}}\n"
+ },
+ {
+  "name": "p030",
+  "group": "probes",
+  "text": "services: {web: {image: x, expose: [80, \"81\"]}}\n"
+ },
+ {
+  "name": "p031",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 1024}}\n"
+ },
+ {
+  "name": "p032",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: \"1024\"}}\n"
+ },
+ {
+  "name": "p033",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: 1.5gb}}\n"
+ },
+ {
+  "name": "p034",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 1.5}}\n"
+ },
+ {
+  "name": "p035",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 1e3}}\n"
+ },
+ {
+  "name": "p036",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 10kb}}\n"
+ },
+ {
+  "name": "p037",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 10 kb}}\n"
+ },
+ {
+  "name": "p038",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 10KiB}}\n"
+ },
+ {
+  "name": "p039",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 10x}}\n"
+ },
+ {
+  "name": "p040",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpus: \"0.5\"}}\n"
+ },
+ {
+  "name": "p041",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpus: 2}}\n"
+ },
+ {
+  "name": "p042",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpus: fast}}\n"
+ },
+ {
+  "name": "p043",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 10}}\n"
+ },
+ {
+  "name": "p044",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: \"10\"}}\n"
+ },
+ {
+  "name": "p045",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 10s}}\n"
+ },
+ {
+  "name": "p046",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1.5h}}\n"
+ },
+ {
+  "name": "p047",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1d}}\n"
+ },
+ {
+  "name": "p048",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1w}}\n"
+ },
+ {
+  "name": "p049",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: -5s}}\n"
+ },
+ {
+  "name": "p050",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1m 30s}}\n"
+ },
+ {
+  "name": "p051",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 100}}\n"
+ },
+ {
+  "name": "p052",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {test: [CMD, 1]}}}\n"
+ },
+ {
+  "name": "p053",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {test: [curl, x]}}}\n"
+ },
+ {
+  "name": "p054",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {test: [NONE]}}}\n"
+ },
+ {
+  "name": "p055",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {test: []}}}\n"
+ },
+ {
+  "name": "p056",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {retries: \"3\"}}}\n"
+ },
+ {
+  "name": "p057",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {retries: many}}}\n"
+ },
+ {
+  "name": "p058",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {interval: 0}}}\n"
+ },
+ {
+  "name": "p059",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {interval: \"0\"}}}\n"
+ },
+ {
+  "name": "p060",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {replicas: \"2\"}}}\n"
+ },
+ {
+  "name": "p061",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {replicas: -1}}}\n"
+ },
+ {
+  "name": "p062",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {cpus: fast}}}}}\n"
+ },
+ {
+  "name": "p063",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {cpus: 1}}}}}\n"
+ },
+ {
+  "name": "p064",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: 1024}}}}}\n"
+ },
+ {
+  "name": "p065",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {pids: \"5\"}}}}}\n"
+ },
+ {
+  "name": "p066",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {reservations: {devices: [{count: 1, device_ids: [\"0\"], capabilities: [gpu]}]}}}}}\n"
+ },
+ {
+  "name": "p067",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {reservations: {devices: [{count: all}]}}}}}\n"
+ },
+ {
+  "name": "p068",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {reservations: {devices: [{count: \"2\", capabilities: [gpu]}]}}}}}\n"
+ },
+ {
+  "name": "p069",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {reservations: {devices: [{count: some, capabilities: [gpu]}]}}}}}\n"
+ },
+ {
+  "name": "p070",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: 123}}\n"
+ },
+ {
+  "name": "p071",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: [a]}}\n"
+ },
+ {
+  "name": "p072",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {context: 1}}}\n"
+ },
+ {
+  "name": "p073",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {target: 1}}}\n"
+ },
+ {
+  "name": "p074",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {args: {A: 1, B: true}}}}\n"
+ },
+ {
+  "name": "p075",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {args: [A=1, B]}}}\n"
+ },
+ {
+  "name": "p076",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: [1]}}}\n"
+ },
+ {
+  "name": "p077",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {tags: [1]}}}\n"
+ },
+ {
+  "name": "p078",
+  "group": "probes",
+  "text": "services: {web: {image: x, labels: [1]}}\n"
+ },
+ {
+  "name": "p079",
+  "group": "probes",
+  "text": "services: {web: {image: x, labels: {a: {b: c}}}}\n"
+ },
+ {
+  "name": "p080",
+  "group": "probes",
+  "text": "services: {web: {image: x, labels: {a: [1]}}}\n"
+ },
+ {
+  "name": "p081",
+  "group": "probes",
+  "text": "services: {web: {image: x, labels: {a: 1.5, b: true, c: }}}\n"
+ },
+ {
+  "name": "p082",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: [1]}}\n"
+ },
+ {
+  "name": "p083",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: {A: [1]}}}\n"
+ },
+ {
+  "name": "p084",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: {A: {b: c}}}}\n"
+ },
+ {
+  "name": "p085",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: just-a-string}}\n"
+ },
+ {
+  "name": "p086",
+  "group": "probes",
+  "text": "services: {web: {image: x, extra_hosts: {a: 1}}}\n"
+ },
+ {
+  "name": "p087",
+  "group": "probes",
+  "text": "services: {web: {image: x, extra_hosts: [nohost]}}\n"
+ },
+ {
+  "name": "p088",
+  "group": "probes",
+  "text": "services: {web: {image: x, extra_hosts: [\"a:1.2.3.4\", \"b=::1\"]}}\n"
+ },
+ {
+  "name": "p089",
+  "group": "probes",
+  "text": "services: {web: {image: x, extra_hosts: a:1.2.3.4}}\n"
+ },
+ {
+  "name": "p090",
+  "group": "probes",
+  "text": "services: {web: {image: x, logging: {driver: 1}}}\n"
+ },
+ {
+  "name": "p091",
+  "group": "probes",
+  "text": "services: {web: {image: x, logging: {options: {a: 1, b: true, c: }}}}\n"
+ },
+ {
+  "name": "p092",
+  "group": "probes",
+  "text": "services: {web: {image: x, networks: {default: {aliases: [1]}}}}\n"
+ },
+ {
+  "name": "p093",
+  "group": "probes",
+  "text": "services: {web: {image: x, networks: {default: {priority: \"5\"}}}}\n"
+ },
+ {
+  "name": "p094",
+  "group": "probes",
+  "text": "services: {web: {image: x, ulimits: {nofile: \"1024\"}}}\n"
+ },
+ {
+  "name": "p095",
+  "group": "probes",
+  "text": "services: {web: {image: x, ulimits: {nofile: {soft: 1}}}}\n"
+ },
+ {
+  "name": "p096",
+  "group": "probes",
+  "text": "services: {web: {image: x, ulimits: {nofile: {soft: \"1\", hard: \"2\"}}}}\n"
+ },
+ {
+  "name": "p097",
+  "group": "probes",
+  "text": "services: {web: {image: x, sysctls: [a=1]}}\n"
+ },
+ {
+  "name": "p098",
+  "group": "probes",
+  "text": "services: {web: {image: x, sysctls: {a: true}}}\n"
+ },
+ {
+  "name": "p099",
+  "group": "probes",
+  "text": "services: {web: {image: x, scale: \"2\"}}\n"
+ },
+ {
+  "name": "p100",
+  "group": "probes",
+  "text": "services: {web: {image: x, init: \"true\"}}\n"
+ },
+ {
+  "name": "p101",
+  "group": "probes",
+  "text": "services: {web: {image: x, privileged: \"yes\"}}\n"
+ },
+ {
+  "name": "p102",
+  "group": "probes",
+  "text": "services: {web: {image: x, privileged: maybe}}\n"
+ },
+ {
+  "name": "p103",
+  "group": "probes",
+  "text": "services: {web: {image: x, tty: 1}}\n"
+ },
+ {
+  "name": "p104",
+  "group": "probes",
+  "text": "services: {web: {image: x, read_only: \"on\"}}\n"
+ },
+ {
+  "name": "p105",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: 8080}]}}\n"
+ },
+ {
+  "name": "p106",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: \"80\", published: \"8080\"}]}}\n"
+ },
+ {
+  "name": "p107",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: http}]}}\n"
+ },
+ {
+  "name": "p108",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{published: 80}]}}\n"
+ },
+ {
+  "name": "p109",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: a-b}]}}\n"
+ },
+ {
+  "name": "p110",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"8000-8010\"}]}}\n"
+ },
+ {
+  "name": "p111",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, protocol: icmp}]}}\n"
+ },
+ {
+  "name": "p112",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, mode: weird}]}}\n"
+ },
+ {
+  "name": "p113",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"80:80\", \"80:http\"]}}\n"
+ },
+ {
+  "name": "p114",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: 80}}\n"
+ },
+ {
+  "name": "p115",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"1.2.3:80:80\"]}}\n"
+ },
+ {
+  "name": "p116",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"80/icmp\"]}}\n"
+ },
+ {
+  "name": "p117",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"1-3:1-2\"]}}\n"
+ },
+ {
+  "name": "p118",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"localhost:80:80\"]}}\n"
+ },
+ {
+  "name": "p119",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"70000\"]}}\n"
+ },
+ {
+  "name": "p120",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"90-80\"]}}\n"
+ },
+ {
+  "name": "p121",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [80.5]}}\n"
+ },
+ {
+  "name": "p122",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"[::1]:80:80\", \"::1:81:81\"]}}\n"
+ },
+ {
+  "name": "p123",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [\"ab::c\"]}}\n"
+ },
+ {
+  "name": "p124",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [\"ab:/c:ro:z\"]}}\n"
+ },
+ {
+  "name": "p125",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [\"./a:/b:weird\"]}}\n"
+ },
+ {
+  "name": "p126",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [\"./a:rel\"]}}\n"
+ },
+ {
+  "name": "p127",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: nfs, target: /x}]}}\n"
+ },
+ {
+  "name": "p128",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: bind, target: /x}]}}\n"
+ },
+ {
+  "name": "p129",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: volume, source: v}]}}\n"
+ },
+ {
+  "name": "p130",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: big}}]}}\n"
+ },
+ {
+  "name": "p131",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: 10m, mode: \"0755\"}}]}}\n"
+ },
+ {
+  "name": "p132",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{target: /x}]}}\n"
+ },
+ {
+  "name": "p133",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: bind, source: ./a, target: /x, read_only: \"true\"}]}}\n"
+ },
+ {
+  "name": "p134",
+  "group": "probes",
+  "text": "services: {web: {image: x, secrets: [{target: x}]}}\n"
+ },
+ {
+  "name": "p135",
+  "group": "probes",
+  "text": "services: {web: {image: x, depends_on: {db: {condition: ready}}}}\n"
+ },
+ {
+  "name": "p136",
+  "group": "probes",
+  "text": "services: {web: {image: x, depends_on: db}}\n"
+ },
+ {
+  "name": "p137",
+  "group": "probes",
+  "text": "services: {web: {image: x, depends_on: {web: {condition: service_started, restart: \"true\"}}}}\n"
+ },
+ {
+  "name": "p138",
+  "group": "probes",
+  "text": "services: {web: {image: x, depends_on: [web]}}\n"
+ },
+ {
+  "name": "p139",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: 'unterminated \"quote'}}\n"
+ },
+ {
+  "name": "p140",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: {a: b}}}\n"
+ },
+ {
+  "name": "p141",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: echo a )}}\n"
+ },
+ {
+  "name": "p142",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: echo (a)}}\n"
+ },
+ {
+  "name": "p143",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: echo 2x>out}}\n"
+ },
+ {
+  "name": "p144",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: echo \"2\">out}}\n"
+ },
+ {
+  "name": "p145",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: echo 22<in}}\n"
+ },
+ {
+  "name": "p146",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: echo a\\tb}}\n"
+ },
+ {
+  "name": "p147",
+  "group": "probes",
+  "text": "services: {web: {image: x, devices: [\"a:b:c:d\"]}}\n"
+ },
+ {
+  "name": "p148",
+  "group": "probes",
+  "text": "services: {web: {image: x, devices: [\"/dev/a:/dev/b:xyz\"]}}\n"
+ },
+ {
+  "name": "p149",
+  "group": "probes",
+  "text": "services: {web: {image: x, devices: [\"/dev/a:rwm\"]}}\n"
+ },
+ {
+  "name": "p150",
+  "group": "probes",
+  "text": "services: {web: {image: x, devices: [\":/dev/b\"]}}\n"
+ },
+ {
+  "name": "p151",
+  "group": "probes",
+  "text": "services: {web: {image: x, develop: {watch: [{path: ., action: dance}]}}}\n"
+ },
+ {
+  "name": "p152",
+  "group": "probes",
+  "text": "services: {web: {image: x, develop: {watch: [{path: ., action: sync}]}}}\n"
+ },
+ {
+  "name": "p153",
+  "group": "probes",
+  "text": "services: {web: {image: x, develop: {watch: [{action: rebuild}]}}}\n"
+ },
+ {
+  "name": "p154",
+  "group": "probes",
+  "text": "services: {web: {image: x, env_file: [{required: false}]}}\n"
+ },
+ {
+  "name": "p155",
+  "group": "probes",
+  "text": "services: {web: {image: x, env_file: [{path: a.env, required: \"false\"}]}}\n"
+ },
+ {
+  "name": "p156",
+  "group": "probes",
+  "text": "services: {web: {image: x, profiles: dev}}\n"
+ },
+ {
+  "name": "p157",
+  "group": "probes",
+  "text": "services: {web: {image: x, profiles: [\"bad profile!\"]}}\n"
+ },
+ {
+  "name": "p158",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 5}}\n"
+ },
+ {
+  "name": "p159",
+  "group": "probes",
+  "text": "services: {web: {image: x, networks: [missing]}}\n"
+ },
+ {
+  "name": "p160",
+  "group": "probes",
+  "text": "services: {web: {image: x, network_mode: host, networks: [default]}}\n"
+ },
+ {
+  "name": "p161",
+  "group": "probes",
+  "text": "services: {web: {image: x, network_mode: \"service:ghost\"}}\n"
+ },
+ {
+  "name": "p162",
+  "group": "probes",
+  "text": "services: {web: {image: x, links: [ghost]}}\n"
+ },
+ {
+  "name": "p163",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes_from: [ghost]}}\n"
+ },
+ {
+  "name": "p164",
+  "group": "probes",
+  "text": "services: {web: {image: x, container_name: fixed, scale: 2}}\n"
+ },
+ {
+  "name": "p165",
+  "group": "probes",
+  "text": "services: {web: {image: x, container_name: fixed, deploy: {replicas: 2}}}\n"
+ },
+ {
+  "name": "p166",
+  "group": "probes",
+  "text": "services: {web: {image: x, container_name: \"bad name!\"}}\n"
+ },
+ {
+  "name": "p167",
+  "group": "probes",
+  "text": "services: {web: {image: x, scale: 2, deploy: {replicas: 3}}}\n"
+ },
+ {
+  "name": "p168",
+  "group": "probes",
+  "text": "services: {web: {image: x, hostname: \"has space\"}}\n"
+ },
+ {
+  "name": "p169",
+  "group": "probes",
+  "text": "services: {web: {image: \"UPPER/Case:tag\"}}\n"
+ },
+ {
+  "name": "p170",
+  "group": "probes",
+  "text": "services: {web: {image: \"bad image name!!\"}}\n"
+ },
+ {
+  "name": "p171",
+  "group": "probes",
+  "text": "services: {web: {image: \"\"}}\n"
+ },
+ {
+  "name": "p172",
+  "group": "probes",
+  "text": "services: {web: {image: x, restart: sometimes}}\n"
+ },
+ {
+  "name": "p173",
+  "group": "probes",
+  "text": "services: {web: {image: x, pull_policy: sometimes}}\n"
+ },
+ {
+  "name": "p174",
+  "group": "probes",
+  "text": "services: {web: {image: x, platform: weird}}\n"
+ },
+ {
+  "name": "p175",
+  "group": "probes",
+  "text": "services: {web: {image: x, ipc: weird}}\n"
+ },
+ {
+  "name": "p176",
+  "group": "probes",
+  "text": "services: {web: {image: x, cap_add: [NOT_A_CAP]}}\n"
+ },
+ {
+  "name": "p177",
+  "group": "probes",
+  "text": "services: {web: {image: x, x-anything: {a: 1}}}\n"
+ },
+ {
+  "name": "p178",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: 02:42:ac:11:00:02}}\n"
+ },
+ {
+  "name": "p179",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: 5000}}\n"
+ },
+ {
+  "name": "p180",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: 500}}\n"
+ },
+ {
+  "name": "p181",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: \"5\"}}\n"
+ },
+ {
+  "name": "p182",
+  "group": "probes",
+  "text": "services: {web: {image: x, user: \"1000:1000\"}}\n"
+ },
+ {
+  "name": "p183",
+  "group": "probes",
+  "text": "services: {web: {image: x}}\nsecrets: {s: {file: a, content: b}}"
+ },
+ {
+  "name": "p184",
+  "group": "probes",
+  "text": "services: {web: {image: x}}\nsecrets: {s: {}}"
+ },
+ {
+  "name": "p185",
+  "group": "probes",
+  "text": "services: {web: {image: x}}\nconfigs: {c: {external: true, file: a}}"
+ },
+ {
+  "name": "p186",
+  "group": "probes",
+  "text": "services: {web: {image: x}}\nnetworks: {n: {ipam: {config: {subnet: x}}}}"
+ },
+ {
+  "name": "p187",
+  "group": "probes",
+  "text": "services: {web: {image: x}}\nvolumes: {v: {external: perhaps}}"
+ },
+ {
+  "name": "p188",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: ['v:/v']}}\nvolumes: {v: {external: 'true'}}"
+ },
+ {
+  "name": "p189",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: ['v:/v']}}\nvolumes: {v: {external: {name: old}}}"
+ },
+ {
+  "name": "p190",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: ['v:/v']}}\nvolumes: {v: {external: true, name: other, driver: local}}"
+ },
+ {
+  "name": "p191",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: ['v:/v']}}\nvolumes: {v: {name: 5}}"
+ },
+ {
+  "name": "p192",
+  "group": "probes",
+  "text": "services: {web: {image: x, networks: [n]}}\nnetworks: {n: {driver_opts: {a: 1}, labels: [a=b], internal: 'true'}}"
+ },
+ {
+  "name": "p193",
+  "group": "probes",
+  "text": "services: {web: {image: x, networks: [n]}}\nnetworks: {n: {external: true, driver: bridge}}"
+ },
+ {
+  "name": "p194",
+  "group": "probes",
+  "text": "services: {web: {image: x, networks: [n]}}\nnetworks: {n: {name: 'My Net'}}"
+ },
+ {
+  "name": "p195",
+  "group": "probes",
+  "text": "- a\n- b\n"
+ },
+ {
+  "name": "p196",
+  "group": "probes",
+  "text": "services: [a]\n"
+ },
+ {
+  "name": "p197",
+  "group": "probes",
+  "text": "services:\n  web: nginx\n"
+ },
+ {
+  "name": "p198",
+  "group": "probes",
+  "text": "services:\n  web: {}\n"
+ },
+ {
+  "name": "p199",
+  "group": "probes",
+  "text": "services:\n  web:\n"
+ },
+ {
+  "name": "p200",
+  "group": "probes",
+  "text": "services:\n  'bad name!': {image: x}\n"
+ },
+ {
+  "name": "p201",
+  "group": "probes",
+  "text": "services:\n  Web_1.a-b: {image: x}\n"
+ },
+ {
+  "name": "p202",
+  "group": "probes",
+  "text": "services: {}\n"
+ },
+ {
+  "name": "p203",
+  "group": "probes",
+  "text": "services:\n"
+ },
+ {
+  "name": "p204",
+  "group": "probes",
+  "text": "name: 5\nservices: {web: {image: x}}\n"
+ },
+ {
+  "name": "p205",
+  "group": "probes",
+  "text": "name: [a]\nservices: {web: {image: x}}\n"
+ },
+ {
+  "name": "p206",
+  "group": "probes",
+  "text": "name: ''\nservices: {web: {image: x}}\n"
+ },
+ {
+  "name": "p207",
+  "group": "probes",
+  "text": "name: ok_name-1\nversion: '3'\nservices: {web: {image: x}}\n"
+ },
+ {
+  "name": "p208",
+  "group": "probes",
+  "text": "version: 3\nservices: {web: {image: x}}\n"
+ },
+ {
+  "name": "p209",
+  "group": "probes",
+  "text": "verison: 3\nservices: {web: {image: x}}\n"
+ },
+ {
+  "name": "p210",
+  "group": "probes",
+  "text": "x-top: 1\nservices: {web: {image: x}}\n"
+ },
+ {
+  "name": "p211",
+  "group": "probes",
+  "text": "services: {web: {image: x}}\nvolumes: {'bad vol!': {}}\n"
+ },
+ {
+  "name": "p212",
+  "group": "probes",
+  "text": "services:\n  web:\n    image: x\n    image: y\n"
+ },
+ {
+  "name": "p213",
+  "group": "probes",
+  "text": "services:\n  web: &w {image: x}\n  two: *w\n  three: {<<: *w, user: u}\n"
+ },
+ {
+  "name": "p214",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, extends: web}\n"
+ },
+ {
+  "name": "p215",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, extends: ghost}\n"
+ },
+ {
+  "name": "p216",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, extends: {file: gone.yaml, service: b}}\n"
+ },
+ {
+  "name": "p217",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, extends: {file: x.yaml}}\n"
+ },
+ {
+  "name": "p218",
+  "group": "probes",
+  "text": "services: {a: {extends: b}, b: {extends: {service: a}}}\n"
+ },
+ {
+  "name": "p219",
+  "group": "probes",
+  "text": "include: [missing.yaml]\nservices: {}\n"
+ },
+ {
+  "name": "p220",
+  "group": "probes",
+  "text": "include: {path: a.yaml}\n"
+ },
+ {
+  "name": "p221",
+  "group": "probes",
+  "text": "include: [compose.yaml]\nservices: {web: {image: x}}\n"
+ },
+ {
+  "name": "p222",
+  "group": "probes",
+  "text": "services:\n  a: {image: x, depends_on: [a]}\n"
+ },
+ {
+  "name": "p223",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, secrets: [nope]}\n"
+ },
+ {
+  "name": "p224",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, configs: [{source: nope}]}\n"
+ },
+ {
+  "name": "p225",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, build: {context: ., secrets: [nope]}}\n"
+ },
+ {
+  "name": "p226",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: '${'}}\n"
+ },
+ {
+  "name": "p227",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: '${}'}}\n"
+ },
+ {
+  "name": "p228",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: '${ A}'}}\n"
+ },
+ {
+  "name": "p229",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: '${1A}'}}\n"
+ },
+ {
+  "name": "p230",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: '${A:}'}}\n"
+ },
+ {
+  "name": "p231",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: '${A/x}'}}\n"
+ },
+ {
+  "name": "p232",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: \"${A:-a\\nb}\"}}\n"
+ },
+ {
+  "name": "p233",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: '${A:-x}}'}}\n"
+ },
+ {
+  "name": "p234",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: '${A:-{}'}}\n"
+ },
+ {
+  "name": "p235",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: '${A:-a} ${B:-{b} ${C:-c}'}}\n"
+ },
+ {
+  "name": "p236",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: '${A?}'}}\n"
+ },
+ {
+  "name": "p237",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {'${K}': v}}\n"
+ },
+ {
+  "name": "p238",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, labels: {'a': '$'}}\n"
+ },
+ {
+  "name": "p239",
+  "group": "probes",
+  "text": "services:\n  web: {image: x}\nconfigs: {c: {file: a, content: b}}\n"
+ },
+ {
+  "name": "p240",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, configs: [c]}\nconfigs: {c: {file: a, content: b}}\n"
+ },
+ {
+  "name": "p241",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, environment: {A: .inf}}\n"
+ },
+ {
+  "name": "p242",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, labels: {a: 1}, user: !!str 1000}\n"
+ },
+ {
+  "name": "p243",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, command: echo $(date) $$(date)}\n"
+ },
+ {
+  "name": "p244",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, command: \"echo a\\\\nb c\\\\\\\\d\"}\n"
+ },
+ {
+  "name": "p245",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, healthcheck: {test: echo a\\nb}}\n"
+ },
+ {
+  "name": "p246",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, volumes: ['./a:/x', './b:/x/']}\n"
+ },
+ {
+  "name": "p247",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, ports: ['80:80', '0.0.0.0:80:80', '80:80/udp', {target: 80, published: 80}]}\n"
+ },
+ {
+  "name": "p248",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, secrets: [s, {source: s, target: /run/secrets/s}]}\nsecrets: {s: {file: f}}\n"
+ },
+ {
+  "name": "p249",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, networks: {default: {aliases: [a, a, b]}}}\n"
+ },
+ {
+  "name": "p250",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, security_opt: [a, a]}\n"
+ },
+ {
+  "name": "p251",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, extra_hosts: [\"a=1.1.1.1\", \"a=2.2.2.2\"]}\n"
+ },
+ {
+  "name": "p252",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, depends_on: {db: {condition: service_started, required: false}}}\n"
+ },
+ {
+  "name": "p253",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, mem_limit: 5}\n---\nservices:\n  web: {user: u}\n  two: {image: y}\n"
+ },
+ {
+  "name": "p254",
+  "group": "probes",
+  "text": "---\n"
+ },
+ {
+  "name": "p255",
+  "group": "probes",
+  "text": "services:\n  web: {image: x}\n---\n"
+ },
+ {
+  "name": "p256",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, build: {args: {A: }}}\n"
+ },
+ {
+  "name": "p257",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, tty: TRUE, init: \"TRUE\", privileged: \"1\", read_only: \"T\"}\n"
+ },
+ {
+  "name": "p258",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, stop_grace_period: 1h30m, healthcheck: {interval: 1.5s, timeout: 1µs}}\n"
+ },
+ {
+  "name": "p259",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, stop_grace_period: \"1.5\"}\n"
+ },
+ {
+  "name": "p260",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, shm_size: 1.5gb, mem_limit: 2G, mem_reservation: 1mib, memswap_limit: 3 gb}\n"
+ },
+ {
+  "name": "p261",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, shm_size: 1 000}\n"
+ },
+ {
+  "name": "p262",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, scale: 0}\n"
+ },
+ {
+  "name": "p263",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, restart: \"on-failure:3\", network_mode: none}\n"
+ },
+ {
+  "name": "p264",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, tty: \"TRUE\"}\n"
+ },
+ {
+  "name": "p265",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, tty: \"Yes\"}\n"
+ },
+ {
+  "name": "p266",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, tty: \"y\"}\n"
+ },
+ {
+  "name": "p267",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, tty: \"N\"}\n"
+ },
+ {
+  "name": "p268",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, tty: \"Off\"}\n"
+ },
+ {
+  "name": "p269",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, tty: \"0\"}\n"
+ },
+ {
+  "name": "p270",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, tty: \"t\"}\n"
+ },
+ {
+  "name": "p271",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, tty: \"False\"}\n"
+ },
+ {
+  "name": "p272",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, tty: \"\"}\n"
+ },
+ {
+  "name": "p273",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, volumes_from: [two, two]}\n  two: {image: y}\n"
+ },
+ {
+  "name": "p274",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, volumes_from: [\"two:ro\", \"container:outside\"]}\n  two: {image: y}\n"
+ },
+ {
+  "name": "p275",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, links: [\"two:alias\", two]}\n  two: {image: y}\n"
+ },
+ {
+  "name": "p276",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, pid: \"service:two\", ipc: \"service:two\"}\n  two: {image: y}\n"
+ },
+ {
+  "name": "p277",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, deploy: {replicas: 0}, container_name: c}\n"
+ },
+ {
+  "name": "p278",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, scale: 1, deploy: {replicas: 1}, container_name: c}\n"
+ },
+ {
+  "name": "p279",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, healthcheck: {test: [NONE], interval: 5s}}\n"
+ },
+ {
+  "name": "p280",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, healthcheck: {disable: true, test: [CMD, a]}}\n"
+ },
+ {
+  "name": "p281",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, cap_add: [A, A], cap_drop: [B, B], dns_search: [a, a], tmpfs: [/a, /a], profiles: [p, p]}\n"
+ },
+ {
+  "name": "p282",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, devices: [\"/dev/a:/dev/x\", \"/dev/b:/dev/x\"]}\n"
+ },
+ {
+  "name": "p283",
+  "group": "probes",
+  "text": "services:\n  web: {image: x, env_file: [a.env, a.env]}\n"
+ }
+]

@@ -1,0 +1,145 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "and": {
+    "command": [
+     "echo",
+     "a"
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "backslash": {
+    "command": [
+     "echo",
+     "a b",
+     "c\\d",
+     "e\\f",
+     "g\nh"
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "blank": {
+    "command": [],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "empty_args": {
+    "command": [
+     "echo",
+     "",
+     "",
+     "end"
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "entry": {
+    "command": [],
+    "entrypoint": [
+     "/bin/sh",
+     "-c",
+     "exec \"$$@\"",
+     "--"
+    ],
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "health": {
+    "command": null,
+    "entrypoint": null,
+    "healthcheck": {
+     "test": [
+      "CMD-SHELL",
+      "curl -f http://localhost && echo ok"
+     ]
+    },
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "pipe": {
+    "command": [
+     "cat",
+     "/etc/hosts"
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "quotes": {
+    "command": [
+     "sh",
+     "-c",
+     "echo 'in single' && echo \"escaped\"",
+     "tail"
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "redirect": {
+    "command": [
+     "run"
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "semicolon": {
+    "command": [
+     "echo",
+     "a"
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "subst": {
+    "command": [
+     "echo",
+     "$$(date +%s)",
+     "`uname -a`",
+     "$$HOME"
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

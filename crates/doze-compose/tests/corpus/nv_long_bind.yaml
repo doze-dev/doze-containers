@@ -1,0 +1,22 @@
+services:
+  app:
+    image: busybox
+    volumes:
+      - type: bind
+        source: ./plain
+        target: /plain
+      - type: bind
+        source: ./with
+        target: /with
+        bind: {}
+      - type: bind
+        source: ./never
+        target: /never
+        bind:
+          create_host_path: false
+      - ./short:/short
+      - type: volume
+        target: /anon
+      - type: bind
+        source: /abs/../abs2
+        target: /x/../y/

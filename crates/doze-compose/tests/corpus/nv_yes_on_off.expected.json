@@ -1,0 +1,34 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "environment": {
+     "A": "yes",
+     "B": "on",
+     "C": "off",
+     "D": "No",
+     "E": "y",
+     "F": null,
+     "G": null
+    },
+    "image": "busybox",
+    "labels": {
+     "enabled": "yes"
+    },
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

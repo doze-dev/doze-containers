@@ -1,0 +1,7 @@
+services:
+  app:
+    command:
+    entrypoint: []
+    user:
+    environment:
+    ports: []

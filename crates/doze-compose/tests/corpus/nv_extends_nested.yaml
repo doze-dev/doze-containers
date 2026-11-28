@@ -1,0 +1,10 @@
+# extends through two other files, each in its own directory.
+services:
+  app:
+    extends:
+      file: a/svc.yaml
+      service: svc
+    environment:
+      LEVEL: main
+    volumes:
+      - ./main:/main

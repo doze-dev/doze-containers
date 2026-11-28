@@ -1,0 +1,78 @@
+services:
+  edge:
+    image: acme/edge
+    ports:
+      - "3000"
+      - 8000
+      - "3000-3005"
+      - "8000:8000"
+      - "9090-9091:8080-8081"
+      - "49100:22"
+      - "8000-9000:80"
+      - "127.0.0.1:8001:8001"
+      - "127.0.0.1:5000-5010:5000-5010"
+      - "127.0.0.1::5000"
+      - "6060:6060/udp"
+      - "12400-12500:1240"
+      - "[::1]:6001:6001"
+      - "[::]:53:53/udp"
+      - target: 80
+        host_ip: 127.0.0.1
+        published: "8080"
+        protocol: tcp
+        app_protocol: http
+        mode: host
+        name: web
+      - target: 443
+        published: "8443-8450"
+      - target: 9000
+    expose:
+      - "3000"
+      - 8000-8010
+      - 53/udp
+    volumes:
+      - /var/run/postgres/postgres.sock:/var/run/postgres/postgres.sock
+      - dbdata:/var/lib/postgresql/data
+      - /anonymous/data
+      - ./relative:/rel
+      - ../sibling:/sibling:ro
+      - ~/.aws:/root/.aws:ro
+      - .:/workspace:cached
+      - ./code:/code:delegated,z
+      - ./priv:/priv:Z,rshared
+      - cache:/cache:nocopy
+      - ./rw:/rw:rw
+      - type: bind
+        source: ./static
+        target: /opt/app/static
+        read_only: true
+        bind:
+          propagation: rslave
+          create_host_path: false
+          selinux: z
+      - type: volume
+        source: dbdata
+        target: /backup/
+        volume:
+          nocopy: true
+          subpath: backups
+      - type: tmpfs
+        target: /run/scratch
+        tmpfs:
+          size: 64m
+          mode: 01777
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+    tmpfs:
+      - /run
+      - /tmp:size=64m,mode=1777
+volumes:
+  dbdata:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /mnt/fast
+  cache:
+    external: true

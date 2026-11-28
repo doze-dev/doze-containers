@@ -1,0 +1,14 @@
+services:
+  list:
+    image: busybox
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "a.local=10.0.0.1"
+      - "v6.local=[::1]"
+      - "v6c.local:::1"
+      - "multi.local=10.0.0.2,10.0.0.3"
+  map:
+    image: busybox
+    extra_hosts:
+      b.local: 10.0.0.4
+      c.local: [10.0.0.5, "::2"]

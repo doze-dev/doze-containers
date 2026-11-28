@@ -1,0 +1,32 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "environment": {
+     "DECIMAL": "1.10",
+     "HEX": "0x10"
+    },
+    "extra_hosts": [
+     "a.local=10.0.0.1"
+    ],
+    "image": "busybox",
+    "labels": {
+     "version": "1.10"
+    },
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

@@ -1,0 +1,6 @@
+services:
+  app:
+    image: busybox
+    volumes: [data:/data]
+volumes:
+  data:

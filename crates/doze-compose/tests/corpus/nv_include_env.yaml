@@ -1,0 +1,8 @@
+# What an included project sees of the environment.
+include:
+  - path: inc/compose.yaml
+  - path: other/compose.yaml
+    env_file: other/custom.env
+services:
+  main:
+    image: "main:${TAG:-none}-${ONLY_INC:-none}"

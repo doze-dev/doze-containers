@@ -1,0 +1,52 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "build": {
+     "context": "/proj/a/ctx",
+     "dockerfile": "Dockerfile"
+    },
+    "command": null,
+    "entrypoint": null,
+    "environment": {
+     "FROM_A": "yes",
+     "FROM_B": "yes",
+     "IN_B_ENV": "1",
+     "LEVEL": "main"
+    },
+    "image": "base:9",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "bind": {},
+      "source": "/proj/b/b-data",
+      "target": "/b",
+      "type": "bind"
+     },
+     {
+      "bind": {},
+      "source": "/proj/a/a-data",
+      "target": "/a",
+      "type": "bind"
+     },
+     {
+      "bind": {},
+      "source": "/proj/main",
+      "target": "/main",
+      "type": "bind"
+     }
+    ]
+   }
+  }
+ },
+ "ok": true
+}

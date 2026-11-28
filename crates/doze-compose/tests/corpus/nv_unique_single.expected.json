@@ -1,0 +1,73 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "cap_add": [
+     "NET_ADMIN",
+     "SYS_TIME"
+    ],
+    "command": null,
+    "dns": [
+     "1.1.1.1"
+    ],
+    "entrypoint": null,
+    "environment": {
+     "A": "2",
+     "S": "1"
+    },
+    "expose": [
+     "90"
+    ],
+    "image": "busybox",
+    "labels": {
+     "x": "2"
+    },
+    "networks": {
+     "default": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "80",
+      "target": 80
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "81",
+      "target": 80
+     }
+    ],
+    "volumes": [
+     {
+      "bind": {},
+      "read_only": true,
+      "source": "/proj/b",
+      "target": "/data",
+      "type": "bind"
+     },
+     {
+      "source": "named",
+      "target": "/keep",
+      "type": "volume",
+      "volume": {}
+     }
+    ]
+   }
+  },
+  "volumes": {
+   "named": {
+    "name": "proj_named"
+   }
+  }
+ },
+ "ok": true
+}

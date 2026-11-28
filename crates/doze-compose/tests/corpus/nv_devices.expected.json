@@ -1,0 +1,54 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "devices": [
+     {
+      "permissions": "rwm",
+      "source": "/dev/a",
+      "target": "/dev/a"
+     },
+     {
+      "permissions": "rwm",
+      "source": "/dev/b",
+      "target": "/dev/bb"
+     },
+     {
+      "permissions": "rwm",
+      "source": "/dev/c",
+      "target": "rw"
+     },
+     {
+      "permissions": "r",
+      "source": "/dev/d",
+      "target": "/dev/dd"
+     },
+     {
+      "permissions": "rwm",
+      "source": "vendor.com/class=name",
+      "target": "vendor.com/class=name"
+     },
+     {
+      "permissions": "rw",
+      "source": "/dev/e",
+      "target": "/dev/ee"
+     }
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

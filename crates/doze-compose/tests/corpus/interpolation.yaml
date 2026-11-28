@@ -1,0 +1,27 @@
+name: ${STACK_NAME:-demo}
+services:
+  app:
+    image: "${REGISTRY:-docker.io}/acme/app:${TAG}"
+    container_name: ${COMPOSE_PROJECT_NAME}-app
+    ports:
+      - "${APP_PORT:-8000}:8000"
+      - ${METRICS_BIND-127.0.0.1}:9090:9090
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      GREETING: "hello $USER_NAME, that costs $$5"
+      OPTIONAL: ${NOT_SET}
+      WITH_ALT: ${DEBUG:+--verbose}
+      NESTED: ${PRIMARY_URL:-${FALLBACK_URL:-http://localhost}}
+      PASSTHROUGH:
+    command: sh -c 'echo "$$HOSTNAME" && exec app --replicas=${REPLICAS}'
+    mem_limit: ${MEM:-256m}
+    read_only: ${READ_ONLY:-false}
+    healthcheck:
+      test: ["CMD-SHELL", "test -n \"$${HOME}\""]
+      interval: ${HC_INTERVAL:-15s}
+    volumes:
+      - ${DATA_DIR:-./data}:/data
+  worker:
+    image: acme/worker
+    deploy:
+      replicas: ${REPLICAS}

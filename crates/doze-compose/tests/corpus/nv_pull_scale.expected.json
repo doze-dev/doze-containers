@@ -1,0 +1,62 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "cap_add": [
+     "ALL"
+    ],
+    "cap_drop": [
+     "NET_RAW"
+    ],
+    "command": null,
+    "cpus": 0.5,
+    "dns": [
+     "8.8.8.8"
+    ],
+    "entrypoint": null,
+    "image": "busybox",
+    "mem_limit": "1073741824",
+    "memswap_limit": "-1",
+    "networks": {
+     "default": null
+    },
+    "pull_policy": "missing",
+    "scale": 3,
+    "shm_size": "67108864",
+    "stop_signal": "SIGUSR1",
+    "tmpfs": [
+     "/run"
+    ],
+    "ulimits": {
+     "nofile": 1024,
+     "nproc": {
+      "hard": 20,
+      "soft": 10
+     }
+    }
+   },
+   "repl": {
+    "command": null,
+    "deploy": {
+     "placement": {},
+     "replicas": 2,
+     "resources": {}
+    },
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    },
+    "scale": 2
+   }
+  }
+ },
+ "ok": true
+}

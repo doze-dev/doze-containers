@@ -1,0 +1,16 @@
+# environment over env_file, files in order, and bare names.
+services:
+  app:
+    image: busybox
+    env_file:
+      - first.env
+      - second.env
+      - path: missing.env
+        required: false
+    environment:
+      - FROM_ENVIRONMENT=environment
+      - BOTH=environment
+      - BARE_SET
+      - BARE_UNSET
+      - BARE_UNSET_IN_FILE
+      - EMPTY=

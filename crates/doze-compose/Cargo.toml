@@ -1,0 +1,22 @@
+[package]
+name = "doze-compose"
+version = "0.0.0"
+description = "A reader for Compose files for Doze Containers: merge, include, extends, interpolation, a typed model and project resolution. No runtime, no network, no disk."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+# The YAML reader the rest of the workspace already uses; its event API exposes tags (`!reset`, `!override`) and line numbers.
+yaml-rust2 = "0.13"
+
+[dev-dependencies]
+proptest = "1"

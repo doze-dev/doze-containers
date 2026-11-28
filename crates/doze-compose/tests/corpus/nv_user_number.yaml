@@ -1,0 +1,5 @@
+services:
+  app:
+    image: busybox
+    user: 1000
+    working_dir: /srv

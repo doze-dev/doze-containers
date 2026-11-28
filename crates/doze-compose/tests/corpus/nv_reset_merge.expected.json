@@ -1,0 +1,51 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "deploy": {
+     "placement": {},
+     "replicas": 2,
+     "resources": {
+      "reservations": {
+       "memory": "67108864"
+      }
+     }
+    },
+    "entrypoint": null,
+    "environment": {
+     "B": "2",
+     "C": "3"
+    },
+    "image": "busybox",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "bind": {},
+      "source": "/proj/c",
+      "target": "/c",
+      "type": "bind"
+     }
+    ]
+   },
+   "db": {
+    "command": null,
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

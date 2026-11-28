@@ -1,0 +1,13 @@
+services:
+  shared:
+    image: from-included
+    environment:
+      WHO: included
+      ONLY: included
+    volumes:
+      - ./local:/local
+  theirs:
+    image: busybox
+volumes:
+  data:
+    name: included-data

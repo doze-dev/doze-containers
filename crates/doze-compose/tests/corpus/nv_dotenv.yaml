@@ -1,0 +1,28 @@
+# Every value comes from the project's .env file, through interpolation.
+services:
+  app:
+    image: busybox
+    environment:
+      PLAIN: "[${PLAIN}]"
+      SPACED: "[${SPACED}]"
+      INLINE: "[${INLINE}]"
+      HASH: "[${HASH}]"
+      DQ: "[${DQ}]"
+      SQ: "[${SQ}]"
+      DQ_COMMENT: "[${DQ_COMMENT}]"
+      ESCAPES: "[${ESCAPES}]"
+      DOLLAR: "[${DOLLAR}]"
+      SQ_DOLLAR: "[${SQ_DOLLAR}]"
+      REF: "[${REF}]"
+      REF_DEFAULT: "[${REF_DEFAULT}]"
+      EXPORTED: "[${EXPORTED}]"
+      COLON: "[${COLON}]"
+      EMPTY: "[${EMPTY}]"
+      MULTI: "[${MULTI}]"
+      HOST_WINS: "[${HOST_WINS}]"
+      FROM_HOST_REF: "[${FROM_HOST_REF}]"
+      LATER: "[${LATER}]"
+      SQ_ESC: "[${SQ_ESC}]"
+      OCT: "[${OCT}]"
+      EQ: "[${EQ}]"
+      INHERITED: "[${INHERITED-unset}]"

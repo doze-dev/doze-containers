@@ -1,0 +1,7 @@
+services:
+  app:
+    image: busybox
+    depends_on: [tool]
+  tool:
+    image: busybox
+    profiles: [tools]

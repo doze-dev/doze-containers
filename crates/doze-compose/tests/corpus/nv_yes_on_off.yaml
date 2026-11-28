@@ -1,0 +1,14 @@
+# YAML 1.1 booleans as environment values and labels.
+services:
+  app:
+    image: busybox
+    environment:
+      A: yes
+      B: on
+      C: off
+      D: No
+      E: y
+      F: ~
+      G: Null
+    labels:
+      enabled: yes

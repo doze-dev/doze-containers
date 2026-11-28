@@ -1,0 +1,4 @@
+{
+ "error": "error while interpolating services.app.environment.DB_PASSWORD: required variable DB_PASSWORD is missing a value: set DB_PASSWORD in .env\nerror while interpolating services.worker.deploy.replicas: failed to cast to expected type: strconv.Atoi: parsing \"\": invalid syntax",
+ "ok": false
+}

@@ -1,0 +1,91 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "back": {
+    "ipam": {},
+    "name": "proj_back"
+   },
+   "front": {
+    "ipam": {},
+    "name": "proj_front"
+   }
+  },
+  "services": {
+   "db": {
+    "command": null,
+    "entrypoint": null,
+    "image": "postgres:16",
+    "networks": {
+     "back": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "5432",
+      "target": 5432
+     }
+    ]
+   },
+   "web": {
+    "build": {
+     "context": "/proj/web",
+     "dockerfile": "Dockerfile"
+    },
+    "cap_add": [
+     "NET_BIND_SERVICE",
+     "SYS_PTRACE"
+    ],
+    "command": [
+     "serve",
+     "--debug"
+    ],
+    "dns": [
+     "1.1.1.1",
+     "8.8.8.8"
+    ],
+    "entrypoint": null,
+    "environment": {
+     "LOG_LEVEL": "warn"
+    },
+    "healthcheck": {
+     "interval": "30s",
+     "test": [
+      "NONE"
+     ]
+    },
+    "image": "acme/web:latest",
+    "labels": {
+     "com.acme.debug": "true",
+     "com.acme.tier": "frontend"
+    },
+    "logging": {
+     "driver": "syslog"
+    },
+    "networks": {
+     "back": {
+      "aliases": [
+       "web-internal"
+      ]
+     },
+     "front": null
+    },
+    "volumes": [
+     {
+      "source": "web-data",
+      "target": "/data",
+      "type": "volume",
+      "volume": {}
+     }
+    ]
+   }
+  },
+  "volumes": {
+   "web-data": {
+    "name": "proj_web-data"
+   }
+  }
+ },
+ "ok": true
+}

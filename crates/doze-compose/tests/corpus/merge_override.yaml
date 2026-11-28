@@ -1,0 +1,28 @@
+services:
+  web:
+    command: serve --debug
+    environment:
+      - LOG_LEVEL=debug
+      - DEBUGGER
+    ports:
+      - "9229:9229"
+    volumes:
+      - ./src:/app/src
+      - ./config.dev:/etc/web
+    labels:
+      - com.acme.debug=true
+    dns:
+      - 8.8.8.8
+    healthcheck:
+      test: ["NONE"]
+    logging:
+      options:
+        max-file: "3"
+    networks:
+      back:
+        aliases: [web-internal]
+    cap_add: [SYS_PTRACE, NET_BIND_SERVICE]
+    build: ./web
+  db:
+    ports:
+      - "5432:5432"

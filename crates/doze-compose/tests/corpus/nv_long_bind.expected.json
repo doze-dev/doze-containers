@@ -1,0 +1,58 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    },
+    "volumes": [
+     {
+      "source": "/proj/plain",
+      "target": "/plain",
+      "type": "bind"
+     },
+     {
+      "bind": {},
+      "source": "/proj/with",
+      "target": "/with",
+      "type": "bind"
+     },
+     {
+      "bind": {
+       "create_host_path": false
+      },
+      "source": "/proj/never",
+      "target": "/never",
+      "type": "bind"
+     },
+     {
+      "bind": {},
+      "source": "/proj/short",
+      "target": "/short",
+      "type": "bind"
+     },
+     {
+      "target": "/anon",
+      "type": "volume"
+     },
+     {
+      "source": "/abs/../abs2",
+      "target": "/y",
+      "type": "bind"
+     }
+    ]
+   }
+  }
+ },
+ "ok": true
+}

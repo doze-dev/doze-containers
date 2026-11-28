@@ -1,0 +1,4 @@
+{
+ "error": "service app declares mutually exclusive `network_mode` and `networks`: invalid compose project",
+ "ok": false
+}

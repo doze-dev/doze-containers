@@ -1,0 +1,83 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "depends_on": {
+     "db": {
+      "condition": "service_started",
+      "required": true
+     }
+    },
+    "entrypoint": null,
+    "image": "acme/app",
+    "networks": {
+     "default": null
+    }
+   },
+   "db": {
+    "command": null,
+    "entrypoint": null,
+    "image": "postgres:16",
+    "networks": {
+     "default": null
+    }
+   },
+   "e2e": {
+    "command": null,
+    "depends_on": {
+     "app": {
+      "condition": "service_started",
+      "required": true
+     },
+     "mailhog": {
+      "condition": "service_started",
+      "required": true
+     }
+    },
+    "entrypoint": null,
+    "image": "acme/e2e",
+    "networks": {
+     "default": null
+    },
+    "profiles": [
+     "test"
+    ]
+   },
+   "mailhog": {
+    "command": null,
+    "entrypoint": null,
+    "image": "mailhog/mailhog",
+    "networks": {
+     "default": null
+    },
+    "profiles": [
+     "debug",
+     "mail"
+    ]
+   },
+   "reporter": {
+    "command": null,
+    "depends_on": {
+     "tracer": {
+      "condition": "service_started",
+      "required": false
+     }
+    },
+    "entrypoint": null,
+    "image": "acme/reporter",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

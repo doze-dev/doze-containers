@@ -1,0 +1,124 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "back": {
+    "ipam": {},
+    "name": "proj_back"
+   },
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "base": {
+    "command": null,
+    "container_name": "base-one",
+    "depends_on": {
+     "db": {
+      "condition": "service_healthy",
+      "required": true
+     }
+    },
+    "entrypoint": null,
+    "healthcheck": {
+     "test": [
+      "CMD",
+      "true"
+     ]
+    },
+    "image": "busybox",
+    "links": [
+     "db"
+    ],
+    "networks": {
+     "back": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "80",
+      "target": 80
+     }
+    ],
+    "profiles": [
+     "tools"
+    ],
+    "restart": "always",
+    "volumes_from": [
+     "db"
+    ]
+   },
+   "cache": {
+    "command": null,
+    "entrypoint": null,
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   },
+   "child": {
+    "command": [
+     "child"
+    ],
+    "container_name": "child-one",
+    "depends_on": {
+     "cache": {
+      "condition": "service_started",
+      "required": true
+     },
+     "db": {
+      "condition": "service_healthy",
+      "required": true
+     }
+    },
+    "entrypoint": null,
+    "healthcheck": {
+     "test": [
+      "CMD",
+      "true"
+     ]
+    },
+    "image": "busybox",
+    "links": [
+     "db"
+    ],
+    "networks": {
+     "back": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "80",
+      "target": 80
+     }
+    ],
+    "profiles": [
+     "tools"
+    ],
+    "restart": "always",
+    "volumes_from": [
+     "db"
+    ]
+   },
+   "db": {
+    "command": null,
+    "entrypoint": null,
+    "healthcheck": {
+     "test": [
+      "CMD",
+      "true"
+     ]
+    },
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

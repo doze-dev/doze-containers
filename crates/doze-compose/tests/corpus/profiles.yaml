@@ -1,0 +1,30 @@
+services:
+  app:
+    image: acme/app
+    depends_on: [db]
+  db:
+    image: postgres:16
+  adminer:
+    image: adminer
+    profiles: [debug]
+    depends_on: [db]
+  mailhog:
+    image: mailhog/mailhog
+    profiles: ["debug", "mail"]
+  e2e:
+    image: acme/e2e
+    profiles: [test]
+    depends_on:
+      app:
+        condition: service_started
+      mailhog:
+        condition: service_started
+  tracer:
+    image: jaegertracing/all-in-one
+    profiles: [observability]
+  reporter:
+    image: acme/reporter
+    depends_on:
+      tracer:
+        condition: service_started
+        required: false

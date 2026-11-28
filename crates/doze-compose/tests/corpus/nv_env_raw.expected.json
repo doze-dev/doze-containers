@@ -1,0 +1,4 @@
+{
+ "error": "failed to parse env_file /proj/raw.env: variable 'export EXP' contains whitespaces",
+ "ok": false
+}

@@ -1,0 +1,2 @@
+The *.expected.json files in this directory were recorded by tests/oracle/record.py with:
+Docker Compose version 5.4.0

@@ -1,0 +1,12 @@
+include:
+  - inc/compose.yaml
+services:
+  shared:
+    image: from-main
+    environment:
+      WHO: main
+  mine:
+    image: busybox
+volumes:
+  data:
+    name: main-data

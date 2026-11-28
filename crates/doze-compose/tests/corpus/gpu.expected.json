@@ -1,0 +1,123 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "inference": {
+    "command": null,
+    "deploy": {
+     "placement": {},
+     "resources": {
+      "reservations": {
+       "devices": [
+        {
+         "capabilities": [
+          "gpu",
+          "compute"
+         ],
+         "device_ids": [
+          "0",
+          "GPU-3a23c669"
+         ],
+         "driver": "nvidia",
+         "options": {
+          "virtualization": "false"
+         }
+        },
+        {
+         "capabilities": [
+          "tpu"
+         ],
+         "count": 2
+        }
+       ]
+      }
+     }
+    },
+    "devices": [
+     {
+      "permissions": "rwm",
+      "source": "/dev/dri",
+      "target": "/dev/dri"
+     },
+     {
+      "permissions": "rw",
+      "source": "/dev/ttyUSB0",
+      "target": "/dev/ttyUSB0"
+     },
+     {
+      "permissions": "rwm",
+      "source": "/dev/fuse",
+      "target": "/dev/fuse"
+     }
+    ],
+    "entrypoint": null,
+    "gpus": [
+     {
+      "count": -1
+     }
+    ],
+    "image": "ollama/ollama",
+    "networks": {
+     "default": null
+    },
+    "runtime": "nvidia"
+   },
+   "trainer": {
+    "command": [
+     "python",
+     "train.py"
+    ],
+    "deploy": {
+     "placement": {},
+     "resources": {
+      "limits": {
+       "cpus": 8,
+       "memory": "34359738368",
+       "pids": 2048
+      },
+      "reservations": {
+       "cpus": 0.5,
+       "devices": [
+        {
+         "capabilities": [
+          "gpu"
+         ],
+         "count": -1,
+         "driver": "nvidia"
+        }
+       ],
+       "memory": "536870912"
+      }
+     },
+     "restart_policy": {
+      "condition": "on-failure",
+      "delay": "5s",
+      "max_attempts": 3,
+      "window": "2m0s"
+     }
+    },
+    "entrypoint": null,
+    "image": "pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime",
+    "ipc": "host",
+    "networks": {
+     "default": null
+    },
+    "shm_size": "8589934592",
+    "ulimits": {
+     "memlock": -1,
+     "nofile": {
+      "hard": 1048576,
+      "soft": 65536
+     }
+    }
+   }
+  }
+ },
+ "ok": true
+}

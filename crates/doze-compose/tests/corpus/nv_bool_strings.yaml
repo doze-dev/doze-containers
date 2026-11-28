@@ -1,0 +1,5 @@
+services:
+  app:
+    image: busybox
+    tty: "true"
+    read_only: "false"

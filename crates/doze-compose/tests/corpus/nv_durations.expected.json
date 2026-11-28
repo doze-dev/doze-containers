@@ -1,0 +1,33 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "healthcheck": {
+     "interval": "1m30s",
+     "start_interval": "500ms",
+     "start_period": "24h0m0s",
+     "test": [
+      "CMD",
+      "true"
+     ],
+     "timeout": "250ms"
+    },
+    "image": "busybox",
+    "networks": {
+     "default": null
+    },
+    "stop_grace_period": "1h2m3s"
+   }
+  }
+ },
+ "ok": true
+}

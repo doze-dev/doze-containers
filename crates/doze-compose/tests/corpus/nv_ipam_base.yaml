@@ -1,0 +1,12 @@
+services:
+  app:
+    image: busybox
+    networks: [net]
+networks:
+  net:
+    ipam:
+      driver: default
+      config:
+        - subnet: 10.1.0.0/16
+          gateway: 10.1.0.1
+        - subnet: 10.2.0.0/16

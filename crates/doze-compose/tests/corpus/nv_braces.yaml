@@ -1,0 +1,21 @@
+# Braces and dollars inside interpolation.
+services:
+  app:
+    image: busybox
+    environment:
+      JSON_DEFAULT: ${UNSET:-{}}
+      JSON_OBJECT: '${UNSET:-{"a": 1}}'
+      TRAILING: ${UNSET:-a}b}
+      NESTED: ${UNSET:-${ALSO_UNSET:-deep}}
+      NESTED_SET: ${UNSET:-pre-${SET}-post}
+      LONE: "cost 5$"
+      DIGIT: "$1 and $-"
+      ESCAPED: "$${SET}"
+      TRIPLE: "$$$SET"
+      EMPTY_DEFAULT: "${UNSET:-}"
+      ALT: "${SET:+alt}|${UNSET:+alt}|${EMPTY+alt}|${EMPTY:+alt}"
+      DASH: "${EMPTY-d}|${EMPTY:-d}|${UNSET-d}"
+      CASE: "${set_lower:-none}"
+      TWO: "${SET}${SET}"
+      SPACE_DEFAULT: "${UNSET:-a b}"
+      QUESTION_OK: "${SET:?needed}"

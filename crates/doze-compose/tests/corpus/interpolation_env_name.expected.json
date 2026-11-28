@@ -1,0 +1,78 @@
+{
+ "config": {
+  "name": "from-env",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "from-env_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": [
+     "sh",
+     "-c",
+     "echo \"$$HOSTNAME\" && exec app --replicas=3"
+    ],
+    "container_name": "from-env-app",
+    "entrypoint": null,
+    "environment": {
+     "DB_PASSWORD": "s3cret",
+     "GREETING": "hello ada, that costs $$5",
+     "NESTED": "http://fallback",
+     "OPTIONAL": "",
+     "PASSTHROUGH": "from-host",
+     "WITH_ALT": "--verbose"
+    },
+    "healthcheck": {
+     "interval": "15s",
+     "test": [
+      "CMD-SHELL",
+      "test -n \"$${HOME}\""
+     ]
+    },
+    "image": "docker.io/acme/app:2.0",
+    "mem_limit": "268435456",
+    "networks": {
+     "default": null
+    },
+    "ports": [
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "8000",
+      "target": 8000
+     },
+     {
+      "mode": "ingress",
+      "protocol": "tcp",
+      "published": "9090",
+      "target": 9090
+     }
+    ],
+    "volumes": [
+     {
+      "bind": {},
+      "source": "/proj/data",
+      "target": "/data",
+      "type": "bind"
+     }
+    ]
+   },
+   "worker": {
+    "command": null,
+    "deploy": {
+     "placement": {},
+     "replicas": 3,
+     "resources": {}
+    },
+    "entrypoint": null,
+    "image": "acme/worker",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}

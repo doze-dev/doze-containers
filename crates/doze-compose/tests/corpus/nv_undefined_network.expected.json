@@ -1,0 +1,4 @@
+{
+ "error": "service \"app\" refers to undefined network nowhere: invalid compose project",
+ "ok": false
+}

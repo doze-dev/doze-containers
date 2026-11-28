@@ -1,0 +1,47 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "environment": {
+     "COLON": "[colon value]",
+     "DOLLAR": "[price $$5]",
+     "DQ": "[double quoted]",
+     "DQ_COMMENT": "[quoted # kept]",
+     "EMPTY": "[]",
+     "EQ": "[a=b=c]",
+     "ESCAPES": "[tab\there\nnew \"q\" back\\slash]",
+     "EXPORTED": "[yes]",
+     "FROM_HOST_REF": "[hv]",
+     "HASH": "[value#nocomment]",
+     "HOST_WINS": "[from-host]",
+     "INHERITED": "[unset]",
+     "INLINE": "[value]",
+     "LATER": "[]",
+     "MULTI": "[line one\nline two]",
+     "OCT": "[aAb]",
+     "PLAIN": "[plain]",
+     "REF": "[plain/sub]",
+     "REF_DEFAULT": "[dflt]",
+     "SPACED": "[spaced value]",
+     "SQ": "[single quoted]",
+     "SQ_DOLLAR": "[lit $$PLAIN $${PLAIN}]",
+     "SQ_ESC": "[it's]"
+    },
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true
+}
