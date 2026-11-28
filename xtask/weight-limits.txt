@@ -158,7 +158,10 @@ doze-cli 9000000 240 0
 # doze-kafka` on darwin arm64: 9,741,120 B (+100,112 B over the tail's 9,641,008 B: the gaps' own +100,144 B as before), 183 packages,
 # idle 7,280 KB (samples 7,264, 7,280, 7,280). Bytes: times CI's 1.3747 is 13,391,118 B on ubuntu x86_64, plus 5% = 14,060,674 B until
 # CI measures it (ceiling 15 MB). Idle unchanged: 11,880 KB.
-doze-kafka 14060674 183 11880 --listen 127.0.0.1:{port} --data-dir {data}
+# 2026-11-28, the doze-aws performance round (#193, review fix L5): doze-store now asks doze-runtime for its `heavy()` turns, so
+# `cargo tree` prints doze-runtime twice for doze-kafka (`doze-runtime (*)`, a repeat line). No package is added (the unique names
+# stay 140); 183 -> 184 counts the line. Bytes and idle unchanged (CI 2026-11-28: 13,848,616 B, idle 11,016 KB).
+doze-kafka 14060674 184 11880 --listen 127.0.0.1:{port} --data-dir {data}
 # 2026-11-14, with the schema registry too (Phase 10a, docs/port/phase10.md): 6,791,104 B on darwin arm64 (+216,800 B over the module's 6,574,304 B),
 # 171 packages (no third-party package), 7,248 KB idle. Times 1.36: about 9.24 MB on ubuntu x86_64, under this line (9,386,171 B), which does not move.
 # 2026-11-14, with Protobuf (Phase 10b, written here, no Protobuf crate): 6,857,840 B on darwin arm64 (+66,736 B), 171 packages (none added), 7,376 KB idle.
