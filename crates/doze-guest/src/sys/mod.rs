@@ -283,3 +283,36 @@ pub(crate) fn mount_setattr(mount: BorrowedFd<'_>, change: AttrChange) -> io::Re
         Err(io::Error::last_os_error())
     }
 }
+
+/// Binds a socket made with `AF_VSOCK` to `port` on any address of this machine (`VMADDR_CID_ANY`).
+///
+/// # Errors
+/// The kernel's refusal: no vsock transport, or the port is taken.
+#[allow(unsafe_code)]
+pub(crate) fn vsock_bind(socket: BorrowedFd<'_>, port: u32) -> io::Result<()> {
+    // SAFETY: an all-zero sockaddr_vm is a valid value of the type (integers and padding only).
+    let mut address: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
+    address.svm_family =
+        libc::sa_family_t::try_from(libc::AF_VSOCK).map_err(|_| io::ErrorKind::InvalidInput)?;
+    address.svm_port = port;
+    address.svm_cid = libc::VMADDR_CID_ANY;
+    let length = libc::socklen_t::try_from(size_of::<libc::sockaddr_vm>())
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: bind reads `length` bytes from the pointer, which is to a live, initialised sockaddr_vm of exactly
+    // that size; the descriptor is open (borrowed for the call).
+    let bound = unsafe { libc::bind(socket.as_raw_fd(), (&raw const address).cast(), length) };
+    if bound == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Puts `SIGPIPE` back to its default (to end the process). Rust's runtime ignores it in the agent, an ignored
+/// signal stays ignored across `execve`, and a container's program must start as it would under any shell.
+#[allow(unsafe_code)]
+pub(crate) fn default_sigpipe() {
+    // SAFETY: signal with SIG_DFL installs no handler and passes no pointer of ours; it only resets the
+    // disposition of one signal for this process, which is about to execve.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+}

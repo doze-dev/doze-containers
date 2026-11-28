@@ -117,3 +117,91 @@ fn after_shutdown_everything_is_refused() {
     assert!(agent.is_shut_down());
     assert_eq!(code(ask(&mut agent, prepare("c"))), ErrorCode::Conflict);
 }
+
+#[test]
+#[allow(clippy::too_many_lines)] // WHY: one scripted state of three containers, read top to bottom
+fn list_says_what_is_held_for_an_engine_that_was_away() {
+    use doze_containers_proto::guest::{ContainerState, Listing, ProcessListing};
+    let mut agent = Agent::new(Fake::default());
+    for c in ["idle", "job", "web"] {
+        ask(&mut agent, prepare(c)).unwrap();
+    }
+    let web = started(ask(&mut agent, start("web", "tw")));
+    let side = started(ask(&mut agent, exec("web", "tx")));
+    let job = started(ask(&mut agent, start("job", "tj")));
+    ask(
+        &mut agent,
+        Op::Freeze {
+            container: "web".into(),
+        },
+    )
+    .unwrap();
+    agent.runtime().streams.insert("tw".into(), (512, 0));
+    agent.runtime().streams.insert("tj".into(), (0, 4096));
+    agent.runtime().oom.insert("job".into());
+    agent.runtime().running.remove(&job);
+    let Some(Frame::Event(Event::Exited { dropped_bytes, .. })) =
+        agent.exited(job, ExitStatus::Signal(9))
+    else {
+        panic!()
+    };
+    assert_eq!(
+        dropped_bytes, 4096,
+        "an exit says what of its output was thrown away"
+    );
+    let Ok(Answer::Listed(listed)) = ask(&mut agent, Op::List) else {
+        panic!()
+    };
+    let process = |stdio: &str, pid, first, buffered_bytes| ProcessListing {
+        stdio: ticket(stdio),
+        pid,
+        first,
+        buffered_bytes,
+        dropped_bytes: 0,
+    };
+    assert_eq!(
+        listed,
+        [
+            Listing {
+                container: "idle".into(),
+                state: ContainerState::Prepared,
+                exited: None,
+                processes: vec![]
+            },
+            Listing {
+                container: "job".into(),
+                state: ContainerState::Exited,
+                exited: Some((137, true)),
+                processes: vec![]
+            },
+            Listing {
+                container: "web".into(),
+                state: ContainerState::Paused,
+                exited: None,
+                processes: vec![process("tw", web, true, 512), process("tx", side, false, 0)]
+            },
+        ]
+    );
+    // A restart forgets the old exit only when the new one comes; a release forgets it for good.
+    agent.runtime().frozen.clear();
+    agent.runtime().running.clear();
+    agent.exited(side, ExitStatus::Code(0));
+    agent.exited(web, ExitStatus::Code(3));
+    ask(
+        &mut agent,
+        Op::Release {
+            container: "job".into(),
+        },
+    )
+    .unwrap();
+    let Ok(Answer::Listed(listed)) = ask(&mut agent, Op::List) else {
+        panic!()
+    };
+    assert_eq!(
+        listed
+            .iter()
+            .map(|l| (l.container.as_str(), l.exited))
+            .collect::<Vec<_>>(),
+        [("idle", None), ("web", Some((3, false)))]
+    );
+}

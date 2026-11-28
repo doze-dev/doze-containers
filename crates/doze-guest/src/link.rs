@@ -1,275 +1,241 @@
-//! The control channel behind a trait, so that vsock replaces the console without touching anything else.
+//! The agent's connections, as far as they can be described without a socket.
 //!
-//! [`Link`] is what the agent reads: protocol frames, and the bytes the engine sends to a process's standard
-//! input. [`Sink`] is what it writes: frames, and each process's output. [`MuxLink`] is the first implementation,
-//! for one byte pipe in each direction (the virtio console in the VM, standard input and output when the agent is
-//! a child of the engine on Linux); it multiplexes with [`crate::mux`]. A vsock implementation would accept one
-//! connection per ticket and copy bytes with no framing at all.
+//! There are two listeners. On the **control** one the engine speaks the guest protocol: a hello each way, then
+//! NDJSON frames. It may be closed and opened again any number of times (the engine daemon exits when idle):
+//! every new connection gets the agent's hello and `ready` again, and the events that happened while nobody was
+//! connected. On the **stream** one each connection is one process's standard streams: its first line is a hello
+//! that carries the process's [`StreamTicket`]; the agent answers with one line (its own hello, or an `err` frame
+//! if it refuses, after which it closes); from then on the connection is raw bytes both ways (see
+//! [`crate::stdcopy`] for how standard output and standard error share it).
+//!
+//! In the VM both are `AF_VSOCK` ports ([`CONTROL_PORT`], [`STREAM_PORT`]). On a Linux host, where the agent is
+//! a child of the engine, they are Unix sockets, or the control one is the agent's standard input and output.
+//! All of them are a [`Link`]. The console is not a channel any more: it carries the kernel's messages and the
+//! agent's log lines, for a person.
 
 use std::collections::VecDeque;
-use std::fmt;
-use std::io::{self, Read, Write};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::io;
 
-use doze_containers_proto::wire::Decoder;
+use doze_containers_proto::{ErrorCode, Fault, GUEST_PROTO, Hello, StreamTicket, wire};
 
-use crate::mux::{self, Channel, Line};
+use crate::ids::check_ticket;
 
-/// What arrived from the engine.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Incoming {
-    /// One protocol frame: a line of JSON, without its newline.
-    Frame(Vec<u8>),
-    /// A line too long to be a frame; it was thrown away.
-    Oversize,
-    /// Bytes for a process's standard input.
-    Input {
-        /// The process's stream.
-        ticket: String,
-        /// The bytes.
-        bytes: Vec<u8>,
-    },
-    /// The engine closed a process's standard input.
-    InputEnd {
-        /// The process's stream.
-        ticket: String,
-    },
-    /// The channel is gone.
-    Closed,
-}
+/// The vsock port of the control connection.
+pub const CONTROL_PORT: u32 = 10_240;
+/// The vsock port of stream connections.
+pub const STREAM_PORT: u32 = 10_241;
 
-/// The reading half of the control channel.
+/// Somewhere connections come from: a vsock port, a Unix socket, or (once) the agent's own standard streams.
 pub trait Link {
-    /// Waits for the next thing from the engine.
+    /// One connection.
+    type Conn;
+
+    /// Waits for the next connection. `None` means there will never be another (standard input reached its
+    /// end), which for the control channel means the engine is gone for good.
     ///
     /// # Errors
-    /// The channel failed; the agent treats it as closed.
-    fn recv(&mut self) -> io::Result<Incoming>;
+    /// The listener failed.
+    fn accept(&mut self) -> io::Result<Option<Self::Conn>>;
 }
 
-/// The writing half of the control channel. Shared by every thread that reports something.
-pub trait Sink: Send + Sync {
-    /// Sends one protocol frame; `line` ends with its newline.
-    ///
-    /// # Errors
-    /// The channel failed.
-    fn frame(&self, line: &[u8]) -> io::Result<()>;
+/// The longest hello a stream connection may open with. Longer, and the connection is refused unread.
+pub const MAX_HELLO: usize = 1024;
 
-    /// Sends bytes of a process's output.
-    ///
-    /// # Errors
-    /// The channel failed.
-    fn output(&self, ticket: &str, channel: Channel, bytes: &[u8]) -> io::Result<()>;
-
-    /// Says that one of a process's output streams ended.
-    ///
-    /// # Errors
-    /// The channel failed.
-    fn output_end(&self, ticket: &str, channel: Channel) -> io::Result<()>;
-}
-
-/// A [`Sink`] over one writer, with the temporary framing of [`crate::mux`]. Each call is one whole write under a
-/// lock, so lines from different threads never mix.
-pub struct MuxSink<W> {
-    writer: Mutex<W>,
-}
-
-impl<W> fmt::Debug for MuxSink<W> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("MuxSink")
+/// Reads the first line of a stream connection: a hello with the protocol number and a ticket.
+///
+/// # Errors
+/// Not a hello, another protocol number, no ticket, or a ticket that is not one by shape.
+pub fn stream_hello(line: &[u8]) -> Result<StreamTicket, Fault> {
+    let hello: Hello = wire::decode(line).map_err(|_| {
+        Fault::new(
+            ErrorCode::Invalid,
+            "a stream connection must open with a hello",
+        )
+    })?;
+    if hello.proto != GUEST_PROTO {
+        let message = format!(
+            "the agent speaks guest protocol {GUEST_PROTO}, the peer {}",
+            hello.proto
+        );
+        return Err(Fault::new(ErrorCode::Protocol, message));
     }
+    let ticket = hello.stream.ok_or_else(|| {
+        Fault::new(
+            ErrorCode::Invalid,
+            "a stream connection's hello must carry a ticket",
+        )
+    })?;
+    check_ticket(&ticket.0)?;
+    Ok(ticket)
 }
 
-impl<W: Write> MuxSink<W> {
-    /// A sink that writes to `writer`.
-    pub fn new(writer: W) -> Self {
-        Self {
-            writer: Mutex::new(writer),
-        }
-    }
+/// The most events held for an engine that is away. An exit is about a hundred bytes; this is a busy day.
+pub const MAX_PENDING: usize = 4096;
 
-    fn write(&self, bytes: &[u8]) -> io::Result<()> {
-        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        writer.write_all(bytes)?;
-        writer.flush()
-    }
-}
-
-impl<W: Write + Send> Sink for MuxSink<W> {
-    fn frame(&self, line: &[u8]) -> io::Result<()> {
-        self.write(line)
-    }
-
-    fn output(&self, ticket: &str, channel: Channel, bytes: &[u8]) -> io::Result<()> {
-        self.write(&mux::data_lines(ticket, channel, bytes))
-    }
-
-    fn output_end(&self, ticket: &str, channel: Channel) -> io::Result<()> {
-        self.write(&mux::end_line(ticket, channel))
-    }
-}
-
-/// A [`Link`] over one reader, with the temporary framing of [`crate::mux`].
-pub struct MuxLink<R> {
-    reader: R,
-    decoder: Decoder,
-    ready: VecDeque<Incoming>,
-}
-
-impl<R> fmt::Debug for MuxLink<R> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MuxLink")
-            .field("ready", &self.ready.len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl<R: Read> MuxLink<R> {
-    /// A link that reads from `reader`.
-    pub fn new(reader: R) -> Self {
-        Self {
-            reader,
-            decoder: Decoder::new(),
-            ready: VecDeque::new(),
-        }
-    }
-}
-
-fn incoming(line: Line) -> Option<Incoming> {
-    match line {
-        Line::Json(frame) => Some(Incoming::Frame(frame)),
-        Line::Data {
-            ticket,
-            channel: Channel::Stdin,
-            bytes,
-        } => Some(Incoming::Input { ticket, bytes }),
-        Line::End {
-            ticket,
-            channel: Channel::Stdin,
-        } => Some(Incoming::InputEnd { ticket }),
-        // Output channels only travel the other way, and noise is noise.
-        Line::Data { .. } | Line::End { .. } | Line::Noise => None,
-    }
-}
-
-impl<R: Read> Link for MuxLink<R> {
-    fn recv(&mut self) -> io::Result<Incoming> {
-        let mut buffer = vec![0u8; 64 * 1024];
-        loop {
-            if let Some(next) = self.ready.pop_front() {
-                return Ok(next);
-            }
-            let read = match self.reader.read(&mut buffer) {
-                Ok(0) => return Ok(Incoming::Closed),
-                Ok(read) => read,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e),
-            };
-            let ready = &mut self.ready;
-            self.decoder
-                .push(buffer.get(..read).unwrap_or_default(), |line| match line {
-                    Ok(line) => ready.extend(incoming(mux::classify(line))),
-                    Err(_) => ready.push_back(Incoming::Oversize),
-                });
-        }
-    }
-}
-
-/// A sink for tests and for callers that collect: everything sent, in order.
+/// What the agent has to say on the control channel, whether or not anyone is there to hear it.
+///
+/// An **answer** belongs to a request, and so to the connection the request came on: with that connection gone
+/// it is dropped. An **event** (an exit) belongs to the engine whoever is running as it at the time: with nobody
+/// connected it is kept, in order, and delivered first thing on the next connection. This type is the keeping;
+/// the writing is the caller's.
 #[derive(Debug, Default)]
-pub struct Recorder {
-    /// Each call as the bytes [`MuxSink`] would have written.
-    pub sent: Mutex<Vec<u8>>,
+pub struct Outbox {
+    connected: bool,
+    pending: VecDeque<Vec<u8>>,
+    dropped: u64,
 }
 
-impl Sink for Recorder {
-    fn frame(&self, line: &[u8]) -> io::Result<()> {
-        self.sent
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(line);
-        Ok(())
+impl Outbox {
+    /// An outbox with nobody connected.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    fn output(&self, ticket: &str, channel: Channel, bytes: &[u8]) -> io::Result<()> {
-        self.frame(&mux::data_lines(ticket, channel, bytes))
+    /// Whether a connection is there.
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        self.connected
     }
 
-    fn output_end(&self, ticket: &str, channel: Channel) -> io::Result<()> {
-        self.frame(&mux::end_line(ticket, channel))
+    /// A connection opened: gives the events kept for it, oldest first, to be written after the greeting.
+    pub fn connect(&mut self) -> Vec<Vec<u8>> {
+        self.connected = true;
+        self.pending.drain(..).collect()
+    }
+
+    /// The connection closed.
+    pub fn disconnect(&mut self) {
+        self.connected = false;
+    }
+
+    /// An event to send: gives it back if it should be written now, or keeps it if nobody is connected.
+    pub fn event(&mut self, line: Vec<u8>) -> Option<Vec<u8>> {
+        if self.connected {
+            return Some(line);
+        }
+        self.keep(line);
+        None
+    }
+
+    /// An event that was to be written and could not be (the connection broke under it): kept for the next
+    /// connection, and the outbox is disconnected.
+    pub fn unsent(&mut self, line: Vec<u8>) {
+        self.connected = false;
+        self.keep(line);
+    }
+
+    fn keep(&mut self, line: Vec<u8>) {
+        self.pending.push_back(line);
+        while self.pending.len() > MAX_PENDING {
+            self.pending.pop_front();
+            self.dropped += 1;
+        }
+    }
+
+    /// How many events were thrown away because more than [`MAX_PENDING`] happened with nobody connected.
+    #[must_use]
+    pub fn dropped(&self) -> u64 {
+        self.dropped
     }
 }
-
-/// A shared sink, as the agent's threads hold it.
-pub type SharedSink = Arc<dyn Sink>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A reader that hands out its bytes `step` at a time.
-    struct Trickle(Vec<u8>, usize, usize);
+    fn hello(text: &str) -> Result<StreamTicket, Fault> {
+        stream_hello(text.as_bytes())
+    }
 
-    impl Read for Trickle {
-        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-            let end = (self.1 + self.2).min(self.0.len());
-            let part = &self.0[self.1..end];
-            into[..part.len()].copy_from_slice(part);
-            self.1 = end;
-            Ok(part.len())
+    #[test]
+    fn a_stream_opens_with_a_hello_that_carries_a_ticket() {
+        assert_eq!(
+            hello(r#"{"proto":1,"peer":"engine","stream":"t1"}"#).unwrap(),
+            StreamTicket("t1".into())
+        );
+        let code = |text| hello(text).unwrap_err().code;
+        assert_eq!(
+            code(r#"{"proto":1,"peer":"engine"}"#),
+            ErrorCode::Invalid,
+            "no ticket"
+        );
+        assert_eq!(
+            code(r#"{"proto":2,"peer":"engine","stream":"t1"}"#),
+            ErrorCode::Protocol
+        );
+        assert_eq!(
+            code(r#"{"proto":1,"peer":"engine","stream":"a b"}"#),
+            ErrorCode::Invalid,
+            "not a ticket"
+        );
+        assert_eq!(
+            code(r#"{"proto":1,"peer":"engine","stream":"../x"}"#),
+            ErrorCode::Invalid
+        );
+        assert_eq!(
+            code(r#"{"id":1,"op":"stats"}"#),
+            ErrorCode::Invalid,
+            "a request is not a hello"
+        );
+        for garbage in [
+            "",
+            "GET / HTTP/1.1",
+            "\u{0}\u{1}\u{2}",
+            "{",
+            "[]",
+            "null",
+            "\"t1\"",
+        ] {
+            assert_eq!(code(garbage), ErrorCode::Invalid, "{garbage:?}");
         }
     }
 
     #[test]
-    fn frames_and_input_come_out_in_order_however_the_bytes_arrive() {
-        let mut wire = b"{\"proto\":1,\"peer\":\"engine\"}\r\n".to_vec();
-        wire.extend(mux::data_lines("t", Channel::Stdin, b"ls\n"));
-        wire.extend_from_slice(b"noise\n");
-        wire.extend(mux::data_lines("t", Channel::Stdout, b"not for the agent"));
-        wire.extend(mux::end_line("t", Channel::Stdin));
-        wire.extend_from_slice(b"{\"id\":1,\"op\":\"stats\"}\n");
-        for step in [1, 2, 3, 7, 1000] {
-            let mut link = MuxLink::new(Trickle(wire.clone(), 0, step));
-            let mut got = Vec::new();
-            loop {
-                match link.recv().unwrap() {
-                    Incoming::Closed => break,
-                    other => got.push(other),
-                }
-            }
-            assert_eq!(
-                got,
-                vec![
-                    Incoming::Frame(b"{\"proto\":1,\"peer\":\"engine\"}".to_vec()),
-                    Incoming::Input {
-                        ticket: "t".into(),
-                        bytes: b"ls\n".to_vec()
-                    },
-                    Incoming::InputEnd { ticket: "t".into() },
-                    Incoming::Frame(b"{\"id\":1,\"op\":\"stats\"}".to_vec()),
-                ],
-                "step {step}"
-            );
+    fn events_wait_for_an_engine_and_answers_do_not() {
+        let mut outbox = Outbox::new();
+        assert!(!outbox.is_connected());
+        assert_eq!(
+            outbox.event(b"exit 1\n".to_vec()),
+            None,
+            "nobody there: kept"
+        );
+        assert_eq!(outbox.event(b"exit 2\n".to_vec()), None);
+        assert_eq!(
+            outbox.connect(),
+            [b"exit 1\n".to_vec(), b"exit 2\n".to_vec()],
+            "delivered in order"
+        );
+        assert_eq!(
+            outbox.event(b"exit 3\n".to_vec()),
+            Some(b"exit 3\n".to_vec()),
+            "someone there: write it now"
+        );
+        // The write failed: the event is not lost, and the next connection gets it once.
+        outbox.unsent(b"exit 3\n".to_vec());
+        assert!(!outbox.is_connected());
+        outbox.disconnect();
+        assert_eq!(outbox.event(b"exit 4\n".to_vec()), None);
+        assert_eq!(
+            outbox.connect(),
+            [b"exit 3\n".to_vec(), b"exit 4\n".to_vec()]
+        );
+        assert_eq!(outbox.connect(), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
+    fn a_very_long_absence_keeps_the_latest_events_and_counts_the_rest() {
+        let mut outbox = Outbox::new();
+        for n in 0..MAX_PENDING + 10 {
+            outbox.event(n.to_string().into_bytes());
         }
-    }
-
-    #[test]
-    fn an_over_long_line_is_reported_and_the_next_one_still_reads() {
-        let mut wire = vec![b'{'; doze_containers_proto::wire::MAX_LINE + 10];
-        wire.extend_from_slice(b"\n{}\n");
-        let mut link = MuxLink::new(Trickle(wire, 0, 50_000));
-        assert_eq!(link.recv().unwrap(), Incoming::Oversize);
-        assert_eq!(link.recv().unwrap(), Incoming::Frame(b"{}".to_vec()));
-        assert_eq!(link.recv().unwrap(), Incoming::Closed);
-    }
-
-    #[test]
-    fn the_sink_writes_whole_lines() {
-        let sink = MuxSink::new(Vec::new());
-        sink.frame(b"{}\n").unwrap();
-        sink.output("t", Channel::Stderr, b"hi").unwrap();
-        sink.output_end("t", Channel::Stderr).unwrap();
-        let written = sink.writer.lock().unwrap().clone();
-        assert_eq!(written, b"{}\n~et aGk=\n~Et\n");
+        assert_eq!(outbox.dropped(), 10);
+        let kept = outbox.connect();
+        assert_eq!(kept.len(), MAX_PENDING);
+        assert_eq!(kept.first().unwrap(), b"10");
+        assert_eq!(
+            kept.last().unwrap(),
+            (MAX_PENDING + 9).to_string().as_bytes()
+        );
     }
 }

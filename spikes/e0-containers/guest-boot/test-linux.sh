@@ -35,7 +35,19 @@ chmod 1777 "$root/tmp"
 echo "app:x:1000:1000::/home/app:/bin/sh" >> "$root/etc/passwd"
 echo "app:x:1000:" >> "$root/etc/group"; echo "extra:x:2000:app" >> "$root/etc/group"
 rm -f "$root/etc/hosts" "$root/etc/hostname" "$root/etc/resolv.conf"
-echo "kernel $(uname -r), $(nproc) CPUs"
+# A data disk for the agents: an ext4 file system as the host would make it (the same mke2fs line as mkdata.sh),
+# on a loop device, mounted as the agent mounts the real one. Every agent of a test gets a directory of it. A second,
+# small one is for filling up.
+apk add -q e2fsprogs attr >/dev/null
+features=none,has_journal,ext_attr,dir_index,filetype,extent,64bit,flex_bg,sparse_super,large_file,huge_file,dir_nlink,extra_isize,metadata_csum
+for disk in data:6G data-small:96M; do
+  name=${disk%%:*}; size=${disk##*:}
+  truncate -s "$size" "/var/tmp/$name.img"
+  mke2fs -q -t ext4 -L doze-data -b 4096 -I 256 -m 1 -J size=16 -O "$features" -E lazy_itable_init=1,lazy_journal_init=1,nodiscard "/var/tmp/$name.img"
+  mkdir -p "/run/doze-guest-$name"
+  mount -o loop,discard,noinit_itable,resuid=65533,resgid=65533,nosuid,nodev "/var/tmp/$name.img" "/run/doze-guest-$name"
+done
+echo "kernel $(uname -r), $(nproc) CPUs, data disk: $(df -h /run/doze-guest-data | tail -1 | tr -s " ")"
 status=0
 for t in $TESTS; do
   echo "== $(basename "$t")"

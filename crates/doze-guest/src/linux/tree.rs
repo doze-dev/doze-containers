@@ -83,7 +83,8 @@ fn ensure_within(
     let made = if file {
         let flags =
             OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        openat(&parent, leaf, flags, Mode::from_raw_mode(0o644)).map(drop)
+        // 0755 is what runc gives a file it makes to mount on, and so what Docker leaves in a volume.
+        openat(&parent, leaf, flags, Mode::from_raw_mode(0o755)).map(drop)
     } else {
         mkdirat(&parent, leaf, Mode::from_raw_mode(0o755))
     };

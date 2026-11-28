@@ -65,7 +65,7 @@ fn streams_carry_input_output_and_a_terminal() {
         })
         .unwrap();
     agent.client.input(&term, b"\n").unwrap();
-    let exit = agent.client.wait_exit(&term, 1).unwrap();
+    let exit = agent.client.wait_exit(&term).unwrap();
     let out = agent.client.stdout(&term);
     assert_eq!(exit.code, 0);
     // 88:0 is /dev/pts/0's device number: /dev/console is the terminal itself.
@@ -94,35 +94,94 @@ fn streams_carry_input_output_and_a_terminal() {
 #[test]
 #[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
 fn the_agent_leaves_nothing_running_when_it_goes() {
-    for by_shutdown in [true, false] {
-        let mut agent = Agent::start(if by_shutdown {
-            "end-shutdown"
-        } else {
-            "end-closed"
-        });
-        agent.prepare("c");
-        agent
-            .begin("c", &request("while :; do sleep 0.05; done"))
-            .unwrap();
-        let procs = agent.cgroup.join("c/cgroup.procs");
-        assert!(std::fs::read_to_string(&procs).unwrap().lines().count() >= 1);
-        if by_shutdown {
-            assert_eq!(agent.call(Op::Shutdown), Ok(Answer::Done {}));
-        } else {
-            // The engine goes away without a word: the channel closes.
-            drop(agent.client.replace_writer(Box::new(std::io::sink())));
+    // By `shutdown`: the containers are killed and the agent exits.
+    let mut agent = Agent::start("end-shutdown");
+    agent.prepare("c");
+    agent
+        .begin("c", &request("while :; do sleep 0.05; done"))
+        .unwrap();
+    let procs = agent.cgroup.join("c/cgroup.procs");
+    assert!(std::fs::read_to_string(&procs).unwrap().lines().count() >= 1);
+    assert_eq!(agent.call(Op::Shutdown), Ok(Answer::Done {}));
+    assert!(agent.child.wait().unwrap().success());
+    emptied(&procs);
+}
+
+fn emptied(procs: &std::path::Path) {
+    for _ in 0..300 {
+        if std::fs::read_to_string(procs).is_ok_and(|p| p.is_empty()) {
+            return;
         }
-        assert!(agent.child.wait().unwrap().success());
-        for _ in 0..200 {
-            if std::fs::read_to_string(&procs).is_ok_and(|p| p.is_empty()) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(
-            std::fs::read_to_string(&procs).unwrap(),
-            "",
-            "its containers are killed"
-        );
+        std::thread::sleep(Duration::from_millis(10));
     }
+    panic!("processes are left in {}", procs.display());
+}
+
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn on_standard_input_the_end_of_input_is_the_end_of_the_engine() {
+    // `--stdio`: the control channel is the agent's standard input and output, as when the engine starts it as
+    // a child. There is no coming back from the end of standard input, so what the engine started is killed.
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    let dir = "/run/doze-guest-test";
+    let cgroup = "/sys/fs/cgroup/doze-guest-test-stdio";
+    let mut child = Command::new(crate::AGENT)
+        .args([
+            "--stdio",
+            "--streams",
+            &format!("{dir}/stdio-streams.sock"),
+            "--state",
+            &format!("{dir}/stdio"),
+            "--cgroup",
+            cgroup,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut next = || {
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        line
+    };
+    assert!(next().starts_with(r#"{"proto":1,"peer":"agent""#));
+    assert!(next().starts_with(r#"{"ready":{"kernel":""#));
+    let mut ask = |id: u64, op: Op| {
+        let request = doze_containers_proto::guest::Request { id, op };
+        input
+            .write_all(&doze_containers_proto::wire::encode(&request).unwrap())
+            .unwrap();
+    };
+    let layers = vec![doze_containers_proto::guest::LayerSource::File {
+        path: crate::rootfs(),
+    }];
+    ask(
+        1,
+        Op::Prepare {
+            container: "c".into(),
+            layers,
+            read_only: false,
+        },
+    );
+    assert_eq!(next(), "{\"ok\":{\"id\":1,\"answer\":{\"done\":{}}}}\n");
+    let agent = Agent::start("stdio-plans");
+    let plan = agent.spec("c", &request("while :; do sleep 0.05; done"));
+    ask(
+        2,
+        Op::Start {
+            container: "c".into(),
+            plan: Some(Box::new(plan)),
+            stdio: doze_containers_proto::StreamTicket("t".into()),
+        },
+    );
+    assert!(next().starts_with(r#"{"ok":{"id":2,"answer":{"started":{"pid":"#));
+    let procs = std::path::PathBuf::from(format!("{cgroup}/c/cgroup.procs"));
+    assert!(std::fs::read_to_string(&procs).unwrap().lines().count() >= 1);
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    emptied(&procs);
+    agent.shutdown();
 }

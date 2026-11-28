@@ -9,8 +9,9 @@
 //!
 //! **Pure, on every system** (and unit-tested on macOS):
 //! - [`agent`]: the protocol's rules and the agent's only state, over the [`runtime::Runtime`] trait.
-//! - [`link`] and [`mux`]: the control channel behind a trait, and the temporary framing that carries standard
-//!   streams on the one console until vsock gives each stream its own connection.
+//! - [`link`], [`stdcopy`] and [`backlog`]: the agent's connections (a control channel that may close and come
+//!   back, one connection per process's streams), Docker's framing for standard output and error on one
+//!   connection, and what is kept of a process's output while nobody is connected.
 //! - [`plan`]: what the agent hands the child it clones: the engine's `doze_runspec::RunPlan` and where things
 //!   are on the agent's side.
 //! - [`steps`] and [`mountopts`]: the order of everything the child does, and mount options as kernel arguments.
@@ -21,6 +22,8 @@
 //!   generated here, pure, and tested against small interpreters.
 //! - [`capmask`], [`probe`], [`netlink`], [`ids`]: capability masks, the kernel-feature probe, the one netlink
 //!   message, and the names that become paths.
+//! - [`ext4sb`]: reading the data disk's superblock, to decide whether the agent will mount it. The agent never
+//!   formats: the host does, and a disk the agent does not recognise is refused by name and not written to.
 //! - [`client`]: the engine's side of the channel, small and blocking, as the tests and the VM harness use it.
 //!
 //! **Linux only**: `sys` (every `unsafe` block of the crate, each a thin wrapper with its invariant written
@@ -28,20 +31,23 @@
 //! test ring covers, and what is not verified.
 
 pub mod agent;
+pub mod backlog;
 pub mod capmask;
 pub mod cgroupfs;
+#[cfg(unix)]
 pub mod client;
 pub mod devfilter;
+pub mod ext4sb;
 pub mod failure;
 pub mod ids;
 pub mod link;
 pub mod mountopts;
-pub mod mux;
 pub mod netlink;
 pub mod plan;
 pub mod probe;
 pub mod runtime;
 pub mod seccomp;
+pub mod stdcopy;
 pub mod steps;
 
 #[cfg(target_os = "linux")]

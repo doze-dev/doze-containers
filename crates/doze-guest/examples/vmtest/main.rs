@@ -23,12 +23,17 @@
 
 mod bench;
 mod boundary;
+mod cuts;
 mod lifecycle;
+mod pgvolume;
 mod scenarios;
 mod servers;
+mod transport;
+mod volumes;
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use doze_containers_proto::guest::{Answer, Capabilities, LayerSource, Op};
@@ -45,7 +50,7 @@ pub struct Image {
     pub layers: Vec<(String, PathBuf)>,
 }
 
-fn repo() -> PathBuf {
+pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -104,17 +109,31 @@ pub fn images() -> Vec<Image> {
 #[derive(Debug)]
 pub struct Vm {
     pub child: Child,
-    pub client: Client<ChildStdin>,
+    pub client: Client,
     /// When the harness asked the framework to start the VM.
     pub vm_start: Instant,
     pub capabilities: Capabilities,
+    /// The directory of the two Unix sockets the harness puts in front of the guest's vsock ports.
+    pub sockets: PathBuf,
+    /// The harness's standard input: the VM lives while this is open (and `Child::wait` would close it).
+    keep_alive: Option<std::process::ChildStdin>,
     next_ticket: u32,
 }
+
+static BOOTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 impl Vm {
     /// Boots a VM with the layers of `images` attached, and waits for the agent's `ready`.
     pub fn boot(images: &[&Image], memory_mb: u32) -> Self {
+        Self::boot_with(images, memory_mb, &[])
+    }
+
+    /// The same, with more disks: each as the harness takes them (`rw:SERIAL=path` for a writable one).
+    pub fn boot_with(images: &[&Image], memory_mb: u32, disks: &[String]) -> Self {
         let dir = repo().join("spikes/e0-containers");
+        let n = BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let sockets = std::env::temp_dir().join(format!("doze-vm-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&sockets).unwrap();
         let mut command = Command::new(dir.join("guest-boot/out/boot"));
         command
             .arg(dir.join("guest-boot/out/Image"))
@@ -126,7 +145,9 @@ impl Vm {
                 command.arg(format!("{serial}={}", file.display()));
             }
         }
+        command.args(disks).env("DOZE_SOCKETS", &sockets);
         let quiet = std::env::var_os("DOZE_VM_LOG").is_none();
+        // The harness ends the VM when its standard input closes: when this process ends, however it ends.
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         command.stderr(if quiet {
             Stdio::null()
@@ -136,31 +157,65 @@ impl Vm {
         let mut child = command.spawn().expect(
             "guest-boot/out/boot (run guest-boot/build-kernel.sh and guest-boot/build.sh first)",
         );
-        let mut client = Client::new(child.stdout.take().unwrap(), child.stdin.take().unwrap());
-        client.patience = Duration::from_secs(120);
-        let capabilities = match client.handshake() {
-            Ok(capabilities) => capabilities,
-            Err(fault) => panic!("no ready frame: {}\n{:#?}", fault.message, client.noise),
-        };
-        client.patience = Duration::from_secs(
-            std::env::var("DOZE_PATIENCE")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(60),
-        );
-        let vm_start = client
-            .marks
-            .iter()
-            .find(|(mark, _)| mark == "!vm-start")
-            .expect("the harness's !vm-start line")
-            .1;
+        // The harness says when its sockets are bound and when it asks the framework to start the VM.
+        let mut marks = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        while line.trim() != "!vm-start" {
+            line.clear();
+            assert!(
+                marks.read_line(&mut line).unwrap() > 0,
+                "the harness ended before starting the VM"
+            );
+        }
+        let vm_start = Instant::now();
+        let keep_alive = child.stdin.take();
+        let (client, capabilities) = Self::connect(&sockets);
         Self {
             child,
             client,
             vm_start,
             capabilities,
+            sockets,
+            keep_alive,
             next_ticket: 0,
         }
+    }
+
+    /// A control connection to the agent, greeted.
+    pub fn connect(sockets: &Path) -> (Client, Capabilities) {
+        let mut client =
+            Client::connect(sockets.join("control.sock"), sockets.join("streams.sock")).unwrap();
+        client.patience = Duration::from_secs(120);
+        let capabilities = match client.handshake() {
+            Ok(capabilities) => capabilities,
+            Err(fault) => panic!("no ready frame: {}", fault.message),
+        };
+        // What the engine does after every wake: the guest has no clock of its own.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let unix_nanos = u64::try_from(now.as_nanos()).unwrap();
+        client.call(Op::SetClock { unix_nanos }).unwrap();
+        let patience = std::env::var("DOZE_PATIENCE")
+            .ok()
+            .and_then(|s| s.parse().ok());
+        client.patience = Duration::from_secs(patience.unwrap_or(60));
+        (client, capabilities)
+    }
+
+    /// The engine goes away (every connection closes) and comes back.
+    pub fn reconnect(&mut self) {
+        self.client.close();
+        let (client, capabilities) = Self::connect(&self.sockets);
+        self.client = client;
+        self.capabilities = capabilities;
+    }
+
+    /// Kills the VM's process: a power cut, as far as the guest is concerned.
+    pub fn power_cut(mut self) {
+        drop(self.keep_alive.take());
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
     }
 
     pub fn ready_after(&self) -> Duration {
@@ -208,21 +263,13 @@ impl Vm {
 
     pub fn start(&mut self, container: &str, spec: RunPlan) -> Result<StreamTicket, Fault> {
         let stdio = self.ticket();
-        self.call(Op::Start {
-            container: container.to_owned(),
-            plan: Some(Box::new(spec)),
-            stdio: stdio.clone(),
-        })?;
+        self.client.start(container, spec, &stdio)?;
         Ok(stdio)
     }
 
     pub fn exec(&mut self, container: &str, spec: RunPlan) -> Result<StreamTicket, Fault> {
         let stdio = self.ticket();
-        self.call(Op::Exec {
-            container: container.to_owned(),
-            plan: Some(Box::new(spec)),
-            stdio: stdio.clone(),
-        })?;
+        self.client.exec(container, spec, &stdio)?;
         Ok(stdio)
     }
 
@@ -235,23 +282,21 @@ impl Vm {
     ) -> (Exit, String, String) {
         self.prepare(container, image);
         let spec = self.spec(container, image, request);
-        let streams = if spec.process.tty { 1 } else { 2 };
         let stdio = self
             .start(container, spec)
             .unwrap_or_else(|fault| panic!("start {container}: {}", fault.message));
-        let exit = self
-            .client
-            .wait_exit(&stdio, streams)
-            .unwrap_or_else(|fault| {
-                panic!(
-                    "{container}: {}\nexits {:?}\nstdout {}\nstderr {}\nnoise {:#?}",
-                    fault.message,
-                    self.client.exits,
-                    self.client.stdout(&stdio),
-                    self.client.stderr(&stdio),
-                    self.client.noise
-                )
-            });
+        let exit = self.client.wait_exit(&stdio).unwrap_or_else(|fault| {
+            panic!(
+                "{container}: {}
+exits {:?}
+stdout {}
+stderr {}",
+                fault.message,
+                self.client.exits,
+                self.client.stdout(&stdio),
+                self.client.stderr(&stdio)
+            )
+        });
         let out = (exit, self.client.stdout(&stdio), self.client.stderr(&stdio));
         self.release(container);
         out

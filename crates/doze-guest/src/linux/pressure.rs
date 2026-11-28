@@ -14,14 +14,15 @@ use doze_containers_proto::wire;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 
-use crate::link::SharedSink;
+use crate::linux::channel::Channel;
+use std::sync::Arc;
 
 /// Stalled for this many microseconds...
 const STALL_US: u32 = 10_000;
 /// ...within this many.
 const WINDOW_US: u32 = 1_000_000;
 
-fn watch(level: &'static str, sink: SharedSink) {
+fn watch(level: &'static str, channel: Arc<Channel>) {
     std::thread::spawn(move || {
         let file = OpenOptions::new()
             .read(true)
@@ -42,12 +43,12 @@ fn watch(level: &'static str, sink: SharedSink) {
                 Err(Errno::INTR) => continue,
                 Err(_) => return,
             }
+            // Pressure is about now: with no engine connected it is not kept for later.
             let event = Frame::Event(Event::Pressure {
                 level: level.to_owned(),
             });
-            match wire::encode(&event) {
-                Ok(line) if sink.frame(&line).is_ok() => {}
-                _ => return,
+            if let Ok(line) = wire::encode(&event) {
+                channel.live(&line);
             }
         }
     });
@@ -55,7 +56,7 @@ fn watch(level: &'static str, sink: SharedSink) {
 
 /// Starts the watchers, one for `some` (a task was stalled) and one for `full` (every task was). On a kernel
 /// without pressure-stall accounting nothing is started and no event is ever sent.
-pub(crate) fn start(sink: &SharedSink) {
-    watch("some", sink.clone());
-    watch("full", sink.clone());
+pub(crate) fn start(channel: &Arc<Channel>) {
+    watch("some", channel.clone());
+    watch("full", channel.clone());
 }

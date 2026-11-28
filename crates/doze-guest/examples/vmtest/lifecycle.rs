@@ -48,7 +48,7 @@ pub(crate) fn lifecycle(vm: &mut Vm, image: &Image, t: &mut Tally) {
 
     let spec = vm.spec("x", image, &shell("hostname; cat /proc/1/cmdline | tr '\\0' ' '; echo; ls /proc | grep -c '^[0-9]'; grep CapEff /proc/self/status; echo $$"));
     let exec = vm.exec("l-spin", spec).unwrap();
-    let exit = vm.client.wait_exit(&exec, 2).unwrap();
+    let exit = vm.client.wait_exit(&exec).unwrap();
     let out = vm.client.stdout(&exec);
     let lines: Vec<&str> = out.lines().collect();
     t.check(
@@ -73,7 +73,7 @@ pub(crate) fn lifecycle(vm: &mut Vm, image: &Image, t: &mut Tally) {
     let exec = vm.exec("l-spin", spec).unwrap();
     t.check(
         "exec's exit code",
-        vm.client.wait_exit(&exec, 2).unwrap().code == 9,
+        vm.client.wait_exit(&exec).unwrap().code == 9,
         (),
     );
     let spec = vm.spec("x", image, &command(&["nosuch"]));
@@ -91,7 +91,7 @@ pub(crate) fn lifecycle(vm: &mut Vm, image: &Image, t: &mut Tally) {
         (),
     );
     signal(vm, "l-spin", 9, false);
-    let exit = vm.client.wait_exit(&stdio, 2).unwrap();
+    let exit = vm.client.wait_exit(&stdio).unwrap();
     t.check("SIGKILL ends it: 137", exit.code == 137 && !exit.oom, exit);
     vm.release("l-spin");
 
@@ -105,7 +105,7 @@ pub(crate) fn lifecycle(vm: &mut Vm, image: &Image, t: &mut Tally) {
         .wait_output(&stdio, |o| o.stdout.starts_with(b"up"))
         .unwrap();
     signal(vm, "l-trap", 15, false);
-    let exit = vm.client.wait_exit(&stdio, 2).unwrap();
+    let exit = vm.client.wait_exit(&stdio).unwrap();
     t.check(
         "a handled signal: the handler's exit code",
         exit.code == 3 && vm.client.stdout(&stdio) == "up\ngot TERM\n",
@@ -126,7 +126,7 @@ pub(crate) fn lifecycle(vm: &mut Vm, image: &Image, t: &mut Tally) {
         .wait_output(&stdio, |o| !o.stdout.is_empty())
         .unwrap();
     signal(vm, "l-init", 15, false);
-    let exit = vm.client.wait_exit(&stdio, 2).unwrap();
+    let exit = vm.client.wait_exit(&stdio).unwrap();
     t.check(
         "with an init, the program is not process 1 and SIGTERM ends it: 143",
         exit.code == 143 && vm.client.stdout(&stdio).trim() != "1",
@@ -145,7 +145,7 @@ pub(crate) fn lifecycle(vm: &mut Vm, image: &Image, t: &mut Tally) {
         .unwrap();
     let pids = stats(vm, "l-all").pids;
     signal(vm, "l-all", 9, true);
-    let exit = vm.client.wait_exit(&stdio, 2).unwrap();
+    let exit = vm.client.wait_exit(&stdio).unwrap();
     t.check(
         "a signal to all: three processes, all gone",
         pids == 3 && exit.code == 137,

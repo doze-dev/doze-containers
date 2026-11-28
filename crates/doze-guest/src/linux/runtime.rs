@@ -3,29 +3,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::fs::{self, File};
-use std::io::{Read as _, Write as _};
-use std::os::fd::{AsFd, OwnedFd};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use doze_containers_proto::guest::{ContainerStats, LayerSource};
+use doze_containers_proto::guest::{ContainerStats, LayerSource, VolumeListing};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_runspec::RunPlan;
-use rustix::event::{PollFd, PollFlags, poll};
 use rustix::time::{ClockId, Timespec, clock_settime};
 
 use crate::cgroupfs;
-use crate::devfilter;
-use crate::failure::verdict;
 use crate::ids::Layout;
-use crate::link::SharedSink;
-use crate::linux::stdio::{self, Streams, Wiring};
+use crate::linux::stream::{Registry, Stream};
+use crate::linux::volume::Volumes;
 use crate::linux::{host, rootfs};
 use crate::plan::{ChildConfig, Target};
 use crate::runtime::Runtime;
 use crate::steps::steps;
-use crate::sys::{self, Spawn};
+use crate::sys::{self};
 
 /// The namespaces of a new container. Its network namespace has only loopback in this version.
 const NAMESPACES: u64 = sys::CLONE_NEWNS
@@ -37,15 +33,19 @@ const NAMESPACES: u64 = sys::CLONE_NEWNS
 
 pub(crate) struct LinuxRuntime {
     layout: Layout,
-    sink: SharedSink,
+    /// Where a stream connection finds a process by its ticket.
+    registry: Registry,
     /// The agent's own binary, which every child executes first.
     exe: CString,
     /// Tells the reaper that there is a child to wait for.
     wake: Sender<()>,
-    streams: BTreeMap<String, Streams>,
+    /// The stream of every process started and not yet reported as ended, by ticket.
+    streams: BTreeMap<String, Arc<Stream>>,
     tickets: BTreeMap<u32, String>,
     /// Containers prepared read-only: their root is made read-only at every start, whatever the plan says.
     read_only: BTreeSet<String>,
+    /// The volumes on the data disk, if there is one.
+    volumes: Option<Volumes>,
 }
 
 impl std::fmt::Debug for LinuxRuntime {
@@ -56,161 +56,66 @@ impl std::fmt::Debug for LinuxRuntime {
     }
 }
 
-/// How long a freeze or thaw may take before the agent says it did not happen. The kernel finishes one in
-/// well under a millisecond; this only bounds a kernel that never does.
-const FREEZE_WAIT_MS: i32 = 10_000;
-
-/// The contents of a cgroup's `cgroup.events`: at once the first time, then when the kernel signals a change
-/// (`POLLPRI` on the open file, which is how kernfs announces one). `None` when the wait ran out.
-fn changed(events: &File, first: &mut bool) -> Option<String> {
-    if !std::mem::take(first) {
-        let mut waiting = [PollFd::new(events, PollFlags::PRI)];
-        let timeout = Timespec {
-            tv_sec: i64::from(FREEZE_WAIT_MS / 1000),
-            tv_nsec: 0,
-        };
-        match poll(&mut waiting, Some(&timeout)) {
-            Ok(ready) if ready > 0 => {}
-            _ => return None,
-        }
-    }
-    // Reading through this descriptor is what tells kernfs which change it has seen.
-    let mut text = vec![0u8; 256];
-    let read = rustix::io::pread(events, &mut text, 0).ok()?;
-    Some(String::from_utf8_lossy(text.get(..read)?).into_owned())
-}
-
 fn pause() {
     std::thread::sleep(Duration::from_micros(500));
 }
 
-/// Loads the plan's device rules as a cgroup device program and attaches it to the container's cgroup.
-fn device_filter(
-    cgroup: &std::path::Path,
-    rules: &[doze_runspec::DeviceRule],
-) -> Result<(), Fault> {
-    let refused = |e| host("installing the device filter (cgroup BPF)", e);
-    let program = sys::bpf_load_device_program(&devfilter::bytes(&devfilter::program(rules)))
-        .map_err(refused)?;
-    let cgroup = File::open(cgroup).map_err(refused)?;
-    sys::bpf_attach_device_program(cgroup.as_fd(), program.as_fd()).map_err(refused)
+fn no_data_disk() -> Fault {
+    Fault::new(
+        ErrorCode::Unsupported,
+        "the agent has no data disk, so it has no volumes",
+    )
 }
 
 impl LinuxRuntime {
-    pub(crate) fn new(layout: Layout, sink: SharedSink, exe: CString, wake: Sender<()>) -> Self {
+    /// A runtime over a layout; a layout with a data disk has volumes. If the volumes directory cannot be made
+    /// the runtime has none, and the fault says why.
+    pub(crate) fn new(
+        layout: Layout,
+        registry: Registry,
+        exe: CString,
+        wake: Sender<()>,
+    ) -> (Self, Option<Fault>) {
+        let (volumes, fault) = match layout.volumes().map(Volumes::open) {
+            Some(Ok(volumes)) => (Some(volumes), None),
+            Some(Err(fault)) => (None, Some(fault)),
+            None => (None, None),
+        };
+        (Self::with(layout, registry, exe, wake, volumes), fault)
+    }
+
+    fn with(
+        layout: Layout,
+        registry: Registry,
+        exe: CString,
+        wake: Sender<()>,
+        volumes: Option<Volumes>,
+    ) -> Self {
         Self {
             layout,
-            sink,
+            registry,
             exe,
             wake,
             streams: BTreeMap::new(),
             tickets: BTreeMap::new(),
             read_only: BTreeSet::new(),
+            volumes,
         }
     }
 
-    /// Bytes from the engine for a process's standard input.
-    pub(crate) fn input(&mut self, ticket: &str, bytes: Vec<u8>) {
-        if let Some(streams) = self.streams.get(ticket) {
-            streams.write(bytes);
-        }
-    }
-
-    /// The engine closed a process's standard input.
-    pub(crate) fn input_end(&mut self, ticket: &str) {
-        if let Some(streams) = self.streams.get_mut(ticket) {
-            streams.close_input();
-        }
-    }
-
-    /// A process has ended: its output threads, to be joined before its exit is reported.
+    /// A process has been reaped: its output threads, to be joined before its exit is reported.
     pub(crate) fn ended(&mut self, pid: u32) -> Vec<JoinHandle<()>> {
-        let streams = self
+        let stream = self
             .tickets
             .remove(&pid)
-            .and_then(|ticket| self.streams.remove(&ticket));
-        streams.map(Streams::finish).unwrap_or_default()
-    }
-
-    fn write_etc(&self, container: &str, plan: &RunPlan) -> Result<String, Fault> {
-        let etc = self.layout.container(container).join("etc");
-        let files = [
-            ("hosts", &plan.files.hosts),
-            ("hostname", &plan.files.hostname),
-            ("resolv.conf", &plan.files.resolv_conf),
-        ];
-        for (name, content) in files {
-            let path = etc.join(name);
-            fs::write(&path, content)
-                .map_err(|e| host(format!("writing {}", path.display()), e))?;
-        }
-        Ok(etc.display().to_string())
-    }
-
-    /// Clones a child into `cgroup` (and `namespaces`), hands it `config`, and waits until it has either started
-    /// the program or said why not.
-    fn launch(
-        &mut self,
-        namespaces: u64,
-        cgroup: &std::path::Path,
-        config: &ChildConfig,
-        ticket: &str,
-    ) -> Result<u32, Fault> {
-        let spawn_error =
-            |what: &str, e: std::io::Error| host(format!("starting the process: {what}"), e);
-        let wiring = if config.plan.process.tty {
-            stdio::terminal()
-        } else {
-            stdio::pipes(config.plan.process.open_stdin)
-        };
-        let mut wiring: Wiring = wiring.map_err(|e| spawn_error("standard streams", e))?;
-        let pipe = || rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC);
-        let (config_read, config_write) = pipe().map_err(|e| spawn_error("pipe", e.into()))?;
-        let (report_read, report_write) = pipe().map_err(|e| spawn_error("pipe", e.into()))?;
-        let json = serde_json::to_vec(config)
-            .map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
-        let cgroup_dir = File::open(cgroup).map_err(|e| spawn_error("opening the cgroup", e))?;
-
-        // The child's descriptors 0 to 5 are put in place from copies numbered above them: the three standard
-        // streams, the configuration, the report, and the terminal handover.
-        let above = |fd: &OwnedFd| rustix::io::fcntl_dupfd_cloexec(fd, 10);
-        let mut fds = wiring.child_above(10).map_err(|e| spawn_error("dup", e))?;
-        fds.insert(
-            3,
-            above(&config_read).map_err(|e| spawn_error("dup", e.into()))?,
-        );
-        fds.insert(
-            4,
-            above(&report_write).map_err(|e| spawn_error("dup", e.into()))?,
-        );
-        let borrowed: Vec<_> = fds.iter().map(AsFd::as_fd).collect();
-        let request = Spawn {
-            namespaces,
-            cgroup: cgroup_dir.as_fd(),
-            exe: &self.exe,
-            args: &[c"doze-guest", c"--child"],
-            fds: &borrowed,
-        };
-        let pid = sys::spawn(&request).map_err(|e| spawn_error("clone3", e))?;
-        let _ = self.wake.send(());
-        drop((fds, config_read, report_write, cgroup_dir));
-
-        // A child that dies early closes its end; the write then fails and the report says why, or is empty.
-        let _ = File::from(config_write).write_all(&json);
-        wiring.settle();
-        let streams = wiring.run(ticket, &self.sink);
-        let mut report = Vec::new();
-        let _ = File::from(report_read).read_to_end(&mut report);
-        if let Err(fault) = verdict(&report) {
-            // Dropping the streams closes the input; the output threads end with the child.
-            drop(streams.finish());
-            return Err(fault);
-        }
-        self.streams.insert(ticket.to_owned(), streams);
-        self.tickets.insert(pid, ticket.to_owned());
-        Ok(pid)
+            .and_then(|ticket| self.streams.get(&ticket).cloned());
+        stream.map(|stream| stream.reaped()).unwrap_or_default()
     }
 }
+
+mod launch;
+
+use launch::{changed, device_filter};
 
 impl Runtime for LinuxRuntime {
     fn prepare(
@@ -229,6 +134,26 @@ impl Runtime for LinuxRuntime {
     fn release(&mut self, container: &str) -> Result<(), Fault> {
         rootfs::release(&self.layout, container)?;
         self.read_only.remove(container);
+        // Its anonymous volumes were its own, and go with it.
+        if let Some(volumes) = &self.volumes {
+            let own = format!("_anon.{container}.");
+            for name in volumes.names().iter().filter(|name| name.starts_with(&own)) {
+                let _ = volumes.remove(name);
+            }
+        }
+        // Output nobody came for goes with the container.
+        let held: Vec<Arc<Stream>> = self
+            .registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for stream in held.iter().filter(|stream| stream.container == container) {
+            stream.forget();
+        }
+        self.streams
+            .retain(|_, stream| stream.container != container);
         cgroupfs::remove(&self.layout.cgroup(container), &mut pause)
     }
 
@@ -254,11 +179,22 @@ impl Runtime for LinuxRuntime {
         let agent = self.exe.to_string_lossy().into_owned();
         let mut plan = plan.clone();
         plan.mounts.rootfs_read_only |= self.read_only.contains(container);
+        self.volumes_of(container, &mut plan)?;
+        let volumes = self
+            .layout
+            .volumes()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default();
         let config = ChildConfig {
-            target: Target::Root { root, etc, agent },
+            target: Target::Root {
+                root,
+                etc,
+                agent,
+                volumes,
+            },
             plan,
         };
-        self.launch(NAMESPACES, &cgroup, &config, &stdio.0)
+        self.launch(NAMESPACES, &cgroup, &config, (container, &stdio.0))
             .inspect_err(|_| {
                 let _ = cgroupfs::remove(&cgroup, &mut pause);
             })
@@ -275,7 +211,12 @@ impl Runtime for LinuxRuntime {
             target: Target::Join { pid: init },
             plan: plan.clone(),
         };
-        self.launch(0, &self.layout.cgroup(container), &config, &stdio.0)
+        self.launch(
+            0,
+            &self.layout.cgroup(container),
+            &config,
+            (container, &stdio.0),
+        )
     }
 
     fn signal(&mut self, pid: u32, signal: i32) -> Result<(), Fault> {
@@ -333,6 +274,40 @@ impl Runtime for LinuxRuntime {
         cgroupfs::stats(&self.layout.cgroup(container), container)
     }
 
+    fn stream(&mut self, stdio: &StreamTicket) -> (u64, u64) {
+        let Some(stream) = self.streams.get(&stdio.0) else {
+            return (0, 0);
+        };
+        let held = stream.held();
+        if stream.is_reaped() {
+            // This is the question the exit's report asks: the last one about this process.
+            self.streams.remove(&stdio.0);
+        }
+        held
+    }
+
+    fn volume_create(&mut self, name: &str, owner: (u32, u32), mode: u32) -> Result<(), Fault> {
+        self.volumes
+            .as_ref()
+            .ok_or_else(no_data_disk)?
+            .create(name, owner, mode)
+    }
+
+    fn volume_remove(&mut self, name: &str) -> Result<(), Fault> {
+        self.volumes.as_ref().ok_or_else(no_data_disk)?.remove(name)
+    }
+
+    fn volume_list(&mut self, sizes: bool) -> Result<(Vec<VolumeListing>, u64, u64), Fault> {
+        let mut listed = self
+            .volumes
+            .as_ref()
+            .ok_or_else(no_data_disk)?
+            .list(sizes)?;
+        // An anonymous volume is its container's and is not listed as a volume of its own.
+        listed.0.retain(|volume| !volume.name.starts_with('_'));
+        Ok(listed)
+    }
+
     fn oom(&mut self, container: &str) -> bool {
         cgroupfs::oom_killed(&self.layout.cgroup(container))
     }
@@ -341,6 +316,27 @@ impl Runtime for LinuxRuntime {
         if let Ok(entries) = fs::read_dir(&self.layout.cgroups) {
             for entry in entries.flatten().filter(|e| e.path().is_dir()) {
                 let _ = cgroupfs::kill_all(&entry.path());
+            }
+        }
+        // With every process gone the containers' roots can be unmounted, and then the data disk: an ext4
+        // file system that is unmounted is marked clean, and the next mount has no journal to replay.
+        let populated = || {
+            fs::read_to_string(self.layout.cgroups.join("cgroup.events"))
+                .is_ok_and(|events| cgroupfs::keyed(&events, "populated") == Some(1))
+        };
+        for _ in 0..4000 {
+            if !populated() {
+                break;
+            }
+            pause();
+        }
+        for container in fs::read_dir(self.layout.state.join("c"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if let Some(id) = container.file_name().to_str() {
+                let _ = rootfs::take_down(&self.layout, id);
             }
         }
         rustix::fs::sync();

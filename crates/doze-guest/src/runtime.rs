@@ -4,7 +4,7 @@
 //! to) and calls a [`Runtime`] to do things. On Linux that is the real one; in the unit tests it is a fake that
 //! records, so the rules are tested on any system.
 
-use doze_containers_proto::guest::{ContainerStats, LayerSource};
+use doze_containers_proto::guest::{ContainerStats, LayerSource, VolumeListing};
 use doze_containers_proto::{Fault, StreamTicket};
 use doze_runspec::RunPlan;
 
@@ -106,8 +106,31 @@ pub trait Runtime {
     /// Its cgroup could not be read.
     fn stats(&mut self, container: &str) -> Result<ContainerStats, Fault>;
 
+    /// How much of a process's output is held for a stream connection that is not there, and how much was
+    /// thrown away because the buffer was full: (buffered, dropped), in bytes. Zeros for an unknown stream.
+    fn stream(&mut self, stdio: &StreamTicket) -> (u64, u64);
+
     /// Whether the kernel has killed a process of the container for memory since it started.
     fn oom(&mut self, container: &str) -> bool;
+
+    /// Makes an empty volume whose root has this owner and mode.
+    ///
+    /// # Errors
+    /// `unchanged` if it exists; `unsupported` without a data disk; the disk's refusal.
+    fn volume_create(&mut self, name: &str, owner: (u32, u32), mode: u32) -> Result<(), Fault>;
+
+    /// Removes a volume and everything in it.
+    ///
+    /// # Errors
+    /// `not-found` if there is none; the disk's refusal.
+    fn volume_remove(&mut self, name: &str) -> Result<(), Fault>;
+
+    /// The volumes on the data disk (their `used_by` left empty: the agent fills it in), and the disk's size
+    /// and free space in bytes.
+    ///
+    /// # Errors
+    /// `unsupported` without a data disk.
+    fn volume_list(&mut self, sizes: bool) -> Result<(Vec<VolumeListing>, u64, u64), Fault>;
 
     /// Kills what still runs and flushes disks. The caller answers the request and then powers off.
     ///

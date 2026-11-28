@@ -20,6 +20,9 @@ pub enum Target {
         /// The agent's own binary, in the agent's view: what a container that asked for an init gets bound
         /// read-only at `doze_runspec::INIT_PATH`.
         agent: String,
+        /// The directory of volumes on the data disk, in the agent's view; empty when there is no data disk.
+        #[serde(default)]
+        volumes: String,
     },
     /// A running container: the child joins the namespaces of this process.
     Join {
@@ -72,6 +75,7 @@ pub(crate) mod tests {
                 root: "/run/doze/c/a/root".into(),
                 etc: "/run/doze/c/a/etc".into(),
                 agent: "/doze-guest".into(),
+                volumes: "/data/volumes".into(),
             },
             plan: plan(&["sh", "-c", "echo hi"]),
         };

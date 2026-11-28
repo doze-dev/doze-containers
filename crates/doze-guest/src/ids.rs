@@ -49,6 +49,28 @@ pub fn check_ticket(ticket: &str) -> Result<(), Fault> {
     }
 }
 
+/// A volume's name, which becomes a directory on the data disk: Docker's `[a-zA-Z0-9][a-zA-Z0-9_.-]*`, up to
+/// 255 bytes. No slash, no `..` on its own, nothing that starts with a dot.
+///
+/// # Errors
+/// [`ErrorCode::Invalid`] for anything else, in Docker's wording.
+pub fn check_volume_name(name: &str) -> Result<(), Fault> {
+    if plain(name, 255) {
+        return Ok(());
+    }
+    let message = format!(
+        "{name:?} includes invalid characters for a local volume name, only \"[a-zA-Z0-9][a-zA-Z0-9_.-]\" are allowed"
+    );
+    Err(Fault::new(ErrorCode::Invalid, message))
+}
+
+/// The name the agent gives the anonymous volume at mount number `index` of a container's plan. It starts with
+/// an underscore, which no name of [`check_volume_name`] does, so it can never be a user's.
+#[must_use]
+pub fn anonymous_volume(container: &str, index: usize) -> String {
+    format!("_anon.{container}.{index}")
+}
+
 /// Where a layer's block device is to be found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceRef {
@@ -142,6 +164,10 @@ pub struct Layout {
     pub state: PathBuf,
     /// The cgroup v2 directory that holds one directory per container.
     pub cgroups: PathBuf,
+    /// The data disk's mount point (or, on a Linux host, a directory that stands for it): containers'
+    /// writable layers and volumes live there and outlive the agent. `None` is no data disk: writable layers
+    /// are tmpfs and there are no volumes.
+    pub data: Option<PathBuf>,
 }
 
 impl Layout {
@@ -167,6 +193,20 @@ impl Layout {
     #[must_use]
     pub fn root(&self, id: &str) -> PathBuf {
         self.container(id).join("root")
+    }
+
+    /// The container's writable layer on the data disk (`upper` and `work` in it), if there is a data disk.
+    #[must_use]
+    pub fn persistent(&self, id: &str) -> Option<PathBuf> {
+        self.data
+            .as_ref()
+            .map(|data| data.join("containers").join(id))
+    }
+
+    /// Where the volumes are, if there is a data disk.
+    #[must_use]
+    pub fn volumes(&self) -> Option<PathBuf> {
+        self.data.as_ref().map(|data| data.join("volumes"))
     }
 
     /// The container's cgroup.
@@ -211,11 +251,57 @@ mod tests {
         let layout = Layout {
             state: "/run/doze".into(),
             cgroups: "/sys/fs/cgroup/doze".into(),
+            data: Some("/data".into()),
         };
         assert_eq!(layout.layer("c1", 3), PathBuf::from("/run/doze/c/c1/l/3"));
         assert_eq!(layout.root("c1"), PathBuf::from("/run/doze/c/c1/root"));
         assert_eq!(layout.writable("c1"), PathBuf::from("/run/doze/c/c1/rw"));
         assert_eq!(layout.cgroup("c1"), PathBuf::from("/sys/fs/cgroup/doze/c1"));
+        assert_eq!(
+            layout.persistent("c1"),
+            Some(PathBuf::from("/data/containers/c1"))
+        );
+        assert_eq!(layout.volumes(), Some(PathBuf::from("/data/volumes")));
+        let bare = Layout {
+            data: None,
+            ..layout
+        };
+        assert_eq!((bare.persistent("c1"), bare.volumes()), (None, None));
+    }
+
+    #[test]
+    fn a_volume_name_cannot_leave_the_volumes_directory() {
+        for good in ["v", "pgdata", "my-vol_1.2", "0", &"n".repeat(255)] {
+            assert!(check_volume_name(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../etc",
+            "a/b",
+            "/abs",
+            ".hidden",
+            "_anon.c.0",
+            "-x",
+            "a b",
+            "a\0b",
+            "é",
+            &"n".repeat(256),
+        ] {
+            let fault = check_volume_name(bad).unwrap_err();
+            assert_eq!(fault.code, ErrorCode::Invalid, "{bad:?}");
+            assert!(
+                fault
+                    .message
+                    .contains("includes invalid characters for a local volume name")
+            );
+        }
+        assert_eq!(anonymous_volume("web-1", 3), "_anon.web-1.3");
+        assert!(
+            check_volume_name(&anonymous_volume("c", 0)).is_err(),
+            "never a user's name"
+        );
     }
 
     #[test]

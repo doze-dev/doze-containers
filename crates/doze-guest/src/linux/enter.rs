@@ -29,6 +29,7 @@ struct Walk<'a> {
     root_path: &'a str,
     etc_path: &'a str,
     agent_path: &'a str,
+    volumes_path: &'a str,
     /// Detached mounts taken before the pivot, by slot.
     slots: Vec<Option<OwnedFd>>,
     /// The socket a terminal's controlling end goes back to the agent over.
@@ -114,12 +115,21 @@ impl Walk<'_> {
     }
 
     fn grab(&mut self, slot: usize, source: &BindSource, recursive: bool) -> Done {
-        let path = match source {
-            BindSource::Path(path) => path.clone(),
-            BindSource::Generated(file) => format!("{}/{}", self.etc_path, generated_name(*file)),
-            BindSource::InitBinary => self.agent_path.to_owned(),
-        };
-        let tree = grab(&path, recursive).map_err(|e| refused(format!("bind source {path}"), e))?;
+        let tree = match source {
+            BindSource::Path(path) => {
+                grab(path, recursive).map_err(|e| refused(format!("bind source {path}"), e))
+            }
+            BindSource::Generated(file) => {
+                let path = format!("{}/{}", self.etc_path, generated_name(*file));
+                grab(&path, recursive).map_err(|e| refused(format!("bind source {path}"), e))
+            }
+            BindSource::InitBinary => {
+                grab(self.agent_path, recursive).map_err(|e| refused("binding the init binary", e))
+            }
+            BindSource::Volume { name, subpath } => {
+                self.volume(name, subpath.as_deref(), recursive)
+            }
+        }?;
         if self.slots.len() <= slot {
             self.slots.resize_with(slot + 1, || None);
         }
@@ -127,6 +137,26 @@ impl Walk<'_> {
             *place = Some(tree);
         }
         Ok(())
+    }
+
+    /// A volume's content, or a directory inside it. The directory is found inside the volume whatever
+    /// symlinks the volume holds: a link that points out of it leads nowhere.
+    fn volume(
+        &self,
+        name: &str,
+        subpath: Option<&str>,
+        recursive: bool,
+    ) -> Result<OwnedFd, ChildError> {
+        let what = format!("mounting the volume {name}");
+        let data = format!("{}/{name}/_data", self.volumes_path);
+        let Some(subpath) = subpath else {
+            return grab(&data, recursive).map_err(|e| refused(&what, e));
+        };
+        let top = File::open(&data).map_err(|e| failed(&what, &e))?;
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let inside = openat2(&top, subpath, flags, Mode::empty(), ResolveFlags::IN_ROOT)
+            .map_err(|e| refused(format!("{what}: its subpath {subpath:?}"), e))?;
+        grab_fd(inside.as_fd(), recursive).map_err(|e| refused(&what, e))
     }
 
     fn names(&self) -> Done {
@@ -270,19 +300,21 @@ impl Walk<'_> {
 /// Makes this process the first process of a new container: every step of the plan, in order. Returns the
 /// container's root.
 ///
-/// `paths` are, in the agent's view: the prepared root, the directory of generated files, the agent's binary.
+/// `paths` are, in the agent's view: the prepared root, the directory of generated files, the agent's binary,
+/// and the directory of volumes.
 pub(crate) fn new_container(
     config: &ChildConfig,
-    paths: [&String; 3],
+    paths: [&String; 4],
     handover: &OwnedFd,
 ) -> Result<OwnedFd, ChildError> {
     let plan = steps(&config.plan).map_err(|fault| ChildError::other("plan", fault.message))?;
-    let [root_path, etc_path, agent_path] = paths;
+    let [root_path, etc_path, agent_path, volumes_path] = paths;
     let mut walk = Walk {
         config,
         root_path,
         etc_path,
         agent_path,
+        volumes_path,
         slots: Vec::new(),
         handover,
         root: None,

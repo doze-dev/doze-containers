@@ -41,7 +41,7 @@ fn starts(vm: &mut Vm, what: &str, image: &Image, request: &ContainerRequest) {
         let spec = vm.spec(&container, image, request);
         let asked = Instant::now();
         let stdio = vm.start(&container, spec).unwrap();
-        let exit = vm.client.wait_exit(&stdio, 2).unwrap();
+        let exit = vm.client.wait_exit(&stdio).unwrap();
         assert_eq!(exit.code, 0);
         first.push(
             vm.client.output[&stdio.0]

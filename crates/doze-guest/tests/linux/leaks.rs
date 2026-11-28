@@ -130,6 +130,7 @@ fn two_hundred_cycles_leak_nothing() {
                     doze_guest::client::Exit {
                         code: 0,
                         oom: false,
+                        dropped_bytes: 0,
                     },
                     done.1,
                     done.2,
@@ -167,9 +168,15 @@ fn prepare_is_undone_exactly() {
     agent.prepare_layers("b", &[rootfs()], true).unwrap();
     assert_eq!(
         mounts(),
-        4,
-        "per container: its writable tmpfs and its overlay"
+        3,
+        "an overlay each; and for the read-only one, the small tmpfs its mount points are made on"
     );
+    let on_disk = |name: &str| Agent::data("undo").join("containers").join(name);
+    assert!(
+        on_disk("a").join("upper").is_dir(),
+        "the writable layer is on the data disk"
+    );
+    assert!(!on_disk("b").exists(), "a read-only root has none there");
     assert!(agent.state.join("c/a/root/bin/sh").exists());
     // Twice is refused, and changes nothing.
     assert_eq!(
@@ -179,7 +186,7 @@ fn prepare_is_undone_exactly() {
             .code,
         doze_containers_proto::ErrorCode::Unchanged
     );
-    assert_eq!(mounts(), 4);
+    assert_eq!(mounts(), 3);
     // A prepare that fails half way leaves nothing: the second layer does not exist.
     let fault = agent
         .prepare_layers("bad", &[rootfs(), "/no/such/layer".into()], false)
@@ -189,12 +196,17 @@ fn prepare_is_undone_exactly() {
         "{}",
         fault.message
     );
-    assert_eq!(mounts(), 4);
+    assert_eq!(mounts(), 3);
     assert!(!agent.state.join("c/bad").exists());
     agent.release("a");
     agent.release("b");
     assert_eq!(mounts(), 0);
     assert_eq!(names(&agent.state.join("c")), Vec::<String>::new());
+    assert_eq!(
+        names(&Agent::data("undo").join("containers")),
+        Vec::<String>::new(),
+        "and nothing of them on the data disk"
+    );
     assert_eq!(
         agent
             .call(Op::Release {

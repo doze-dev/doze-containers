@@ -65,7 +65,12 @@ fn become_container(
     rustix::process::umask(rustix::fs::Mode::empty());
     let _ = rustix::process::setsid();
     match &config.target {
-        Target::Root { root, etc, agent } => new_container(config, [root, etc, agent], handover),
+        Target::Root {
+            root,
+            etc,
+            agent,
+            volumes,
+        } => new_container(config, [root, etc, agent, volumes], handover),
         Target::Join { pid } => {
             join(*pid)?;
             // The process-id namespace takes effect for children: the child is the process, and this one only

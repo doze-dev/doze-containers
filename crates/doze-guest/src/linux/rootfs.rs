@@ -15,6 +15,7 @@ use rustix::mount::{
 
 use crate::ids::{DeviceRef, Layout, device_ref, shown};
 use crate::linux::host;
+use crate::linux::volume::remove_tree;
 
 /// The device node of a virtio block device by its serial number.
 fn by_serial(serial: &str) -> Result<PathBuf, Fault> {
@@ -122,21 +123,23 @@ fn build(layout: &Layout, id: &str, layers: &[LayerSource], read_only: bool) -> 
     // (`/etc/hosts`, say, which node:22-slim does not have) cannot be made on a root that was never writable.
     // The child makes the root read-only once they exist (`LinuxRuntime::start` sees to it), so the program
     // never writes there.
-    let writable = layout.writable(id);
-    dir(&writable)?;
-    let options = if read_only {
-        c"mode=755,size=1m"
-    } else {
-        c"mode=755"
+    let writable = match (layout.persistent(id), read_only) {
+        // On the data disk: it costs no memory and is still there after a stop, a start, or a new agent.
+        (Some(persistent), false) => persistent,
+        _ => {
+            let writable = layout.writable(id);
+            dir(&writable)?;
+            let options = if read_only {
+                c"mode=755,size=1m"
+            } else {
+                c"mode=755"
+            };
+            let flags = MountFlags::NOSUID | MountFlags::NODEV;
+            mount("tmpfs", &writable, "tmpfs", flags, Some(options))
+                .map_err(|e| host("mounting the writable layer", e))?;
+            writable
+        }
     };
-    mount(
-        "tmpfs",
-        &writable,
-        "tmpfs",
-        MountFlags::NOSUID | MountFlags::NODEV,
-        Some(options),
-    )
-    .map_err(|e| host("mounting the writable layer", e))?;
     dir(&writable.join("upper"))?;
     dir(&writable.join("work"))?;
     overlay(&lowers, &writable, &root).map_err(|e| {
@@ -156,10 +159,17 @@ pub(crate) fn prepare(
     read_only: bool,
 ) -> Result<(), Fault> {
     if layout.container(id).exists() {
-        // Left by an agent that died: the engine tells a new agent everything again, so start clean.
-        release(layout, id)?;
+        // Left by an agent that died: the engine tells a new agent everything again. The mounts are made
+        // afresh; a writable layer on the data disk is kept, which is the point of it.
+        take_down(layout, id)?;
     }
-    build(layout, id, layers, read_only).inspect_err(|_| drop(release(layout, id)))
+    let fresh = layout.persistent(id).is_some_and(|dir| !dir.exists());
+    build(layout, id, layers, read_only).inspect_err(|_| {
+        let _ = take_down(layout, id);
+        if fresh {
+            let _ = forget(layout, id);
+        }
+    })
 }
 
 fn unmount_if_mounted(at: &Path) -> Result<(), Fault> {
@@ -178,9 +188,28 @@ fn remove_dir(at: &Path) -> Result<(), Fault> {
     }
 }
 
-/// Unmounts and removes everything `prepare` made. Nothing is ever removed recursively: each directory is
-/// unmounted and then removed empty, so a mount that is still busy stops the release instead of being emptied.
+/// Removes the container's writable layer from the data disk, if it has one there.
+fn forget(layout: &Layout, id: &str) -> Result<(), Fault> {
+    let (Some(dir), Some(data)) = (layout.persistent(id), &layout.data) else {
+        return Ok(());
+    };
+    if !dir.exists() {
+        return Ok(());
+    }
+    remove_tree(&data.join("containers"), id)
+        .map_err(|e| host("removing the writable layer from the data disk", e))
+}
+
+/// Undoes `prepare` for good: the mounts, and the writable layer on the data disk.
 pub(crate) fn release(layout: &Layout, id: &str) -> Result<(), Fault> {
+    take_down(layout, id)?;
+    forget(layout, id)
+}
+
+/// Unmounts and removes the mounts and directories `prepare` made in the agent's state directory. Nothing is
+/// removed recursively here: each directory is unmounted and then removed empty, so a mount that is still busy
+/// stops the release instead of being emptied.
+pub(crate) fn take_down(layout: &Layout, id: &str) -> Result<(), Fault> {
     let base = layout.container(id);
     if !base.exists() {
         return Ok(());

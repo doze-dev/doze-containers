@@ -16,16 +16,20 @@
 #![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 
 mod boundary;
+mod copyup;
+mod disk;
 mod hostile;
 mod inside;
 mod leaks;
 mod lifecycle;
+mod many;
 mod streams;
+mod transport;
+mod volumes;
 mod wrappers;
 
-use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::time::Duration;
 
 use doze_containers_proto::guest::{Answer, Capabilities, ContainerStats, LayerSource, Op};
@@ -43,41 +47,83 @@ pub(crate) fn rootfs() -> String {
 
 pub(crate) struct Agent {
     pub(crate) child: Child,
-    pub(crate) client: Client<Box<dyn Write>>,
+    pub(crate) client: Client,
     pub(crate) capabilities: Capabilities,
     pub(crate) state: PathBuf,
     pub(crate) cgroup: PathBuf,
+    /// Where the agent's two sockets are.
+    pub(crate) sockets: PathBuf,
     tickets: u32,
 }
 
 impl Agent {
-    /// Starts an agent with a state directory and a cgroup named after the test.
+    /// Starts an agent with a state directory, a cgroup and a socket directory named after the test, and
+    /// connects to it.
     pub(crate) fn start(name: &str) -> Self {
+        Self::start_on(name, &Self::data(name))
+    }
+
+    /// The same, with a directory of the caller's choosing standing for the data disk.
+    pub(crate) fn start_on(name: &str, data: &Path) -> Self {
         let state = PathBuf::from(format!("/run/doze-guest-test/{name}"));
         let cgroup = PathBuf::from(format!("/sys/fs/cgroup/doze-guest-test-{name}"));
-        let mut child = Command::new(AGENT)
-            .args(["--stdio", "--state"])
+        let sockets = PathBuf::from(format!("/run/doze-guest-test/sockets-{name}"));
+        // Sockets of an agent that was here before (and was killed) are not this one's.
+        let _ = std::fs::remove_dir_all(&sockets);
+        std::fs::create_dir_all(&sockets).unwrap();
+        let child = Command::new(AGENT)
+            .arg("--listen")
+            .arg(&sockets)
+            .arg("--state")
             .arg(&state)
             .arg("--cgroup")
             .arg(&cgroup)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .arg("--data")
+            .arg(data)
             .spawn()
             .unwrap();
-        let writer: Box<dyn Write> = Box::new(child.stdin.take().unwrap());
-        let mut client = Client::new(child.stdout.take().unwrap(), writer);
-        client.patience = Duration::from_secs(30);
-        let capabilities = client
-            .handshake()
-            .unwrap_or_else(|fault| panic!("no ready frame: {}", fault.message));
+        let (client, capabilities) = Self::connect(&sockets);
         Self {
             child,
             client,
             capabilities,
             state,
             cgroup,
+            sockets,
             tickets: 0,
         }
+    }
+
+    /// The directory on the test's ext4 data disk that stands for this agent's data disk.
+    pub(crate) fn data(name: &str) -> PathBuf {
+        PathBuf::from(format!("/run/doze-guest-data/{name}"))
+    }
+
+    /// A new control connection to an agent's sockets, greeted: what an engine that comes back makes.
+    pub(crate) fn connect(sockets: &Path) -> (Client, Capabilities) {
+        let (control, streams) = (sockets.join("control.sock"), sockets.join("streams.sock"));
+        // The agent binds its sockets a moment after it starts.
+        let mut waited = 0;
+        while !(control.exists() && streams.exists()) && waited < 5000 {
+            std::thread::sleep(Duration::from_millis(2));
+            waited += 2;
+        }
+        let mut client = Client::connect(&control, &streams).unwrap();
+        client.patience = Duration::from_secs(30);
+        let capabilities = client
+            .handshake()
+            .unwrap_or_else(|fault| panic!("no ready frame: {}", fault.message));
+        (client, capabilities)
+    }
+
+    /// Drops the control connection and every stream connection, and makes a new control connection: the
+    /// engine daemon exiting and coming back.
+    pub(crate) fn reconnect(&mut self) {
+        // One engine at a time: the agent greets the next control connection when the last has closed.
+        self.client.close();
+        let (client, capabilities) = Self::connect(&self.sockets);
+        self.client = client;
+        self.capabilities = capabilities;
     }
 
     pub(crate) fn pid(&self) -> u32 {
@@ -133,13 +179,9 @@ impl Agent {
         container: &str,
         request: &ContainerRequest,
     ) -> Result<StreamTicket, Fault> {
-        let spec = self.spec(container, request);
+        let plan = self.spec(container, request);
         let stdio = self.ticket();
-        self.call(Op::Start {
-            container: container.to_owned(),
-            plan: Some(Box::new(spec)),
-            stdio: stdio.clone(),
-        })?;
+        self.client.start(container, plan, &stdio)?;
         Ok(stdio)
     }
 
@@ -148,37 +190,21 @@ impl Agent {
         container: &str,
         request: &ContainerRequest,
     ) -> Result<StreamTicket, Fault> {
-        let spec = self.spec(container, request);
+        let plan = self.spec(container, request);
         let stdio = self.ticket();
-        self.call(Op::Exec {
-            container: container.to_owned(),
-            plan: Some(Box::new(spec)),
-            stdio: stdio.clone(),
-        })?;
+        self.client.exec(container, plan, &stdio)?;
         Ok(stdio)
     }
 
     pub(crate) fn wait(&mut self, stdio: &StreamTicket) -> (Exit, String, String) {
-        self.wait_streams(stdio, 2)
-    }
-
-    /// A process with a terminal has one output stream, any other two.
-    pub(crate) fn wait_streams(
-        &mut self,
-        stdio: &StreamTicket,
-        streams: u8,
-    ) -> (Exit, String, String) {
-        let exit = self
-            .client
-            .wait_exit(stdio, streams)
-            .unwrap_or_else(|fault| {
-                panic!(
-                    "{}\nstdout {}\nstderr {}",
-                    fault.message,
-                    self.client.stdout(stdio),
-                    self.client.stderr(stdio)
-                )
-            });
+        let exit = self.client.wait_exit(stdio).unwrap_or_else(|fault| {
+            panic!(
+                "{}\nstdout {}\nstderr {}",
+                fault.message,
+                self.client.stdout(stdio),
+                self.client.stderr(stdio)
+            )
+        });
         (exit, self.client.stdout(stdio), self.client.stderr(stdio))
     }
 
@@ -199,7 +225,7 @@ impl Agent {
         let stdio = self
             .begin(container, request)
             .unwrap_or_else(|fault| panic!("start: {}", fault.message));
-        let out = self.wait_streams(&stdio, if request.tty { 1 } else { 2 });
+        let out = self.wait(&stdio);
         self.release(container);
         out
     }

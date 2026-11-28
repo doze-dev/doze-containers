@@ -39,7 +39,7 @@ pub(crate) fn node(vm: &mut Vm, image: &Image, t: &mut Tally) {
         ]),
     );
     let stdio = vm.start("n-ro", spec).unwrap();
-    let exit = vm.client.wait_exit(&stdio, 2).unwrap();
+    let exit = vm.client.wait_exit(&stdio).unwrap();
     t.check(
         "prepared read-only: the program cannot write to the root",
         exit.code == 0 && vm.client.stdout(&stdio) == "EROFS\n",
@@ -56,14 +56,7 @@ pub(crate) fn postgres(vm: &mut Vm, image: &Image, t: &mut Tally) {
     };
     let begun = std::time::Instant::now();
     let server = start(vm, "pg", image, &request);
-    // The entrypoint runs a first server on the unix socket only, for its setup; the one that listens on TCP is
-    // the real one.
-    let ready = |o: &doze_guest::client::Output| {
-        let log = String::from_utf8_lossy(&o.stderr);
-        log.split("listening on IPv4 address")
-            .nth(1)
-            .is_some_and(|rest| rest.contains("database system is ready to accept connections"))
-    };
+    let ready = server_ready;
     if let Err(fault) = vm.client.wait_output(&server, ready) {
         panic!(
             "postgres did not come up: {}\n{}\n{}",
@@ -82,7 +75,7 @@ pub(crate) fn postgres(vm: &mut Vm, image: &Image, t: &mut Tally) {
     };
     let spec = vm.spec("pg", image, &query);
     let psql = vm.exec("pg", spec).unwrap();
-    let exit = vm.client.wait_exit(&psql, 2).unwrap();
+    let exit = vm.client.wait_exit(&psql).unwrap();
     let out = vm.client.stdout(&psql);
     t.check(
         "a query through exec: 6*7",
@@ -94,7 +87,7 @@ pub(crate) fn postgres(vm: &mut Vm, image: &Image, t: &mut Tally) {
     // The image's stop signal (SIGINT: a fast shutdown), as `docker stop` would send.
     let stop = i32::from(vm.spec("pg", image, &request).process.stop_signal.number());
     signal(vm, "pg", stop, false);
-    let exit = vm.client.wait_exit(&server, 2).unwrap();
+    let exit = vm.client.wait_exit(&server).unwrap();
     t.check(
         "the image's stop signal shuts the server down cleanly: exit 0",
         stop == 2
@@ -106,4 +99,13 @@ pub(crate) fn postgres(vm: &mut Vm, image: &Image, t: &mut Tally) {
         exit,
     );
     vm.release("pg");
+}
+
+/// Whether postgres's log says the real server is up. The entrypoint runs a first server on the unix socket
+/// only, for its setup (when the data directory is new); the one that listens on TCP is the real one.
+pub(crate) fn server_ready(o: &doze_guest::client::Output) -> bool {
+    let log = String::from_utf8_lossy(&o.stderr);
+    log.split("listening on IPv4 address")
+        .nth(1)
+        .is_some_and(|rest| rest.contains("database system is ready to accept connections"))
 }

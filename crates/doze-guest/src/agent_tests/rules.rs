@@ -52,7 +52,8 @@ fn a_container_lives_and_dies_in_order() {
             container: "c1".into(),
             stdio: ticket("t2"),
             exit_code: 3,
-            oom: false
+            oom: false,
+            dropped_bytes: 0,
         })
     );
     assert!(
@@ -68,7 +69,8 @@ fn a_container_lives_and_dies_in_order() {
             container: "c1".into(),
             stdio: ticket("t1"),
             exit_code: 137,
-            oom: false
+            oom: false,
+            dropped_bytes: 0,
         })
     );
     assert_eq!(agent.phase("c1"), Some(Phase::Exited));

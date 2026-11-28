@@ -2,41 +2,39 @@
 //!
 //! One binary, four ways to run, told apart by the first argument:
 //!
-//! - none, as process 1: the VM's init. Mounts what a system needs, then serves the protocol on the console.
-//! - `--stdio`: a child of the engine on a Linux host. Serves the protocol on standard input and output.
+//! - none, as process 1: the VM's init. Mounts what a system needs, then serves the protocol on two vsock ports.
+//! - `--stdio` or `--listen DIR`: a child of the engine on a Linux host. Serves the protocol on standard input
+//!   and output, or on Unix sockets in `DIR`; streams on a Unix socket either way.
 //! - `--child`: what the agent executes in the process it has just cloned ([`child`]). Not for anyone else.
 //! - `-- program args`: the small init of a container that asked for one, mounted at `/sbin/docker-init`
 //!   ([`init`]).
 
 mod boot;
+mod channel;
 mod child;
+mod conn;
+mod copytree;
 mod creds;
+mod datadisk;
 mod enter;
+mod greet;
 mod init;
 mod pressure;
 mod rootfs;
 mod runtime;
 mod serve;
 mod stdio;
+mod stream;
 mod tree;
+mod volume;
 
 use std::process::ExitCode;
-use std::sync::{Arc, OnceLock};
 
 use doze_containers_proto::{ErrorCode, Fault};
 
-use crate::link::Sink;
-
-/// Where log lines go once the control channel shares the console with them.
-static LOG: OnceLock<Arc<dyn Sink>> = OnceLock::new();
-
-/// One line for whoever watches the console. On a console shared with the control channel it travels as a
-/// noise line (it starts with `#`), whole, under the channel's lock.
+/// One line for whoever watches the console (in the VM) or the agent's standard error (on a Linux host).
 pub(crate) fn log(message: &str) {
-    match LOG.get() {
-        Some(sink) => drop(sink.frame(format!("# doze-guest: {message}\n").as_bytes())),
-        None => eprintln!("doze-guest: {message}"),
-    }
+    eprintln!("doze-guest: {message}");
 }
 
 /// A kernel refusal as a fault that says what was being done.
@@ -55,11 +53,11 @@ pub(crate) fn main() -> ExitCode {
     match args.get(1).map(String::as_str) {
         Some("--child") => child::main(),
         Some("--") => init::main(rest),
-        Some("--stdio") => serve::stdio(rest),
+        Some("--stdio" | "--listen") => serve::hosted(args.get(1..).unwrap_or_default()),
         None if std::process::id() == 1 => serve::pid1(),
         _ => {
             eprintln!(
-                "doze-guest: the Doze Containers guest agent. It runs as process 1 of the VM, or as `doze-guest --stdio [--state DIR] [--cgroup DIR]` under the engine."
+                "doze-guest: the Doze Containers guest agent. It runs as process 1 of the VM, or as `doze-guest --listen DIR [--state DIR] [--cgroup DIR]` under the engine."
             );
             ExitCode::from(64)
         }

@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use doze_containers_proto::guest::{Answer, ContainerStats, Frame, LayerSource, Op, Request};
+use doze_containers_proto::guest::{
+    Answer, ContainerStats, Frame, LayerSource, Op, Request, VolumeListing,
+};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_runspec::RunPlan;
 
@@ -22,6 +24,10 @@ struct Fake {
     /// Calls to refuse, by name.
     refuse: BTreeSet<&'static str>,
     oom: BTreeSet<String>,
+    /// The volumes that exist.
+    volumes: BTreeSet<String>,
+    /// What each stream holds and has dropped, by ticket.
+    streams: BTreeMap<String, (u64, u64)>,
 }
 
 impl Fake {
@@ -135,6 +141,36 @@ impl Runtime for Fake {
             cpu_usec: 2,
             pids: 3,
         })
+    }
+    fn stream(&mut self, stdio: &StreamTicket) -> (u64, u64) {
+        self.streams.get(&stdio.0).copied().unwrap_or((0, 0))
+    }
+    fn volume_create(&mut self, name: &str, owner: (u32, u32), mode: u32) -> Result<(), Fault> {
+        self.call(
+            "volume_create",
+            format!("{name} {}:{} {mode:o}", owner.0, owner.1),
+        )?;
+        if !self.volumes.insert(name.to_owned()) {
+            return Err(Fault::new(ErrorCode::Unchanged, "exists"));
+        }
+        Ok(())
+    }
+    fn volume_remove(&mut self, name: &str) -> Result<(), Fault> {
+        self.call("volume_remove", name.to_owned())?;
+        if !self.volumes.remove(name) {
+            return Err(Fault::new(ErrorCode::NotFound, "no such volume"));
+        }
+        Ok(())
+    }
+    fn volume_list(&mut self, sizes: bool) -> Result<(Vec<VolumeListing>, u64, u64), Fault> {
+        self.call("volume_list", sizes.to_string())?;
+        let one = |name: &String| VolumeListing {
+            name: name.clone(),
+            used_by: Vec::new(),
+            bytes: sizes.then_some(4096),
+            complete: true,
+        };
+        Ok((self.volumes.iter().map(one).collect(), 1000, 600))
     }
     fn oom(&mut self, container: &str) -> bool {
         self.oom.contains(container)

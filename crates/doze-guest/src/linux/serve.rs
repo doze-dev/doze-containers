@@ -1,83 +1,30 @@
-//! The agent's loop: frames in, answers out, and the reaper beside it.
+//! The agent's loops: the control connection (which may come and go), the stream connections, and the reaper.
 
 use std::ffi::CString;
-use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use doze_containers_proto::guest::{Capabilities, Frame, Request};
-use doze_containers_proto::{ErrorCode, Fault, GUEST_PROTO, Hello, wire};
+use doze_containers_proto::guest::{Frame, Request};
+use doze_containers_proto::wire::{self, Decoder};
+use doze_containers_proto::{ErrorCode, Fault, GUEST_PROTO, Hello};
 use rustix::process::{WaitOptions, WaitStatus, wait};
 use rustix::system::{RebootCommand, reboot};
 
 use crate::agent::Agent;
-use crate::cgroupfs;
-use crate::devfilter;
 use crate::ids::Layout;
-use crate::link::{Incoming, Link, MuxLink, MuxSink, SharedSink};
+use crate::link::{CONTROL_PORT, Link, MAX_HELLO, STREAM_PORT, stream_hello};
+use crate::linux::channel::Channel;
+use crate::linux::conn::{Conn, Listener};
+use crate::linux::greet::greeting;
 use crate::linux::runtime::LinuxRuntime;
-use crate::linux::{LOG, boot, log};
-use crate::probe::{self, Evidence};
-use crate::runtime::ExitStatus;
+use crate::linux::stream::Registry;
+use crate::linux::{boot, log};
+use crate::runtime::{ExitStatus, Runtime as _};
 
 type Shared = Arc<Mutex<Agent<LinuxRuntime>>>;
-
-fn send<T: serde::Serialize>(sink: &SharedSink, value: &T) {
-    match wire::encode(value) {
-        Ok(line) => drop(sink.frame(&line)),
-        Err(fault) => log(&format!("a frame could not be sent: {}", fault.message)),
-    }
-}
-
-fn read(path: &str) -> String {
-    fs::read_to_string(path).unwrap_or_default()
-}
-
-/// Looks at the kernel. The freezer is looked for in a cgroup made for the purpose, since the root has no
-/// `cgroup.freeze` file.
-fn evidence(layout: &Layout) -> Evidence {
-    let uname = rustix::system::uname();
-    let probe_dir = layout.cgroups.join("probe");
-    let _ = fs::create_dir_all(&probe_dir);
-    let freezer = probe_dir.join("cgroup.freeze").exists();
-    let controllers = read(&probe_dir.join("cgroup.controllers").display().to_string());
-    let _ = fs::remove_dir(&probe_dir);
-    Evidence {
-        kernel: uname.release().to_string_lossy().into_owned(),
-        machine: uname.machine().to_string_lossy().into_owned(),
-        filesystems: read("/proc/filesystems"),
-        controllers,
-        meminfo: read("/proc/meminfo"),
-        cpus: std::thread::available_parallelism()
-            .map_or(1, |n| u32::try_from(n.get()).unwrap_or(1)),
-        freezer,
-        seccomp: PathBuf::from("/proc/sys/kernel/seccomp").exists(),
-        // The honest test of the device controller: hand the kernel a program (one that refuses everything)
-        // and see whether its verifier takes it. It is never attached.
-        device_filter: crate::sys::bpf_load_device_program(&devfilter::bytes(&devfilter::program(
-            &[],
-        )))
-        .is_ok(),
-        userns: PathBuf::from("/proc/self/ns/user").exists(),
-        binfmt_misc: PathBuf::from("/proc/sys/fs/binfmt_misc").exists(),
-    }
-}
-
-/// Makes the state directory and the containers' cgroup, with every controller the kernel has turned on for it.
-fn ground(layout: &Layout) -> Result<(), Fault> {
-    let made = |path: &PathBuf| {
-        fs::create_dir_all(path)
-            .map_err(|e| Fault::new(ErrorCode::Host, format!("making {}: {e}", path.display())))
-    };
-    made(&layout.state.join("c"))?;
-    made(&layout.cgroups)?;
-    if let Some(parent) = layout.cgroups.parent() {
-        let _ = cgroupfs::enable_controllers(parent);
-    }
-    cgroupfs::enable_controllers(&layout.cgroups).map(drop)
-}
 
 fn exit_status(status: WaitStatus) -> Option<ExitStatus> {
     if let Some(code) = status.exit_status() {
@@ -87,9 +34,9 @@ fn exit_status(status: WaitStatus) -> Option<ExitStatus> {
 }
 
 /// Waits for every child, for ever. A process this agent started has its exit reported once its output has been
-/// sent; any other is an orphan that fell to process 1 (or a child whose start failed), and reaping it is all
-/// there is to do. This is the only place that waits, so no exit status can be taken from under the agent.
-fn reaper(shared: &Shared, sink: &SharedSink, wake: &Receiver<()>) {
+/// read to its end; any other is an orphan that fell to process 1 (or a child whose start failed), and reaping it
+/// is all there is to do. This is the only place that waits, so no exit status can be taken from under the agent.
+fn reaper(shared: &Shared, channel: &Arc<Channel>, wake: &Receiver<()>) {
     loop {
         // `wait`, not `waitpid(None)`: the latter is "my process group", and every container is its own session.
         let (pid, status) = match wait(WaitOptions::empty()) {
@@ -111,7 +58,7 @@ fn reaper(shared: &Shared, sink: &SharedSink, wake: &Receiver<()>) {
         }
         let pumps = agent.runtime().ended(pid);
         drop(agent);
-        let (shared, sink) = (shared.clone(), sink.clone());
+        let (shared, channel) = (shared.clone(), channel.clone());
         std::thread::spawn(move || {
             for pump in pumps {
                 let _ = pump.join();
@@ -121,14 +68,14 @@ fn reaper(shared: &Shared, sink: &SharedSink, wake: &Receiver<()>) {
                 .unwrap_or_else(PoisonError::into_inner)
                 .exited(pid, status);
             if let Some(frame) = frame {
-                send(&sink, &frame);
+                channel.event(&frame);
             }
         });
     }
 }
 
-/// One line from the engine: its hello, or a request.
-fn frame(shared: &Shared, sink: &SharedSink, line: &[u8], refusal: Option<&Fault>) -> bool {
+/// One line from the engine: its hello, or a request. Says whether it was `shutdown`.
+fn frame(shared: &Shared, channel: &Channel, line: &[u8], refusal: Option<&Fault>) -> bool {
     let request = match wire::decode::<Request>(line) {
         Ok(request) => request,
         Err(fault) => {
@@ -139,120 +86,207 @@ fn frame(shared: &Shared, sink: &SharedSink, line: &[u8], refusal: Option<&Fault
                         "the agent speaks guest protocol {GUEST_PROTO}, the engine {}",
                         hello.proto
                     );
-                    send(
-                        sink,
-                        &Frame::Err {
-                            id: 0,
-                            fault: Fault::new(ErrorCode::Protocol, message),
-                        },
-                    );
+                    channel.answer(&Frame::Err {
+                        id: 0,
+                        fault: Fault::new(ErrorCode::Protocol, message),
+                    });
                 }
-                Err(_) => send(sink, &Frame::Err { id: 0, fault }),
+                Err(_) => channel.answer(&Frame::Err { id: 0, fault }),
             }
             return false;
         }
     };
     if let Some(fault) = refusal {
-        send(
-            sink,
-            &Frame::Err {
-                id: request.id,
-                fault: fault.clone(),
-            },
-        );
+        channel.answer(&Frame::Err {
+            id: request.id,
+            fault: fault.clone(),
+        });
         return false;
     }
     let mut agent = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let answer = agent.handle(request);
     let done = agent.is_shut_down();
     drop(agent);
-    send(sink, &answer);
+    channel.answer(&answer);
     done
 }
 
-/// The agent's first two frames: its hello, then `ready` with what the kernel can do, or the refusal that names
-/// what it cannot. Returns the refusal, which is then the answer to every request.
-fn announce(sink: &SharedSink, layout: &Layout, block_layers: bool) -> Option<Fault> {
-    let grounded = ground(layout);
-    let capabilities: Capabilities = probe::capabilities(&evidence(layout));
-    let refusal = grounded
-        .and_then(|()| probe::check(&capabilities, block_layers))
-        .err();
-    let version = env!("CARGO_PKG_VERSION").to_owned();
-    send(
-        sink,
-        &Hello {
-            proto: GUEST_PROTO,
-            peer: "agent".to_owned(),
-            version,
-            stream: None,
-        },
-    );
-    match &refusal {
-        Some(fault) => {
-            let missing = probe::missing(&capabilities, block_layers);
-            let fault = fault.clone();
-            send(sink, &Frame::NotReady { missing, fault });
+/// The first line of a stream connection, read a byte at a time: nothing after the newline is ours to take.
+fn first_line(conn: &Conn) -> Option<Vec<u8>> {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while line.len() <= MAX_HELLO {
+        if conn.read(&mut byte).ok()? == 0 {
+            return None;
         }
-        None => send(sink, &Frame::Ready(capabilities)),
+        if byte == *b"\n" {
+            return Some(line);
+        }
+        line.extend_from_slice(&byte);
     }
-    refusal
+    None
 }
 
-/// Serves until the engine says `shutdown` or the channel closes.
-fn serve(mut link: impl Link, sink: SharedSink, layout: Layout, exe: CString, block_layers: bool) {
-    let refusal = announce(&sink, &layout, block_layers);
-    let (wake, woken) = channel();
-    let shared: Shared = Arc::new(Mutex::new(Agent::new(LinuxRuntime::new(
-        layout,
-        sink.clone(),
-        exe,
-        wake,
-    ))));
-    {
-        let (shared, sink) = (shared.clone(), sink.clone());
-        std::thread::spawn(move || reaper(&shared, &sink, &woken));
+/// How long a stream connection may take to say which stream it is.
+const HELLO_WITHIN: Duration = Duration::from_secs(10);
+
+/// One stream connection: its hello, then the process it names, or a refusal in one line.
+fn stream(conn: Conn, registry: &Registry) {
+    conn.read_within(Some(HELLO_WITHIN));
+    let ticket = match first_line(&conn) {
+        Some(line) => stream_hello(&line),
+        None => Err(Fault::new(
+            ErrorCode::Invalid,
+            "a stream connection must open with a hello",
+        )),
+    };
+    conn.read_within(None);
+    let found = ticket.and_then(|ticket| {
+        let held = registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&ticket.0)
+            .cloned();
+        held.ok_or_else(|| {
+            Fault::new(
+                ErrorCode::NotFound,
+                "no process has that stream, or its output has been delivered",
+            )
+        })
+    });
+    let hello = Hello {
+        proto: GUEST_PROTO,
+        peer: "agent".to_owned(),
+        version: String::new(),
+        stream: None,
+    };
+    let greeting = wire::encode(&hello).unwrap_or_default();
+    let refused = match found {
+        Ok(stream) => match conn.try_clone() {
+            Ok(spare) => stream
+                .attach(conn, &greeting)
+                .err()
+                .map(|fault| (spare, fault)),
+            Err(_) => return,
+        },
+        Err(fault) => Some((conn, fault)),
+    };
+    if let Some((conn, fault)) = refused {
+        if let Ok(line) = wire::encode(&Frame::Err { id: 0, fault }) {
+            let _ = conn.write_all(&line);
+        }
+        conn.close();
     }
+}
+
+/// What the agent serves on, and with.
+pub(crate) struct Setup {
+    layout: Layout,
+    exe: CString,
+    /// Whether layers arrive as block devices (the VM), which is where EROFS is a must.
+    block_layers: bool,
+    control: Listener,
+    streams: Listener,
+    /// The data disk: where it is mounted, none, or why the one that is there was refused.
+    data: Result<Option<PathBuf>, Fault>,
+}
+
+/// One control connection, to its end. Says whether the engine asked for `shutdown`.
+fn converse(reader: &Conn, shared: &Shared, channel: &Channel, refusal: Option<&Fault>) -> bool {
+    let mut decoder = Decoder::new();
+    let mut buffer = vec![0u8; 64 * 1024];
     loop {
-        match link.recv() {
-            Ok(Incoming::Frame(line)) => {
-                if frame(&shared, &sink, &line, refusal.as_ref()) {
-                    return;
+        let read = match reader.read(&mut buffer) {
+            Ok(0) | Err(_) => return false,
+            Ok(read) => read,
+        };
+        let mut lines = Vec::new();
+        decoder.push(buffer.get(..read).unwrap_or_default(), |line| {
+            lines.push(line.map(<[u8]>::to_vec))
+        });
+        for line in lines {
+            let done = match line {
+                Ok(line) => frame(shared, channel, &line, refusal),
+                Err(fault) => {
+                    channel.answer(&Frame::Err { id: 0, fault });
+                    false
                 }
-            }
-            Ok(Incoming::Oversize) => {
-                let fault = Fault::new(
-                    ErrorCode::Invalid,
-                    format!("a line longer than {} bytes", wire::MAX_LINE),
-                );
-                send(&sink, &Frame::Err { id: 0, fault });
-            }
-            Ok(Incoming::Input { ticket, bytes }) => {
-                shared
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .runtime()
-                    .input(&ticket, bytes);
-            }
-            Ok(Incoming::InputEnd { ticket }) => {
-                shared
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .runtime()
-                    .input_end(&ticket);
-            }
-            Ok(Incoming::Closed) | Err(_) => {
-                // The engine is gone. Nothing it started should outlive it.
-                let _ = crate::runtime::Runtime::shutdown(
-                    shared
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .runtime(),
-                );
-                return;
+            };
+            if done {
+                return true;
             }
         }
     }
+}
+
+/// Serves until the engine says `shutdown` (true), or there will never be another control connection (false:
+/// the agent was on standard input, and it ended). A control connection that closes is not an end: the
+/// containers run on, their exits are kept, and the next connection is greeted afresh.
+fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
+    let Setup {
+        layout,
+        exe,
+        block_layers,
+        mut control,
+        mut streams,
+        data,
+    } = setup;
+    let mut layout = layout;
+    let disk = match data {
+        Ok(data) => {
+            layout.data = data;
+            None
+        }
+        Err(fault) => {
+            log(&fault.message);
+            Some(fault)
+        }
+    };
+    let registry = Registry::default();
+    let (wake, woken) = mpsc::channel();
+    let (runtime, volumes) = LinuxRuntime::new(layout.clone(), registry.clone(), exe, wake);
+    let (greeting, refusal) = greeting(&layout, block_layers, disk.or(volumes));
+    let attachable = registry.clone();
+    let shared: Shared = Arc::new(Mutex::new(Agent::new(runtime)));
+    {
+        let (shared, channel) = (shared.clone(), channel.clone());
+        std::thread::spawn(move || reaper(&shared, &channel, &woken));
+    }
+    std::thread::spawn(move || {
+        while let Ok(Some((_, conn))) = streams.accept() {
+            let registry = registry.clone();
+            std::thread::spawn(move || stream(conn, &registry));
+        }
+    });
+    loop {
+        let (reader, writer) = match control.accept() {
+            Ok(Some(conn)) => conn,
+            Ok(None) | Err(_) => break,
+        };
+        channel.open(writer, &greeting);
+        let shut_down = converse(&reader, &shared, channel, refusal.as_ref());
+        if shut_down {
+            return true;
+        }
+        channel.close();
+        // The engine is gone, and its stream connections with it: what its processes print now is kept.
+        let held: Vec<_> = attachable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for stream in held {
+            stream.detach();
+        }
+    }
+    // The engine is gone and cannot come back. Nothing it started should outlive it.
+    let _ = shared
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .runtime()
+        .shutdown();
+    false
 }
 
 /// The agent's binary by a path that names it in every copy of the mount namespace (which `/proc/self/exe`
@@ -276,68 +310,101 @@ fn power_off() -> ! {
 /// Process 1 of the VM.
 pub(crate) fn pid1() -> ExitCode {
     if let Err(why) = boot::system() {
-        eprintln!("doze-guest: cannot set the system up: {why}");
+        log(&format!("cannot set the system up: {why}"));
         power_off();
     }
-    let (device, shared_console) = match boot::control_device() {
-        Ok(found) => found,
-        Err(why) => {
-            eprintln!("doze-guest: no control channel: {why}");
-            power_off();
-        }
+    let listen = |port, what: &str| {
+        Listener::vsock(port).inspect_err(|e| {
+            log(&format!(
+                "cannot listen for {what} on vsock port {port}: {e}"
+            ))
+        })
     };
-    let Ok(reader) = device.try_clone() else {
-        power_off()
+    let (Ok(control), Ok(streams)) = (
+        listen(CONTROL_PORT, "the engine"),
+        listen(STREAM_PORT, "streams"),
+    ) else {
+        power_off();
     };
-    let Ok(console) = device.try_clone() else {
-        power_off()
-    };
-    let sink: SharedSink = Arc::new(MuxSink::new(device));
-    if shared_console {
-        let _ = LOG.set(sink.clone());
-    }
+    let channel = Arc::new(Channel::default());
     // The VM is the guest whose memory the engine may grow; on a Linux host the engine sees memory itself.
-    crate::linux::pressure::start(&sink);
+    crate::linux::pressure::start(&channel);
     let layout = Layout {
         state: "/run/doze".into(),
         cgroups: "/sys/fs/cgroup/doze".into(),
+        data: None,
     };
-    serve(
-        MuxLink::new(reader),
-        sink,
+    let setup = Setup {
         layout,
-        boot::AGENT.to_owned(),
-        true,
-    );
-    // The answer to `shutdown` is the agent's last frame: let it leave the console before the power goes.
-    let _ = rustix::termios::tcdrain(&console);
+        exe: boot::AGENT.to_owned(),
+        block_layers: true,
+        control,
+        streams,
+        data: crate::linux::datadisk::mount_disk(),
+    };
+    serve(setup, &channel);
+    // The answer to `shutdown` was the agent's last frame; give the transport a moment to carry it.
+    std::thread::sleep(Duration::from_millis(20));
+    crate::linux::datadisk::unmount();
     power_off()
 }
 
-/// A child of the engine on a Linux host: the protocol on standard input and output.
-pub(crate) fn stdio(args: &[String]) -> ExitCode {
+fn usage() -> ExitCode {
+    eprintln!(
+        "doze-guest: `--listen DIR` (control.sock and streams.sock in DIR) or `--stdio --streams SOCKET`, with --state DIR, --cgroup DIR, --data DIR and --exe PATH"
+    );
+    ExitCode::from(64)
+}
+
+/// A child of the engine on a Linux host: the protocol on Unix sockets, or on standard input and output.
+pub(crate) fn hosted(args: &[String]) -> ExitCode {
     let mut layout = Layout {
         state: "/run/doze-guest".into(),
         cgroups: "/sys/fs/cgroup/doze".into(),
+        data: None,
     };
-    let mut exe = own_exe();
+    let mut data = Ok(None);
+    let (mut exe, mut stdio, mut listen, mut streams) = (own_exe(), false, None, None);
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
+        if flag == "--stdio" {
+            stdio = true;
+            continue;
+        }
         match (flag.as_str(), rest.next()) {
+            ("--listen", Some(dir)) => listen = Some(PathBuf::from(dir)),
+            ("--streams", Some(path)) => streams = Some(PathBuf::from(path)),
             ("--state", Some(dir)) => layout.state = dir.into(),
             ("--cgroup", Some(dir)) => layout.cgroups = dir.into(),
-            ("--exe", Some(path)) => exe = CString::new(path.as_str()).unwrap_or(exe),
-            _ => {
-                eprintln!("doze-guest: --stdio takes --state DIR, --cgroup DIR and --exe PATH");
-                return ExitCode::from(64);
+            // A directory that stands for the data disk: on a Linux host the engine gives the agent one.
+            ("--data", Some(dir)) => {
+                data = crate::linux::datadisk::open(std::path::Path::new(dir)).map(Some)
             }
+            ("--exe", Some(path)) => exe = CString::new(path.as_str()).unwrap_or(exe),
+            _ => return usage(),
         }
     }
+    let streams = streams.or_else(|| listen.as_ref().map(|dir| dir.join("streams.sock")));
+    let control = match (&listen, stdio) {
+        (Some(dir), false) => Listener::unix(&dir.join("control.sock")),
+        (None, true) => Ok(Listener::Stdio(false)),
+        _ => return usage(),
+    };
+    let (Ok(control), Some(Ok(streams))) = (control, streams.map(|path| Listener::unix(&path)))
+    else {
+        eprintln!("doze-guest: cannot listen on the sockets asked for");
+        return ExitCode::from(74);
+    };
     // Orphans of the containers fall to this process, as they would to process 1.
     let _ = rustix::process::set_child_subreaper(rustix::process::getpid().into());
-    let sink: SharedSink = Arc::new(MuxSink::new(std::io::stdout()));
-    // Standard output is the channel; nothing else may write to it.
-    let _ = OpenOptions::new().write(true).open("/dev/null");
-    serve(MuxLink::new(std::io::stdin()), sink, layout, exe, false);
+    let setup = Setup {
+        layout,
+        exe,
+        block_layers: false,
+        control,
+        streams,
+        data,
+    };
+    serve(setup, &Arc::new(Channel::default()));
     ExitCode::SUCCESS
 }

@@ -1,0 +1,171 @@
+//! Starting a process: its volumes, its generated files, the clone, and the wait for it to say it has started.
+//! Also the two helpers the runtime's calls lean on: the device program and the freezer's wait.
+
+use std::fs::{self, File};
+use std::io::{Read as _, Write as _};
+use std::os::fd::{AsFd, OwnedFd};
+
+use doze_containers_proto::{ErrorCode, Fault};
+use doze_runspec::{MountSource, RunPlan};
+use rustix::event::{PollFd, PollFlags, poll};
+use rustix::time::Timespec;
+
+use super::{LinuxRuntime, no_data_disk};
+use crate::devfilter;
+use crate::failure::verdict;
+use crate::ids::anonymous_volume;
+use crate::linux::host;
+use crate::linux::stdio::{self, Wiring};
+use crate::linux::stream::Stream;
+use crate::plan::ChildConfig;
+use crate::sys::{self, Spawn};
+
+/// How long a freeze or thaw may take before the agent says it did not happen. The kernel finishes one in
+/// well under a millisecond; this only bounds a kernel that never does.
+const FREEZE_WAIT_MS: i32 = 10_000;
+
+/// The contents of a cgroup's `cgroup.events`: at once the first time, then when the kernel signals a change
+/// (`POLLPRI` on the open file, which is how kernfs announces one). `None` when the wait ran out.
+pub(super) fn changed(events: &File, first: &mut bool) -> Option<String> {
+    if !std::mem::take(first) {
+        let mut waiting = [PollFd::new(events, PollFlags::PRI)];
+        let timeout = Timespec {
+            tv_sec: i64::from(FREEZE_WAIT_MS / 1000),
+            tv_nsec: 0,
+        };
+        match poll(&mut waiting, Some(&timeout)) {
+            Ok(ready) if ready > 0 => {}
+            _ => return None,
+        }
+    }
+    // Reading through this descriptor is what tells kernfs which change it has seen.
+    let mut text = vec![0u8; 256];
+    let read = rustix::io::pread(events, &mut text, 0).ok()?;
+    Some(String::from_utf8_lossy(text.get(..read)?).into_owned())
+}
+
+/// Loads the plan's device rules as a cgroup device program and attaches it to the container's cgroup.
+pub(super) fn device_filter(
+    cgroup: &std::path::Path,
+    rules: &[doze_runspec::DeviceRule],
+) -> Result<(), Fault> {
+    let refused = |e| host("installing the device filter (cgroup BPF)", e);
+    let program = sys::bpf_load_device_program(&devfilter::bytes(&devfilter::program(rules)))
+        .map_err(refused)?;
+    let cgroup = File::open(cgroup).map_err(refused)?;
+    sys::bpf_attach_device_program(cgroup.as_fd(), program.as_fd()).map_err(refused)
+}
+
+impl LinuxRuntime {
+    /// Makes ready the volumes a plan mounts, and names the anonymous ones (in `plan`, which is the copy the
+    /// child gets). A volume that is not there is made, as the first `docker run -v name:/path` makes it; an
+    /// empty one is filled from the image if the plan says so.
+    pub(super) fn volumes_of(&self, container: &str, plan: &mut RunPlan) -> Result<(), Fault> {
+        let root = self.layout.root(container);
+        for (index, mount) in plan.mounts.mounts.iter_mut().enumerate() {
+            let MountSource::Volume {
+                name,
+                copy_up_if_empty,
+                ..
+            } = &mut mount.source
+            else {
+                continue;
+            };
+            let Some(volumes) = &self.volumes else {
+                if name.is_some() {
+                    return Err(no_data_disk());
+                }
+                // No data disk: an anonymous volume is a directory of the writable layer, as before.
+                continue;
+            };
+            let known = name
+                .get_or_insert_with(|| anonymous_volume(container, index))
+                .clone();
+            volumes.ensure(&known)?;
+            if *copy_up_if_empty {
+                volumes.fill_from(&known, &root, &mount.destination)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn write_etc(&self, container: &str, plan: &RunPlan) -> Result<String, Fault> {
+        let etc = self.layout.container(container).join("etc");
+        let files = [
+            ("hosts", &plan.files.hosts),
+            ("hostname", &plan.files.hostname),
+            ("resolv.conf", &plan.files.resolv_conf),
+        ];
+        for (name, content) in files {
+            let path = etc.join(name);
+            fs::write(&path, content)
+                .map_err(|e| host(format!("writing {}", path.display()), e))?;
+        }
+        Ok(etc.display().to_string())
+    }
+
+    /// Clones a child into `cgroup` (and `namespaces`), hands it `config`, and waits until it has either started
+    /// the program or said why not.
+    pub(super) fn launch(
+        &mut self,
+        namespaces: u64,
+        cgroup: &std::path::Path,
+        config: &ChildConfig,
+        (container, ticket): (&str, &str),
+    ) -> Result<u32, Fault> {
+        let spawn_error =
+            |what: &str, e: std::io::Error| host(format!("starting the process: {what}"), e);
+        let wiring = if config.plan.process.tty {
+            stdio::terminal()
+        } else {
+            stdio::pipes(config.plan.process.open_stdin)
+        };
+        let mut wiring: Wiring = wiring.map_err(|e| spawn_error("standard streams", e))?;
+        let pipe = || rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC);
+        let (config_read, config_write) = pipe().map_err(|e| spawn_error("pipe", e.into()))?;
+        let (report_read, report_write) = pipe().map_err(|e| spawn_error("pipe", e.into()))?;
+        let json = serde_json::to_vec(config)
+            .map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
+        let cgroup_dir = File::open(cgroup).map_err(|e| spawn_error("opening the cgroup", e))?;
+
+        // The child's descriptors 0 to 5 are put in place from copies numbered above them: the three standard
+        // streams, the configuration, the report, and the terminal handover.
+        let above = |fd: &OwnedFd| rustix::io::fcntl_dupfd_cloexec(fd, 10);
+        let mut fds = wiring.child_above(10).map_err(|e| spawn_error("dup", e))?;
+        fds.insert(
+            3,
+            above(&config_read).map_err(|e| spawn_error("dup", e.into()))?,
+        );
+        fds.insert(
+            4,
+            above(&report_write).map_err(|e| spawn_error("dup", e.into()))?,
+        );
+        let borrowed: Vec<_> = fds.iter().map(AsFd::as_fd).collect();
+        let request = Spawn {
+            namespaces,
+            cgroup: cgroup_dir.as_fd(),
+            exe: &self.exe,
+            args: &[c"doze-guest", c"--child"],
+            fds: &borrowed,
+        };
+        let pid = sys::spawn(&request).map_err(|e| spawn_error("clone3", e))?;
+        let _ = self.wake.send(());
+        drop((fds, config_read, report_write, cgroup_dir));
+
+        // A child that dies early closes its end; the write then fails and the report says why, or is empty.
+        let _ = File::from(config_write).write_all(&json);
+        wiring.settle();
+        let (tty, container) = (config.plan.process.tty, container.to_owned());
+        let stream = Stream::start(&self.registry, ticket, &container, tty, wiring.into_ends());
+        let mut report = Vec::new();
+        let _ = File::from(report_read).read_to_end(&mut report);
+        if let Err(fault) = verdict(&report) {
+            // The output threads end with the child; nobody will ever attach.
+            stream.forget();
+            return Err(fault);
+        }
+        self.streams.insert(ticket.to_owned(), stream);
+        self.tickets.insert(pid, ticket.to_owned());
+        Ok(pid)
+    }
+}

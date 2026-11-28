@@ -10,6 +10,24 @@ pub(crate) struct Tally {
 }
 
 impl Tally {
+    pub(crate) fn new() -> Self {
+        Self {
+            passed: 0,
+            failed: Vec::new(),
+        }
+    }
+
+    /// Says how it went, and fails the run if anything did.
+    pub(crate) fn finish(&self) {
+        println!(
+            "{} passed, {} failed {:?}",
+            self.passed,
+            self.failed.len(),
+            self.failed
+        );
+        assert!(self.failed.is_empty());
+    }
+
     pub(crate) fn check(&mut self, name: &str, ok: bool, detail: impl std::fmt::Debug) {
         if ok {
             self.passed += 1;
@@ -117,15 +135,13 @@ fn alpine(vm: &mut Vm, image: &Image, t: &mut Tally) {
 }
 
 fn failures(vm: &mut Vm, image: &Image, t: &mut Tally) {
-    // A default container may make device nodes (CAP_MKNOD). The control console must not open for it: the
-    // device rules refuse (EPERM), and behind them the console is exclusive (EBUSY).
-    let consoles = "for n in 0 1; do mknod /dev/c$n c 229 $n; (echo x > /dev/c$n) 2>&1; done; true";
+    // A default container may make device nodes (CAP_MKNOD), and the console is one; it must not open.
+    let consoles = "mknod /dev/c0 c 229 0; (echo x > /dev/c0) 2>&1; true";
     let (_, out, _) = vm.run("a-console", image, &shell(consoles));
     t.check(
-        "a container cannot open the control console, even with a device node for it",
-        out.matches("Operation not permitted").count() == 2
-            && !vm.client.noise.iter().any(|line| line == "x"),
-        (&out, &vm.client.noise),
+        "a container cannot open the console, even with a device node for it",
+        out.contains("Operation not permitted"),
+        &out,
     );
     vm.prepare("a-missing", image);
     let spec = vm.spec("a-missing", image, &command(&["nosuch"]));
@@ -143,7 +159,7 @@ fn failures(vm: &mut Vm, image: &Image, t: &mut Tally) {
     );
     let spec = vm.spec("a-missing", image, &shell("echo after the failures"));
     let stdio = vm.start("a-missing", spec).unwrap();
-    let exit = vm.client.wait_exit(&stdio, 2).unwrap();
+    let exit = vm.client.wait_exit(&stdio).unwrap();
     t.check(
         "the same container starts after failed starts",
         exit.code == 0 && vm.client.stdout(&stdio) == "after the failures\n",
@@ -167,7 +183,7 @@ fn streams(vm: &mut Vm, image: &Image, t: &mut Tally) {
         .input(&stdio, b"hello through the console\n")
         .unwrap();
     vm.client.close_input(&stdio).unwrap();
-    let exit = vm.client.wait_exit(&stdio, 2).unwrap();
+    let exit = vm.client.wait_exit(&stdio).unwrap();
     t.check(
         "standard input reaches the process and its end does too",
         exit.code == 0 && vm.client.stdout(&stdio) == "hello through the console\n",
@@ -209,7 +225,7 @@ fn streams(vm: &mut Vm, image: &Image, t: &mut Tally) {
     })
     .unwrap();
     vm.client.input(&stdio, b"\n").unwrap();
-    let exit = vm.client.wait_exit(&stdio, 1).unwrap();
+    let exit = vm.client.wait_exit(&stdio).unwrap();
     let out = vm.client.stdout(&stdio);
     t.check(
         "a terminal, resized",
@@ -270,10 +286,28 @@ pub(crate) fn run(name: &str) {
     let [alpine_image, node_image, postgres_image] = all.as_slice() else {
         panic!()
     };
+    if name == "clean-stop" {
+        return crate::volumes::clean_stop(&all);
+    }
+    if name == "cuts" {
+        return crate::cuts::random_cuts(&all);
+    }
+    if name == "disk-bench" {
+        return crate::cuts::disk_bench(&all);
+    }
+    if name == "volumes" {
+        return crate::volumes::run(&all);
+    }
     if name == "pressure" {
         return pressure(node_image);
     }
-    let mut vm = Vm::boot(&all.iter().collect::<Vec<_>>(), 1024);
+    // As the engine will run it: with a data disk, so writable layers are on ext4. DOZE_NO_DATA=1 leaves it
+    // out, and the same scenarios run with writable layers in memory.
+    let disk = std::env::var_os("DOZE_NO_DATA")
+        .is_none()
+        .then(|| crate::volumes::data_disk("all", "64G"));
+    let disks: Vec<String> = disk.iter().map(|(_, argument)| argument.clone()).collect();
+    let mut vm = Vm::boot_with(&all.iter().collect::<Vec<_>>(), 1024, &disks);
     println!(
         "ready {:?} after VM start, 19 layer disks attached",
         vm.ready_after()
@@ -313,6 +347,9 @@ pub(crate) fn run(name: &str) {
     if wanted("boundary") {
         crate::boundary::boundary(&mut vm, node_image, &mut t);
     }
+    if wanted("transport") {
+        crate::transport::transport(&mut vm, alpine_image, &mut t);
+    }
     if wanted("node") {
         crate::servers::node(&mut vm, node_image, &mut t);
     }
@@ -337,6 +374,11 @@ pub(crate) fn run(name: &str) {
     );
     vm.shutdown();
     println!("the VM powered off on shutdown");
+    if let Some((image, _)) = &disk {
+        let (clean, summary) = crate::volumes::fsck(image);
+        t.check("the data disk is left clean (e2fsck -fn)", clean, &summary);
+        let _ = std::fs::remove_file(image);
+    }
     println!(
         "{} passed, {} failed {:?}",
         t.passed + 1,

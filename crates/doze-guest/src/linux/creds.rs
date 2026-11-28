@@ -235,6 +235,7 @@ fn prepare(config: &ChildConfig, root: BorrowedFd<'_>) -> Result<Program, ChildE
     }
     chdir(cwd).map_err(|e| refused(format!("chdir to cwd ({cwd:?}) set in config.json"), e))?;
     sys::block_signals(false).map_err(|e| failed("unblocking signals", &e))?;
+    sys::default_sigpipe();
     let path =
         CString::new(path).map_err(|_| ChildError::other("exec", "a NUL byte in the path"))?;
     Ok((path, c_strings("argv", &argv)?, c_strings("env", &env)?))

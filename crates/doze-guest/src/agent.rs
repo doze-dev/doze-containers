@@ -4,13 +4,13 @@
 //! containers are prepared, which run, and which process belongs to which. Everything it does to the system goes
 //! through a [`Runtime`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use doze_containers_proto::guest::{Answer, Event, Frame, Op, Request};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
-use doze_runspec::RunPlan;
+use doze_runspec::{MountSource, RunPlan};
 
-use crate::ids::{check_container_id, check_ticket};
+use crate::ids::{check_container_id, check_ticket, check_volume_name};
 use crate::runtime::{ExitStatus, Runtime};
 
 /// Where a container is in its life.
@@ -42,11 +42,30 @@ pub struct Agent<R> {
     runtime: R,
     containers: BTreeMap<String, Phase>,
     processes: BTreeMap<u32, Process>,
+    /// How each container's first process last ended: the exit code and the out-of-memory flag.
+    last_exit: BTreeMap<String, (i32, bool)>,
+    /// The named volumes each container mounts, from the plan of its latest start.
+    mounted: BTreeMap<String, BTreeSet<String>>,
     shut_down: bool,
 }
 
 fn fault(code: ErrorCode, message: impl Into<String>) -> Fault {
     Fault::new(code, message)
+}
+
+/// The named volumes a plan mounts, each checked by shape before it is ever a path.
+fn named_volumes(plan: &RunPlan) -> Result<BTreeSet<String>, Fault> {
+    let mut names = BTreeSet::new();
+    for mount in &plan.mounts.mounts {
+        if let MountSource::Volume {
+            name: Some(name), ..
+        } = &mount.source
+        {
+            check_volume_name(name)?;
+            names.insert(name.clone());
+        }
+    }
+    Ok(names)
 }
 
 fn no_such(container: &str) -> Fault {
@@ -65,6 +84,8 @@ fn not_running(container: &str) -> Fault {
 
 const DONE: Answer = Answer::Done {};
 
+mod more;
+
 impl<R: Runtime> Agent<R> {
     /// An agent with nothing prepared.
     pub fn new(runtime: R) -> Self {
@@ -72,6 +93,8 @@ impl<R: Runtime> Agent<R> {
             runtime,
             containers: BTreeMap::new(),
             processes: BTreeMap::new(),
+            last_exit: BTreeMap::new(),
+            mounted: BTreeMap::new(),
             shut_down: false,
         }
     }
@@ -181,6 +204,11 @@ impl<R: Runtime> Agent<R> {
             }
             Op::SetClock { unix_nanos } => self.runtime.set_clock(unix_nanos).map(|()| DONE),
             Op::Stats => self.stats(),
+            Op::List => Ok(Answer::Listed(self.list())),
+            op @ (Op::VolumeCreate { .. }
+            | Op::VolumeRemove { .. }
+            | Op::VolumePrune { .. }
+            | Op::VolumeList { .. }) => self.volume_op(op),
             Op::Shutdown => {
                 // A shutdown goes ahead whatever the runtime says: the VM is about to be stopped anyway.
                 let _ = self.runtime.shutdown();
@@ -241,7 +269,9 @@ impl<R: Runtime> Agent<R> {
         }
         self.free_ticket(&stdio)?;
         let plan = Self::plan(plan, "start")?;
+        let volumes = named_volumes(&plan)?;
         let pid = self.runtime.start(container, &plan, &stdio)?;
+        self.mounted.insert(container.to_owned(), volumes);
         self.containers
             .insert(container.to_owned(), Phase::Running { pid, frozen: false });
         self.processes.insert(
@@ -316,6 +346,8 @@ impl<R: Runtime> Agent<R> {
         }
         self.runtime.release(container)?;
         self.containers.remove(container);
+        self.last_exit.remove(container);
+        self.mounted.remove(container);
         Ok(DONE)
     }
 
@@ -338,15 +370,20 @@ impl<R: Runtime> Agent<R> {
     pub fn exited(&mut self, pid: u32, status: ExitStatus) -> Option<Frame> {
         let process = self.processes.remove(&pid)?;
         let oom = process.first && self.runtime.oom(&process.container);
+        let exit_code = status.exit_code();
         if process.first {
             self.containers
                 .insert(process.container.clone(), Phase::Exited);
+            self.last_exit
+                .insert(process.container.clone(), (exit_code, oom));
         }
+        let (_, dropped_bytes) = self.runtime.stream(&process.ticket);
         Some(Frame::Event(Event::Exited {
             container: process.container,
             stdio: process.ticket,
-            exit_code: status.exit_code(),
+            exit_code,
             oom,
+            dropped_bytes,
         }))
     }
 }

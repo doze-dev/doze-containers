@@ -1,11 +1,10 @@
-//! A process's standard streams: pipes, or a terminal, and the threads that carry them to and from the channel.
+//! A process's standard streams as the child gets them: pipes, or a terminal. (What carries them to and from a
+//! connection is `stream`.)
 
 use std::fs::File;
-use std::io::{self, Read as _, Write as _};
+use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread::JoinHandle;
 
 use rustix::fs::{Mode, OFlags, openat};
 use rustix::net::{
@@ -15,8 +14,8 @@ use rustix::net::{
 use rustix::pipe::{PipeFlags, pipe_with};
 use rustix::pty::{OpenptFlags, ioctl_tiocgptpeer, unlockpt};
 
-use crate::link::SharedSink;
-use crate::mux::Channel;
+use crate::linux::stream::Ends;
+use crate::stdcopy::Channel;
 
 /// The child's three descriptors, and the agent's ends of them.
 pub(crate) struct Wiring {
@@ -150,52 +149,10 @@ impl Wiring {
     }
 }
 
-/// The agent's side of a running process's streams.
-pub(crate) struct Streams {
-    input: Option<Sender<Vec<u8>>>,
-    terminal: Option<OwnedFd>,
-    pumps: Vec<JoinHandle<()>>,
-}
-
-fn pump_out(ticket: String, channel: Channel, from: OwnedFd, sink: SharedSink) -> JoinHandle<()> {
-    std::thread::spawn(move || {
-        let mut from = File::from(from);
-        let mut buffer = vec![0u8; crate::mux::CHUNK];
-        loop {
-            match from.read(&mut buffer) {
-                // A terminal whose far end is closed reads as an error (EIO), which is its end of file.
-                Ok(0) | Err(_) => break,
-                Ok(read) => {
-                    if sink
-                        .output(&ticket, channel, buffer.get(..read).unwrap_or_default())
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }
-        }
-        let _ = sink.output_end(&ticket, channel);
-    })
-}
-
-fn pump_in(into: OwnedFd, bytes: Receiver<Vec<u8>>) {
-    std::thread::spawn(move || {
-        let mut into = File::from(into);
-        // The loop ends when the sender is dropped (the engine closed the input, or the process is gone);
-        // dropping `into` then closes the process's standard input.
-        for chunk in bytes {
-            if into.write_all(&chunk).is_err() {
-                break;
-            }
-        }
-    });
-}
-
 impl Wiring {
-    /// Starts the threads. The child's ends are closed here, so the agent sees the streams end when the process's
-    /// own copies close.
-    pub(crate) fn run(self, ticket: &str, sink: &SharedSink) -> Streams {
+    /// The agent's ends, for the stream. The child's ends are closed here, so the agent sees the streams end
+    /// when the process's own copies close.
+    pub(crate) fn into_ends(self) -> Ends {
         let Wiring {
             child,
             input,
@@ -203,55 +160,11 @@ impl Wiring {
             terminal,
             handover,
         } = self;
-        drop(handover);
-        drop(child);
-        let input = input.map(|fd| {
-            let (sender, receiver) = channel();
-            pump_in(fd, receiver);
-            sender
-        });
-        let pumps = outputs
-            .into_iter()
-            .map(|(channel, fd)| pump_out(ticket.to_owned(), channel, fd, sink.clone()))
-            .collect();
-        Streams {
+        drop((child, handover));
+        Ends {
             input,
+            outputs,
             terminal,
-            pumps,
         }
-    }
-}
-
-impl Streams {
-    /// Queues bytes for the process's standard input. Bytes for a process with no input are dropped.
-    pub(crate) fn write(&self, bytes: Vec<u8>) {
-        if let Some(input) = &self.input {
-            let _ = input.send(bytes);
-        }
-    }
-
-    /// Closes the process's standard input once what is queued has been written.
-    pub(crate) fn close_input(&mut self) {
-        self.input = None;
-    }
-
-    /// Sets the terminal's size.
-    pub(crate) fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
-        let Some(terminal) = &self.terminal else {
-            return Err(io::Error::other("the process has no terminal"));
-        };
-        let size = rustix::termios::Winsize {
-            ws_row: rows,
-            ws_col: cols,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        Ok(rustix::termios::tcsetwinsize(terminal.as_fd(), size)?)
-    }
-
-    /// Gives up the output threads, to be joined when the process has ended; the input closes.
-    pub(crate) fn finish(mut self) -> Vec<JoinHandle<()>> {
-        self.input = None;
-        std::mem::take(&mut self.pumps)
     }
 }

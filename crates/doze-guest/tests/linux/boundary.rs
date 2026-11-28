@@ -171,12 +171,7 @@ fn the_capability_sets_follow_the_user_the_guest_resolves() {
         home: "/nowhere".into(),
     });
     let stdio = agent.ticket();
-    let start = doze_containers_proto::guest::Op::Start {
-        container: "c".into(),
-        plan: Some(Box::new(plan)),
-        stdio: stdio.clone(),
-    };
-    agent.call(start).unwrap();
+    agent.client.start("c", plan, &stdio).unwrap();
     assert_eq!(agent.wait(&stdio).1, format!("1234\n{bounding_only} "));
     agent.release("c");
     agent.shutdown();

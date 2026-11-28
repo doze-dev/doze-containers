@@ -42,6 +42,11 @@ pub fn errno_text(errno: i32) -> String {
         EACCES => "permission denied".to_owned(),
         ENOTDIR => "not a directory".to_owned(),
         EISDIR => "is a directory".to_owned(),
+        16 => "device or resource busy".to_owned(),
+        22 => "invalid argument".to_owned(),
+        28 => "no space left on device".to_owned(),
+        30 => "read-only file system".to_owned(),
+        40 => "too many levels of symbolic links".to_owned(),
         other => format!("errno {other}"),
     }
 }
@@ -169,7 +174,7 @@ mod tests {
         let fault = verdict(&serde_json::to_vec(&error).unwrap()).unwrap_err();
         assert_eq!(
             fault.message,
-            "unable to start container process: pivot_root: errno 22"
+            "unable to start container process: pivot_root: invalid argument"
         );
         assert_eq!(fault.code, ErrorCode::Host);
         assert_eq!(fault.exit_code, Some(125));

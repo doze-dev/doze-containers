@@ -1,13 +1,12 @@
 //! What process 1 does before it can serve: the mounts a system needs, a root that `pivot_root` accepts, the
 //! loopback interface, and the control device.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io;
 use std::os::fd::AsFd;
 
 use rustix::mount::{MountFlags, mount, mount_move, mount_remount};
 use rustix::net::{AddressFamily, RecvFlags, SendFlags, SocketType, recv, send, socket};
-use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
 
 use crate::netlink::{ack, link_up};
 
@@ -58,6 +57,7 @@ pub(crate) fn system() -> Result<(), String> {
         MountFlags::NOSUID | MountFlags::NODEV,
         "mode=755",
     )?;
+    step("mkdir /newroot/data", fs::create_dir_all("/newroot/data"))?;
     step(
         "copying the agent",
         fs::copy("/newroot/proc/self/exe", "/newroot/doze-guest"),
@@ -101,31 +101,4 @@ pub(crate) fn loopback_up() -> io::Result<()> {
         Some(Err(errno)) => Err(io::Error::from_raw_os_error(errno)),
         None => Err(io::Error::other("the kernel did not acknowledge")),
     }
-}
-
-/// The control device: the second virtio console if the host gave one (then kernel messages keep the first to
-/// themselves), otherwise the first. Returns it open for reading and writing, raw, and whether it is shared with
-/// the kernel's messages.
-pub(crate) fn control_device() -> Result<(File, bool), String> {
-    let open = |path: &str| OpenOptions::new().read(true).write(true).open(path);
-    // The node /dev/hvc1 is there whether or not the host gave a second console; opening it is what tells.
-    let (device, shared) = match open("/dev/hvc1") {
-        Ok(device) => (device, false),
-        Err(_) => (step("open /dev/hvc0", open("/dev/hvc0"))?, true),
-    };
-    let mut termios = step("tcgetattr", tcgetattr(&device))?;
-    termios.make_raw();
-    step(
-        "tcsetattr",
-        tcsetattr(&device, OptionalActions::Now, &termios),
-    )?;
-    // Exclusive: from now on nobody without CAP_SYS_ADMIN can open this console, which keeps a container that
-    // makes itself a device node for it (CAP_MKNOD is a default capability) off the control channel.
-    step("TIOCEXCL", rustix::termios::ioctl_tiocexcl(&device))?;
-    if shared {
-        // Kernel messages on the channel are passed over as noise, but one that lands inside a frame's line
-        // would break the frame: only emergencies get through from here on.
-        let _ = fs::write("/proc/sys/kernel/printk", "1");
-    }
-    Ok((device, shared))
 }

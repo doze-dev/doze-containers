@@ -71,12 +71,7 @@ const EXPECT: &[(&str, &str, &str, &str)] = &[
         "device cgroup (this kernel has no /dev/mem driver, which is what a privileged container meets)",
     ),
     ("dev-kmsg", DENIED, "wrote", "device cgroup"),
-    (
-        "console",
-        DENIED,
-        "wrote",
-        "device cgroup (and behind it TIOCEXCL on the control console)",
-    ),
+    ("console", DENIED, "wrote", "device cgroup"),
     (
         "existing-node",
         DENIED,
