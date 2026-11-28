@@ -28,5 +28,15 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "app": {
+    "DECIMAL": "1.10",
+    "HEX": "0x10"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

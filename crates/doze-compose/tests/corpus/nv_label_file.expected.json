@@ -1,0 +1,57 @@
+{
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "image": "busybox",
+    "label_file": [
+     "/proj/first.labels",
+     "/proj/second.labels"
+    ],
+    "labels": {
+     "both": "compose",
+     "exported": "yes",
+     "from.compose": "compose",
+     "from.first": "first",
+     "interp": "-d",
+     "quoted": "a b",
+     "shared": "second"
+    },
+    "networks": {
+     "default": null
+    }
+   },
+   "one": {
+    "command": null,
+    "entrypoint": null,
+    "image": "busybox",
+    "label_file": [
+     "/proj/first.labels"
+    ],
+    "labels": {
+     "both": "first",
+     "from.first": "first",
+     "interp": "-d",
+     "quoted": "a b",
+     "shared": "first"
+    },
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "ok": true,
+ "warnings": [
+  "The \"HOSTV\" variable is not set. Defaulting to a blank string.",
+  "The \"HOSTV\" variable is not set. Defaulting to a blank string."
+ ]
+}

@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
 
 use super::build::Build;
 use super::deploy::Deploy;
+use crate::period::Period;
 use crate::ports::Port;
 use crate::units::ByteSize;
 use crate::volumes::Mount;
@@ -19,9 +19,10 @@ pub struct Service {
     pub image: Option<String>,
     /// How to build the image.
     pub build: Option<Build>,
-    /// The command, as words. `Some` and empty clears the image's command.
+    /// The command, as words. Empty is the same as absent to the engine: the image's own command runs,
+    /// unless the service sets an `entrypoint`, which leaves no command at all.
     pub command: Option<Vec<String>>,
-    /// The entry point, as words. `Some` and empty clears the image's entry point.
+    /// The entry point, as words. `Some` and empty clears the image's entry point (its command stays).
     pub entrypoint: Option<Vec<String>>,
     /// Variables from `environment`. `None` means "pass the project environment's value through, if it has one".
     pub environment: BTreeMap<String, Option<String>>,
@@ -58,6 +59,9 @@ pub struct Service {
     pub container_name: Option<String>,
     /// Container labels.
     pub labels: BTreeMap<String, String>,
+    /// Files of labels, made absolute. What they hold is already in `labels` after a load (under the labels
+    /// the Compose file writes out).
+    pub label_file: Vec<String>,
     /// Container annotations.
     pub annotations: BTreeMap<String, String>,
     /// The user to run as.
@@ -67,7 +71,7 @@ pub struct Service {
     /// The signal that stops the container.
     pub stop_signal: Option<String>,
     /// How long to wait after the stop signal before killing.
-    pub stop_grace_period: Option<Duration>,
+    pub stop_grace_period: Option<Period>,
     /// Run an init process as PID 1.
     pub init: Option<bool>,
     /// Give the container every privilege.
@@ -118,6 +122,8 @@ pub struct Service {
     pub memswap_limit: Option<ByteSize>,
     /// The CPU limit, as a fraction of CPUs.
     pub cpus: Option<f64>,
+    /// How readily the kernel kills the container when memory runs out, from -1000 to 1000.
+    pub oom_score_adj: Option<i64>,
     /// The PID namespace: `host`, `service:name`, ...
     pub pid: Option<String>,
     /// The IPC namespace: `host`, `shareable`, `service:name`, ...
@@ -131,7 +137,7 @@ pub struct Service {
     /// The `develop` section.
     pub develop: Option<Develop>,
     /// Service keys the specification has that this model keeps without a type (`cgroup_parent`, `runtime`,
-    /// `oom_score_adj`, ...), as they were written.
+    /// `gpus`, ...), as they were written. Their shape is checked; what is inside them mostly is not.
     pub other: BTreeMap<String, Value>,
     /// `x-` fields.
     pub extensions: BTreeMap<String, Value>,
@@ -178,15 +184,15 @@ pub struct Healthcheck {
     /// `["CMD-SHELL", string]`. Empty when the file gives none (the image's test is kept).
     pub test: Vec<String>,
     /// The time between checks.
-    pub interval: Option<Duration>,
+    pub interval: Option<Period>,
     /// How long one check may take.
-    pub timeout: Option<Duration>,
+    pub timeout: Option<Period>,
     /// How many failures in a row make the container unhealthy.
     pub retries: Option<u64>,
     /// The time the container has to start, during which failures do not count.
-    pub start_period: Option<Duration>,
+    pub start_period: Option<Period>,
     /// The time between checks during the start period.
-    pub start_interval: Option<Duration>,
+    pub start_interval: Option<Period>,
     /// Turn the image's health check off.
     pub disable: bool,
 }

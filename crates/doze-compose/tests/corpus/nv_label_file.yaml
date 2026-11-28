@@ -1,0 +1,13 @@
+# Labels from files, under the labels written in the Compose file.
+services:
+  app:
+    image: busybox
+    label_file:
+      - first.labels
+      - second.labels
+    labels:
+      from.compose: compose
+      both: compose
+  one:
+    image: busybox
+    label_file: first.labels

@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::dotenv::parse_dotenv;
-use crate::error::{Error, ErrorKind};
+use crate::dotenv::{parse_dotenv, parse_dotenv_reporting};
+use crate::error::{Error, ErrorKind, Warning, WarningKind};
 use crate::load::Files;
 use crate::model::Service;
 
@@ -18,14 +18,37 @@ pub fn project_environment(
     process: &BTreeMap<String, String>,
     dotenv: Option<&str>,
 ) -> Result<BTreeMap<String, String>, Error> {
+    project_environment_reporting(process, dotenv).map(|(env, _)| env)
+}
+
+/// [`project_environment`], also giving a warning for each variable the `.env` file refers to that is not
+/// set (it reads as empty), as Compose prints them.
+///
+/// # Errors
+/// As [`project_environment`].
+pub fn project_environment_reporting(
+    process: &BTreeMap<String, String>,
+    dotenv: Option<&str>,
+) -> Result<(BTreeMap<String, String>, Vec<Warning>), Error> {
     let mut env = BTreeMap::new();
+    let mut unset = Vec::new();
     if let Some(text) = dotenv {
         let lookup = |name: &str| process.get(name).cloned();
-        let pairs = parse_dotenv(text, &lookup).map_err(|e| dotenv_error(".env", &e))?;
+        let pairs = parse_dotenv_reporting(text, &lookup, &mut unset)
+            .map_err(|e| dotenv_error(".env", &e))?;
         env.extend(pairs);
     }
     env.extend(process.iter().map(|(k, v)| (k.clone(), v.clone())));
-    Ok(env)
+    Ok((env, unset_warnings(".env", unset)))
+}
+
+fn unset_warnings(file: &str, unset: Vec<String>) -> Vec<Warning> {
+    let warning = |name| Warning {
+        file: file.to_owned(),
+        path: String::new(),
+        kind: WarningKind::UnsetVariable(name),
+    };
+    unset.into_iter().map(warning).collect()
 }
 
 fn dotenv_error(file: &str, e: &crate::dotenv::DotenvError) -> Error {
@@ -91,6 +114,36 @@ pub fn container_environment(
         };
     }
     Ok(env)
+}
+
+/// Reads every service's `label_file` files into its labels. Later files win over earlier ones, and the
+/// labels written in the Compose file win over all of them. A `${VAR}` in a label file reads as empty, with
+/// a warning: Compose gives label files no environment to look in.
+pub(crate) fn label_files(
+    project: &mut crate::model::Project,
+    files: &dyn Files,
+    file: &str,
+    warnings: &mut Vec<Warning>,
+) -> Result<(), Error> {
+    for service in project.services.values_mut() {
+        let mut labels = BTreeMap::new();
+        for (i, label_file) in service.label_file.iter().enumerate() {
+            let path = format!("services.{}.label_file[{i}]", service.name);
+            let Some(bytes) = files.read(label_file) else {
+                let message = format!("the label file {label_file} was not found");
+                return Err(Error::new(file, &path, ErrorKind::File, message));
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            let mut unset = Vec::new();
+            let pairs = parse_dotenv_reporting(&text, &|_| None, &mut unset)
+                .map_err(|e| dotenv_error(label_file, &e))?;
+            warnings.extend(unset_warnings(label_file, unset));
+            labels.extend(pairs);
+        }
+        labels.extend(std::mem::take(&mut service.labels));
+        service.labels = labels;
+    }
+    Ok(())
 }
 
 /// The format of `docker run --env-file`: `NAME=value` taken as written (no quotes, no interpolation, nothing

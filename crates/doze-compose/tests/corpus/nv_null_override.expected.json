@@ -30,5 +30,21 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {
+   "app": {
+    "cmd": [
+     "/bin/sh"
+    ],
+    "entrypoint": []
+   }
+  },
+  "env": {
+   "app": {
+    "A": "1"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

@@ -68,7 +68,8 @@ fn plain(f: &mut Flat, at: &str, s: &Service) {
         ("shm_size", s.shm_size),
     ];
     for (key, value) in sizes {
-        f.opt(format!("{at}.{key}"), value);
+        // Compose leaves out a size of zero, which it reads as "not set".
+        f.opt(format!("{at}.{key}"), value.filter(|size| size.0 != 0));
     }
     let flags = [
         ("init", s.init),
@@ -81,6 +82,10 @@ fn plain(f: &mut Flat, at: &str, s: &Service) {
         f.flag(format!("{at}.{key}"), value == Some(true));
     }
     f.opt(format!("{at}.scale"), s.scale);
+    f.opt(
+        format!("{at}.oom_score_adj"),
+        s.oom_score_adj.filter(|score| *score != 0),
+    );
     f.opt(format!("{at}.cpus"), s.cpus);
     f.duration(format!("{at}.stop_grace_period"), s.stop_grace_period);
     for (key, value) in [("command", &s.command), ("entrypoint", &s.entrypoint)] {
@@ -106,6 +111,7 @@ fn lists(f: &mut Flat, at: &str, s: &Service) {
         ("security_opt", &s.security_opt),
         ("links", &s.links),
         ("volumes_from", &s.volumes_from),
+        ("label_file", &s.label_file),
     ];
     for (key, value) in all {
         f.list(format!("{at}.{key}"), value);
@@ -202,7 +208,10 @@ fn mounts(f: &mut Flat, at: &str, s: &Service) {
         let p_at = format!("{at}.ports[{i}]");
         f.opt(format!("{p_at}.host_ip"), p.host_ip.as_ref());
         f.opt(format!("{p_at}.published"), p.published.as_ref());
-        f.put(format!("{p_at}.target"), p.target);
+        f.opt(
+            format!("{p_at}.target"),
+            Some(p.target).filter(|target| *target != 0),
+        );
         f.put(format!("{p_at}.protocol"), &p.protocol);
         f.put(format!("{p_at}.mode"), &p.mode);
         f.opt(format!("{p_at}.name"), p.name.as_ref());
@@ -238,7 +247,10 @@ fn mounts(f: &mut Flat, at: &str, s: &Service) {
             f.opt(format!("{v_at}.volume.subpath"), volume.subpath.as_ref());
         }
         if let Some(tmpfs) = &v.tmpfs {
-            f.opt(format!("{v_at}.tmpfs.size"), tmpfs.size);
+            f.opt(
+                format!("{v_at}.tmpfs.size"),
+                tmpfs.size.filter(|size| size.0 != 0),
+            );
             f.opt(format!("{v_at}.tmpfs.mode"), tmpfs.mode);
         }
     }

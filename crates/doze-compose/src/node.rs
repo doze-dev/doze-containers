@@ -19,6 +19,8 @@ pub(crate) enum Kind {
     Bool,
     Int,
     Float,
+    /// A timestamp written without quotes; the text is Go's rendering of it.
+    Time,
     Str,
 }
 
@@ -160,6 +162,7 @@ impl Node {
                 Kind::Null => "nothing".to_owned(),
                 Kind::Bool => format!("the boolean {}", s.text),
                 Kind::Int | Kind::Float => format!("the number {}", s.text),
+                Kind::Time => format!("the timestamp {}", s.text),
                 Kind::Str => format!("the string {:?}", clip(&s.text)),
             },
         }
@@ -203,7 +206,7 @@ fn scalar_json(s: &Scalar) -> Value {
             .ok()
             .and_then(serde_json::Number::from_f64)
             .map_or_else(|| Value::String(s.text.clone()), Value::Number),
-        Kind::Str => Value::String(s.text.clone()),
+        Kind::Str | Kind::Time => Value::String(s.text.clone()),
     }
 }
 

@@ -14,7 +14,7 @@ ports: ["80:80", "80:http"]                      | services.web.ports[1]        
 ports: [{target: http}]                          | services.web.ports[0].target          | expected a container port
 ports: 80                                        | services.web.ports                    | expected a list, found the number 80
 ports: [{published: 80}]                         | services.web.ports[0]                 | needs a `target`
-ports: [{target: 80, published: a-b}]            | services.web.ports[0].published       | a host port or a range
+ports: [{target: 80, published: true}]           | services.web.ports[0].published       | a host port as a whole number or a string
 ports: ["1.2.3:80:80"]                           | services.web.ports[0]                 | invalid host IP address
 ports: ["80/icmp"]                               | services.web.ports[0]                 | expected tcp, udp or sctp
 ports: ["1-3:1-2"]                               | services.web.ports[0]                 | not the same length
@@ -47,7 +47,7 @@ build: [a]                                       | services.web.build           
 develop: {watch: [{path: ., action: dance}]}     | services.web.develop.watch[0]         | unknown watch action
 env_file: [{required: false}]                    | services.web.env_file[0]              | needs a `path`
 secrets: [{target: x}]                           | services.web.secrets[0]               | `source`
-stop_grace_period: -5s                           | services.web.stop_grace_period        | a duration such as 30s
+stop_grace_period: 5                             | services.web.stop_grace_period        | a duration such as 30s
 labels: {a: {b: c}}                              | services.web.labels.a                 | expected a string, found a mapping
 profiles: dev                                    | services.web.profiles                 | expected a list
 "#;
@@ -274,4 +274,47 @@ fn project_names() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn what_compose_accepts_and_does_not_use_is_warned_about() {
+    let text = "services: {web: {image: x, mem_limit: 1.5, shm_size: 1e3, tty: \"yes\", stop_grace_period: \"-5s\", \
+                environment: {BUILD_DATE: 2024-01-01}, ports: [{target: 80, published: anything}]}}";
+    let loaded = simple(text);
+    let web = &loaded.project.services["web"];
+    // The sizes are dropped, as Compose drops them, and said to be.
+    assert_eq!((web.mem_limit, web.shm_size), (None, None));
+    let kinds: Vec<_> = loaded
+        .warnings
+        .iter()
+        .map(|w| (w.path.as_str(), w.kind.clone()))
+        .collect();
+    let want = [
+        (
+            "services.web.tty",
+            WarningKind::LegacyBoolean("yes".to_owned()),
+        ),
+        (
+            "services.web.shm_size",
+            WarningKind::DroppedValue("1000".to_owned()),
+        ),
+        (
+            "services.web.mem_limit",
+            WarningKind::DroppedValue("1.5".to_owned()),
+        ),
+    ];
+    assert_eq!(kinds, want);
+    // What Compose passes on is passed on: a negative duration, a date as Go prints it, any published text.
+    assert_eq!(web.tty, Some(true));
+    let grace = web.stop_grace_period.unwrap();
+    assert_eq!(
+        (grace.as_nanos(), grace.to_string().as_str()),
+        (-5_000_000_000, "-5s")
+    );
+    assert_eq!(
+        web.environment["BUILD_DATE"].as_deref(),
+        Some("2024-01-01 00:00:00 +0000 UTC")
+    );
+    assert_eq!(web.ports[0].published.as_deref(), Some("anything"));
+    assert_eq!(web.ports[0].published_range, None);
 }

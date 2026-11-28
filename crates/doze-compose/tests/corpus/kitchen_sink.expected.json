@@ -207,5 +207,21 @@
    ]
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "everything": {
+    "EMPTY": "",
+    "MODE": "production",
+    "QUOTED": "a b",
+    "RAW": "\"kept $AS_IS\"",
+    "SHARED": "raw",
+    "TERM": "xterm"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": [
+  "networks.legacy_outside: external.name is deprecated. Please set name and external: true"
+ ]
 }

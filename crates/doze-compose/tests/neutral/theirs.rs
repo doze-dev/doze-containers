@@ -53,8 +53,18 @@ fn number(v: &Value) -> Option<String> {
     n.map(|n| n.to_string())
 }
 
+/// A duration: its length, and the text Compose printed (ours must print the same).
 fn duration(f: &mut Flat, key: String, v: &Value) {
-    f.duration(key, v.as_str().and_then(parse_duration));
+    if let Some(text) = v.as_str() {
+        let nanos = parse_duration(text).map(|d| d.as_nanos());
+        f.put(
+            key,
+            format!(
+                "{}ns ({text})",
+                nanos.map_or("?".to_owned(), |n| n.to_string())
+            ),
+        );
+    }
 }
 
 pub(crate) fn project(config: &Value) -> Flat {
@@ -92,6 +102,7 @@ fn plain(f: &mut Flat, at: &str, s: &Value) {
         "pid",
         "ipc",
         "scale",
+        "oom_score_adj",
         "mem_limit",
         "mem_reservation",
         "memswap_limit",
@@ -132,6 +143,7 @@ fn lists(f: &mut Flat, at: &str, s: &Value) {
         "security_opt",
         "links",
         "volumes_from",
+        "label_file",
     ];
     for key in keys {
         f.list(format!("{at}.{key}"), &strings(&s[key]));

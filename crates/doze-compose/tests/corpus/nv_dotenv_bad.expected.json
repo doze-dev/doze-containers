@@ -1,4 +1,5 @@
 {
  "error": "failed to read /proj/.env: line 3: unterminated quoted value \"open",
- "ok": false
+ "ok": false,
+ "warnings": []
 }

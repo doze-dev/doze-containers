@@ -15,7 +15,7 @@ pub(crate) fn check(project: &Project, file: &str) -> Result<(), Error> {
             && !service.other.contains_key("provider")
         {
             let message = "a service needs an `image` or a `build`".to_owned();
-            return Err(Error::new(file, &at(""), ErrorKind::Shape, message));
+            return Err(Error::new(file, &at(""), ErrorKind::Value, message));
         }
         check_shape(service, file)?;
         for key in service.networks.keys() {
@@ -30,6 +30,18 @@ pub(crate) fn check(project: &Project, file: &str) -> Result<(), Error> {
                 let message =
                     format!("service {name:?} depends on {dependency:?}, which is not defined");
                 return Err(fail(at(&format!(".depends_on.{dependency}")), message));
+            }
+        }
+        for model in service
+            .other
+            .get("models")
+            .map(crate::parse::model_names)
+            .unwrap_or_default()
+        {
+            if !project.models.contains_key(&model) {
+                let message =
+                    format!("model {model:?} is not defined under the top-level `models`");
+                return Err(fail(at(".models"), message));
             }
         }
         check_mounts(project, service, file)?;

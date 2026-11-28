@@ -48,5 +48,17 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "app": {
+    "FROM_A": "yes",
+    "FROM_B": "yes",
+    "IN_B_ENV": "1",
+    "LEVEL": "main"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

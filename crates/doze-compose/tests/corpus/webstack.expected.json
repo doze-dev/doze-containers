@@ -255,5 +255,29 @@
    "restart": "unless-stopped"
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "web": {
+    "APP_HOST": "dev.local",
+    "DATABASE_URL": "postgres://shop:shop@db:5432/shop",
+    "RAILS_ENV": "development",
+    "REDIS_URL": "redis://cache:6379/0",
+    "SECRET_KEY_BASE": "abc",
+    "TERM": "xterm"
+   },
+   "worker": {
+    "APP_HOST": "dev.local",
+    "DATABASE_URL": "postgres://shop:shop@db:5432/shop",
+    "RAILS_ENV": "development",
+    "REDIS_URL": "redis://cache:6379/0",
+    "SECRET_KEY_BASE": "abc",
+    "SIDEKIQ_CONCURRENCY": "5"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": [
+  "/proj/compose.yaml: the attribute `version` is obsolete, it will be ignored, please remove it to avoid potential confusion"
+ ]
 }

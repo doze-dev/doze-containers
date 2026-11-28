@@ -35,6 +35,8 @@ pub struct Project {
     pub configs: BTreeMap<String, FileObject>,
     /// Secrets, by key.
     pub secrets: BTreeMap<String, FileObject>,
+    /// Top-level `models`, by key, kept as written.
+    pub models: BTreeMap<String, Value>,
     /// The profiles that were asked for.
     pub profiles: Vec<String>,
     /// Top-level `x-` fields, kept as they were written.

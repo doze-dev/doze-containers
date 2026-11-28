@@ -5,44 +5,7 @@ use crate::model::Service;
 use crate::node::{Kind, Node, Val};
 use crate::shell::shell_split;
 
-use super::{Cx, Obj, build, deploy, mounts, service_parts as parts};
-
-/// Keys of the specification that are kept as written, without a typed field.
-const KEPT: &[&str] = &[
-    "attach",
-    "blkio_config",
-    "cgroup",
-    "cgroup_parent",
-    "cpu_count",
-    "cpu_percent",
-    "cpu_period",
-    "cpu_quota",
-    "cpu_rt_period",
-    "cpu_rt_runtime",
-    "cpu_shares",
-    "cpuset",
-    "credential_spec",
-    "device_cgroup_rules",
-    "external_links",
-    "gpus",
-    "group_add",
-    "isolation",
-    "label_file",
-    "mac_address",
-    "mem_swappiness",
-    "models",
-    "oom_kill_disable",
-    "oom_score_adj",
-    "pids_limit",
-    "post_start",
-    "pre_stop",
-    "provider",
-    "runtime",
-    "storage_opt",
-    "use_api_socket",
-    "userns_mode",
-    "uts",
-];
+use super::{Cx, Obj, Sized, build, deploy, kept, mounts, service_parts as parts};
 
 pub(super) fn service(
     cx: &mut Cx<'_>,
@@ -61,7 +24,7 @@ pub(super) fn service(
     network(cx, &mut o, &mut s)?;
     storage(cx, &mut o, &mut s)?;
     lifecycle(cx, &mut o, &mut s)?;
-    o.keep(KEPT, &mut s.other);
+    kept::keep(cx, &mut o, &mut s.other)?;
     o.finish(cx, Some(&mut s.extensions));
     Ok(s)
 }
@@ -75,6 +38,7 @@ fn identity(cx: &mut Cx<'_>, o: &mut Obj<'_>, s: &mut Service) -> Result<(), Err
     s.hostname = o.text(cx, "hostname")?;
     s.domainname = o.text(cx, "domainname")?;
     s.labels = o.string_map(cx, "labels")?;
+    s.label_file = o.string_or_strings(cx, "label_file")?;
     s.annotations = o.string_map(cx, "annotations")?;
     s.profiles = o.strings(cx, "profiles")?;
     s.platform = o.text(cx, "platform")?;
@@ -112,11 +76,23 @@ fn limits(cx: &mut Cx<'_>, o: &mut Obj<'_>, s: &mut Service) -> Result<(), Error
     s.ulimits = o
         .opt("ulimits", |n, p| parts::ulimits(cx, n, p))?
         .unwrap_or_default();
-    s.shm_size = o.bytes(cx, "shm_size")?;
-    s.mem_limit = o.bytes(cx, "mem_limit")?;
-    s.mem_reservation = o.bytes(cx, "mem_reservation")?;
-    s.memswap_limit = o.bytes(cx, "memswap_limit")?;
+    s.shm_size = o.bytes(cx, "shm_size", Sized::Number)?;
+    s.mem_limit = o.bytes(cx, "mem_limit", Sized::Number)?;
+    s.mem_reservation = o.bytes(cx, "mem_reservation", Sized::Whole)?;
+    s.memswap_limit = o.bytes(cx, "memswap_limit", Sized::Number)?;
     s.cpus = o.float(cx, "cpus")?;
+    s.oom_score_adj = o.opt("oom_score_adj", |n, p| {
+        let score = cx.int(n, p)?;
+        if (-1000..=1000).contains(&score) {
+            Ok(score)
+        } else {
+            Err(cx.invalid(
+                n,
+                p,
+                format!("{score} is out of range: expected -1000 to 1000"),
+            ))
+        }
+    })?;
     s.pid = o.text(cx, "pid")?;
     s.ipc = o.text(cx, "ipc")?;
     s.devices = o
@@ -208,7 +184,7 @@ fn pull_policy(cx: &Cx<'_>, node: &Node, path: &str) -> Result<String, Error> {
         _ if every => Ok(policy),
         _ => {
             let what = "always, never, build, missing, if_not_present, refresh, daily, weekly or every_<duration>";
-            Err(cx.expected(node, path, what))
+            Err(cx.unreadable(node, path, &[Kind::Str], what))
         }
     }
 }

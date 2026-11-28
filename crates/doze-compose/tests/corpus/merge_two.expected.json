@@ -121,5 +121,15 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "web": {
+    "FEATURE_X": "off",
+    "LOG_LEVEL": "debug"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

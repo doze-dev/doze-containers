@@ -9,13 +9,25 @@
   },
   "env": {
    "HOST_NAME": "dev.local"
+  },
+  "engine": {
+   "env": [
+    "web",
+    "worker"
+   ]
   }
  },
  {
   "name": "health_chain",
   "files": [
    "health_chain.yaml"
-  ]
+  ],
+  "engine": {
+   "cmd": [
+    "migrate",
+    "api"
+   ]
+  }
  },
  {
   "name": "health_chain_observability",
@@ -77,6 +89,11 @@
   ],
   "env": {
    "TAG": "1.4"
+  },
+  "engine": {
+   "env": [
+    "web"
+   ]
   }
  },
  {
@@ -85,7 +102,12 @@
    "merge_base.yaml",
    "merge_override.yaml",
    "merge_prod.yaml"
-  ]
+  ],
+  "engine": {
+   "env": [
+    "web"
+   ]
+  }
  },
  {
   "name": "extends",
@@ -95,6 +117,12 @@
   "extra": {
    "common/services.yaml": "@extends_common.yaml",
    "common/proxy.env": "PROXY_MODE=strict\n"
+  },
+  "engine": {
+   "env": [
+    "api",
+    "proxy"
+   ]
   }
  },
  {
@@ -111,6 +139,11 @@
    "REPLICAS": "3",
    "PASSTHROUGH": "from-host",
    "METRICS_BIND": ""
+  },
+  "engine": {
+   "env": [
+    "app"
+   ]
   }
  },
  {
@@ -203,6 +236,11 @@
   "extra": {
    "common.env": "MODE=from-file\nSHARED=common\nFROM_HOST=file-value\nQUOTED=\"a b\" # note\n",
    "raw.env": "RAW=\"kept $AS_IS\"\n# comment\nSHARED=raw\n"
+  },
+  "engine": {
+   "env": [
+    "everything"
+   ]
   }
  },
  {
@@ -222,25 +260,56 @@
   "name": "nv_numbers",
   "files": [
    "nv_numbers.yaml"
-  ]
+  ],
+  "engine": {
+   "env": [
+    "app"
+   ]
+  }
  },
  {
   "name": "nv_floats",
   "files": [
    "nv_floats.yaml"
-  ]
+  ],
+  "engine": {
+   "env": [
+    "app"
+   ]
+  }
  },
  {
   "name": "nv_timestamp",
   "files": [
    "nv_timestamp.yaml"
-  ]
+  ],
+  "engine": {
+   "env": [
+    "app"
+   ]
+  }
+ },
+ {
+  "name": "nv_timestamps",
+  "files": [
+   "nv_timestamps.yaml"
+  ],
+  "engine": {
+   "env": [
+    "app"
+   ]
+  }
  },
  {
   "name": "nv_env_list_numbers",
   "files": [
    "nv_env_list_numbers.yaml"
-  ]
+  ],
+  "engine": {
+   "env": [
+    "app"
+   ]
+  }
  },
  {
   "name": "nv_user_number",
@@ -252,7 +321,12 @@
   "name": "nv_yes_on_off",
   "files": [
    "nv_yes_on_off.yaml"
-  ]
+  ],
+  "engine": {
+   "env": [
+    "app"
+   ]
+  }
  },
  {
   "name": "nv_bool_words",
@@ -288,7 +362,21 @@
   "name": "nv_shell_split",
   "files": [
    "nv_shell_split.yaml"
-  ]
+  ],
+  "engine": {
+   "cmd": [
+    "and",
+    "semicolon",
+    "redirect",
+    "pipe",
+    "quotes",
+    "backslash",
+    "empty_args",
+    "subst",
+    "entry",
+    "blank"
+   ]
+  }
  },
  {
   "name": "nv_shell_bad",
@@ -304,6 +392,11 @@
   "env": {
    "SET": "value",
    "EMPTY": ""
+  },
+  "engine": {
+   "env": [
+    "app"
+   ]
   }
  },
  {
@@ -353,6 +446,11 @@
   "env": {
    "HOST_WINS": "from-host",
    "HOST_VAR": "hv"
+  },
+  "engine": {
+   "env": [
+    "app"
+   ]
   }
  },
  {
@@ -385,10 +483,45 @@
   "env": {
    "BARE_SET": "host",
    "HOSTV": "h"
+  },
+  "engine": {
+   "env": [
+    "app"
+   ]
+  }
+ },
+ {
+  "name": "nv_label_file",
+  "files": [
+   "nv_label_file.yaml"
+  ],
+  "extra": {
+   "first.labels": "# comment\nfrom.first=first\nboth=first\nshared=first\nquoted=\"a b\" # c\ninterp=${HOSTV}-${NOPE:-d}\n",
+   "second.labels": "shared=second\nexport exported=yes\n"
+  },
+  "env": {
+   "HOSTV": "h"
   }
  },
  {
   "name": "nv_env_raw",
+  "files": [
+   "nv_env_raw.yaml"
+  ],
+  "extra": {
+   "raw.env": "RAW=\"kept $AS_IS\"\n# comment\nSHARED=raw\nSQ='single'\nTRAIL=x  \nEQ=a=b\nINTERP=${HOME}\nBARE_SET\nBARE_UNSET\n  INDENTED=1\n"
+  },
+  "engine": {
+   "env": [
+    "app"
+   ]
+  },
+  "env": {
+   "BARE_SET": "host"
+  }
+ },
+ {
+  "name": "nv_env_raw_bad",
   "files": [
    "nv_env_raw.yaml"
   ],
@@ -416,6 +549,11 @@
   ],
   "extra": {
    "same.env": "S=1\n"
+  },
+  "engine": {
+   "env": [
+    "app"
+   ]
   }
  },
  {
@@ -429,14 +567,27 @@
   "files": [
    "nv_reset_base.yaml",
    "nv_reset_over.yaml"
-  ]
+  ],
+  "engine": {
+   "env": [
+    "app"
+   ]
+  }
  },
  {
   "name": "nv_null_override",
   "files": [
    "nv_null_override_base.yaml",
    "nv_null_override_over.yaml"
-  ]
+  ],
+  "engine": {
+   "env": [
+    "app"
+   ],
+   "cmd": [
+    "app"
+   ]
+  }
  },
  {
   "name": "nv_extends_depends",
@@ -477,6 +628,11 @@
   },
   "env": {
    "TAG": "9"
+  },
+  "engine": {
+   "env": [
+    "app"
+   ]
   }
  },
  {
@@ -2060,5 +2216,3345 @@
   "name": "p283",
   "group": "probes",
   "text": "services:\n  web: {image: x, env_file: [a.env, a.env]}\n"
+ },
+ {
+  "name": "p284",
+  "group": "probes",
+  "text": "services: {web: {image: x, user: 2024-01-01}}\n"
+ },
+ {
+  "name": "p285",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: [echo, 2024-01-01]}}\n"
+ },
+ {
+  "name": "p286",
+  "group": "probes",
+  "text": "services: {web: {image: x, labels: {d: 2024-01-01}}}\n"
+ },
+ {
+  "name": "p287",
+  "group": "probes",
+  "text": "services: {web: {image: x, labels: [2024-01-01]}}\n"
+ },
+ {
+  "name": "p288",
+  "group": "probes",
+  "text": "services: {web: {image: x, hostname: 2024-01-01}}\n"
+ },
+ {
+  "name": "p289",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 2024-01-01}}\n"
+ },
+ {
+  "name": "p290",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 2024-01-01}}\n"
+ },
+ {
+  "name": "p291",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: [2024-01-01]}}\n"
+ },
+ {
+  "name": "p292",
+  "group": "probes",
+  "text": "services: {web: {image: x, expose: [2024-01-01]}}\n"
+ },
+ {
+  "name": "p293",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {args: {D: 2024-01-01}}}}\n"
+ },
+ {
+  "name": "p294",
+  "group": "probes",
+  "text": "services: {web: {image: x, sysctls: {a: 2024-01-01}}}\n"
+ },
+ {
+  "name": "p295",
+  "group": "probes",
+  "text": "services: {web: {image: x, logging: {options: {a: 2024-01-01}}}}\n"
+ },
+ {
+  "name": "p296",
+  "group": "probes",
+  "text": "services: {web: {image: x, extra_hosts: {a: 2024-01-01}}}\n"
+ },
+ {
+  "name": "p297",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [2024-01-01]}}\n"
+ },
+ {
+  "name": "p298",
+  "group": "probes",
+  "text": "services: {web: {image: x, user: 2024-01-01T10:20:30Z}}\n"
+ },
+ {
+  "name": "p299",
+  "group": "probes",
+  "text": "services: {web: {image: x, command: [echo, 2024-01-01T10:20:30Z]}}\n"
+ },
+ {
+  "name": "p300",
+  "group": "probes",
+  "text": "services: {web: {image: x, labels: {d: 2024-01-01T10:20:30Z}}}\n"
+ },
+ {
+  "name": "p301",
+  "group": "probes",
+  "text": "services: {web: {image: x, labels: [2024-01-01T10:20:30Z]}}\n"
+ },
+ {
+  "name": "p302",
+  "group": "probes",
+  "text": "services: {web: {image: x, hostname: 2024-01-01T10:20:30Z}}\n"
+ },
+ {
+  "name": "p303",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 2024-01-01T10:20:30Z}}\n"
+ },
+ {
+  "name": "p304",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 2024-01-01T10:20:30Z}}\n"
+ },
+ {
+  "name": "p305",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: [2024-01-01T10:20:30Z]}}\n"
+ },
+ {
+  "name": "p306",
+  "group": "probes",
+  "text": "services: {web: {image: x, expose: [2024-01-01T10:20:30Z]}}\n"
+ },
+ {
+  "name": "p307",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {args: {D: 2024-01-01T10:20:30Z}}}}\n"
+ },
+ {
+  "name": "p308",
+  "group": "probes",
+  "text": "services: {web: {image: x, sysctls: {a: 2024-01-01T10:20:30Z}}}\n"
+ },
+ {
+  "name": "p309",
+  "group": "probes",
+  "text": "services: {web: {image: x, logging: {options: {a: 2024-01-01T10:20:30Z}}}}\n"
+ },
+ {
+  "name": "p310",
+  "group": "probes",
+  "text": "services: {web: {image: x, extra_hosts: {a: 2024-01-01T10:20:30Z}}}\n"
+ },
+ {
+  "name": "p311",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [2024-01-01T10:20:30Z]}}\n"
+ },
+ {
+  "name": "p312",
+  "group": "probes",
+  "text": "name: 2024-01-01\nservices: {web: {image: x}}\n"
+ },
+ {
+  "name": "p313",
+  "group": "probes",
+  "text": "services: {web: {image: 2024-01-01}}\n"
+ },
+ {
+  "name": "p314",
+  "group": "probes",
+  "text": "services: {2024-01-01: {image: x}}\n"
+ },
+ {
+  "name": "p315",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: {2024-01-01: v, 1.10: w, true: t, 0x10: h, ~: n}}}\n"
+ },
+ {
+  "name": "p316",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 2.0}}\n"
+ },
+ {
+  "name": "p317",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 1024.0}}\n"
+ },
+ {
+  "name": "p318",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 0.5}}\n"
+ },
+ {
+  "name": "p319",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: -1.5}}\n"
+ },
+ {
+  "name": "p320",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: \"1.5\"}}\n"
+ },
+ {
+  "name": "p321",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: \"1e3\"}}\n"
+ },
+ {
+  "name": "p322",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 1.5e3}}\n"
+ },
+ {
+  "name": "p323",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: -1}}\n"
+ },
+ {
+  "name": "p324",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: -2}}\n"
+ },
+ {
+  "name": "p325",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: \"-1\"}}\n"
+ },
+ {
+  "name": "p326",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_limit: 0}}\n"
+ },
+ {
+  "name": "p327",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: 1.5}}\n"
+ },
+ {
+  "name": "p328",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: 2.0}}\n"
+ },
+ {
+  "name": "p329",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: 1e3}}\n"
+ },
+ {
+  "name": "p330",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: 1024.0}}\n"
+ },
+ {
+  "name": "p331",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: 0.5}}\n"
+ },
+ {
+  "name": "p332",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: -1.5}}\n"
+ },
+ {
+  "name": "p333",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: \"1.5\"}}\n"
+ },
+ {
+  "name": "p334",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: \"1e3\"}}\n"
+ },
+ {
+  "name": "p335",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: 1.5e3}}\n"
+ },
+ {
+  "name": "p336",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: -1}}\n"
+ },
+ {
+  "name": "p337",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: -2}}\n"
+ },
+ {
+  "name": "p338",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: \"-1\"}}\n"
+ },
+ {
+  "name": "p339",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_reservation: 0}}\n"
+ },
+ {
+  "name": "p340",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: 1.5}}\n"
+ },
+ {
+  "name": "p341",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: 2.0}}\n"
+ },
+ {
+  "name": "p342",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: 1e3}}\n"
+ },
+ {
+  "name": "p343",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: 1024.0}}\n"
+ },
+ {
+  "name": "p344",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: 0.5}}\n"
+ },
+ {
+  "name": "p345",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: -1.5}}\n"
+ },
+ {
+  "name": "p346",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: \"1.5\"}}\n"
+ },
+ {
+  "name": "p347",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: \"1e3\"}}\n"
+ },
+ {
+  "name": "p348",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: 1.5e3}}\n"
+ },
+ {
+  "name": "p349",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: -1}}\n"
+ },
+ {
+  "name": "p350",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: -2}}\n"
+ },
+ {
+  "name": "p351",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: \"-1\"}}\n"
+ },
+ {
+  "name": "p352",
+  "group": "probes",
+  "text": "services: {web: {image: x, memswap_limit: 0}}\n"
+ },
+ {
+  "name": "p353",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: 1.5}}\n"
+ },
+ {
+  "name": "p354",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: 2.0}}\n"
+ },
+ {
+  "name": "p355",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: 1e3}}\n"
+ },
+ {
+  "name": "p356",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: 1024.0}}\n"
+ },
+ {
+  "name": "p357",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: 0.5}}\n"
+ },
+ {
+  "name": "p358",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: -1.5}}\n"
+ },
+ {
+  "name": "p359",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: \"1.5\"}}\n"
+ },
+ {
+  "name": "p360",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: \"1e3\"}}\n"
+ },
+ {
+  "name": "p361",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: 1.5e3}}\n"
+ },
+ {
+  "name": "p362",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: -1}}\n"
+ },
+ {
+  "name": "p363",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: -2}}\n"
+ },
+ {
+  "name": "p364",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: \"-1\"}}\n"
+ },
+ {
+  "name": "p365",
+  "group": "probes",
+  "text": "services: {web: {image: x, shm_size: 0}}\n"
+ },
+ {
+  "name": "p366",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: 1.5}}}\n"
+ },
+ {
+  "name": "p367",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: 1.5}}]}}\n"
+ },
+ {
+  "name": "p368",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: 1.5}}}}}\n"
+ },
+ {
+  "name": "p369",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: 2.0}}}\n"
+ },
+ {
+  "name": "p370",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: 2.0}}]}}\n"
+ },
+ {
+  "name": "p371",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: 2.0}}}}}\n"
+ },
+ {
+  "name": "p372",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: 1e3}}}\n"
+ },
+ {
+  "name": "p373",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: 1e3}}]}}\n"
+ },
+ {
+  "name": "p374",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: 1e3}}}}}\n"
+ },
+ {
+  "name": "p375",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: 1024.0}}}\n"
+ },
+ {
+  "name": "p376",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: 1024.0}}]}}\n"
+ },
+ {
+  "name": "p377",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: 1024.0}}}}}\n"
+ },
+ {
+  "name": "p378",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: 0.5}}}\n"
+ },
+ {
+  "name": "p379",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: 0.5}}]}}\n"
+ },
+ {
+  "name": "p380",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: 0.5}}}}}\n"
+ },
+ {
+  "name": "p381",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: -1.5}}}\n"
+ },
+ {
+  "name": "p382",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: -1.5}}]}}\n"
+ },
+ {
+  "name": "p383",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: -1.5}}}}}\n"
+ },
+ {
+  "name": "p384",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: \"1.5\"}}}\n"
+ },
+ {
+  "name": "p385",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: \"1.5\"}}]}}\n"
+ },
+ {
+  "name": "p386",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: \"1.5\"}}}}}\n"
+ },
+ {
+  "name": "p387",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: \"1e3\"}}}\n"
+ },
+ {
+  "name": "p388",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: \"1e3\"}}]}}\n"
+ },
+ {
+  "name": "p389",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: \"1e3\"}}}}}\n"
+ },
+ {
+  "name": "p390",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: 1.5e3}}}\n"
+ },
+ {
+  "name": "p391",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: 1.5e3}}]}}\n"
+ },
+ {
+  "name": "p392",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: 1.5e3}}}}}\n"
+ },
+ {
+  "name": "p393",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: -1}}}\n"
+ },
+ {
+  "name": "p394",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: -1}}]}}\n"
+ },
+ {
+  "name": "p395",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: -1}}}}}\n"
+ },
+ {
+  "name": "p396",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: -2}}}\n"
+ },
+ {
+  "name": "p397",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: -2}}]}}\n"
+ },
+ {
+  "name": "p398",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: -2}}}}}\n"
+ },
+ {
+  "name": "p399",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: \"-1\"}}}\n"
+ },
+ {
+  "name": "p400",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: \"-1\"}}]}}\n"
+ },
+ {
+  "name": "p401",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: \"-1\"}}}}}\n"
+ },
+ {
+  "name": "p402",
+  "group": "probes",
+  "text": "services: {web: {image: x, build: {shm_size: 0}}}\n"
+ },
+ {
+  "name": "p403",
+  "group": "probes",
+  "text": "services: {web: {image: x, volumes: [{type: tmpfs, target: /t, tmpfs: {size: 0}}]}}\n"
+ },
+ {
+  "name": "p404",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {resources: {limits: {memory: 0}}}}}\n"
+ },
+ {
+  "name": "p405",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: \"-1m30s\"}}\n"
+ },
+ {
+  "name": "p406",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: +5s}}\n"
+ },
+ {
+  "name": "p407",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: \"-0\"}}\n"
+ },
+ {
+  "name": "p408",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1h-5m}}\n"
+ },
+ {
+  "name": "p409",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: \"-5\"}}\n"
+ },
+ {
+  "name": "p410",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: \"- 5s\"}}\n"
+ },
+ {
+  "name": "p411",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: \"--5s\"}}\n"
+ },
+ {
+  "name": "p412",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: \"-1.5h\"}}\n"
+ },
+ {
+  "name": "p413",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: \"-1d\"}}\n"
+ },
+ {
+  "name": "p414",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 9999999h}}\n"
+ },
+ {
+  "name": "p415",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1ns}}\n"
+ },
+ {
+  "name": "p416",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1us}}\n"
+ },
+ {
+  "name": "p417",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1µs}}\n"
+ },
+ {
+  "name": "p418",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1.5ns}}\n"
+ },
+ {
+  "name": "p419",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: .5s}}\n"
+ },
+ {
+  "name": "p420",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 5.s}}\n"
+ },
+ {
+  "name": "p421",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1h1h}}\n"
+ },
+ {
+  "name": "p422",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1s1h}}\n"
+ },
+ {
+  "name": "p423",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 01h}}\n"
+ },
+ {
+  "name": "p424",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1H}}\n"
+ },
+ {
+  "name": "p425",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1m30}}\n"
+ },
+ {
+  "name": "p426",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: \"-9999999h\"}}\n"
+ },
+ {
+  "name": "p427",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 2562047h}}\n"
+ },
+ {
+  "name": "p428",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 2562048h}}\n"
+ },
+ {
+  "name": "p429",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 0s}}\n"
+ },
+ {
+  "name": "p430",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: \"-0s\"}}\n"
+ },
+ {
+  "name": "p431",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1.5d}}\n"
+ },
+ {
+  "name": "p432",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1w2d}}\n"
+ },
+ {
+  "name": "p433",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1d1w}}\n"
+ },
+ {
+  "name": "p434",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1y}}\n"
+ },
+ {
+  "name": "p435",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1mo}}\n"
+ },
+ {
+  "name": "p436",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 0.5ms}}\n"
+ },
+ {
+  "name": "p437",
+  "group": "probes",
+  "text": "services: {web: {image: x, stop_grace_period: 1e3s}}\n"
+ },
+ {
+  "name": "p438",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {interval: \"-5s\"}}}\n"
+ },
+ {
+  "name": "p439",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {timeout: \"-5s\"}}}\n"
+ },
+ {
+  "name": "p440",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {start_period: \"-5s\"}}}\n"
+ },
+ {
+  "name": "p441",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {start_interval: \"-5s\"}}}\n"
+ },
+ {
+  "name": "p442",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {restart_policy: {delay: \"-5s\"}}}}\n"
+ },
+ {
+  "name": "p443",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {restart_policy: {window: \"-5s\"}}}}\n"
+ },
+ {
+  "name": "p444",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {interval: 0s}}}\n"
+ },
+ {
+  "name": "p445",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {timeout: 0s}}}\n"
+ },
+ {
+  "name": "p446",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {start_period: 0s}}}\n"
+ },
+ {
+  "name": "p447",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {start_interval: 0s}}}\n"
+ },
+ {
+  "name": "p448",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {restart_policy: {delay: 0s}}}}\n"
+ },
+ {
+  "name": "p449",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {restart_policy: {window: 0s}}}}\n"
+ },
+ {
+  "name": "p450",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {interval: \"-1ns\"}}}\n"
+ },
+ {
+  "name": "p451",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {timeout: \"-1ns\"}}}\n"
+ },
+ {
+  "name": "p452",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {start_period: \"-1ns\"}}}\n"
+ },
+ {
+  "name": "p453",
+  "group": "probes",
+  "text": "services: {web: {image: x, healthcheck: {start_interval: \"-1ns\"}}}\n"
+ },
+ {
+  "name": "p454",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {restart_policy: {delay: \"-1ns\"}}}}\n"
+ },
+ {
+  "name": "p455",
+  "group": "probes",
+  "text": "services: {web: {image: x, deploy: {restart_policy: {window: \"-1ns\"}}}}\n"
+ },
+ {
+  "name": "p456",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: abc}]}}\n"
+ },
+ {
+  "name": "p457",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"\"}]}}\n"
+ },
+ {
+  "name": "p458",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"80-81\"}]}}\n"
+ },
+ {
+  "name": "p459",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"8000-9000\"}]}}\n"
+ },
+ {
+  "name": "p460",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: 0}]}}\n"
+ },
+ {
+  "name": "p461",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: 70000}]}}\n"
+ },
+ {
+  "name": "p462",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"70000\"}]}}\n"
+ },
+ {
+  "name": "p463",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: -1}]}}\n"
+ },
+ {
+  "name": "p464",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"90-80\"}]}}\n"
+ },
+ {
+  "name": "p465",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"1.2.3.4:80\"}]}}\n"
+ },
+ {
+  "name": "p466",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"80/udp\"}]}}\n"
+ },
+ {
+  "name": "p467",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \" 80\"}]}}\n"
+ },
+ {
+  "name": "p468",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: true}]}}\n"
+ },
+ {
+  "name": "p469",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: 80.5}]}}\n"
+ },
+ {
+  "name": "p470",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: [80]}]}}\n"
+ },
+ {
+  "name": "p471",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 0}]}}\n"
+ },
+ {
+  "name": "p472",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 70000}]}}\n"
+ },
+ {
+  "name": "p473",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: \"80\"}]}}\n"
+ },
+ {
+  "name": "p474",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: -1}]}}\n"
+ },
+ {
+  "name": "p475",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: \"80-81\"}]}}\n"
+ },
+ {
+  "name": "p476",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80.0}]}}\n"
+ },
+ {
+  "name": "p477",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: \"80/udp\"}]}}\n"
+ },
+ {
+  "name": "p478",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"80:80\", {target: 80, published: \"80\"}]}}\n"
+ },
+ {
+  "name": "p479",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: 80}, {target: 80, published: 80}]}}\n"
+ },
+ {
+  "name": "p480",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: \"80\", published: \"80\"}, \"80:80\"]}}\n"
+ },
+ {
+  "name": "p481",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"80\", {target: 80}]}}\n"
+ },
+ {
+  "name": "p482",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80}, {target: 80}]}}\n"
+ },
+ {
+  "name": "p483",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"127.0.0.1:80:80\", {target: 80, published: \"80\", host_ip: 127.0.0.1}]}}\n"
+ },
+ {
+  "name": "p484",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"80\", protocol: udp}, \"80:80/udp\"]}}\n"
+ },
+ {
+  "name": "p485",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"80\", mode: host}, \"80:80\"]}}\n"
+ },
+ {
+  "name": "p486",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [80, \"80\"]}}\n"
+ },
+ {
+  "name": "p487",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"80-81:80-81\", \"80:80\"]}}\n"
+ },
+ {
+  "name": "p488",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"80:80\", \"80-81:80-81\"]}}\n"
+ },
+ {
+  "name": "p489",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [{target: 80, published: \"80\"}, {target: 80, published: \"80\", name: web}]}}\n"
+ },
+ {
+  "name": "p490",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"80:80/tcp\", \"80:80\"]}}\n"
+ },
+ {
+  "name": "p491",
+  "group": "probes",
+  "text": "services: {web: {image: x, ports: [\"0.0.0.0:80:80\", \"80:80\", \"[::]:80:80\"]}}\n"
+ },
+ {
+  "name": "p492",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: 1}}\n"
+ },
+ {
+  "name": "p493",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: -1}}\n"
+ },
+ {
+  "name": "p494",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: 1.5}}\n"
+ },
+ {
+  "name": "p495",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: \"5\"}}\n"
+ },
+ {
+  "name": "p496",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: word}}\n"
+ },
+ {
+  "name": "p497",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: true}}\n"
+ },
+ {
+  "name": "p498",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: [a]}}\n"
+ },
+ {
+  "name": "p499",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: [1]}}\n"
+ },
+ {
+  "name": "p500",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: {a: b}}}\n"
+ },
+ {
+  "name": "p501",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: \"true\"}}\n"
+ },
+ {
+  "name": "p502",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: []}}\n"
+ },
+ {
+  "name": "p503",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: {}}}\n"
+ },
+ {
+  "name": "p504",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: 1}}\n"
+ },
+ {
+  "name": "p505",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: -1}}\n"
+ },
+ {
+  "name": "p506",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: 1.5}}\n"
+ },
+ {
+  "name": "p507",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: \"5\"}}\n"
+ },
+ {
+  "name": "p508",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: word}}\n"
+ },
+ {
+  "name": "p509",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: true}}\n"
+ },
+ {
+  "name": "p510",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: [a]}}\n"
+ },
+ {
+  "name": "p511",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: [1]}}\n"
+ },
+ {
+  "name": "p512",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: {a: b}}}\n"
+ },
+ {
+  "name": "p513",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: \"true\"}}\n"
+ },
+ {
+  "name": "p514",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: []}}\n"
+ },
+ {
+  "name": "p515",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: {}}}\n"
+ },
+ {
+  "name": "p516",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: 1}}\n"
+ },
+ {
+  "name": "p517",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: -1}}\n"
+ },
+ {
+  "name": "p518",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: 1.5}}\n"
+ },
+ {
+  "name": "p519",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: \"5\"}}\n"
+ },
+ {
+  "name": "p520",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: word}}\n"
+ },
+ {
+  "name": "p521",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: true}}\n"
+ },
+ {
+  "name": "p522",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: [a]}}\n"
+ },
+ {
+  "name": "p523",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: [1]}}\n"
+ },
+ {
+  "name": "p524",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: {a: b}}}\n"
+ },
+ {
+  "name": "p525",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: \"true\"}}\n"
+ },
+ {
+  "name": "p526",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: []}}\n"
+ },
+ {
+  "name": "p527",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: {}}}\n"
+ },
+ {
+  "name": "p528",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: 1}}\n"
+ },
+ {
+  "name": "p529",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: -1}}\n"
+ },
+ {
+  "name": "p530",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: 1.5}}\n"
+ },
+ {
+  "name": "p531",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: \"5\"}}\n"
+ },
+ {
+  "name": "p532",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: word}}\n"
+ },
+ {
+  "name": "p533",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: true}}\n"
+ },
+ {
+  "name": "p534",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: [a]}}\n"
+ },
+ {
+  "name": "p535",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: [1]}}\n"
+ },
+ {
+  "name": "p536",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: {a: b}}}\n"
+ },
+ {
+  "name": "p537",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: \"true\"}}\n"
+ },
+ {
+  "name": "p538",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: []}}\n"
+ },
+ {
+  "name": "p539",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup_parent: {}}}\n"
+ },
+ {
+  "name": "p540",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: 1}}\n"
+ },
+ {
+  "name": "p541",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: -1}}\n"
+ },
+ {
+  "name": "p542",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: 1.5}}\n"
+ },
+ {
+  "name": "p543",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: \"5\"}}\n"
+ },
+ {
+  "name": "p544",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: word}}\n"
+ },
+ {
+  "name": "p545",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: true}}\n"
+ },
+ {
+  "name": "p546",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: [a]}}\n"
+ },
+ {
+  "name": "p547",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: [1]}}\n"
+ },
+ {
+  "name": "p548",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: {a: b}}}\n"
+ },
+ {
+  "name": "p549",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: \"true\"}}\n"
+ },
+ {
+  "name": "p550",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: []}}\n"
+ },
+ {
+  "name": "p551",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: {}}}\n"
+ },
+ {
+  "name": "p552",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: 1}}\n"
+ },
+ {
+  "name": "p553",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: -1}}\n"
+ },
+ {
+  "name": "p554",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: 1.5}}\n"
+ },
+ {
+  "name": "p555",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: \"5\"}}\n"
+ },
+ {
+  "name": "p556",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: word}}\n"
+ },
+ {
+  "name": "p557",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: true}}\n"
+ },
+ {
+  "name": "p558",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: [a]}}\n"
+ },
+ {
+  "name": "p559",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: [1]}}\n"
+ },
+ {
+  "name": "p560",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: {a: b}}}\n"
+ },
+ {
+  "name": "p561",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: \"true\"}}\n"
+ },
+ {
+  "name": "p562",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: []}}\n"
+ },
+ {
+  "name": "p563",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: {}}}\n"
+ },
+ {
+  "name": "p564",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: 1}}\n"
+ },
+ {
+  "name": "p565",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: -1}}\n"
+ },
+ {
+  "name": "p566",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: 1.5}}\n"
+ },
+ {
+  "name": "p567",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: \"5\"}}\n"
+ },
+ {
+  "name": "p568",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: word}}\n"
+ },
+ {
+  "name": "p569",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: true}}\n"
+ },
+ {
+  "name": "p570",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: [a]}}\n"
+ },
+ {
+  "name": "p571",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: [1]}}\n"
+ },
+ {
+  "name": "p572",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: {a: b}}}\n"
+ },
+ {
+  "name": "p573",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: \"true\"}}\n"
+ },
+ {
+  "name": "p574",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: []}}\n"
+ },
+ {
+  "name": "p575",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_period: {}}}\n"
+ },
+ {
+  "name": "p576",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: 1}}\n"
+ },
+ {
+  "name": "p577",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: -1}}\n"
+ },
+ {
+  "name": "p578",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: 1.5}}\n"
+ },
+ {
+  "name": "p579",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: \"5\"}}\n"
+ },
+ {
+  "name": "p580",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: word}}\n"
+ },
+ {
+  "name": "p581",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: true}}\n"
+ },
+ {
+  "name": "p582",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: [a]}}\n"
+ },
+ {
+  "name": "p583",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: [1]}}\n"
+ },
+ {
+  "name": "p584",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: {a: b}}}\n"
+ },
+ {
+  "name": "p585",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: \"true\"}}\n"
+ },
+ {
+  "name": "p586",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: []}}\n"
+ },
+ {
+  "name": "p587",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_quota: {}}}\n"
+ },
+ {
+  "name": "p588",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: 1}}\n"
+ },
+ {
+  "name": "p589",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: -1}}\n"
+ },
+ {
+  "name": "p590",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: 1.5}}\n"
+ },
+ {
+  "name": "p591",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: \"5\"}}\n"
+ },
+ {
+  "name": "p592",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: word}}\n"
+ },
+ {
+  "name": "p593",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: true}}\n"
+ },
+ {
+  "name": "p594",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: [a]}}\n"
+ },
+ {
+  "name": "p595",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: [1]}}\n"
+ },
+ {
+  "name": "p596",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: {a: b}}}\n"
+ },
+ {
+  "name": "p597",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: \"true\"}}\n"
+ },
+ {
+  "name": "p598",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: []}}\n"
+ },
+ {
+  "name": "p599",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_period: {}}}\n"
+ },
+ {
+  "name": "p600",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: 1}}\n"
+ },
+ {
+  "name": "p601",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: -1}}\n"
+ },
+ {
+  "name": "p602",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: 1.5}}\n"
+ },
+ {
+  "name": "p603",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: \"5\"}}\n"
+ },
+ {
+  "name": "p604",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: word}}\n"
+ },
+ {
+  "name": "p605",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: true}}\n"
+ },
+ {
+  "name": "p606",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: [a]}}\n"
+ },
+ {
+  "name": "p607",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: [1]}}\n"
+ },
+ {
+  "name": "p608",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: {a: b}}}\n"
+ },
+ {
+  "name": "p609",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: \"true\"}}\n"
+ },
+ {
+  "name": "p610",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: []}}\n"
+ },
+ {
+  "name": "p611",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_rt_runtime: {}}}\n"
+ },
+ {
+  "name": "p612",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: 1}}\n"
+ },
+ {
+  "name": "p613",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: -1}}\n"
+ },
+ {
+  "name": "p614",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: 1.5}}\n"
+ },
+ {
+  "name": "p615",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: word}}\n"
+ },
+ {
+  "name": "p616",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: true}}\n"
+ },
+ {
+  "name": "p617",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: [a]}}\n"
+ },
+ {
+  "name": "p618",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: [1]}}\n"
+ },
+ {
+  "name": "p619",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: {a: b}}}\n"
+ },
+ {
+  "name": "p620",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: \"true\"}}\n"
+ },
+ {
+  "name": "p621",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: []}}\n"
+ },
+ {
+  "name": "p622",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_shares: {}}}\n"
+ },
+ {
+  "name": "p623",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: 1}}\n"
+ },
+ {
+  "name": "p624",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: -1}}\n"
+ },
+ {
+  "name": "p625",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: 1.5}}\n"
+ },
+ {
+  "name": "p626",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: \"5\"}}\n"
+ },
+ {
+  "name": "p627",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: word}}\n"
+ },
+ {
+  "name": "p628",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: true}}\n"
+ },
+ {
+  "name": "p629",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: [a]}}\n"
+ },
+ {
+  "name": "p630",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: [1]}}\n"
+ },
+ {
+  "name": "p631",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: {a: b}}}\n"
+ },
+ {
+  "name": "p632",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: \"true\"}}\n"
+ },
+ {
+  "name": "p633",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: []}}\n"
+ },
+ {
+  "name": "p634",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: {}}}\n"
+ },
+ {
+  "name": "p635",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: 1}}\n"
+ },
+ {
+  "name": "p636",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: -1}}\n"
+ },
+ {
+  "name": "p637",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: 1.5}}\n"
+ },
+ {
+  "name": "p638",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: \"5\"}}\n"
+ },
+ {
+  "name": "p639",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: word}}\n"
+ },
+ {
+  "name": "p640",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: true}}\n"
+ },
+ {
+  "name": "p641",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: [a]}}\n"
+ },
+ {
+  "name": "p642",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: [1]}}\n"
+ },
+ {
+  "name": "p643",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: {a: b}}}\n"
+ },
+ {
+  "name": "p644",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: \"true\"}}\n"
+ },
+ {
+  "name": "p645",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: []}}\n"
+ },
+ {
+  "name": "p646",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: {}}}\n"
+ },
+ {
+  "name": "p647",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: 1}}\n"
+ },
+ {
+  "name": "p648",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: -1}}\n"
+ },
+ {
+  "name": "p649",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: 1.5}}\n"
+ },
+ {
+  "name": "p650",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: \"5\"}}\n"
+ },
+ {
+  "name": "p651",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: word}}\n"
+ },
+ {
+  "name": "p652",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: true}}\n"
+ },
+ {
+  "name": "p653",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: [a]}}\n"
+ },
+ {
+  "name": "p654",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: [1]}}\n"
+ },
+ {
+  "name": "p655",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: {a: b}}}\n"
+ },
+ {
+  "name": "p656",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: \"true\"}}\n"
+ },
+ {
+  "name": "p657",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: []}}\n"
+ },
+ {
+  "name": "p658",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: {}}}\n"
+ },
+ {
+  "name": "p659",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: 1}}\n"
+ },
+ {
+  "name": "p660",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: -1}}\n"
+ },
+ {
+  "name": "p661",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: 1.5}}\n"
+ },
+ {
+  "name": "p662",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: \"5\"}}\n"
+ },
+ {
+  "name": "p663",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: word}}\n"
+ },
+ {
+  "name": "p664",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: true}}\n"
+ },
+ {
+  "name": "p665",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: [a]}}\n"
+ },
+ {
+  "name": "p666",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: [1]}}\n"
+ },
+ {
+  "name": "p667",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: {a: b}}}\n"
+ },
+ {
+  "name": "p668",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: \"true\"}}\n"
+ },
+ {
+  "name": "p669",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: []}}\n"
+ },
+ {
+  "name": "p670",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: {}}}\n"
+ },
+ {
+  "name": "p671",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: 1}}\n"
+ },
+ {
+  "name": "p672",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: -1}}\n"
+ },
+ {
+  "name": "p673",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: 1.5}}\n"
+ },
+ {
+  "name": "p674",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: \"5\"}}\n"
+ },
+ {
+  "name": "p675",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: word}}\n"
+ },
+ {
+  "name": "p676",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: true}}\n"
+ },
+ {
+  "name": "p677",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: [a]}}\n"
+ },
+ {
+  "name": "p678",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: [1]}}\n"
+ },
+ {
+  "name": "p679",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: {a: b}}}\n"
+ },
+ {
+  "name": "p680",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: \"true\"}}\n"
+ },
+ {
+  "name": "p681",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: []}}\n"
+ },
+ {
+  "name": "p682",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: {}}}\n"
+ },
+ {
+  "name": "p683",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: 1}}\n"
+ },
+ {
+  "name": "p684",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: -1}}\n"
+ },
+ {
+  "name": "p685",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: 1.5}}\n"
+ },
+ {
+  "name": "p686",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: \"5\"}}\n"
+ },
+ {
+  "name": "p687",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: word}}\n"
+ },
+ {
+  "name": "p688",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: true}}\n"
+ },
+ {
+  "name": "p689",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: [a]}}\n"
+ },
+ {
+  "name": "p690",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: [1]}}\n"
+ },
+ {
+  "name": "p691",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: {a: b}}}\n"
+ },
+ {
+  "name": "p692",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: \"true\"}}\n"
+ },
+ {
+  "name": "p693",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: []}}\n"
+ },
+ {
+  "name": "p694",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: {}}}\n"
+ },
+ {
+  "name": "p695",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: 1}}\n"
+ },
+ {
+  "name": "p696",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: -1}}\n"
+ },
+ {
+  "name": "p697",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: 1.5}}\n"
+ },
+ {
+  "name": "p698",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: \"5\"}}\n"
+ },
+ {
+  "name": "p699",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: word}}\n"
+ },
+ {
+  "name": "p700",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: true}}\n"
+ },
+ {
+  "name": "p701",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: [a]}}\n"
+ },
+ {
+  "name": "p702",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: [1]}}\n"
+ },
+ {
+  "name": "p703",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: {a: b}}}\n"
+ },
+ {
+  "name": "p704",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: \"true\"}}\n"
+ },
+ {
+  "name": "p705",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: []}}\n"
+ },
+ {
+  "name": "p706",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: {}}}\n"
+ },
+ {
+  "name": "p707",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: 1}}\n"
+ },
+ {
+  "name": "p708",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: -1}}\n"
+ },
+ {
+  "name": "p709",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: 1.5}}\n"
+ },
+ {
+  "name": "p710",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: \"5\"}}\n"
+ },
+ {
+  "name": "p711",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: word}}\n"
+ },
+ {
+  "name": "p712",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: true}}\n"
+ },
+ {
+  "name": "p713",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: [a]}}\n"
+ },
+ {
+  "name": "p714",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: [1]}}\n"
+ },
+ {
+  "name": "p715",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: {a: b}}}\n"
+ },
+ {
+  "name": "p716",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: \"true\"}}\n"
+ },
+ {
+  "name": "p717",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: []}}\n"
+ },
+ {
+  "name": "p718",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: {}}}\n"
+ },
+ {
+  "name": "p719",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: 1}}\n"
+ },
+ {
+  "name": "p720",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: -1}}\n"
+ },
+ {
+  "name": "p721",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: 1.5}}\n"
+ },
+ {
+  "name": "p722",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: \"5\"}}\n"
+ },
+ {
+  "name": "p723",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: word}}\n"
+ },
+ {
+  "name": "p724",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: true}}\n"
+ },
+ {
+  "name": "p725",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: [a]}}\n"
+ },
+ {
+  "name": "p726",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: [1]}}\n"
+ },
+ {
+  "name": "p727",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: {a: b}}}\n"
+ },
+ {
+  "name": "p728",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: \"true\"}}\n"
+ },
+ {
+  "name": "p729",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: []}}\n"
+ },
+ {
+  "name": "p730",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: {}}}\n"
+ },
+ {
+  "name": "p731",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: 1}}\n"
+ },
+ {
+  "name": "p732",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: -1}}\n"
+ },
+ {
+  "name": "p733",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: 1.5}}\n"
+ },
+ {
+  "name": "p734",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: \"5\"}}\n"
+ },
+ {
+  "name": "p735",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: word}}\n"
+ },
+ {
+  "name": "p736",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: true}}\n"
+ },
+ {
+  "name": "p737",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: [a]}}\n"
+ },
+ {
+  "name": "p738",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: [1]}}\n"
+ },
+ {
+  "name": "p739",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: {a: b}}}\n"
+ },
+ {
+  "name": "p740",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: \"true\"}}\n"
+ },
+ {
+  "name": "p741",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: []}}\n"
+ },
+ {
+  "name": "p742",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: {}}}\n"
+ },
+ {
+  "name": "p743",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: 1}}\n"
+ },
+ {
+  "name": "p744",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: -1}}\n"
+ },
+ {
+  "name": "p745",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: 1.5}}\n"
+ },
+ {
+  "name": "p746",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: \"5\"}}\n"
+ },
+ {
+  "name": "p747",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: word}}\n"
+ },
+ {
+  "name": "p748",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: true}}\n"
+ },
+ {
+  "name": "p749",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: [a]}}\n"
+ },
+ {
+  "name": "p750",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: [1]}}\n"
+ },
+ {
+  "name": "p751",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: {a: b}}}\n"
+ },
+ {
+  "name": "p752",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: \"true\"}}\n"
+ },
+ {
+  "name": "p753",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: []}}\n"
+ },
+ {
+  "name": "p754",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: {}}}\n"
+ },
+ {
+  "name": "p755",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: 1}}\n"
+ },
+ {
+  "name": "p756",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: -1}}\n"
+ },
+ {
+  "name": "p757",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: 1.5}}\n"
+ },
+ {
+  "name": "p758",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: \"5\"}}\n"
+ },
+ {
+  "name": "p759",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: word}}\n"
+ },
+ {
+  "name": "p760",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: true}}\n"
+ },
+ {
+  "name": "p761",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: [a]}}\n"
+ },
+ {
+  "name": "p762",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: [1]}}\n"
+ },
+ {
+  "name": "p763",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: {a: b}}}\n"
+ },
+ {
+  "name": "p764",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: \"true\"}}\n"
+ },
+ {
+  "name": "p765",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: []}}\n"
+ },
+ {
+  "name": "p766",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_kill_disable: {}}}\n"
+ },
+ {
+  "name": "p767",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: 1}}\n"
+ },
+ {
+  "name": "p768",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: -1}}\n"
+ },
+ {
+  "name": "p769",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: 1.5}}\n"
+ },
+ {
+  "name": "p770",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: \"5\"}}\n"
+ },
+ {
+  "name": "p771",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: word}}\n"
+ },
+ {
+  "name": "p772",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: true}}\n"
+ },
+ {
+  "name": "p773",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: [a]}}\n"
+ },
+ {
+  "name": "p774",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: [1]}}\n"
+ },
+ {
+  "name": "p775",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: {a: b}}}\n"
+ },
+ {
+  "name": "p776",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: \"true\"}}\n"
+ },
+ {
+  "name": "p777",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: []}}\n"
+ },
+ {
+  "name": "p778",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: {}}}\n"
+ },
+ {
+  "name": "p779",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: 1}}\n"
+ },
+ {
+  "name": "p780",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: -1}}\n"
+ },
+ {
+  "name": "p781",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: 1.5}}\n"
+ },
+ {
+  "name": "p782",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: \"5\"}}\n"
+ },
+ {
+  "name": "p783",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: word}}\n"
+ },
+ {
+  "name": "p784",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: true}}\n"
+ },
+ {
+  "name": "p785",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: [a]}}\n"
+ },
+ {
+  "name": "p786",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: [1]}}\n"
+ },
+ {
+  "name": "p787",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: {a: b}}}\n"
+ },
+ {
+  "name": "p788",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: \"true\"}}\n"
+ },
+ {
+  "name": "p789",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: []}}\n"
+ },
+ {
+  "name": "p790",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: {}}}\n"
+ },
+ {
+  "name": "p791",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: 1}}\n"
+ },
+ {
+  "name": "p792",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: -1}}\n"
+ },
+ {
+  "name": "p793",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: 1.5}}\n"
+ },
+ {
+  "name": "p794",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: \"5\"}}\n"
+ },
+ {
+  "name": "p795",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: word}}\n"
+ },
+ {
+  "name": "p796",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: true}}\n"
+ },
+ {
+  "name": "p797",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: [a]}}\n"
+ },
+ {
+  "name": "p798",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: [1]}}\n"
+ },
+ {
+  "name": "p799",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: {a: b}}}\n"
+ },
+ {
+  "name": "p800",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: \"true\"}}\n"
+ },
+ {
+  "name": "p801",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: []}}\n"
+ },
+ {
+  "name": "p802",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: {}}}\n"
+ },
+ {
+  "name": "p803",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: 1}}\n"
+ },
+ {
+  "name": "p804",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: -1}}\n"
+ },
+ {
+  "name": "p805",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: 1.5}}\n"
+ },
+ {
+  "name": "p806",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: \"5\"}}\n"
+ },
+ {
+  "name": "p807",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: word}}\n"
+ },
+ {
+  "name": "p808",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: true}}\n"
+ },
+ {
+  "name": "p809",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: [a]}}\n"
+ },
+ {
+  "name": "p810",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: [1]}}\n"
+ },
+ {
+  "name": "p811",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: {a: b}}}\n"
+ },
+ {
+  "name": "p812",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: \"true\"}}\n"
+ },
+ {
+  "name": "p813",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: []}}\n"
+ },
+ {
+  "name": "p814",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: {}}}\n"
+ },
+ {
+  "name": "p815",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: 1}}\n"
+ },
+ {
+  "name": "p816",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: -1}}\n"
+ },
+ {
+  "name": "p817",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: 1.5}}\n"
+ },
+ {
+  "name": "p818",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: \"5\"}}\n"
+ },
+ {
+  "name": "p819",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: word}}\n"
+ },
+ {
+  "name": "p820",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: true}}\n"
+ },
+ {
+  "name": "p821",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: [a]}}\n"
+ },
+ {
+  "name": "p822",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: [1]}}\n"
+ },
+ {
+  "name": "p823",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: {a: b}}}\n"
+ },
+ {
+  "name": "p824",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: \"true\"}}\n"
+ },
+ {
+  "name": "p825",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: []}}\n"
+ },
+ {
+  "name": "p826",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: {}}}\n"
+ },
+ {
+  "name": "p827",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: 1}}\n"
+ },
+ {
+  "name": "p828",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: -1}}\n"
+ },
+ {
+  "name": "p829",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: 1.5}}\n"
+ },
+ {
+  "name": "p830",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: \"5\"}}\n"
+ },
+ {
+  "name": "p831",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: word}}\n"
+ },
+ {
+  "name": "p832",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: true}}\n"
+ },
+ {
+  "name": "p833",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: [a]}}\n"
+ },
+ {
+  "name": "p834",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: [1]}}\n"
+ },
+ {
+  "name": "p835",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: {a: b}}}\n"
+ },
+ {
+  "name": "p836",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: \"true\"}}\n"
+ },
+ {
+  "name": "p837",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: []}}\n"
+ },
+ {
+  "name": "p838",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: {}}}\n"
+ },
+ {
+  "name": "p839",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: 1}}\n"
+ },
+ {
+  "name": "p840",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: -1}}\n"
+ },
+ {
+  "name": "p841",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: 1.5}}\n"
+ },
+ {
+  "name": "p842",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: \"5\"}}\n"
+ },
+ {
+  "name": "p843",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: word}}\n"
+ },
+ {
+  "name": "p844",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: true}}\n"
+ },
+ {
+  "name": "p845",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: [a]}}\n"
+ },
+ {
+  "name": "p846",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: [1]}}\n"
+ },
+ {
+  "name": "p847",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: {a: b}}}\n"
+ },
+ {
+  "name": "p848",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: \"true\"}}\n"
+ },
+ {
+  "name": "p849",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: []}}\n"
+ },
+ {
+  "name": "p850",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: {}}}\n"
+ },
+ {
+  "name": "p851",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: 1}}\n"
+ },
+ {
+  "name": "p852",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: -1}}\n"
+ },
+ {
+  "name": "p853",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: 1.5}}\n"
+ },
+ {
+  "name": "p854",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: \"5\"}}\n"
+ },
+ {
+  "name": "p855",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: word}}\n"
+ },
+ {
+  "name": "p856",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: true}}\n"
+ },
+ {
+  "name": "p857",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: [a]}}\n"
+ },
+ {
+  "name": "p858",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: [1]}}\n"
+ },
+ {
+  "name": "p859",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: {a: b}}}\n"
+ },
+ {
+  "name": "p860",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: \"true\"}}\n"
+ },
+ {
+  "name": "p861",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: []}}\n"
+ },
+ {
+  "name": "p862",
+  "group": "probes",
+  "text": "services: {web: {image: x, use_api_socket: {}}}\n"
+ },
+ {
+  "name": "p863",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: 1}}\n"
+ },
+ {
+  "name": "p864",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: -1}}\n"
+ },
+ {
+  "name": "p865",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: 1.5}}\n"
+ },
+ {
+  "name": "p866",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: \"5\"}}\n"
+ },
+ {
+  "name": "p867",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: word}}\n"
+ },
+ {
+  "name": "p868",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: true}}\n"
+ },
+ {
+  "name": "p869",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: [a]}}\n"
+ },
+ {
+  "name": "p870",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: [1]}}\n"
+ },
+ {
+  "name": "p871",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: {a: b}}}\n"
+ },
+ {
+  "name": "p872",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: \"true\"}}\n"
+ },
+ {
+  "name": "p873",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: []}}\n"
+ },
+ {
+  "name": "p874",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: {}}}\n"
+ },
+ {
+  "name": "p875",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: 1}}\n"
+ },
+ {
+  "name": "p876",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: -1}}\n"
+ },
+ {
+  "name": "p877",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: 1.5}}\n"
+ },
+ {
+  "name": "p878",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: \"5\"}}\n"
+ },
+ {
+  "name": "p879",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: word}}\n"
+ },
+ {
+  "name": "p880",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: true}}\n"
+ },
+ {
+  "name": "p881",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: [a]}}\n"
+ },
+ {
+  "name": "p882",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: [1]}}\n"
+ },
+ {
+  "name": "p883",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: {a: b}}}\n"
+ },
+ {
+  "name": "p884",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: \"true\"}}\n"
+ },
+ {
+  "name": "p885",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: []}}\n"
+ },
+ {
+  "name": "p886",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: {}}}\n"
+ },
+ {
+  "name": "p887",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: -1000}}\n"
+ },
+ {
+  "name": "p888",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: 1000}}\n"
+ },
+ {
+  "name": "p889",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: -1001}}\n"
+ },
+ {
+  "name": "p890",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: 1001}}\n"
+ },
+ {
+  "name": "p891",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: \"500\"}}\n"
+ },
+ {
+  "name": "p892",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: \"-1001\"}}\n"
+ },
+ {
+  "name": "p893",
+  "group": "probes",
+  "text": "services: {web: {image: x, oom_score_adj: 0}}\n"
+ },
+ {
+  "name": "p894",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: 0}}\n"
+ },
+ {
+  "name": "p895",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: 100}}\n"
+ },
+ {
+  "name": "p896",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: 101}}\n"
+ },
+ {
+  "name": "p897",
+  "group": "probes",
+  "text": "services: {web: {image: x, mem_swappiness: \"50\"}}\n"
+ },
+ {
+  "name": "p898",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: 0}}\n"
+ },
+ {
+  "name": "p899",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: 100}}\n"
+ },
+ {
+  "name": "p900",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_percent: 101}}\n"
+ },
+ {
+  "name": "p901",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: 0}}\n"
+ },
+ {
+  "name": "p902",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: \"-1\"}}\n"
+ },
+ {
+  "name": "p903",
+  "group": "probes",
+  "text": "services: {web: {image: x, pids_limit: -2}}\n"
+ },
+ {
+  "name": "p904",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: host}}\n"
+ },
+ {
+  "name": "p905",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: private}}\n"
+ },
+ {
+  "name": "p906",
+  "group": "probes",
+  "text": "services: {web: {image: x, cgroup: other}}\n"
+ },
+ {
+  "name": "p907",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: host}}\n"
+ },
+ {
+  "name": "p908",
+  "group": "probes",
+  "text": "services: {web: {image: x, uts: other}}\n"
+ },
+ {
+  "name": "p909",
+  "group": "probes",
+  "text": "services: {web: {image: x, userns_mode: host}}\n"
+ },
+ {
+  "name": "p910",
+  "group": "probes",
+  "text": "services: {web: {image: x, isolation: default}}\n"
+ },
+ {
+  "name": "p911",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: all}}\n"
+ },
+ {
+  "name": "p912",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: [{count: 1}]}}\n"
+ },
+ {
+  "name": "p913",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: [{driver: nvidia, count: all}]}}\n"
+ },
+ {
+  "name": "p914",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: a.labels}}\n"
+ },
+ {
+  "name": "p915",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: [1000, wheel]}}\n"
+ },
+ {
+  "name": "p916",
+  "group": "probes",
+  "text": "services: {web: {image: x, device_cgroup_rules: [\"c 1:3 mr\"]}}\n"
+ },
+ {
+  "name": "p917",
+  "group": "probes",
+  "text": "services: {web: {image: x, storage_opt: {size: 1G}}}\n"
+ },
+ {
+  "name": "p918",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: {weight: 300}}}\n"
+ },
+ {
+  "name": "p919",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: {weight: 5000}}}\n"
+ },
+ {
+  "name": "p920",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: {file: a.json}}}\n"
+ },
+ {
+  "name": "p921",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: [{command: echo}]}}\n"
+ },
+ {
+  "name": "p922",
+  "group": "probes",
+  "text": "services: {web: {image: x, pre_stop: [{command: [echo, a]}]}}\n"
+ },
+ {
+  "name": "p923",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: {type: awesome}}}\n"
+ },
+ {
+  "name": "p924",
+  "group": "probes",
+  "text": "services: {web: {image: x, attach: false}}\n"
+ },
+ {
+  "name": "p925",
+  "group": "probes",
+  "text": "services: {web: {image: x, external_links: [\"a:b\"]}}\n"
+ },
+ {
+  "name": "p926",
+  "group": "probes",
+  "text": "services: {web: {image: x, mac_address: \"not a mac\"}}\n"
+ },
+ {
+  "name": "p927",
+  "group": "probes",
+  "text": "services: {web: {image: x, runtime: runc}}\n"
+ },
+ {
+  "name": "p928",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpuset: \"0-3\"}}\n"
+ },
+ {
+  "name": "p929",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: {1.10: w}}}\n"
+ },
+ {
+  "name": "p930",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: {true: t}}}\n"
+ },
+ {
+  "name": "p931",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: {0x10: h}}}\n"
+ },
+ {
+  "name": "p932",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: {~: n}}}\n"
+ },
+ {
+  "name": "p933",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: {12: n}}}\n"
+ },
+ {
+  "name": "p934",
+  "group": "probes",
+  "text": "services: {web: {image: x, labels: {1: a}}}\n"
+ },
+ {
+  "name": "p935",
+  "group": "probes",
+  "text": "services: {1: {image: x}}\n"
+ },
+ {
+  "name": "p936",
+  "group": "probes",
+  "text": "services: {true: {image: x}}\n"
+ },
+ {
+  "name": "p937",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: {\"1.10\": w, \"true\": t}}}\n"
+ },
+ {
+  "name": "p938",
+  "group": "probes",
+  "text": "1: {a: b}\nservices: {web: {image: x}}\n"
+ },
+ {
+  "name": "p939",
+  "group": "probes",
+  "text": "services: {web: {image: x, label_file: missing.labels}}\n"
+ },
+ {
+  "name": "p940",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: {weight: abc}}}\n"
+ },
+ {
+  "name": "p941",
+  "group": "probes",
+  "text": "services: {web: {image: x, blkio_config: {weight_device: [{path: /dev/sda, weight: 400}], device_read_bps: [{path: /dev/sda, rate: 12mb}]}}}\n"
+ },
+ {
+  "name": "p942",
+  "group": "probes",
+  "text": "services: {web: {image: x, credential_spec: {config: c, registry: r}}}\n"
+ },
+ {
+  "name": "p943",
+  "group": "probes",
+  "text": "services: {web: {image: x, models: {a: {endpoint_var: A}}}}\n"
+ },
+ {
+  "name": "p944",
+  "group": "probes",
+  "text": "services: {web: {image: x, provider: {type: t, options: {a: b}}}}\n"
+ },
+ {
+  "name": "p945",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: [{command: echo, user: root, privileged: true, working_dir: /x, environment: [A=1]}]}}\n"
+ },
+ {
+  "name": "p946",
+  "group": "probes",
+  "text": "services: {web: {image: x, post_start: [{user: root}]}}\n"
+ },
+ {
+  "name": "p947",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: [{capabilities: [gpu], device_ids: ['0']}]}}\n"
+ },
+ {
+  "name": "p948",
+  "group": "probes",
+  "text": "services: {web: {image: x, gpus: none}}\n"
+ },
+ {
+  "name": "p949",
+  "group": "probes",
+  "text": "services: {web: {image: x, group_add: [true]}}\n"
+ },
+ {
+  "name": "p950",
+  "group": "probes",
+  "text": "services: {web: {image: x, cpu_count: \"abc\"}}\n"
+ },
+ {
+  "name": "p951",
+  "group": "probes",
+  "text": "services: {web: {image: x, environment: {A: 2024-01-01}, command: echo}}\n"
  }
 ]

@@ -1,49 +1,82 @@
 //! `ports` and `volumes`: the short syntaxes through their parsers, and the long forms.
 
 use crate::error::{Error, WarningKind};
-use crate::node::Node;
-use crate::ports::{Port, parse_port};
+use crate::node::{Kind, Node};
+use crate::ports::{Port, parse_port, port_range};
+use crate::units::ByteSize;
 use crate::volumes::{BindOptions, Mount, MountKind, TmpfsOptions, VolumeOptions, parse_volume};
 
-use super::{Cx, Obj, item};
+use super::{Cx, Obj, Sized, item};
 
 pub(super) fn ports(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<Vec<Port>, Error> {
-    let mut out = Vec::new();
+    // Each port with the identity Compose gives it; a later port with the same identity takes its place.
+    let mut out: Vec<(String, Port)> = Vec::new();
+    let mut add = |key: String, port: Port| match out.iter_mut().find(|(have, _)| *have == key) {
+        Some((_, slot)) => *slot = port,
+        None => out.push((key, port)),
+    };
     for (i, n) in cx.seq(node, path)?.iter().enumerate() {
         let at = item(path, i);
         if n.as_map().is_some() {
-            out.push(long_port(cx, n, &at)?);
+            let (key, port) = long_port(cx, n, &at)?;
+            add(key, port);
             continue;
         }
-        // A port may be a whole number; a fraction or a boolean may not.
+        // A port may be a whole number; a fraction, a boolean or a date may not.
         let text = match n.text() {
             Some(text) if cx.int(n, &at).is_ok() || cx.text(n, &at).is_ok() => text,
             _ => {
                 return Err(cx.expected(n, &at, "a port as a string, a whole number or a mapping"));
             }
         };
-        out.extend(parse_port(text).map_err(|e| cx.invalid(n, &at, e.to_string()))?);
+        for port in parse_port(text).map_err(|e| cx.invalid(n, &at, e.to_string()))? {
+            add(
+                identity(&port, port.published.as_deref().unwrap_or("<none>")),
+                port,
+            );
+        }
     }
-    Ok(out)
+    Ok(out.into_iter().map(|(_, port)| port).collect())
 }
 
-fn long_port(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<Port, Error> {
+/// What makes two ports the same port: address, published port, target and protocol.
+fn identity(port: &Port, published: &str) -> String {
+    let ip = port.host_ip.as_deref().unwrap_or("0.0.0.0");
+    format!("{ip}:{published}:{}/{}", port.target, port.protocol)
+}
+
+fn long_port(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<(String, Port), Error> {
     let mut o = Obj::new(cx, node, path)?;
     let target = o.opt("target", |n, p| {
-        let port = cx.uint(n, p).ok().and_then(|t| u16::try_from(t).ok());
-        port.ok_or_else(|| cx.expected(n, p, "a container port from 0 to 65535"))
+        // A whole number, also when written as a string or with a decimal point.
+        let whole = n
+            .text()
+            .and_then(|t| t.parse::<f64>().ok())
+            .filter(|f| f.fract() == 0.0);
+        let port = whole
+            .filter(|_| cx.float(n, p).is_ok())
+            .filter(|f| (0.0..=65535.0).contains(f));
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let port = port.map(|f| f as u16);
+        let kinds = [Kind::Int, Kind::Float, Kind::Str];
+        port.ok_or_else(|| cx.unreadable(n, p, &kinds, "a container port from 0 to 65535"))
     })?;
+    // Compose takes any text as the published port; a number is kept apart from the same digits as text
+    // when it compares ports, which is why `published: 80` and "80:80" stay two ports there and here.
+    let mut numeric = false;
     let published = o.opt("published", |n, p| {
-        let text = cx.option_value(n, p)?;
-        let probe = format!("{text}:1");
-        match parse_port(&probe) {
-            Ok(_) => Ok(text),
-            Err(_) => Err(cx.expected(n, p, "a host port or a range like 8000-8010")),
+        numeric = cx.int(n, p).is_ok() && cx.text(n, p).is_err();
+        match cx.text(n, p) {
+            Ok(text) => Ok(text),
+            Err(_) if numeric => cx.option_value(n, p),
+            Err(_) => Err(cx.expected(n, p, "a host port as a whole number or a string")),
         }
     })?;
+    let published = published.filter(|p| !p.is_empty());
     let port = Port {
         host_ip: o.text(cx, "host_ip")?,
-        published: published.filter(|p| !p.is_empty()),
+        published_range: published.as_deref().and_then(port_range),
+        published,
         target: 0,
         protocol: o.text(cx, "protocol")?.unwrap_or_else(|| "tcp".to_owned()),
         mode: o.text(cx, "mode")?.unwrap_or_else(|| "ingress".to_owned()),
@@ -52,7 +85,13 @@ fn long_port(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<Port, Error> {
     };
     o.finish(cx, None);
     let target = target.ok_or_else(|| cx.invalid(node, path, "a port mapping needs a `target`"))?;
-    Ok(Port { target, ..port })
+    let port = Port { target, ..port };
+    let published = match &port.published {
+        Some(text) if numeric => format!("<number {text}>"),
+        Some(text) => text.clone(),
+        None => "<none>".to_owned(),
+    };
+    Ok((identity(&port, &published), port))
 }
 
 pub(super) fn volumes(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<Vec<Mount>, Error> {
@@ -84,7 +123,12 @@ fn long_volume(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<Mount, Error>
         Some("npipe") => Ok(MountKind::Npipe),
         Some("cluster") => Ok(MountKind::Cluster),
         Some("image") => Ok(MountKind::Image),
-        _ => Err(cx.expected(n, p, "bind, volume, tmpfs, npipe, cluster or image")),
+        _ => Err(cx.unreadable(
+            n,
+            p,
+            &[Kind::Str],
+            "bind, volume, tmpfs, npipe, cluster or image",
+        )),
     })?;
     let mut mount = Mount {
         kind: kind.ok_or_else(|| cx.invalid(node, path, "a mount mapping needs a `type`"))?,
@@ -122,7 +166,7 @@ fn long_volume(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<Mount, Error>
     if let Some((n, p)) = o.get("tmpfs") {
         let mut t = Obj::new(cx, n, &p)?;
         mount.tmpfs = Some(TmpfsOptions {
-            size: t.bytes(cx, "size")?,
+            size: tmpfs_size(cx, &mut t)?,
             mode: t.opt("mode", |n, p| tmpfs_mode(cx, n, p))?,
         });
         t.finish(cx, None);
@@ -150,4 +194,16 @@ fn tmpfs_mode(cx: &Cx<'_>, node: &Node, path: &str) -> Result<u32, Error> {
         .filter(|_| cx.text(node, path).is_err());
     let mode = number.and_then(|m| u32::try_from(m).ok());
     mode.ok_or_else(|| cx.expected(node, path, "permission bits as a number, such as 01777"))
+}
+
+/// The size of a tmpfs mount: a whole number that is not negative, or a string.
+fn tmpfs_size(cx: &mut Cx<'_>, tmpfs: &mut Obj<'_>) -> Result<Option<ByteSize>, Error> {
+    let size = tmpfs.bytes(cx, "size", Sized::Whole)?;
+    if let Some((node, path)) = tmpfs.get("size")
+        && cx.int(node, &path).is_ok_and(|n| n < 0)
+        && cx.text(node, &path).is_err()
+    {
+        return Err(cx.invalid(node, &path, "a tmpfs size cannot be negative"));
+    }
+    Ok(size)
 }

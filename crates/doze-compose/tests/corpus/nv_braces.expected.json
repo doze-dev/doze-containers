@@ -36,5 +36,29 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "app": {
+    "ALT": "alt||alt|",
+    "CASE": "none",
+    "DASH": "|d|d",
+    "DIGIT": "$1 and $-",
+    "EMPTY_DEFAULT": "",
+    "ESCAPED": "${SET}",
+    "JSON_DEFAULT": "{}",
+    "JSON_OBJECT": "{\"a\": 1}",
+    "LONE": "cost 5$",
+    "NESTED": "deep",
+    "NESTED_SET": "pre-value-post",
+    "QUESTION_OK": "value",
+    "SPACE_DEFAULT": "a b",
+    "TRAILING": "ab}",
+    "TRIPLE": "$value",
+    "TWO": "valuevalue"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

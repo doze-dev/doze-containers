@@ -1,4 +1,5 @@
 {
  "error": "empty compose file",
- "ok": false
+ "ok": false,
+ "warnings": []
 }

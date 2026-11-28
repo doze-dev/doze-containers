@@ -58,7 +58,7 @@ pub struct Options<'a> {
     /// The project environment: the process environment over the `.env` file (see
     /// [`project_environment`](crate::project_environment)). Used for interpolation; `HOME` expands `~`.
     pub env: &'a BTreeMap<String, String>,
-    /// Where `include`, `extends` and included projects' `.env` files are read from.
+    /// Where `include`, `extends`, included projects' `.env` files and `label_file` files are read from.
     pub files: &'a dyn Files,
 }
 
@@ -138,11 +138,12 @@ pub fn load(sources: &[Source<'_>], options: &Options<'_>) -> Result<Loaded, Err
     let mut cx = Cx {
         files: &loader.labels,
         project: &name,
-        warnings: loader.warnings,
+        warnings: std::cell::RefCell::new(loader.warnings),
     };
     let mut project = parse::project(&mut cx, &root, &scope.dir)?;
-    let warnings = cx.warnings;
+    let mut warnings = cx.warnings.into_inner();
     resolve::normalize(&mut project, &scope.env);
+    resolve::label_files(&mut project, options.files, main_label, &mut warnings)?;
     resolve::check(&project, main_label)?;
     Ok(Loaded { project, warnings })
 }

@@ -46,5 +46,21 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "app": {
+    "BIG": "12345678901234567890",
+    "DECIMAL": "1.1",
+    "EXP": "1000",
+    "HEX": "16",
+    "NEGATIVE": "-5",
+    "OCTAL": "493",
+    "QUOTED": "1.10",
+    "TRUTH": "true"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

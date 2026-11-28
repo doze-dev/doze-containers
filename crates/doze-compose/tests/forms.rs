@@ -4,10 +4,9 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use common::{map, simple, try_load};
-use doze_compose::{ByteSize, MountKind, WarningKind, container_environment};
+use doze_compose::{ByteSize, MountKind, Period, WarningKind, container_environment};
 
 #[test]
 fn every_port_form() {
@@ -175,7 +174,14 @@ fn a_volume_that_is_not_declared_is_an_error_with_a_hint() {
 #[test]
 fn a_service_with_nearly_every_key() {
     let loaded = simple(include_str!("corpus/kitchen_sink.yaml"));
-    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    // The one warning is for the old `external: {name: ...}` spelling, which Compose warns about too.
+    let kinds: Vec<_> = loaded
+        .warnings
+        .iter()
+        .map(|w| (w.path.as_str(), &w.kind))
+        .collect();
+    let deprecated = WarningKind::Deprecated("external.name".to_owned());
+    assert_eq!(kinds, [("networks.legacy_outside.external", &deprecated)]);
     let p = &loaded.project;
     assert_eq!(p.name, "sink");
     let s = &p.services["everything"];
@@ -196,7 +202,7 @@ fn a_service_with_nearly_every_key() {
         ["run", "--flag", "two words", "single $quoted"]
     );
     assert_eq!(s.stop_signal.as_deref(), Some("SIGINT"));
-    assert_eq!(s.stop_grace_period, Some(Duration::from_secs(45)));
+    assert_eq!(s.stop_grace_period, Some(Period::from_secs(45)));
     assert_eq!(
         (s.init, s.privileged, s.read_only),
         (Some(true), Some(false), Some(true))
@@ -306,7 +312,7 @@ fn develop_untyped_keys_and_extensions() {
     );
     // Known to the specification, not acted on by Doze: kept as written. Extensions too.
     assert_eq!(s.other["cgroup_parent"], "/doze");
-    assert_eq!(s.other["oom_score_adj"], -500);
+    assert_eq!(s.oom_score_adj, Some(-500));
     assert_eq!(s.other["group_add"][0], "audio");
     assert_eq!(s.other["userns_mode"], "host");
     assert_eq!(

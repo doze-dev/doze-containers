@@ -30,5 +30,21 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "app": {
+    "BARE_SET": "host",
+    "BOTH": "environment",
+    "EMPTY": "",
+    "FROM_ENVIRONMENT": "environment",
+    "FROM_FILE": "first",
+    "INTERP": "h-environment-first",
+    "QUOTED": "a b",
+    "SHARED": "second"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

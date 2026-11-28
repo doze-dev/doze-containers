@@ -133,5 +133,34 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {
+   "api": {
+    "cmd": [
+     "/bin/sh"
+    ],
+    "cmdline": [
+     "/bin/sh",
+     "-c",
+     "cat /proc/1/cmdline; true",
+     "--"
+    ],
+    "entrypoint": null
+   },
+   "migrate": {
+    "cmd": [
+     "./migrate",
+     "up"
+    ],
+    "cmdline": [
+     "./migrate",
+     "up"
+    ],
+    "entrypoint": null
+   }
+  },
+  "env": {}
+ },
+ "ok": true,
+ "warnings": []
 }

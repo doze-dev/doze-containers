@@ -155,5 +155,20 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "api": {
+    "LOG_FORMAT": "text",
+    "PORT": "8080",
+    "TZ": "UTC"
+   },
+   "proxy": {
+    "PROXY_MODE": "strict",
+    "UPSTREAM": "api:8080"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

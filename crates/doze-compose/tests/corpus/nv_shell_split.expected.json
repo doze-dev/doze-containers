@@ -141,5 +141,131 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {
+   "and": {
+    "cmd": [
+     "echo",
+     "a"
+    ],
+    "cmdline": [
+     "echo",
+     "a"
+    ],
+    "entrypoint": null
+   },
+   "backslash": {
+    "cmd": [
+     "echo",
+     "a b",
+     "c\\d",
+     "e\\f",
+     "g\nh"
+    ],
+    "cmdline": [
+     "echo",
+     "a b",
+     "c\\d",
+     "e\\f",
+     "g\nh"
+    ],
+    "entrypoint": null
+   },
+   "blank": {
+    "cmd": [
+     "/bin/sh"
+    ],
+    "cmdline": [],
+    "entrypoint": null
+   },
+   "empty_args": {
+    "cmd": [
+     "echo",
+     "",
+     "",
+     "end"
+    ],
+    "cmdline": [
+     "echo",
+     "",
+     "",
+     "end"
+    ],
+    "entrypoint": null
+   },
+   "entry": {
+    "cmd": [],
+    "entrypoint": [
+     "/bin/sh",
+     "-c",
+     "exec \"$@\"",
+     "--"
+    ]
+   },
+   "pipe": {
+    "cmd": [
+     "cat",
+     "/etc/hosts"
+    ],
+    "cmdline": [
+     "cat",
+     "/etc/hosts"
+    ],
+    "entrypoint": null
+   },
+   "quotes": {
+    "cmd": [
+     "sh",
+     "-c",
+     "echo 'in single' && echo \"escaped\"",
+     "tail"
+    ],
+    "cmdline": [
+     "sh",
+     "-c",
+     "echo 'in single' && echo \"escaped\"",
+     "tail"
+    ],
+    "entrypoint": null
+   },
+   "redirect": {
+    "cmd": [
+     "run"
+    ],
+    "cmdline": [
+     "run"
+    ],
+    "entrypoint": null
+   },
+   "semicolon": {
+    "cmd": [
+     "echo",
+     "a"
+    ],
+    "cmdline": [
+     "echo",
+     "a"
+    ],
+    "entrypoint": null
+   },
+   "subst": {
+    "cmd": [
+     "echo",
+     "$(date +%s)",
+     "`uname -a`",
+     "$HOME"
+    ],
+    "cmdline": [
+     "echo",
+     "$(date +%s)",
+     "`uname -a`",
+     "$HOME"
+    ],
+    "entrypoint": null
+   }
+  },
+  "env": {}
+ },
+ "ok": true,
+ "warnings": []
 }

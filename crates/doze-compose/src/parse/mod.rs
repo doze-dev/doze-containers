@@ -3,19 +3,22 @@
 
 mod build;
 mod deploy;
+mod kept;
 mod mounts;
 mod obj;
 mod service;
 mod service_parts;
 mod top;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use crate::error::{Error, ErrorKind, Warning, WarningKind};
 use crate::node::{Kind, Node, Val};
-use crate::units::{ByteSize, parse_duration, parse_int};
+use crate::period::{Period, parse_duration};
+use crate::units::{ByteSize, parse_int};
 
+pub(crate) use kept::model_names;
 pub(crate) use obj::Obj;
 pub(crate) use top::project;
 
@@ -24,7 +27,18 @@ pub(crate) use top::project;
 pub(crate) struct Cx<'a> {
     pub(crate) files: &'a [String],
     pub(crate) project: &'a str,
-    pub(crate) warnings: Vec<Warning>,
+    pub(crate) warnings: RefCell<Vec<Warning>>,
+}
+
+/// How a size may be written at one place in the file.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Sized {
+    /// A number or a string. A fraction, an exponent or a date is accepted and dropped.
+    Number,
+    /// A whole number or a string. A whole number written as a float (`2.0`, `1e3`) is accepted and dropped.
+    Whole,
+    /// A string only.
+    Text,
 }
 
 /// `path.key`, or just `key` at the top.
@@ -58,9 +72,9 @@ impl Cx<'_> {
         Error::new(self.label(node), path, ErrorKind::Value, message).at_line(node.line)
     }
 
-    pub(crate) fn warn(&mut self, node: &Node, path: &str, kind: WarningKind) {
+    pub(crate) fn warn(&self, node: &Node, path: &str, kind: WarningKind) {
         let file = self.label(node).to_owned();
-        self.warnings.push(Warning {
+        self.warnings.borrow_mut().push(Warning {
             file,
             path: path.to_owned(),
             kind,
@@ -99,64 +113,96 @@ impl Cx<'_> {
         }
     }
 
-    /// `true` or `false`, or a string that says so: `true`, `yes`, `y`, `on` and their opposites, in any case.
-    pub(crate) fn boolean(&self, node: &Node, path: &str) -> Result<bool, Error> {
-        let text = Self::of_kinds(node, &[Kind::Bool, Kind::Str]).map(str::to_ascii_lowercase);
-        match text.as_deref() {
-            Some("true" | "yes" | "y" | "on") => Ok(true),
-            Some("false" | "no" | "n" | "off") => Ok(false),
-            _ => Err(self.expected(node, path, "true or false")),
+    /// The error for a value that could not be read as `what`: a wrong type when its kind is none of
+    /// `kinds`, else a right type that says something invalid.
+    pub(crate) fn unreadable(&self, node: &Node, path: &str, kinds: &[Kind], what: &str) -> Error {
+        let mut error = self.expected(node, path, what);
+        if Self::of_kinds(node, kinds).is_some() {
+            error.kind = ErrorKind::Value;
         }
+        error
+    }
+
+    /// `true` or `false`, or a string that says so: `true`, `yes`, `y`, `on` and their opposites, in any
+    /// case. The words other than `true` and `false` are warned about, as Compose does.
+    pub(crate) fn boolean(&self, node: &Node, path: &str) -> Result<bool, Error> {
+        let kinds = [Kind::Bool, Kind::Str];
+        let text = Self::of_kinds(node, &kinds).map(str::to_ascii_lowercase);
+        let value = match text.as_deref() {
+            Some("true" | "yes" | "y" | "on") => true,
+            Some("false" | "no" | "n" | "off") => false,
+            _ => return Err(self.unreadable(node, path, &kinds, "true or false")),
+        };
+        if !matches!(text.as_deref(), Some("true" | "false")) {
+            let word = node.text().unwrap_or_default().to_owned();
+            self.warn(node, path, WarningKind::LegacyBoolean(word));
+        }
+        Ok(value)
     }
 
     pub(crate) fn int(&self, node: &Node, path: &str) -> Result<i64, Error> {
-        Self::of_kinds(node, &[Kind::Int, Kind::Str])
+        let kinds = [Kind::Int, Kind::Str];
+        Self::of_kinds(node, &kinds)
             .and_then(|t| parse_int(t.trim()))
-            .ok_or_else(|| self.expected(node, path, "a whole number"))
+            .ok_or_else(|| self.unreadable(node, path, &kinds, "a whole number"))
     }
 
     pub(crate) fn uint(&self, node: &Node, path: &str) -> Result<u64, Error> {
-        Self::of_kinds(node, &[Kind::Int, Kind::Str])
+        let kinds = [Kind::Int, Kind::Str];
+        let what = "a whole number that is not negative";
+        Self::of_kinds(node, &kinds)
             .and_then(|t| parse_int(t.trim()))
             .and_then(|n| u64::try_from(n).ok())
-            .ok_or_else(|| self.expected(node, path, "a whole number that is not negative"))
+            .ok_or_else(|| self.unreadable(node, path, &kinds, what))
     }
 
     /// Permission bits: a number (`0440` in YAML is octal), or a string read the same way (`"0440"`).
     pub(crate) fn mode(&self, node: &Node, path: &str) -> Result<u32, Error> {
-        Self::of_kinds(node, &[Kind::Int, Kind::Str])
+        let kinds = [Kind::Int, Kind::Str];
+        Self::of_kinds(node, &kinds)
             .and_then(|t| parse_int(t.trim()))
             .and_then(|n| u32::try_from(n).ok())
-            .ok_or_else(|| self.expected(node, path, "file permission bits such as 0440"))
+            .ok_or_else(|| self.unreadable(node, path, &kinds, "file permission bits such as 0440"))
     }
 
     pub(crate) fn float(&self, node: &Node, path: &str) -> Result<f64, Error> {
-        Self::of_kinds(node, &[Kind::Int, Kind::Float, Kind::Str])
+        let kinds = [Kind::Int, Kind::Float, Kind::Str];
+        Self::of_kinds(node, &kinds)
             .and_then(|t| t.trim().parse::<f64>().ok())
             .filter(|f| f.is_finite())
-            .ok_or_else(|| self.expected(node, path, "a number"))
+            .ok_or_else(|| self.unreadable(node, path, &kinds, "a number"))
     }
 
     /// A duration, always written as a string: Compose refuses a bare number.
-    pub(crate) fn duration(&self, node: &Node, path: &str) -> Result<Duration, Error> {
+    pub(crate) fn duration(&self, node: &Node, path: &str) -> Result<Period, Error> {
+        let what = "a duration such as 30s or 1m30s";
         Self::of_kinds(node, &[Kind::Str])
             .and_then(parse_duration)
-            .ok_or_else(|| self.expected(node, path, "a duration such as 30s or 1m30s"))
+            .ok_or_else(|| self.unreadable(node, path, &[Kind::Str, Kind::Time], what))
     }
 
-    /// A size: a whole number of bytes, or a string with a unit.
-    pub(crate) fn bytes(&self, node: &Node, path: &str) -> Result<ByteSize, Error> {
-        let text = Self::of_kinds(node, &[Kind::Int, Kind::Str])
-            .ok_or_else(|| self.expected(node, path, "a size such as 512m"))?;
-        text.parse::<ByteSize>()
-            .map_err(|e| self.invalid(node, path, e.to_string()))
-    }
-
-    /// A size that must be written as a string (`deploy.resources.*.memory`).
-    pub(crate) fn bytes_text(&self, node: &Node, path: &str) -> Result<ByteSize, Error> {
-        let text = Self::of_kinds(node, &[Kind::Str])
-            .ok_or_else(|| self.expected(node, path, "a size as a string, such as \"512m\""))?;
-        text.parse::<ByteSize>()
+    /// A size. `None` means Compose accepts the value and then drops it; the caller warns.
+    pub(crate) fn size(
+        &self,
+        node: &Node,
+        path: &str,
+        how: Sized,
+    ) -> Result<Option<ByteSize>, Error> {
+        let Val::Scalar(scalar) = &node.val else {
+            return Err(self.expected(node, path, "a size such as 512m"));
+        };
+        let whole = scalar.text.parse::<f64>().is_ok_and(|f| f.fract() == 0.0);
+        match (scalar.kind, how) {
+            (Kind::Str, _) | (Kind::Int, Sized::Number | Sized::Whole) => {}
+            (Kind::Float | Kind::Time, Sized::Number) => return Ok(None),
+            (Kind::Float, Sized::Whole) if whole => return Ok(None),
+            (_, Sized::Text) => {
+                return Err(self.expected(node, path, "a size as a string, such as \"512m\""));
+            }
+            _ => return Err(self.expected(node, path, "a size such as 512m")),
+        }
+        let size = scalar.text.parse::<ByteSize>();
+        size.map(Some)
             .map_err(|e| self.invalid(node, path, e.to_string()))
     }
 
@@ -187,11 +233,13 @@ impl Cx<'_> {
     /// A list of strings or numbers, as text (`expose`).
     pub(crate) fn scalars(&self, node: &Node, path: &str) -> Result<Vec<String>, Error> {
         let items = self.seq(node, path)?;
-        items
-            .iter()
-            .enumerate()
-            .map(|(i, n)| self.option_value(n, &item(path, i)))
-            .collect()
+        let one = |(i, n): (usize, &Node)| {
+            let at = item(path, i);
+            let text = Self::of_kinds(n, &[Kind::Int, Kind::Float, Kind::Str]);
+            text.map(str::to_owned)
+                .ok_or_else(|| self.unreadable(n, &at, &[Kind::Time], "a string or a number"))
+        };
+        items.iter().enumerate().map(one).collect()
     }
 
     /// One string or a list of them.

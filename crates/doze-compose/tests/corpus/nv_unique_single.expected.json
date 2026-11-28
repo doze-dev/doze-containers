@@ -69,5 +69,15 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "app": {
+    "A": "2",
+    "S": "1"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

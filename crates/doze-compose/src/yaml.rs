@@ -300,6 +300,17 @@ fn push_into_map(m: &mut MapFrame, built: Built) -> Result<(), String> {
         let Val::Scalar(s) = built.node.val else {
             return Err("a mapping key must be a plain value, not a list or a mapping".to_owned());
         };
+        if s.kind != Kind::Str {
+            // Compose refuses these too ("non-string key"); quoting the key makes it text.
+            let shown = if s.kind == Kind::Null {
+                "null"
+            } else {
+                s.text.as_str()
+            };
+            return Err(format!(
+                "the key {shown} is not a string: write it in quotes"
+            ));
+        }
         let is_merge = built.plain && s.text == "<<";
         m.key = Some((s.text, is_merge));
         return Ok(());
@@ -363,6 +374,9 @@ fn resolve_plain(text: &str) -> (Kind, Option<String>) {
             return (Kind::Float, None);
         }
         _ => {}
+    }
+    if let Some(rendered) = crate::stamp::go_time(text) {
+        return (Kind::Time, Some(rendered));
     }
     let plain = text.replace('_', "");
     if let Some(value) = crate::units::parse_int(&plain) {

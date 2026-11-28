@@ -1,4 +1,5 @@
 {
  "error": "decoding failed due to the following error(s):\n\n'services[app].command' invalid command line string",
- "ok": false
+ "ok": false,
+ "warnings": []
 }

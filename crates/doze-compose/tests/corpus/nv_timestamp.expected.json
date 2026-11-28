@@ -21,5 +21,14 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "app": {
+    "BUILD_DATE": "2024-01-01 00:00:00 +0000 UTC"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

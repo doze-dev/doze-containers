@@ -41,7 +41,7 @@ pub(super) fn apply(loader: &mut Loader<'_>, doc: &mut Node, scope: &Scope) -> R
             let mut chain = scope.including.clone();
             chain.push(first);
             let message = format!("`include` goes in a circle: {}", chain.join(" -> "));
-            return Err(loader.error(entry, &path, ErrorKind::Reference, message));
+            return Err(loader.error(entry, &path, ErrorKind::Cycle, message));
         }
         let env = include_env(loader, &include, entry, &path, scope)?;
         let mut docs = Vec::new();

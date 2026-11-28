@@ -1,8 +1,7 @@
-//! Byte sizes (`512m`, `1gb`), durations (`1m30s`) and the integer spellings YAML allows.
+//! Byte sizes (`512m`, `1gb`), the integer spellings YAML allows, and numbers as Go prints them.
 
 use std::fmt;
 use std::str::FromStr;
-use std::time::Duration;
 
 use serde::Serialize;
 
@@ -35,7 +34,8 @@ impl FromStr for ByteSize {
     type Err = ByteSizeError;
 
     /// Reads a size the way Compose does: a plain integer is bytes; otherwise a decimal number, an optional
-    /// space, and a unit (`k`, `kb`, `kib` and so on, any case), all powers of 1024.
+    /// space, and a unit (`k`, `kb`, `kib` and so on, any case), all powers of 1024. What is left of a byte is
+    /// cut off: `"1.5"` is one byte.
     fn from_str(s: &str) -> Result<Self, ByteSizeError> {
         let bad = || ByteSizeError(s.chars().take(40).collect());
         if let Ok(n) = s.parse::<i64>() {
@@ -60,11 +60,7 @@ impl FromStr for ByteSize {
         let multiplier = unit_multiplier(unit).ok_or_else(bad)?;
         let amount: f64 = number.parse().map_err(|_| bad())?;
         let bytes = amount * multiplier;
-        let whole_bytes_needed = unit.is_empty() || unit.eq_ignore_ascii_case("b");
         if !bytes.is_finite() || bytes >= 9.223_372_036_854_776e18 {
-            return Err(bad());
-        }
-        if whole_bytes_needed && bytes.fract() != 0.0 {
             return Err(bad());
         }
         #[allow(clippy::cast_possible_truncation)]
@@ -90,54 +86,6 @@ fn unit_multiplier(unit: &str) -> Option<f64> {
         "" | "b" | "ib" => Some(1024f64.powi(power)),
         _ => None,
     }
-}
-
-/// Reads a duration as Compose writes them: one or more numbers each with a unit (`ns`, `us`, `ms`, `s`, `m`,
-/// `h`, `d`, `w`), as in `90s`, `1m30s` or `1.5h`. A bare `0` is zero. Negative durations are refused.
-#[must_use]
-pub fn parse_duration(s: &str) -> Option<Duration> {
-    if s == "0" {
-        return Some(Duration::ZERO);
-    }
-    let mut rest = s.strip_prefix('+').unwrap_or(s);
-    if rest.is_empty() {
-        return None;
-    }
-    let mut nanos: f64 = 0.0;
-    while !rest.is_empty() {
-        let number_len = rest
-            .bytes()
-            .take_while(|b| b.is_ascii_digit() || *b == b'.')
-            .count();
-        let (number, after) = rest.split_at_checked(number_len)?;
-        let unit_len = after
-            .chars()
-            .take_while(|c| !c.is_ascii_digit() && *c != '.')
-            .map(char::len_utf8)
-            .sum();
-        let (unit, next) = after.split_at_checked(unit_len)?;
-        let per_unit: f64 = match unit {
-            "ns" => 1.0,
-            "us" | "µs" | "μs" => 1e3,
-            "ms" => 1e6,
-            "s" => 1e9,
-            "m" => 60e9,
-            "h" => 3600e9,
-            "d" => 86_400e9,
-            "w" => 604_800e9,
-            _ => return None,
-        };
-        if number.is_empty() || number == "." {
-            return None;
-        }
-        nanos += number.parse::<f64>().ok()? * per_unit;
-        rest = next;
-    }
-    if !nanos.is_finite() || nanos >= 1.8e19 {
-        return None;
-    }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    Some(Duration::from_nanos(nanos.round() as u64))
 }
 
 /// Reads an integer the way YAML and Go do: decimal, `0x` hex, `0o` octal, `0b` binary, and a leading `0` as
@@ -223,13 +171,13 @@ mod tests {
         assert_eq!(size("1.5k"), 1536);
         assert_eq!(size("64b"), 64);
         assert_eq!(size("1e3"), 1000);
+        assert_eq!(size("1.5"), 1);
+        assert_eq!(size("0.5b"), 0);
         assert_eq!(size("1t"), 1 << 40);
         for bad in [
             "",
             "m",
             "12x",
-            "1.5",
-            "1.5b",
             "1kbb",
             "ten",
             "1 2",
@@ -237,25 +185,6 @@ mod tests {
             "-5m",
         ] {
             assert!(bad.parse::<ByteSize>().is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn durations() {
-        assert_eq!(parse_duration("90s"), Some(Duration::from_secs(90)));
-        assert_eq!(parse_duration("1m30s"), Some(Duration::from_secs(90)));
-        assert_eq!(parse_duration("1.5h"), Some(Duration::from_secs(5400)));
-        assert_eq!(parse_duration("250ms"), Some(Duration::from_millis(250)));
-        assert_eq!(
-            parse_duration("1h2m3s4ms"),
-            Some(Duration::from_millis(3_723_004))
-        );
-        assert_eq!(parse_duration("2d"), Some(Duration::from_secs(172_800)));
-        assert_eq!(parse_duration("1w"), Some(Duration::from_secs(604_800)));
-        assert_eq!(parse_duration("0"), Some(Duration::ZERO));
-        assert_eq!(parse_duration("10us"), Some(Duration::from_micros(10)));
-        for bad in ["", "30", "s", "1x", "-5s", "1m 30s", "1.s.", ".s", "1e3s"] {
-            assert_eq!(parse_duration(bad), None, "{bad}");
         }
     }
 

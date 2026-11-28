@@ -20,5 +20,9 @@
    }
   }
  },
- "ok": true
+ "ok": true,
+ "warnings": [
+  "\"yes\" for boolean is not supported by YAML 1.2, please use `true`",
+  "\"on\" for boolean is not supported by YAML 1.2, please use `true`"
+ ]
 }

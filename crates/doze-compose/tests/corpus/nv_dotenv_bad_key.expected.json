@@ -1,4 +1,5 @@
 {
  "error": "failed to read /proj/.env: line 2: unexpected character \"%\" in variable name \"B%D=2\"",
- "ok": false
+ "ok": false,
+ "warnings": []
 }

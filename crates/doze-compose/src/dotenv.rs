@@ -25,6 +25,19 @@ pub fn parse_dotenv(
     text: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Vec<(String, String)>, DotenvError> {
+    parse_dotenv_reporting(text, lookup, &mut Vec::new())
+}
+
+/// [`parse_dotenv`], also giving the names of the variables that values referred to and that were not set
+/// (they read as empty), so the caller can warn about them.
+///
+/// # Errors
+/// As [`parse_dotenv`].
+pub fn parse_dotenv_reporting(
+    text: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    unset: &mut Vec<String>,
+) -> Result<Vec<(String, String)>, DotenvError> {
     let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut line = 1usize;
     let mut out: Vec<(String, String)> = Vec::new();
@@ -42,7 +55,7 @@ pub fn parse_dotenv(
             rest = key.rest;
             continue;
         }
-        let (value, after) = value(key.rest, &mut line, &out, lookup)?;
+        let (value, after) = value(key.rest, &mut line, &out, lookup, unset)?;
         out.push((key.name.to_owned(), value));
         rest = after;
     }
@@ -128,9 +141,10 @@ fn value<'a>(
     line: &mut usize,
     earlier: &[(String, String)],
     lookup: &dyn Fn(&str) -> Option<String>,
+    unset: &mut Vec<String>,
 ) -> Result<(String, &'a str), DotenvError> {
     let start_line = *line;
-    let expand = |text: &str| {
+    let mut expand = |text: &str| {
         let both = |name: &str| {
             lookup(name).or_else(|| {
                 earlier
@@ -140,10 +154,18 @@ fn value<'a>(
                     .map(|(_, v)| v.clone())
             })
         };
-        crate::interp::interpolate(text, &both, &mut Vec::new()).map_err(|e| DotenvError {
-            line: start_line,
-            message: e.to_string(),
-        })
+        let mut missing = Vec::new();
+        let expanded =
+            crate::interp::interpolate(text, &both, &mut missing).map_err(|e| DotenvError {
+                line: start_line,
+                message: e.to_string(),
+            });
+        for name in missing {
+            if !unset.contains(&name) {
+                unset.push(name);
+            }
+        }
+        expanded
     };
     let quote = match src.chars().next() {
         Some(q @ ('"' | '\'')) => q,

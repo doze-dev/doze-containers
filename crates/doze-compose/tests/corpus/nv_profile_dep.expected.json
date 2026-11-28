@@ -1,4 +1,5 @@
 {
  "error": "service \"app\" depends on undefined service \"tool\": invalid compose project",
- "ok": false
+ "ok": false,
+ "warnings": []
 }

@@ -4,7 +4,7 @@ use crate::error::Error;
 use crate::model::{Build, BuildSecret};
 use crate::node::{Node, Val};
 
-use super::{Cx, Obj, child, item};
+use super::{Cx, Obj, Sized, child, item};
 
 /// Build keys of the specification that are kept as written, without a typed field.
 const KEPT: &[&str] = &[
@@ -39,7 +39,7 @@ pub(super) fn build(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<Build, E
         platforms: o.strings(cx, "platforms")?,
         labels: o.string_map(cx, "labels")?,
         network: o.text(cx, "network")?,
-        shm_size: o.bytes(cx, "shm_size")?,
+        shm_size: o.bytes(cx, "shm_size", Sized::Whole)?,
         additional_contexts: o.string_map(cx, "additional_contexts")?,
         tags: o.strings(cx, "tags")?,
         pull: o.boolean(cx, "pull")?,

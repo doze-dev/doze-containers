@@ -41,6 +41,8 @@ fn plain_scalars_resolve_and_quoted_ones_stay_strings() {
     assert_eq!(kind_of("\"12\""), Kind::Str);
     assert_eq!(kind_of("'true'"), Kind::Str);
     assert_eq!(kind_of("1.2.3"), Kind::Str);
+    assert_eq!(kind_of("2024-01-01"), Kind::Time);
+    assert_eq!(kind_of("\"2024-01-01\""), Kind::Str);
     assert_eq!(kind_of("!!str 12"), Kind::Str);
 }
 
@@ -96,6 +98,15 @@ fn what_is_refused() {
     );
     assert!(parse("a: *nope\n", 0).is_err());
     assert!(parse("[a: b]: 1\n", 0).is_err());
+    for key in ["1", "1.5", "true", "~", "2024-01-01"] {
+        let e = parse(&format!("{key}: v\n"), 0).unwrap_err();
+        assert!(
+            e.message.contains("is not a string"),
+            "{key}: {}",
+            e.message
+        );
+    }
+    assert!(parse("\"1\": v\n", 0).is_ok());
     assert!(parse("a: [1, 2\n", 0).is_err());
     let deep = "[".repeat(200) + &"]".repeat(200);
     assert!(parse(&deep, 0).unwrap_err().message.contains("levels deep"));

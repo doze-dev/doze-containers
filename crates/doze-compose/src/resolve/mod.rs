@@ -13,7 +13,8 @@ use std::collections::BTreeMap;
 use crate::model::{Condition, Dependency, Network, Project, ServiceNetwork};
 
 pub(crate) use check::check;
-pub use env::{container_environment, project_environment};
+pub(crate) use env::label_files;
+pub use env::{container_environment, project_environment, project_environment_reporting};
 pub use names::{normalize_project_name, project_name};
 
 /// Fills in what Compose implies: the `default` network for services that name none, the dependencies that
@@ -32,7 +33,8 @@ pub(crate) fn normalize(project: &mut Project, env: &BTreeMap<String, String>) {
             }
             build.args.retain(|_, value| value.is_some());
         }
-        if service.network_mode.is_none() {
+        // A service run by a provider is not a container, and joins no network.
+        if service.network_mode.is_none() && !service.other.contains_key("provider") {
             if service.networks.is_empty() {
                 service
                     .networks

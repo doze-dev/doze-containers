@@ -7,7 +7,7 @@ use crate::model::{
     Condition, Dependency, Device, EnvFile, ExtraHost, FileReference, Healthcheck, Logging,
     ServiceNetwork, Ulimit,
 };
-use crate::node::{Node, Val};
+use crate::node::{Kind, Node, Val};
 
 use super::{Cx, Obj, child, item};
 
@@ -246,7 +246,13 @@ pub(super) fn file_references(
             reference.gid = o.text(cx, "gid")?;
             reference.mode = o.mode(cx, "mode")?;
             o.finish(cx, None);
-            reference.source = source.ok_or_else(|| cx.invalid(n, &at, "a `source` is needed"))?;
+            // Compose reads a missing source as an empty name, and then finds nothing by that name.
+            let unnamed = || {
+                let mut error = cx.invalid(n, &at, "a `source` is needed: which one is meant?");
+                error.kind = crate::error::ErrorKind::Reference;
+                error
+            };
+            reference.source = source.ok_or_else(unnamed)?;
         } else {
             reference.source = cx.text(n, &at)?;
         }
@@ -289,7 +295,7 @@ pub(super) fn depends_on(
                 Some("service_completed_successfully") => Condition::ServiceCompletedSuccessfully,
                 _ => {
                     let what = "service_started, service_healthy or service_completed_successfully";
-                    return Err(cx.expected(c, &c_path, what));
+                    return Err(cx.unreadable(c, &c_path, &[Kind::Str], what));
                 }
             };
         }
@@ -309,8 +315,8 @@ pub(super) fn healthcheck(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<He
             let words = cx.strings(test, &test_path)?;
             let first = words.first().map(String::as_str);
             if !matches!(first, None | Some("NONE" | "CMD" | "CMD-SHELL")) {
-                let what = "a list that starts with CMD, CMD-SHELL or NONE";
-                return Err(cx.expected(test, &test_path, what));
+                let message = "expected a list that starts with CMD, CMD-SHELL or NONE";
+                return Err(cx.invalid(test, &test_path, message));
             }
             words
         } else {

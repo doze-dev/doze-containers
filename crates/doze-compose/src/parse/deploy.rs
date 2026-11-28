@@ -4,9 +4,9 @@ use crate::error::Error;
 use crate::model::{
     Deploy, Develop, DeviceCount, DeviceRequest, ResourceSpec, Resources, RestartPolicy, WatchRule,
 };
-use crate::node::Node;
+use crate::node::{Kind, Node};
 
-use super::{Cx, Obj, item};
+use super::{Cx, Obj, Sized, item};
 
 /// Deploy keys of the specification that are kept as written, without a typed field.
 const KEPT: &[&str] = &[
@@ -55,7 +55,7 @@ fn resource_spec(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<ResourceSpe
     let mut o = Obj::new(cx, node, path)?;
     let mut spec = ResourceSpec {
         cpus: o.float(cx, "cpus")?,
-        memory: o.opt("memory", |n, p| cx.bytes_text(n, p))?,
+        memory: o.bytes(cx, "memory", Sized::Text)?,
         pids: o.int(cx, "pids")?,
         generic_resources: o.raw("generic_resources").map(Node::to_json),
         ..ResourceSpec::default()
@@ -77,10 +77,20 @@ fn device_request(cx: &mut Cx<'_>, node: &Node, path: &str) -> Result<DeviceRequ
         }
         match cx.int(n, p) {
             Ok(-1) => Ok(DeviceCount::All),
-            Ok(count) => u64::try_from(count)
-                .map(DeviceCount::Count)
-                .map_err(|_| cx.expected(n, p, "a number of devices or `all`")),
-            Err(_) => Err(cx.expected(n, p, "a number of devices or `all`")),
+            Ok(count) => u64::try_from(count).map(DeviceCount::Count).map_err(|_| {
+                cx.unreadable(
+                    n,
+                    p,
+                    &[Kind::Int, Kind::Str],
+                    "a number of devices or `all`",
+                )
+            }),
+            Err(_) => Err(cx.unreadable(
+                n,
+                p,
+                &[Kind::Int, Kind::Str],
+                "a number of devices or `all`",
+            )),
         }
     })?;
     let request = DeviceRequest {

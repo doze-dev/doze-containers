@@ -1,4 +1,48 @@
 {
- "error": "failed to parse env_file /proj/raw.env: variable 'export EXP' contains whitespaces",
- "ok": false
+ "config": {
+  "name": "proj",
+  "networks": {
+   "default": {
+    "ipam": {},
+    "name": "proj_default"
+   }
+  },
+  "services": {
+   "app": {
+    "command": null,
+    "entrypoint": null,
+    "environment": {
+     "BARE_SET": "host",
+     "EQ": "a=b",
+     "INDENTED": "1",
+     "INTERP": "$${HOME}",
+     "RAW": "\"kept $$AS_IS\"",
+     "SHARED": "raw",
+     "SQ": "'single'",
+     "TRAIL": "x  "
+    },
+    "image": "busybox",
+    "networks": {
+     "default": null
+    }
+   }
+  }
+ },
+ "engine": {
+  "cmd": {},
+  "env": {
+   "app": {
+    "BARE_SET": "host",
+    "EQ": "a=b",
+    "INDENTED": "1",
+    "INTERP": "${HOME}",
+    "RAW": "\"kept $AS_IS\"",
+    "SHARED": "raw",
+    "SQ": "'single'",
+    "TRAIL": "x  "
+   }
+  }
+ },
+ "ok": true,
+ "warnings": []
 }

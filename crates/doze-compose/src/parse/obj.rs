@@ -1,15 +1,15 @@
 //! A mapping being read key by key.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::error::{Error, WarningKind};
 use crate::node::Node;
+use crate::period::Period;
 use crate::units::ByteSize;
 
-use super::{Cx, child};
+use super::{Cx, Sized, child};
 
 /// A mapping being read: it remembers which keys were asked for, so the rest can be reported.
 pub(crate) struct Obj<'n> {
@@ -85,12 +85,26 @@ impl<'n> Obj<'n> {
         self.opt(key, |n, p| cx.float(n, p))
     }
 
-    pub(crate) fn duration(&mut self, cx: &Cx<'_>, key: &str) -> Result<Option<Duration>, Error> {
+    pub(crate) fn duration(&mut self, cx: &Cx<'_>, key: &str) -> Result<Option<Period>, Error> {
         self.opt(key, |n, p| cx.duration(n, p))
     }
 
-    pub(crate) fn bytes(&mut self, cx: &Cx<'_>, key: &str) -> Result<Option<ByteSize>, Error> {
-        self.opt(key, |n, p| cx.bytes(n, p))
+    /// A size at `key`. A value Compose accepts and drops gives `None` and a warning.
+    pub(crate) fn bytes(
+        &mut self,
+        cx: &mut Cx<'_>,
+        key: &str,
+        how: Sized,
+    ) -> Result<Option<ByteSize>, Error> {
+        let Some((node, path)) = self.get(key) else {
+            return Ok(None);
+        };
+        let size = cx.size(node, &path, how)?;
+        if size.is_none() {
+            let shown = node.text().unwrap_or_default().to_owned();
+            cx.warn(node, &path, WarningKind::DroppedValue(shown));
+        }
+        Ok(size)
     }
 
     pub(crate) fn strings(&mut self, cx: &Cx<'_>, key: &str) -> Result<Vec<String>, Error> {

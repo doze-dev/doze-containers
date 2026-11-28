@@ -71,7 +71,7 @@ fn resolve(
         let mut names: Vec<String> = chain.iter().map(|(f, s)| format!("{s} in {f}")).collect();
         names.push(format!("{name} in {}", origin.file));
         let message = format!("`extends` goes in a circle: {}", names.join(" -> "));
-        return Err(loader.error(extends_node, &path, ErrorKind::Reference, message));
+        return Err(loader.error(extends_node, &path, ErrorKind::Cycle, message));
     }
     let mut chain = chain.to_vec();
     chain.push(here);

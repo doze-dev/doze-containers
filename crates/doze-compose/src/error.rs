@@ -15,9 +15,9 @@ pub enum ErrorKind {
     File,
     /// Two files cannot be merged at this path.
     Merge,
-    /// `extends` or `include` names something that does not exist, or loops.
+    /// Something is named that does not exist: a service, a network, a volume, a secret, a config.
     Reference,
-    /// `depends_on` forms a loop.
+    /// `depends_on`, `extends` or `include` forms a loop.
     Cycle,
     /// The project name is missing or not allowed.
     ProjectName,
@@ -83,6 +83,15 @@ pub enum WarningKind {
     ObsoleteVersion,
     /// An option in a short syntax (a volume mode, for example) that has no meaning here and was dropped.
     IgnoredOption(String),
+    /// `yes`, `on`, `off` and the like where a boolean is wanted: read as one, but YAML 1.2 does not know
+    /// them, so `true` or `false` is the safe spelling. The text is the word.
+    LegacyBoolean(String),
+    /// Something that still works and that Compose asks to write another way, such as `external: {name: x}`.
+    /// The text names it.
+    Deprecated(String),
+    /// A value Compose accepts and then does not use, so the setting is not applied: a size written as a
+    /// fraction or with an exponent (`mem_limit: 1.5`). The text is the value as read.
+    DroppedValue(String),
 }
 
 /// Something in a file that did not stop the load but that a person should see.
@@ -109,6 +118,14 @@ impl fmt::Display for Warning {
             }
             WarningKind::ObsoleteVersion => write!(f, "`version` is obsolete and was ignored"),
             WarningKind::IgnoredOption(o) => write!(f, "option {o:?} was ignored"),
+            WarningKind::LegacyBoolean(w) => {
+                write!(f, "{w:?} was read as a boolean; write true or false")
+            }
+            WarningKind::Deprecated(what) => write!(f, "{what} is deprecated"),
+            WarningKind::DroppedValue(v) => write!(
+                f,
+                "the value {v} was dropped, as Compose does: write a whole number of bytes or a string such as \"512m\""
+            ),
         }
     }
 }

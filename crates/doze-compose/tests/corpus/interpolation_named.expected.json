@@ -74,5 +74,8 @@
    }
   }
  },
- "ok": true
+ "ok": true,
+ "warnings": [
+  "The \"NOT_SET\" variable is not set. Defaulting to a blank string."
+ ]
 }

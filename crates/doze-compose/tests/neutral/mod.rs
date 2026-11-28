@@ -10,11 +10,13 @@
     clippy::indexing_slicing
 )]
 
+pub(crate) mod engine;
 pub(crate) mod ours;
+pub(crate) mod reasons;
 pub(crate) mod theirs;
 
+use doze_compose::Period;
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 /// Path to value.
 #[derive(Debug, Default)]
@@ -45,8 +47,9 @@ impl Flat {
         }
     }
 
-    pub(crate) fn duration(&mut self, key: impl Into<String>, value: Option<Duration>) {
-        self.opt(key, value.map(|d| format!("{}ns", d.as_nanos())));
+    /// A duration, in nanoseconds and as Go prints it (the two sides must agree on both).
+    pub(crate) fn duration(&mut self, key: impl Into<String>, value: Option<Period>) {
+        self.opt(key, value.map(|d| format!("{}ns ({d})", d.as_nanos())));
     }
 }
 

@@ -1,4 +1,5 @@
 {
  "error": "error while interpolating services.app.image: required variable TAG is missing a value: TAG must be set",
- "ok": false
+ "ok": false,
+ "warnings": []
 }

@@ -63,6 +63,12 @@ pub(crate) fn project(cx: &mut Cx<'_>, root: &Node, directory: &str) -> Result<P
             );
         }
     }
+    if let Some((node, path)) = o.get("models") {
+        for (key, n) in cx.map(node, &path)? {
+            check_name(cx, n, &path, key)?;
+            p.models.insert(key.clone(), n.to_json());
+        }
+    }
     o.finish(cx, Some(&mut p.extensions));
     Ok(p)
 }
@@ -77,6 +83,13 @@ fn external(cx: &mut Cx<'_>, o: &mut Obj<'_>) -> Result<(bool, Option<String>), 
     }
     let mut e = Obj::new(cx, node, &path)?;
     let name = e.text(cx, "name")?;
+    if name.is_some() {
+        cx.warn(
+            node,
+            &path,
+            WarningKind::Deprecated("external.name".to_owned()),
+        );
+    }
     e.finish(cx, None);
     Ok((true, name))
 }

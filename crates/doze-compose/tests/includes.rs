@@ -4,10 +4,11 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use common::{map, try_load};
-use doze_compose::{ByteSize, ErrorKind, MountKind, Project, WarningKind, container_environment};
+use doze_compose::{
+    ByteSize, ErrorKind, MountKind, Period, Project, WarningKind, container_environment,
+};
 
 fn mounts(project: &Project, service: &str) -> Vec<String> {
     project.services[service]
@@ -90,7 +91,7 @@ fn interpolated_values_that_are_not_strings() {
     assert_eq!(app.read_only, Some(false));
     let check = app.healthcheck.as_ref().unwrap();
     assert_eq!(check.test, ["CMD-SHELL", "test -n \"${HOME}\""]);
-    assert_eq!(check.interval, Some(Duration::from_secs(15)));
+    assert_eq!(check.interval, Some(Period::from_secs(15)));
     assert_eq!(app.volumes[0].source.as_deref(), Some("/proj/data"));
     // The one variable that is not set is reported, with where it was used.
     let unset: Vec<_> = loaded
@@ -225,7 +226,7 @@ fn include_errors() {
     assert_eq!((e.kind, e.path.as_str()), (ErrorKind::File, "include[0]"));
     let files = map(&[("/proj/a.yaml", "include: [compose.yaml]\n")]);
     let e = try_load(&["include: [a.yaml]\n"], &none, &files).unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Reference);
+    assert_eq!(e.kind, ErrorKind::Cycle);
     assert!(
         e.message
             .contains("/proj/compose.yaml -> /proj/a.yaml -> /proj/compose.yaml"),

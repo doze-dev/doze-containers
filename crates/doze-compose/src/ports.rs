@@ -9,8 +9,11 @@ use serde::Serialize;
 pub struct Port {
     /// The host address to bind, when the file gives one. No address means all of them.
     pub host_ip: Option<String>,
-    /// The host port, or a range (`8000-8010`) to pick one from. `None` lets the engine choose.
+    /// The host port as written: a port, or a range (`8000-8010`) to pick one from. `None` lets the engine
+    /// choose. The long syntax takes any text here, as Compose does; see `published_range`.
     pub published: Option<String>,
+    /// `published` as numbers, first and last port (the same for a single port), when it reads as that.
+    pub published_range: Option<(u16, u16)>,
     /// The port inside the container.
     pub target: u16,
     /// `tcp`, `udp` or `sctp`.
@@ -109,9 +112,11 @@ pub fn parse_port(spec: &str) -> Result<Vec<Port>, PortError> {
                     (u32::from(host_start) + offset).to_string()
                 }
             });
+            let published_range = published.as_deref().and_then(port_range);
             Port {
                 host_ip: host_ip.clone(),
                 published,
+                published_range,
                 target,
                 protocol: protocol.clone(),
                 mode: "ingress".to_owned(),
@@ -123,6 +128,12 @@ pub fn parse_port(spec: &str) -> Result<Vec<Port>, PortError> {
     // Compose orders the ports of one entry by their text ("100/tcp" before "99/tcp").
     ports.sort_by_key(|p| p.target.to_string());
     Ok(ports)
+}
+
+/// A port (`8080`) or a range (`8000-8010`) as numbers, when the text is one.
+#[must_use]
+pub fn port_range(text: &str) -> Option<(u16, u16)> {
+    range(text, "host").ok()
 }
 
 fn host_ip(ip: &str) -> Result<Option<String>, PortError> {
@@ -196,6 +207,10 @@ mod tests {
         assert_eq!(brief("127.0.0.1::80"), ["127.0.0.1||80|tcp"]);
         assert_eq!(brief("0.0.0.0:5432:5432/tcp"), ["0.0.0.0|5432|5432|tcp"]);
         assert_eq!(one("80").mode, "ingress");
+        assert_eq!(one("8080:80").published_range, Some((8080, 8080)));
+        assert_eq!(one("8000-8010:80").published_range, Some((8000, 8010)));
+        assert_eq!(one("80").published_range, None);
+        assert_eq!(port_range("90-80"), None);
     }
 
     #[test]

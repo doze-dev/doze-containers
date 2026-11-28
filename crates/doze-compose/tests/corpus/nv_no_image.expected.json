@@ -1,4 +1,5 @@
 {
  "error": "service \"app\" has neither an image nor a build context specified: invalid compose project",
- "ok": false
+ "ok": false,
+ "warnings": []
 }

@@ -3,13 +3,11 @@
 
 mod common;
 
-use std::time::Duration;
-
 use std::collections::BTreeMap;
 
 use common::{map, simple, strings, try_load};
 use doze_compose::{
-    ByteSize, Condition, DeviceCount, ErrorKind, Loaded, MountKind, Project, WarningKind,
+    ByteSize, Condition, DeviceCount, ErrorKind, Loaded, MountKind, Period, Project, WarningKind,
     container_environment,
 };
 
@@ -115,17 +113,17 @@ fn the_worker_scales_and_the_database_has_a_health_check() {
         worker.environment["RAILS_ENV"].as_deref(),
         Some("development")
     );
-    assert_eq!(worker.stop_grace_period, Some(Duration::from_secs(90)));
+    assert_eq!(worker.stop_grace_period, Some(Period::from_secs(90)));
     assert_eq!(Project::replicas(worker), 2);
     assert_eq!(p.container_name(worker, 2), "shop-worker-2");
 
     let db = &p.services["db"];
     let check = db.healthcheck.as_ref().unwrap();
     assert_eq!(check.test, ["CMD-SHELL", "pg_isready -U shop -d shop"]);
-    assert_eq!(check.interval, Some(Duration::from_secs(5)));
+    assert_eq!(check.interval, Some(Period::from_secs(5)));
     assert_eq!(
         (check.retries, check.start_period),
-        (Some(10), Some(Duration::from_secs(20)))
+        (Some(10), Some(Period::from_secs(20)))
     );
     assert_eq!(db.ports[0].host_ip.as_deref(), Some("127.0.0.1"));
     assert_eq!(db.shm_size, Some(ByteSize(256 * 1024 * 1024)));
@@ -177,8 +175,8 @@ fn a_chain_of_health_checks_and_start_conditions() {
             "curl -f http://localhost:8080/healthz || exit 1"
         ]
     );
-    assert_eq!(check.start_period, Some(Duration::from_secs(60)));
-    assert_eq!(check.start_interval, Some(Duration::from_millis(500)));
+    assert_eq!(check.start_period, Some(Period::from_secs(60)));
+    assert_eq!(check.start_interval, Some(Period::from_millis(500)));
     assert_eq!(api.init, Some(true));
     assert!(p.services["gateway"].depends_on["api"].restart);
     assert_eq!(p.services["migrate"].restart.as_deref(), Some("no"));
@@ -187,7 +185,7 @@ fn a_chain_of_health_checks_and_start_conditions() {
         db_check.test,
         ["CMD", "mysqladmin", "ping", "-h", "localhost"]
     );
-    assert_eq!(db_check.interval, Some(Duration::from_secs(90)));
+    assert_eq!(db_check.interval, Some(Period::from_secs(90)));
 
     // `links` and `network_mode: service:x` are dependencies too, and such a service joins no network.
     let legacy = &p.services["legacy"];
@@ -284,10 +282,10 @@ fn restart_policy_and_ulimits() {
         .as_ref()
         .unwrap();
     assert_eq!(policy.condition.as_deref(), Some("on-failure"));
-    assert_eq!(policy.delay, Some(Duration::from_secs(5)));
+    assert_eq!(policy.delay, Some(Period::from_secs(5)));
     assert_eq!(
         (policy.max_attempts, policy.window),
-        (Some(3), Some(Duration::from_secs(120)))
+        (Some(3), Some(Period::from_secs(120)))
     );
     assert_eq!(
         (

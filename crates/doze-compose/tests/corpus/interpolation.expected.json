@@ -74,5 +74,21 @@
    }
   }
  },
- "ok": true
+ "engine": {
+  "cmd": {},
+  "env": {
+   "app": {
+    "DB_PASSWORD": "s3cret",
+    "GREETING": "hello ada, that costs $5",
+    "NESTED": "http://fallback",
+    "OPTIONAL": "",
+    "PASSTHROUGH": "from-host",
+    "WITH_ALT": "--verbose"
+   }
+  }
+ },
+ "ok": true,
+ "warnings": [
+  "The \"NOT_SET\" variable is not set. Defaulting to a blank string."
+ ]
 }

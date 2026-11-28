@@ -4,10 +4,9 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use common::{map, try_load};
-use doze_compose::{ErrorKind, Project};
+use doze_compose::{ErrorKind, Period, Project};
 
 fn mounts(project: &Project, service: &str) -> Vec<String> {
     project.services[service]
@@ -69,7 +68,7 @@ fn merged_lists_and_sections() {
     // `healthcheck.test` is replaced while its siblings merge.
     let check = web.healthcheck.as_ref().unwrap();
     assert_eq!(check.test, ["NONE"]);
-    assert_eq!(check.interval, Some(Duration::from_secs(30)));
+    assert_eq!(check.interval, Some(Period::from_secs(30)));
     // Same logging driver: the options merge.
     let logging = web.logging.as_ref().unwrap();
     assert_eq!(logging.driver.as_deref(), Some("json-file"));
@@ -203,7 +202,7 @@ fn extends_errors_say_what_is_missing_or_circular() {
         &none,
     )
     .unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Reference);
+    assert_eq!(e.kind, ErrorKind::Cycle);
     assert!(
         e.message
             .contains("a in /proj/compose.yaml -> b in /proj/compose.yaml -> a in"),

@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::period::Period;
 use crate::units::ByteSize;
 
 /// The `deploy` section: replicas, resources and the restart policy.
@@ -79,9 +79,9 @@ pub struct RestartPolicy {
     /// `none`, `on-failure` or `any`.
     pub condition: Option<String>,
     /// How long to wait between attempts.
-    pub delay: Option<Duration>,
+    pub delay: Option<Period>,
     /// How many attempts before giving up.
     pub max_attempts: Option<u64>,
     /// How long to wait before deciding a restart worked.
-    pub window: Option<Duration>,
+    pub window: Option<Period>,
 }

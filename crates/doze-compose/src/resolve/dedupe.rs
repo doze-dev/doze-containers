@@ -39,10 +39,6 @@ pub(super) fn service(s: &mut Service) {
         unique_by(list, key_of);
     }
     unique_by(&mut s.expose, String::clone);
-    unique_by(&mut s.ports, |p| {
-        let ip = p.host_ip.as_deref().unwrap_or("0.0.0.0");
-        format!("{ip}:{:?}:{}/{}", p.published, p.target, p.protocol)
-    });
     unique_by(&mut s.volumes, |m| m.target.clone());
     unique_by(&mut s.devices, |d| d.target.clone());
     unique_by(&mut s.env_file, |e| e.path.clone());
