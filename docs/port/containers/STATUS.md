@@ -18,7 +18,7 @@ or doze-aws changes.
 | Manifests, indexes, image configs (OCI and Docker media types) | done 2026-11-28 | size and layer limits; foreign layers and schema 1 refused |
 | Blob store on the `doze-fs` seam | done 2026-11-28 | tested with a power cut after every operation of a write, every way the simulated disk loses data |
 | Layer reading: tar, gzip, zstd (several frames, skippable frames), whiteouts, path safety, diff ids | done 2026-11-28 | our own tar reader (PAX records are length-prefixed and binary; the `tar` crate splits them on newlines). Checked on the 19 layers of `alpine:3.20`, `postgres:16` and `node:22-slim` from Docker Hub: every diff id matches the image's config |
-| Layer conversion to EROFS or squashfs | not started | needs a decision: write our own image writer or carry a tool |
+| Layer conversion to EROFS | done 2026-11-28 | our own writer in Rust, one pass, memory by file count; whiteouts as overlayfs reads them. **Checked against a real kernel:** `fsck.erofs` clean, and the overlay stack of our images is identical, path by path and byte by byte, to Docker's unpacking of `alpine:3.20`, `node:22-slim` and `postgres:16` (`spikes/e0-containers/erofs-oracle`). Decision taken: own writer, so no tool ships on three platforms. Not done: compression, the superblock checksum, compact inodes |
 | Registry client: token auth, pull, resume | not started | the first slice that needs the network; shares an HTTP stack with `doze-fetch` |
 | Fuzz targets in CI | not started | the property tests cover the parsers for now |
 | The image suite of PLAN section 5 pulled and converted | not started | E1's gate |
