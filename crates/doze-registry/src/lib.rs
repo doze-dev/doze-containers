@@ -25,7 +25,6 @@ mod http;
 mod layout;
 mod listing;
 mod manifests;
-mod name;
 mod range;
 mod registry;
 mod route;

@@ -13,7 +13,6 @@ use crate::error::{ApiError, Error, ErrorCode};
 use crate::gc::{self, GcReport};
 use crate::http::{Body, Headers, Method, Request, Response};
 use crate::layout::Repos;
-use crate::name::valid_name;
 use crate::route::{Query, Route, percent_decode, route};
 use crate::session::Sessions;
 
@@ -155,7 +154,7 @@ impl<F: Fs> Registry<F> {
     /// # Errors
     /// A name outside the distribution grammar, or the disk refusing.
     pub fn create_repository(&self, name: &str) -> Result<(), Error> {
-        if !valid_name(name) {
+        if !doze_oci::Reference::is_valid_repository(name) {
             return Err(Error::BadName(name.chars().take(100).collect()));
         }
         let _meta = self.lock();

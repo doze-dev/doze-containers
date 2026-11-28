@@ -1,11 +1,11 @@
 //! Content discovery: the tags of a repository, the catalog of repositories, and the referrers of a manifest.
 
 use doze_fs::fs::Fs;
-use doze_oci::MAX_MANIFEST_BYTES;
+use doze_oci::{MAX_MANIFEST_BYTES, OCI_INDEX};
 use serde_json::{Value, json};
 
 use crate::blobs::digest_of;
-use crate::doc::{self, OCI_INDEX};
+use crate::doc;
 use crate::error::{ApiError, ErrorCode};
 use crate::http::Response;
 use crate::registry::{Ctx, Registry, Reply};

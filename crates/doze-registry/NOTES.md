@@ -1,15 +1,67 @@
 # doze-registry: notes
 
-What this crate decided where the spec is silent, what it leaves out, and what nobody has checked against a real client.
+What this crate decided where the spec is silent, what it leaves out, what real clients have shown, and what nobody
+has checked.
 The spec is the OCI Distribution Spec v1.1.0 (`spec.md` at that tag), read while writing this; "the reference registry"
 is distribution/distribution, whose behaviour is quoted here from memory, not from a run.
 
 ## Tested here
 
-Everything in `tests/` runs against the simulated disk, with a test client that sends the requests the spec describes.
-No real client (docker, containerd, skopeo, crane, oras) and no conformance suite has been run against this crate: it
-has no listener yet. The tests are organised by the conformance categories (pull, push, content discovery, content
-management) but they are this crate's own tests, not the OCI conformance tests. **No conformance is claimed.**
+Everything in `tests/*.rs` runs against the simulated disk, with a test client that sends the requests the spec
+describes. `tests/real-clients.sh` runs real clients against `examples/serve.rs` (a small blocking HTTP/1.1 server over
+the registry on the real disk); its last run is recorded below.
+
+## Checked against real clients (2026-11-28)
+
+Run with `crates/doze-registry/tests/real-clients.sh` on macOS (arm64), clients in containers on Docker Engine 29.5.2
+in Colima, reaching the server over plain HTTP at the host's address. Every step passed.
+
+**OCI distribution-spec conformance suite**, image `ghcr.io/opencontainers/distribution-spec/conformance:v1.1.1`
+(`sha256:609201aab0905b1e90ded490e5f0dbaadc9a4bef98aca4cd38ff308f588ed27a`; `v1.1.0` was run first with the same
+result apart from one more Pull spec, 24). All four workflows on, 80 specs, on an empty registry:
+
+| Workflow | Passed | Failed | Skipped |
+|---|---|---|---|
+| Pull | 23 | 0 | 1 |
+| Push | 27 | 0 | 2 |
+| Content Discovery | 15 | 0 | 1 |
+| Content Management | 10 | 0 | 0 |
+
+That is with `OCI_AUTOMATIC_CROSSMOUNT=0`, which declares what this registry does (a mount with no `from` mounts
+nothing). With the variable unset, as the suite runs by default, Push is 26 passed and 3 skipped. The specs the suite
+skips, none of them for something this registry lacks:
+
+- *Pull: Get tag name from environment*: only runs when `OCI_TAG_NAME` is set (pull without push).
+- *Content Discovery: Populate registry with test tags (no push)*: only runs when push is off.
+- *Push: Cross-mounting of nonexistent blob should yield session id*: only runs when the mount before it was answered
+  202; this registry mounted it (201).
+- *Push: Cross-mounting without from, and automatic content discovery enabled should return a 201*: only runs with
+  `OCI_AUTOMATIC_CROSSMOUNT=1`. It would fail here: this registry does not search other repositories for a blob.
+- (variable unset only) *... automatic content discovery disabled should return a 202*.
+
+**skopeo 1.25.1** (`quay.io/skopeo/stable`): `copy --all` of `docker://alpine:3.20` (an index and the 16
+manifests it lists, 17 manifest pushes in all) into the registry; `inspect --raw` by tag and by digest returned the upstream index
+byte for byte (`sha256:d9e853e8...`); `inspect`; `copy --all` back out to an `oci:` directory, whose index digest is
+the one that went in and whose every blob hashes to its name; `list-tags`; `delete` by tag (skopeo resolves the tag
+and deletes by digest), after which the tag does not resolve.
+
+**crane** (`gcr.io/go-containerregistry/crane`, `v0.0.0-20261125222725-c2b85492d37d`), with `--insecure`: `pull` of
+one platform to a tarball, `push` of the tarball to another repository, `ls`, `catalog`, `digest`, `manifest`,
+`validate --remote`, `copy` to a third repository (the server's log shows both blobs mounted with
+`POST ...?from=crane%2Fapp&mount=...` answered 201 and nothing uploaded), `delete` by digest, and the copy intact after.
+
+**doze's own client**: `examples/pull_with_doze_oci.rs` uses `doze_oci::Puller` over a `TcpStream` to pull
+`localhost:<port>/real/alpine:3.20` for the host's platform into a second `BlobStore` and verifies every blob.
+
+What the clients sent, so what is now known to work with them: uploads as `POST`, one `PATCH`, `PUT ?digest=`
+(the server's log records methods, paths and statuses, not headers, so which of them framed the body with chunked
+transfer encoding and which sent `Content-Range` was not recorded; the suite's out-of-order chunks got their 416); relative `Location` headers; the
+`0-0` range of an empty session; percent-encoded digests and repository names in queries; `HEAD` before every blob;
+manifests by tag and by digest with the clients' own `Accept` lists; `tags/list?n=1000` and `_catalog?n=1000`.
+
+**The one bug they found:** a mount with no `from` answered 201 when the target repository already had the blob; the
+suite (with `OCI_AUTOMATIC_CROSSMOUNT=0`) expects 202. Fixed: no `from`, no mount. Regression test:
+`a_blob_is_mounted_from_another_repository` in `tests/push_pull.rs`.
 
 ## Decisions the spec leaves open
 
@@ -48,11 +100,14 @@ management) but they are this crate's own tests, not the OCI conformance tests. 
   `GET`/`HEAD`/`DELETE` a bad tag is 404 `MANIFEST_UNKNOWN`.
 - **A repository that does not exist**: `tags/list` and a manifest by tag answer 404 `NAME_UNKNOWN`; a blob answers 404
   `BLOB_UNKNOWN` and a manifest by digest 404 `MANIFEST_UNKNOWN`.
-- **A mount with no `from`** succeeds only if the target repository already links the blob; it never searches other
-  repositories. A mount whose digest is malformed is 400 `DIGEST_INVALID` rather than a fall back to an upload.
+- **A mount with no `from`** mounts nothing and starts an upload session (202), also when the target repository already
+  has the blob: the conformance suite expects that of a registry without "automatic content discovery". A mount whose
+  digest is malformed is 400 `DIGEST_INVALID` rather than a fall back to an upload.
 - **`Location` headers are relative** (`/v2/...`). The transport may make them absolute.
 - **`+` in a query is a plus**, not a space, so `artifactType=application/x+json` works unencoded.
-- **Foreign layers (`urls`) and schema 1 manifests are refused**, because `doze_oci::Manifest::parse` refuses them.
+- **Foreign layers (`urls`) and schema 1 manifests are refused.** Layers of any media type are accepted, under the
+  OCI and the Docker manifest types alike. A manifest whose own `mediaType` is not one of the four manifest types is
+  refused even with no `Content-Type`.
 - **A descriptor's `size` is not compared** with the size of the blob it names.
 - **Session ids** are sha256 of the time, the process id, a counter and a per-process random seed from the standard
   library, cut to the shape of a UUID. They are unique; they are not a secret to build access control on.
@@ -65,27 +120,31 @@ management) but they are this crate's own tests, not the OCI conformance tests. 
 - No way to delete a repository, no tag immutability, no non-HTTP API for listing images: the ECR face will need them.
 - Deletion cannot be switched off (the spec allows a registry to answer 405).
 - An upload's bytes are written twice: once into the session's file and once more into the blob store when it is
-  finished, because `doze_oci::BlobStore` can only take a blob from a reader (see "doze-oci gaps" in the report).
+  finished, because `doze_oci::BlobStore` can only take a blob from a reader. Wanted there: a way to adopt a staged,
+  already-flushed file under a digest the store verifies (or an ingest that can be suspended and resumed).
 - One registry per directory. Two processes on one directory are not safe against each other (session ids and the
   metadata lock are per process).
 
 ## Not verified
 
-- **Against any real client.** Not docker, containerd, skopeo, crane, oras or buildx. In particular: that docker accepts
-  relative `Location` headers from this registry, the `0-0` range of an empty session, and the exact headers it needs
-  on each step.
-- **Against the OCI conformance suite.**
+- **docker and containerd themselves** (`docker push`, `docker pull`, buildx, nerdctl). The engine needs the registry
+  listed as insecure, or TLS, before it will talk to it; that was not set up. skopeo and crane share libraries with
+  much of that ecosystem but are not those clients. oras, cosign and Helm have not been run either, so referrers and
+  artifact pushes are covered by the conformance suite and this crate's tests only.
+- **The conformance suite with `OCI_AUTOMATIC_CROSSMOUNT=1`** was not run; one spec would fail, by design.
 - **What the reference registry does**, wherever this file says it does: written from memory.
-- **The 404/406 split on `Accept`**, and whether any client depends on either.
-- **Whether a 400 for `MANIFEST_BLOB_UNKNOWN`** is what clients expect (the spec's table suggests 404).
-- **The real disk.** Every test runs on `SimFs`. `RealFs` has not been under this crate: file-name lengths (a sha512
-  link name is 135 bytes), and on Windows, removing a blob that a download still has open (garbage collection during a
-  `GET`), are untested.
+- **The 404/406 split on `Accept`**: no real client sent an `Accept` that excluded what was stored.
+- **Large blobs.** The largest blob a real client pushed was alpine's layer (about 4 MB). Multi-gigabyte layers, slow
+  clients and uploads in several `PATCH`es from a real client (all of these sent one) are untested outside `SimFs`.
+- **The real disk under faults.** `RealFs` has now carried the registry through the runs above on macOS (APFS), but
+  crashes and power cuts are only simulated. Linux and Windows have not run it at all; on Windows, removing a blob
+  that a download still has open (garbage collection during a `GET`) is untested. A sha512 link name is 135 bytes.
+- **`examples/serve.rs` is a test rig.** It has no TLS, no limit on connections, and a fixed 120 second read timeout.
 - **The race the lock is for.** `pushes_from_many_threads_and_a_collector_leave_the_registry_whole` runs pushes against
   a collector that is sweeping the same digests, and passes, but it cannot show that the interleaving it is meant to
   catch (a collection between the store taking a blob and the repository linking it) happened in any given run. The
   argument in `gc.rs` is by construction, not by exhaustive test.
+- **Garbage collection with a real client mid-push** has not been tried.
 - **Two requests on one upload session at once** (the 409) has no test.
-- **Sorting of tags with non-ASCII**: tags cannot contain any, so only ASCII case folding is done.
 - **Time going backwards.** Ages are computed with saturating arithmetic from the injected clock; a clock that jumps
   back makes sessions and links look younger, never older. Not tested.

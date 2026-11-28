@@ -37,12 +37,14 @@ impl<F: Fs> Registry<F> {
         Ok(progress(202, name, &session))
     }
 
-    /// Links a blob that `from` (or, with no `from`, this repository) already serves; `false` if it does not.
+    /// Links a blob that the repository `from` already serves; `false` if it does not. With no `from` nothing is
+    /// mounted: the registry does not go looking through repositories for a blob (the conformance suite calls that
+    /// "automatic content discovery", and expects a 202 from a registry that does not do it, even when the blob is
+    /// already in the target repository).
     fn mount(&self, name: &str, digest: &Digest, from: Option<&str>) -> Result<bool, ApiError> {
-        let from = from.unwrap_or(name);
-        if !crate::name::valid_name(from) {
+        let Some(from) = from.filter(|from| doze_oci::Reference::is_valid_repository(from)) else {
             return Ok(false);
-        }
+        };
         let _meta = self.lock();
         if self.linked_blob(from, digest)?.is_none() {
             return Ok(false);

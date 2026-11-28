@@ -220,6 +220,15 @@ fn a_blob_is_mounted_from_another_repository() {
         wrong_source.status, 202,
         "the source repository must itself hold the blob"
     );
+    // Found by the conformance suite (v1.1.0, "Cross-mounting without from, and automatic content discovery disabled
+    // should return a 202"): with no `from` there is no mount, even of a blob the repository already has.
+    let no_from = w.send(
+        "POST",
+        &format!("/v2/team/app/blobs/uploads/?mount={digest}"),
+        &[],
+        b"",
+    );
+    assert_eq!(no_from.status, 202);
     let bad = w.send(
         "POST",
         "/v2/x/blobs/uploads/?mount=sha256:zz&from=base/image",

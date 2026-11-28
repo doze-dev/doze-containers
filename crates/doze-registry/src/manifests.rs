@@ -3,15 +3,14 @@
 use std::io::Read;
 
 use doze_fs::fs::Fs;
-use doze_oci::{Digest, MAX_MANIFEST_BYTES, Verifier};
+use doze_oci::{Digest, MAX_MANIFEST_BYTES, OCI_INDEX, OCI_MANIFEST, Verifier};
 use serde_json::json;
 
 use crate::blobs::digest_of;
-use crate::doc::{self, OCI_INDEX, OCI_MANIFEST, Refs};
+use crate::doc::{self, Refs};
 use crate::error::{ApiError, ErrorCode};
 use crate::http::{Headers, Method, Response};
 use crate::layout::ManifestLink;
-use crate::name::valid_tag;
 use crate::registry::{Ctx, Registry, Reply};
 
 /// What comes after `/manifests/`.
@@ -25,7 +24,7 @@ fn reference(text: &str) -> Result<Reference, ApiError> {
     if text.contains(':') {
         return digest_of(text).map(Reference::Digest);
     }
-    if !valid_tag(text) {
+    if !doze_oci::Reference::is_valid_tag(text) {
         let detail = json!({"reference": crate::error::clip(text)});
         return Err(ApiError::manifest_invalid("not a valid tag or digest").detail(detail));
     }

@@ -1,41 +1,15 @@
 //! What the registry needs to know of a manifest: whether to accept it, and what it refers to.
 //!
-//! `doze_oci::Manifest::parse` is the first judge. It is written for images the engine will run, so it refuses a layer
-//! whose media type is not a layer archive, and it does not read `subject` or `artifactType`. A registry also holds
-//! artifacts (signatures, SBOMs, charts), whose layers are of any type, so a manifest that `doze_oci` refuses for that
-//! one reason is accepted here, and `subject` and `artifactType` are read from this module's own view of the document.
+//! `doze_oci::Manifest::parse_any` is the judge of shape: an image manifest or an index, of the OCI or the Docker
+//! schema 2 types, with layers of any media type (a registry also holds signatures, SBOMs and charts). This module
+//! adds what a registry asks on top: the `Content-Type` must agree with the document, and a layer may not be a
+//! foreign one (fetched from a URL), since its blob would never be in the repository.
 
 use std::collections::BTreeMap;
 
-use doze_oci::{Descriptor, Digest, Error, MAX_LAYERS, Manifest};
-use serde::Deserialize;
-
-/// The media type of an OCI image manifest.
-pub(crate) const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
-/// The media type of an OCI image index.
-pub(crate) const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
-
-/// A manifest or an index, seen only as far as its references.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Doc {
-    #[serde(default)]
-    schema_version: u32,
-    #[serde(default)]
-    media_type: Option<String>,
-    #[serde(default)]
-    artifact_type: Option<String>,
-    #[serde(default)]
-    config: Option<Descriptor>,
-    #[serde(default)]
-    layers: Option<Vec<Descriptor>>,
-    #[serde(default)]
-    manifests: Option<Vec<Descriptor>>,
-    #[serde(default)]
-    subject: Option<Descriptor>,
-    #[serde(default)]
-    annotations: BTreeMap<String, String>,
-}
+use doze_oci::{
+    DOCKER_LIST, DOCKER_MANIFEST, Descriptor, Digest, Manifest, OCI_INDEX, OCI_MANIFEST,
+};
 
 /// What a manifest refers to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,47 +34,35 @@ fn essence(content_type: Option<&str>) -> Option<&str> {
     (!essence.is_empty()).then_some(essence)
 }
 
-impl Doc {
-    fn refs(self, content_type: Option<&str>, is_index: bool) -> Refs {
-        let fallback = if is_index { OCI_INDEX } else { OCI_MANIFEST };
-        let media_type = content_type
-            .or(self.media_type.as_deref())
-            .unwrap_or(fallback)
-            .to_owned();
-        let digests = |list: Option<Vec<Descriptor>>| -> Vec<Digest> {
-            list.unwrap_or_default()
-                .into_iter()
-                .map(|d| d.digest)
-                .collect()
-        };
-        let config_type = self.config.as_ref().map(|c| c.media_type.clone());
-        let mut blobs: Vec<Digest> = self.config.into_iter().map(|c| c.digest).collect();
-        blobs.extend(digests(self.layers));
-        Refs {
-            media_type,
-            blobs: if is_index { Vec::new() } else { blobs },
-            children: if is_index {
-                digests(self.manifests)
-            } else {
-                Vec::new()
-            },
-            subject: self.subject.map(|s| s.digest),
-            artifact_type: self.artifact_type.or(config_type.filter(|_| !is_index)),
-            annotations: self.annotations,
-        }
-    }
-
-    /// Whether this is an OCI manifest that `doze_oci` can only have refused for the media type of a layer.
-    fn is_artifact(&self, content_type: Option<&str>) -> bool {
-        let declared = content_type.or(self.media_type.as_deref());
-        let layers = self.layers.as_deref().unwrap_or_default();
-        self.schema_version == 2
-            && declared.is_none_or(|d| d == OCI_MANIFEST)
-            && self.config.is_some()
-            && self.layers.is_some()
-            && self.manifests.is_none()
-            && layers.len() <= MAX_LAYERS
-            && layers.iter().all(|l| l.urls.is_empty())
+/// The references of a parsed manifest. `declared` is the `Content-Type` it came with, which wins over its own
+/// `mediaType`; with neither it is served as the OCI type of its shape.
+fn refs_of(manifest: Manifest, declared: Option<&str>) -> Refs {
+    let digests = |list: Vec<Descriptor>| list.into_iter().map(|d| d.digest).collect::<Vec<_>>();
+    let named = |own: Option<String>, fallback: &str| {
+        declared
+            .map(str::to_owned)
+            .or(own)
+            .unwrap_or_else(|| fallback.to_owned())
+    };
+    match manifest {
+        Manifest::Image(image) => Refs {
+            media_type: named(image.media_type, OCI_MANIFEST),
+            artifact_type: image.artifact_type.or(Some(image.config.media_type)),
+            blobs: std::iter::once(image.config.digest)
+                .chain(digests(image.layers))
+                .collect(),
+            children: Vec::new(),
+            subject: image.subject.map(|s| s.digest),
+            annotations: image.annotations,
+        },
+        Manifest::Index(index) => Refs {
+            media_type: named(index.media_type, OCI_INDEX),
+            artifact_type: index.artifact_type,
+            blobs: Vec::new(),
+            children: digests(index.manifests),
+            subject: index.subject.map(|s| s.digest),
+            annotations: index.annotations,
+        },
     }
 }
 
@@ -109,45 +71,45 @@ impl Doc {
 /// The `Content-Type`, when there is one, must be a manifest type and must agree with the document's own `mediaType`.
 pub(crate) fn check(bytes: &[u8], content_type: Option<&str>) -> Result<Refs, String> {
     let content_type = essence(content_type);
-    let parsed = Manifest::parse(bytes, content_type);
-    if let Err(Error::TooLarge { .. } | Error::Json { .. }) = &parsed {
-        return Err(parsed.err().map(|e| e.to_string()).unwrap_or_default());
-    }
-    let doc: Doc = serde_json::from_slice(bytes).map_err(|e| format!("manifest: {e}"))?;
-    if let (Some(header), Some(own)) = (content_type, doc.media_type.as_deref())
+    let manifest = Manifest::parse_any(bytes, content_type).map_err(|e| e.to_string())?;
+    let (own, layers) = match &manifest {
+        Manifest::Image(image) => (image.media_type.as_deref(), image.layers.as_slice()),
+        Manifest::Index(index) => (index.media_type.as_deref(), &[][..]),
+    };
+    if let (Some(header), Some(own)) = (content_type, own)
         && header != own
     {
         return Err(format!(
             "the Content-Type is {header:?} and the manifest's mediaType is {own:?}"
         ));
     }
-    match parsed {
-        Ok(Manifest::Image(_)) => Ok(doc.refs(content_type, false)),
-        Ok(Manifest::Index(_)) => Ok(doc.refs(content_type, true)),
-        Err(Error::Unsupported(_)) if doc.is_artifact(content_type) => {
-            Ok(doc.refs(content_type, false))
-        }
-        Err(e) => Err(e.to_string()),
+    if own.is_some_and(|own| {
+        !matches!(
+            own,
+            OCI_MANIFEST | OCI_INDEX | DOCKER_MANIFEST | DOCKER_LIST
+        )
+    }) {
+        return Err(format!(
+            "the manifest's mediaType {:?} is not a manifest type",
+            own.unwrap_or_default()
+        ));
     }
+    if layers.iter().any(|layer| !layer.urls.is_empty()) {
+        return Err("a foreign layer (fetched from a URL outside the registry)".to_owned());
+    }
+    Ok(refs_of(manifest, content_type))
 }
 
-/// What a stored manifest refers to, read leniently: it passed [`check`] when it was pushed. `None` if it does not
-/// parse at all (it has rotted on disk).
+/// What a stored manifest of `media_type` refers to: it passed [`check`] when it was pushed. `None` if it no longer
+/// parses (it has rotted on disk).
 pub(crate) fn refs(bytes: &[u8], media_type: &str) -> Option<Refs> {
-    let doc: Doc = serde_json::from_slice(bytes).ok()?;
-    let is_index = match media_type {
-        OCI_INDEX | "application/vnd.docker.distribution.manifest.list.v2+json" => true,
-        OCI_MANIFEST | "application/vnd.docker.distribution.manifest.v2+json" => false,
-        _ => doc.manifests.is_some(),
-    };
-    Some(doc.refs(Some(media_type), is_index))
+    let manifest = Manifest::parse_any(bytes, Some(media_type)).ok()?;
+    Some(refs_of(manifest, Some(media_type)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
 
     fn digest(n: u8) -> String {
         Digest::of(&[n]).to_string()
@@ -233,8 +195,16 @@ mod tests {
             &format!(r#","mediaType":"{DOCKER_MANIFEST}""#),
         );
         assert!(
-            check(docker_artifact.as_bytes(), None).is_err(),
-            "only OCI manifests carry artifacts"
+            check(docker_artifact.as_bytes(), None).is_ok(),
+            "a layer may be of any type, under the Docker manifest type too"
+        );
+        let odd = image(
+            "application/vnd.oci.image.layer.v1.tar",
+            r#","mediaType":"text/plain""#,
+        );
+        assert!(
+            check(odd.as_bytes(), None).is_err(),
+            "a mediaType that is not a manifest's is refused, with no Content-Type too"
         );
         let bad_subject = image("application/vnd.oci.image.layer.v1.tar", r#","subject":5"#);
         assert!(check(bad_subject.as_bytes(), None).is_err());

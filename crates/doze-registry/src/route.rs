@@ -5,7 +5,6 @@
 //! the repository `a/blobs/b`.
 
 use crate::error::{ApiError, ErrorCode, clip};
-use crate::name::valid_name;
 
 /// An endpoint of the API, with the repository name already checked against the grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +46,7 @@ pub(crate) fn route(path: &str) -> Result<Route, ApiError> {
         .ok_or_else(ApiError::not_found)?;
     let name = rest.get(..at).unwrap_or_default();
     let tail = rest.get(at + marker.len()..).unwrap_or_default();
-    if !valid_name(name) {
+    if !doze_oci::Reference::is_valid_repository(name) {
         return Err(
             ApiError::new(400, ErrorCode::NameInvalid, "invalid repository name")
                 .detail(serde_json::json!({"name": clip(name)})),
