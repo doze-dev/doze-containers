@@ -1,0 +1,175 @@
+//! A layer's blob converted to the EROFS image the guest mounts, once per layer and everything under it.
+
+use std::collections::BTreeMap;
+use std::io::{self, Read};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use doze_containers_proto::{ErrorCode, Fault};
+use doze_fs::fs::{Fs, FsFile, write_durably};
+use doze_oci::{Digest, DirIndex, LayerKind, LayerLimits, write_erofs};
+
+use super::{Engine, PullEvent, fault, host};
+use crate::state::LayerRecord;
+use crate::state::images::{STAGING, dirs_file, layer_file, read_dirs, write_dirs};
+
+/// Reads an [`FsFile`] front to back.
+struct FromStart<T: FsFile> {
+    file: T,
+    at: u64,
+}
+
+impl<T: FsFile> Read for FromStart<T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read_at(buf, self.at)?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+static STAGED: AtomicU64 = AtomicU64::new(0);
+
+/// Converts an image's layers one by one, in the order the pull hands them over.
+pub(super) struct Converter<'a, F: Fs> {
+    pub(super) engine: &'a Engine<F>,
+    pub(super) layers_dir: PathBuf,
+    /// Blob digest to diff id, for layers converted before: what lets a pull skip a conversion it has.
+    pub(super) diff_ids: BTreeMap<String, String>,
+    pub(super) done: Vec<LayerRecord>,
+    /// The directory index after the last layer of `done`, when it is in memory.
+    pub(super) dirs: Option<DirIndex>,
+    pub(super) failed: Option<Fault>,
+}
+
+fn kind_of(magic: &[u8]) -> LayerKind {
+    match magic {
+        [0x1f, 0x8b, ..] => LayerKind::TarGzip,
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => LayerKind::TarZstd,
+        _ => LayerKind::Tar,
+    }
+}
+
+impl<F: Fs> Converter<'_, F> {
+    fn chain_over(&self, diff_id: &str) -> String {
+        match self.done.last() {
+            None => diff_id
+                .strip_prefix("sha256:")
+                .unwrap_or(diff_id)
+                .to_owned(),
+            Some(below) => Digest::of(format!("sha256:{} {diff_id}", below.chain).as_bytes())
+                .hex()
+                .to_owned(),
+        }
+    }
+
+    pub(super) fn layer(&mut self, blob: &Digest, progress: &mut dyn FnMut(PullEvent)) {
+        if self.failed.is_some() {
+            return;
+        }
+        if let Err(why) = self.convert(blob, progress) {
+            self.failed = Some(why);
+        }
+    }
+
+    /// A layer converted before, on top of the same layers: nothing to do but note it.
+    fn cached(&mut self, blob: &Digest, blob_bytes: u64) -> Result<bool, Fault> {
+        let Some(diff_id) = self.diff_ids.get(&blob.to_string()).cloned() else {
+            return Ok(false);
+        };
+        let chain = self.chain_over(&diff_id);
+        let Ok(stat) = self
+            .engine
+            .fs
+            .stat(&self.layers_dir.join(layer_file(&chain)))
+        else {
+            return Ok(false);
+        };
+        let diff_id = diff_id.parse().map_err(host)?;
+        self.done.push(LayerRecord {
+            blob: blob.clone(),
+            diff_id,
+            chain,
+            blob_bytes,
+            image_bytes: stat.bytes,
+        });
+        self.dirs = None;
+        Ok(true)
+    }
+
+    /// The directories of the layers converted so far: in memory, or read back from beside the layer below.
+    fn dirs_below(&mut self) -> Result<DirIndex, Fault> {
+        match (self.dirs.take(), self.done.last()) {
+            (Some(dirs), _) => Ok(dirs),
+            (None, None) => Ok(DirIndex::new()),
+            (None, Some(below)) => read_dirs(&self.engine.fs, &self.layers_dir.join(dirs_file(&below.chain)))
+                .map_err(host)?
+                .ok_or_else(|| {
+                    let message = format!("the directory index of layer {} is missing; remove the images that use it and pull again", below.chain);
+                    fault(ErrorCode::Host, message)
+                }),
+        }
+    }
+
+    fn convert(&mut self, blob: &Digest, progress: &mut dyn FnMut(PullEvent)) -> Result<(), Fault> {
+        let fs = &self.engine.fs;
+        let blob_bytes = self.engine.blobs.size(blob).map_err(host)?.unwrap_or(0);
+        if self.cached(blob, blob_bytes)? {
+            progress(PullEvent::Layer {
+                digest: blob.clone(),
+                state: "done",
+                bytes: blob_bytes,
+            });
+            return Ok(());
+        }
+        progress(PullEvent::Layer {
+            digest: blob.clone(),
+            state: "converting",
+            bytes: blob_bytes,
+        });
+        let mut dirs = self.dirs_below()?;
+        let name = format!(
+            "{STAGING}{}-{}",
+            std::process::id(),
+            STAGED.fetch_add(1, Ordering::Relaxed)
+        );
+        let staged = self.layers_dir.join(name);
+        let file = self.engine.blobs.open_blob(blob).map_err(host)?;
+        let mut magic = [0u8; 4];
+        let got = file.read_at(&mut magic, 0).map_err(host)?;
+        let kind = kind_of(magic.get(..got).unwrap_or_default());
+        let reader = io::BufReader::with_capacity(1 << 20, FromStart { file, at: 0 });
+        let (image, _) = fs.open_or_create(&staged).map_err(host)?;
+        let summary = write_erofs(reader, kind, &LayerLimits::default(), &image, &mut dirs)
+            .map_err(|e| {
+                let _ = fs.remove_file(&staged);
+                fault(
+                    ErrorCode::Registry,
+                    format!("layer {blob} cannot be converted: {e}"),
+                )
+            })?;
+        let diff_id = summary.layer.diff_id.clone();
+        let chain = self.chain_over(&diff_id.to_string());
+        write_dirs(fs, &self.layers_dir.join(dirs_file(&chain)), &dirs).map_err(host)?;
+        fs.rename(&staged, &self.layers_dir.join(layer_file(&chain)))
+            .map_err(host)?;
+        fs.sync_dir(&self.layers_dir).map_err(host)?;
+        self.diff_ids.insert(blob.to_string(), diff_id.to_string());
+        let text = serde_json::to_vec(&self.diff_ids).map_err(host)?;
+        write_durably(fs, &self.engine.config.state().join("diffids.json"), &text).map_err(host)?;
+        let image_bytes = summary.image_bytes;
+        self.done.push(LayerRecord {
+            blob: blob.clone(),
+            diff_id,
+            chain,
+            blob_bytes,
+            image_bytes,
+        });
+        self.dirs = Some(dirs);
+        progress(PullEvent::Layer {
+            digest: blob.clone(),
+            state: "done",
+            bytes: blob_bytes,
+        });
+        Ok(())
+    }
+}

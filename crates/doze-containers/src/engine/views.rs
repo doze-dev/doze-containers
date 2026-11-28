@@ -1,0 +1,118 @@
+//! Stored state as the control protocol shows it.
+
+use doze_containers_proto::control::{ContainerPhase, ContainerView, DiskView};
+use doze_fs::fs::Fs;
+
+use super::Engine;
+use crate::state::{ContainerRecord, Phase};
+
+impl<F: Fs> Engine<F> {
+    /// A container as the control protocol shows it.
+    #[must_use]
+    pub fn view(&self, record: &ContainerRecord) -> ContainerView {
+        let phase = match (record.phase, record.asleep) {
+            (_, true) => ContainerPhase::Asleep,
+            (Phase::Created, _) => ContainerPhase::Created,
+            (Phase::Running | Phase::Paused, _) => ContainerPhase::Running,
+            (Phase::Exited, _) => ContainerPhase::Exited,
+        };
+        ContainerView {
+            id: record.id.clone(),
+            name: record.name.clone(),
+            image: record.image.clone(),
+            image_digest: record.image_digest.clone(),
+            phase,
+            exit_code: record.exit_code,
+            health: self
+                .health_of(&record.id)
+                .map(|h| h.status().as_str().to_owned()),
+            stack: record.stack.clone(),
+            hostname: None,
+            created_ms: record.created_ms,
+            started_ms: record.started_ms,
+            request: record.request.clone(),
+            sleep: record.sleep,
+        }
+    }
+
+    /// A container's log.
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn log(&self, id: &str) -> std::io::Result<std::sync::Arc<crate::logs::ContainerLog<F>>> {
+        self.logs.of(id)
+    }
+
+    /// A container's hub, for an attachment.
+    #[must_use]
+    pub fn hub_of(&self, id: &str) -> std::sync::Arc<super::Hub> {
+        self.hub(id)
+    }
+
+    /// The process id (in the guest) of a container's first process, while it runs.
+    #[must_use]
+    pub fn pid_of(&self, id: &str) -> u32 {
+        self.lock()
+            .runtime
+            .get(id)
+            .filter(|r| r.ticket.is_some())
+            .map_or(0, |r| r.pid)
+    }
+
+    /// What a running container uses right now, asked of the agent; `None` when the VM sleeps or it does not run.
+    #[must_use]
+    pub fn stats(&self, id: &str) -> Option<doze_containers_proto::guest::ContainerStats> {
+        let agent = self.lock().agent.clone()?;
+        match agent.call(doze_containers_proto::guest::Op::Stats).ok()? {
+            doze_containers_proto::guest::Answer::Stats(all) => {
+                all.into_iter().find(|s| s.container == id)
+            }
+            _ => None,
+        }
+    }
+
+    /// A small blob of the store (a config, a manifest), whole.
+    ///
+    /// # Errors
+    /// It is not there, or the disk refuses.
+    pub fn blob(&self, digest: &doze_oci::Digest) -> Result<Vec<u8>, doze_containers_proto::Fault> {
+        self.blobs
+            .read(digest, doze_oci::MAX_CONFIG_BYTES)
+            .map_err(super::host)
+    }
+
+    /// `disk.usage`, from what the engine holds: nothing is walked and the VM is not asked.
+    #[must_use]
+    pub fn disk(&self) -> DiskView {
+        let logs_bytes = self.logs.bytes();
+        let inner = self.lock();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut images_bytes = 0u64;
+        for layer in inner.store.images.iter().flat_map(|i| i.layers.iter()) {
+            if seen.insert(layer.chain.as_str()) {
+                images_bytes += layer.blob_bytes + layer.image_bytes;
+            }
+        }
+        let used: std::collections::BTreeSet<_> = inner
+            .store
+            .containers
+            .values()
+            .map(|c| &c.image_digest)
+            .collect();
+        let reclaimable_bytes = inner
+            .store
+            .images
+            .iter()
+            .filter(|i| !used.contains(&i.digest))
+            .map(crate::state::ImageRecord::bytes)
+            .sum();
+        DiskView {
+            images_bytes,
+            containers_bytes: inner.containers_bytes,
+            volumes_bytes: inner.volumes_bytes,
+            build_cache_bytes: 0,
+            logs_bytes,
+            reclaimable_bytes,
+        }
+    }
+}

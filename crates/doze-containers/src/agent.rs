@@ -1,0 +1,286 @@
+//! The engine's end of the guest protocol: one control connection to the agent, and a stream connection per
+//! process whose input and output the engine carries.
+//!
+//! Behind a trait so that the engine's tests run against an agent made of a few maps.
+
+use std::collections::HashMap;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use doze_containers_proto::guest::{Answer, Capabilities, Event, Frame, Op, Request};
+use doze_containers_proto::{ErrorCode, Fault, GUEST_PROTO, Hello, StreamTicket, wire};
+
+/// What the agent says unasked, and the end of its connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentEvent {
+    /// An event of the guest protocol.
+    Guest(Event),
+    /// The control connection ended: the VM stopped, or died.
+    Gone,
+}
+
+/// A process's streams: bytes both ways, with a half-close for the end of standard input.
+pub trait Duplex: Read + Write + Send {
+    /// Another handle on the same connection, so one thread reads while another writes.
+    ///
+    /// # Errors
+    /// The system refuses.
+    fn split(&self) -> io::Result<Box<dyn Duplex>>;
+    /// Ends the writing direction: the process reads end of file.
+    fn close_write(&self);
+    /// Ends both directions, waking a thread blocked on a read.
+    fn close(&self);
+}
+
+impl Duplex for UnixStream {
+    fn split(&self) -> io::Result<Box<dyn Duplex>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+    fn close_write(&self) {
+        let _ = self.shutdown(Shutdown::Write);
+    }
+    fn close(&self) {
+        let _ = self.shutdown(Shutdown::Both);
+    }
+}
+
+/// The agent, as the engine uses it.
+pub trait Agent: Send + Sync {
+    /// Sends one request and waits for its answer.
+    ///
+    /// # Errors
+    /// The agent's fault, or `internal` if the connection ended first.
+    fn call(&self, op: Op) -> Result<Answer, Fault>;
+    /// Opens the stream of a process started with this ticket.
+    ///
+    /// # Errors
+    /// The agent refuses the ticket, or cannot be reached.
+    fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault>;
+    /// What the agent said about itself.
+    fn capabilities(&self) -> Capabilities;
+    /// Closes the control connection.
+    fn close(&self);
+}
+
+type Waiting = Mutex<HashMap<u64, Sender<Result<Answer, Fault>>>>;
+
+/// The real agent, over the two Unix sockets the VMM helper puts in front of the guest's vsock ports.
+pub struct AgentLink {
+    control: Mutex<UnixStream>,
+    streams: PathBuf,
+    waiting: Arc<Waiting>,
+    next: AtomicU64,
+    capabilities: Capabilities,
+}
+
+impl std::fmt::Debug for AgentLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentLink")
+            .field("streams", &self.streams)
+            .finish_non_exhaustive()
+    }
+}
+
+fn gone(what: &str) -> Fault {
+    Fault::new(
+        ErrorCode::Internal,
+        format!("the agent's connection ended {what}"),
+    )
+}
+
+fn hello() -> Hello {
+    Hello {
+        proto: GUEST_PROTO,
+        peer: "engine".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        stream: None,
+    }
+}
+
+fn read_line(reader: &mut impl BufRead, what: &str) -> Result<String, Fault> {
+    let mut line = String::new();
+    match reader.read_line(&mut line) {
+        Ok(n) if n > 0 => Ok(line),
+        Ok(_) => Err(gone(what)),
+        Err(e) => Err(Fault::new(
+            ErrorCode::WakeFailed,
+            format!("no answer from the agent {what}: {e}"),
+        )),
+    }
+}
+
+impl AgentLink {
+    /// Connects, greets the agent and waits for its `ready`. Everything the agent says unasked afterwards goes
+    /// to `events`, and so does the end of the connection.
+    ///
+    /// # Errors
+    /// `wake-failed` if the agent cannot be reached or does not answer within `patience`; the agent's own fault
+    /// if it says `not-ready`.
+    pub fn connect(
+        control: &Path,
+        streams: &Path,
+        patience: Duration,
+        events: Sender<AgentEvent>,
+    ) -> Result<Arc<Self>, Fault> {
+        let wake = |e: io::Error| {
+            Fault::new(
+                ErrorCode::WakeFailed,
+                format!("cannot reach the agent: {e}"),
+            )
+        };
+        let mut stream = UnixStream::connect(control).map_err(wake)?;
+        stream.set_read_timeout(Some(patience)).map_err(wake)?;
+        stream.write_all(&wire::encode(&hello())?).map_err(wake)?;
+        let mut reader = BufReader::with_capacity(64 * 1024, stream.try_clone().map_err(wake)?);
+        let theirs: Hello = wire::decode(read_line(&mut reader, "before its hello")?.as_bytes())?;
+        if theirs.proto != GUEST_PROTO {
+            return Err(Fault::new(
+                ErrorCode::Protocol,
+                format!(
+                    "the agent speaks guest protocol {}, this engine {GUEST_PROTO}",
+                    theirs.proto
+                ),
+            ));
+        }
+        let capabilities =
+            match wire::decode(read_line(&mut reader, "before it was ready")?.as_bytes())? {
+                Frame::Ready(capabilities) => capabilities,
+                Frame::NotReady { fault, .. } => return Err(fault),
+                other => {
+                    return Err(Fault::new(
+                        ErrorCode::Protocol,
+                        format!("the agent's first frame was {other:?}"),
+                    ));
+                }
+            };
+        stream.set_read_timeout(None).map_err(wake)?;
+        let waiting: Arc<Waiting> = Arc::default();
+        let link = Arc::new(Self {
+            control: Mutex::new(stream),
+            streams: streams.to_owned(),
+            waiting: Arc::clone(&waiting),
+            next: AtomicU64::new(1),
+            capabilities,
+        });
+        std::thread::Builder::new()
+            .name("agent-frames".into())
+            .stack_size(256 * 1024)
+            .spawn(move || read_frames(reader, &waiting, &events))
+            .map_err(wake)?;
+        Ok(link)
+    }
+}
+
+/// The reading side: answers go to whoever waits for them, everything else to the engine.
+fn read_frames(mut reader: BufReader<UnixStream>, waiting: &Waiting, events: &Sender<AgentEvent>) {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(n) if n > 0 => {}
+            _ => break,
+        }
+        let Ok(frame) = wire::decode::<Frame>(&line) else {
+            continue;
+        };
+        let (id, answer) = match frame {
+            Frame::Ok { id, answer } => (id, Ok(answer)),
+            Frame::Err { id, fault } => (id, Err(fault)),
+            Frame::Event(event) => {
+                let _ = events.send(AgentEvent::Guest(event));
+                continue;
+            }
+            Frame::Ready(_) | Frame::NotReady { .. } => continue,
+        };
+        let waiter = waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+        if let Some(waiter) = waiter {
+            let _ = waiter.send(answer);
+        }
+    }
+    // Dropping the senders fails every call in flight.
+    waiting
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    let _ = events.send(AgentEvent::Gone);
+}
+
+impl Agent for AgentLink {
+    fn call(&self, op: Op) -> Result<Answer, Fault> {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let line = wire::encode(&Request { id, op })?;
+        let (tx, rx) = mpsc::channel();
+        self.waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, tx);
+        let sent = self
+            .control
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .write_all(&line);
+        if sent.is_err() {
+            self.waiting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
+            return Err(gone("before the request could be sent"));
+        }
+        rx.recv()
+            .unwrap_or_else(|_| Err(gone("before it answered")))
+    }
+
+    fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
+        let host = |e: io::Error| {
+            Fault::new(
+                ErrorCode::Internal,
+                format!("cannot open a stream to the agent: {e}"),
+            )
+        };
+        let mut stream = UnixStream::connect(&self.streams).map_err(host)?;
+        let mut ours = hello();
+        ours.stream = Some(ticket.clone());
+        stream.write_all(&wire::encode(&ours)?).map_err(host)?;
+        // The answer is one line, read a byte at a time so that not one byte of the process's output is taken
+        // with it.
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        while stream.read(&mut byte).map_err(host)? == 1 && byte != *b"\n" {
+            line.push(byte[0]);
+            if line.len() > 4096 {
+                break;
+            }
+        }
+        if wire::decode::<Hello>(&line).is_ok() {
+            return Ok(Box::new(stream));
+        }
+        match wire::decode::<Frame>(&line) {
+            Ok(Frame::Err { fault, .. }) => Err(fault),
+            _ => Err(Fault::new(
+                ErrorCode::Internal,
+                "the agent did not accept the stream",
+            )),
+        }
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.capabilities.clone()
+    }
+
+    fn close(&self) {
+        let _ = self
+            .control
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shutdown(Shutdown::Both);
+    }
+}

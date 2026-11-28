@@ -1,0 +1,263 @@
+//! Running another process in a running container, and a terminal's size.
+
+use std::sync::Arc;
+
+use doze_containers_proto::control::Exec;
+use doze_containers_proto::guest::{Answer, Op};
+use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
+use doze_fs::fs::Fs;
+
+use super::{Engine, ExecState, fault, host};
+use crate::agent::Duplex;
+use crate::state::{DockerEvent, Phase, What};
+use crate::util::{now_ms, random_hex};
+
+/// An exec, as `docker exec inspect` shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecView {
+    /// Its id.
+    pub id: String,
+    /// The container's id.
+    pub container: String,
+    /// What it runs.
+    pub spec: Exec,
+    /// Whether it runs now.
+    pub running: bool,
+    /// Its process id in the guest, once started.
+    pub pid: u32,
+    /// Its exit code, once ended.
+    pub exit_code: Option<i32>,
+}
+
+impl<F: Fs> Engine<F> {
+    /// Makes an exec without starting it. A sleeping container is woken: asking to run something in it is a use
+    /// of it.
+    ///
+    /// # Errors
+    /// `not-found`; `conflict` if the container is not running, in Docker's words.
+    pub fn exec_create(self: &Arc<Self>, mut spec: Exec) -> Result<String, Fault> {
+        let record = self.inspect(&spec.container)?;
+        self.rouse(&record.id)?;
+        let record = self.inspect(&record.id)?;
+        match record.phase {
+            Phase::Running => {}
+            Phase::Paused => {
+                return Err(fault(
+                    ErrorCode::Conflict,
+                    format!(
+                        "Container {} is paused, unpause the container before exec",
+                        record.id
+                    ),
+                ));
+            }
+            _ => {
+                return Err(fault(
+                    ErrorCode::Conflict,
+                    format!("Container {} is not running", record.id),
+                ));
+            }
+        }
+        if spec.argv.is_empty() {
+            return Err(fault(ErrorCode::Invalid, "No exec command specified"));
+        }
+        let id = random_hex(32).map_err(host)?;
+        spec.container.clone_from(&record.id);
+        let state = ExecState {
+            container: record.id,
+            spec,
+            ticket: StreamTicket(format!("x-{}", id.get(..24).unwrap_or(&id))),
+            running: false,
+            pid: 0,
+            exit_code: None,
+        };
+        self.lock().execs.insert(id.clone(), state);
+        Ok(id)
+    }
+
+    /// Starts an exec and answers its stream: the process's output in the agent's framing (Docker's frames, or
+    /// raw for a terminal), its input the other way.
+    ///
+    /// # Errors
+    /// `not-found`; `conflict` if it was started before; the agent's fault if the program cannot be run, with
+    /// Docker's exit code.
+    pub fn exec_start(self: &Arc<Self>, exec: &str) -> Result<Box<dyn Duplex>, Fault> {
+        let state = self.lock().execs.get(exec).cloned().ok_or_else(|| {
+            fault(
+                ErrorCode::NotFound,
+                format!("No such exec instance: {exec}"),
+            )
+        })?;
+        if state.running || state.exit_code.is_some() {
+            return Err(fault(
+                ErrorCode::Conflict,
+                format!("exec command has already run: {exec}"),
+            ));
+        }
+        let record = self.inspect(&state.container)?;
+        let image = self
+            .lock()
+            .store
+            .images
+            .iter()
+            .find(|i| i.digest == record.image_digest)
+            .cloned()
+            .ok_or_else(|| fault(ErrorCode::NotFound, "the container's image is gone"))?;
+        let mut request = record.request.clone();
+        request.command = Some(state.spec.argv.clone());
+        request.entrypoint = Some(Vec::new());
+        request.env.extend(state.spec.env.iter().cloned());
+        request.tty = state.spec.tty;
+        request.open_stdin = true;
+        request.healthcheck = None;
+        if state.spec.user.is_some() {
+            request.user.clone_from(&state.spec.user);
+        }
+        if state.spec.working_dir.is_some() {
+            request.working_dir.clone_from(&state.spec.working_dir);
+        }
+        let plan = self.plan_for(&record.id, &image, &request)?;
+        let agent = self.lock().agent.clone().ok_or_else(|| {
+            fault(
+                ErrorCode::Conflict,
+                format!("Container {} is not running", record.id),
+            )
+        })?;
+        let op = Op::Exec {
+            container: record.id.clone(),
+            plan: Some(Box::new(plan)),
+            stdio: state.ticket.clone(),
+        };
+        let pid = match agent.call(op) {
+            Ok(Answer::Started { pid }) => pid,
+            Ok(other) => {
+                return Err(fault(
+                    ErrorCode::Protocol,
+                    format!("`exec` answered {other:?}"),
+                ));
+            }
+            Err(why) => {
+                if let Some(state) = self.lock().execs.get_mut(exec) {
+                    state.exit_code = Some(i32::from(why.exit_code.unwrap_or(126)));
+                }
+                return Err(why);
+            }
+        };
+        {
+            let mut inner = self.lock();
+            if let Some(state) = inner.execs.get_mut(exec) {
+                state.running = true;
+                state.pid = pid;
+            }
+            let _ = inner.vm.hold(now_ms());
+        }
+        agent.open_stream(&state.ticket)
+    }
+
+    /// An exit the agent reported: `true` if it was an exec's.
+    pub(crate) fn exec_exited(self: &Arc<Self>, ticket: &StreamTicket, code: i32) -> bool {
+        let mut inner = self.lock();
+        let Some((id, state)) = inner.execs.iter_mut().find(|(_, e)| e.ticket == *ticket) else {
+            return false;
+        };
+        let (id, container) = (id.clone(), state.container.clone());
+        let was_running = std::mem::take(&mut state.running);
+        state.exit_code = Some(code);
+        if was_running {
+            let _ = inner.vm.release(now_ms());
+        }
+        let attributes = [
+            ("execID".to_owned(), id),
+            ("exitCode".to_owned(), code.to_string()),
+        ]
+        .into();
+        let docker = DockerEvent {
+            kind: "container".into(),
+            action: "exec_die".into(),
+            id: container,
+            attributes,
+        };
+        self.emit(
+            &mut inner,
+            What::ExecExited {
+                stream: ticket.clone(),
+                exit_code: code,
+            },
+            Some(docker),
+        );
+        // Old execs are forgotten: a client asks for an exec's exit code right after it ends or never.
+        while inner.execs.len() > 256 {
+            let Some(oldest) = inner
+                .execs
+                .iter()
+                .find(|(_, e)| !e.running)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            inner.execs.remove(&oldest);
+        }
+        self.changed.notify_all();
+        drop(inner);
+        self.schedule_vm_tick();
+        true
+    }
+
+    /// An exec, as it is now.
+    ///
+    /// # Errors
+    /// `not-found`.
+    pub fn exec_inspect(&self, exec: &str) -> Result<ExecView, Fault> {
+        let inner = self.lock();
+        let state = inner.execs.get(exec).ok_or_else(|| {
+            fault(
+                ErrorCode::NotFound,
+                format!("No such exec instance: {exec}"),
+            )
+        })?;
+        Ok(ExecView {
+            id: exec.to_owned(),
+            container: state.container.clone(),
+            spec: state.spec.clone(),
+            running: state.running,
+            pid: state.pid,
+            exit_code: state.exit_code,
+        })
+    }
+
+    /// The agent's ticket of an exec: what the control protocol's `exec-exited` event names it by.
+    #[must_use]
+    pub fn exec_ticket(&self, exec: &str) -> Option<StreamTicket> {
+        self.lock().execs.get(exec).map(|e| e.ticket.clone())
+    }
+
+    /// The exec an agent ticket belongs to.
+    #[must_use]
+    pub fn exec_by_ticket(&self, ticket: &StreamTicket) -> Option<String> {
+        self.lock()
+            .execs
+            .iter()
+            .find(|(_, e)| e.ticket == *ticket)
+            .map(|(id, _)| id.clone())
+    }
+
+    /// A terminal changed size: an exec's, or (with `exec` false) a container's own.
+    ///
+    /// # Errors
+    /// `not-found`, or the agent refuses (the process has no terminal, or has ended).
+    pub fn resize(&self, name: &str, exec: bool, cols: u16, rows: u16) -> Result<(), Fault> {
+        let (agent, ticket) = {
+            let inner = self.lock();
+            let ticket = if exec {
+                inner.execs.get(name).map(|e| e.ticket.clone())
+            } else {
+                let id = super::resolve(&inner, name)?;
+                inner.runtime.get(&id).and_then(|r| r.ticket.clone())
+            };
+            (inner.agent.clone(), ticket)
+        };
+        let (Some(agent), Some(stdio)) = (agent, ticket) else {
+            return Err(fault(ErrorCode::Conflict, format!("{name} is not running")));
+        };
+        agent.call(Op::Resize { stdio, cols, rows }).map(|_| ())
+    }
+}

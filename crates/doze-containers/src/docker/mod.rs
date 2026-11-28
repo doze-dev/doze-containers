@@ -1,0 +1,283 @@
+//! The Docker Engine API on a Unix socket: `doze-dockerapi`'s routes mapped onto the engine.
+//!
+//! Everything a route needs is answered from the engine's own operations; nothing here keeps state. A route the
+//! engine has nothing behind answers 501 with a sentence saying so, never a success that is not one.
+
+mod containers;
+mod create;
+pub mod http;
+mod images;
+mod inspect;
+mod misc;
+mod streams;
+mod system;
+
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+
+use doze_containers_proto::{ErrorCode, Fault};
+use doze_dockerapi::route::route;
+use doze_dockerapi::{ApiError, ApiVersion, Route, Supported};
+use doze_fs::fs::Fs;
+use serde::Serialize;
+
+use self::http::{Chunked, Conn, Head};
+use crate::engine::Engine;
+
+/// The API versions served: what `doze-dockerapi`'s bodies were written against.
+pub const VERSIONS: Supported = Supported::DEFAULT;
+
+/// A fault of the engine as Docker's status code and message.
+pub(crate) fn api_error(fault: Fault) -> ApiError {
+    let hint = fault.hint.map(|h| format!(" ({h})")).unwrap_or_default();
+    let message = format!("{}{hint}", fault.message);
+    match fault.code {
+        ErrorCode::NotFound => ApiError::NotFound(message),
+        ErrorCode::Conflict => ApiError::Conflict(message),
+        ErrorCode::Invalid | ErrorCode::Protocol => ApiError::BadRequest(message),
+        ErrorCode::Unchanged => ApiError::NotModified,
+        ErrorCode::Unsupported => ApiError::NotImplemented(message),
+        ErrorCode::WakeFailed => {
+            ApiError::Internal(format!("Doze Containers could not start its VM: {message}"))
+        }
+        ErrorCode::Registry | ErrorCode::Host | ErrorCode::Cancelled | ErrorCode::Internal => {
+            ApiError::Internal(message)
+        }
+    }
+}
+
+/// One request being answered.
+pub(crate) struct Exchange<'a, F: Fs> {
+    pub engine: &'a Arc<Engine<F>>,
+    /// The connection; taken by a hijack.
+    pub conn: Option<Conn>,
+    pub head: Head,
+    pub body: Vec<u8>,
+    pub version: ApiVersion,
+    /// An answer has begun: an error can no longer be sent as one.
+    pub begun: bool,
+}
+
+fn standard_headers(version: ApiVersion) -> Vec<(&'static str, String)> {
+    vec![
+        ("Api-Version", version.to_string()),
+        ("Docker-Experimental", "false".to_owned()),
+        ("Ostype", "linux".to_owned()),
+        (
+            "Server",
+            concat!("Docker/29.0.0-doze.", env!("CARGO_PKG_VERSION"), " (linux)").to_owned(),
+        ),
+    ]
+}
+
+impl<F: Fs> Exchange<'_, F> {
+    fn send(&mut self, status: u16, content_type: Option<&str>, body: &[u8]) {
+        let mut headers = standard_headers(self.version);
+        if let Some(content_type) = content_type {
+            headers.push(("Content-Type", content_type.to_owned()));
+        }
+        let head_only = self.head.method == "HEAD";
+        self.begun = true;
+        let sent = self
+            .conn
+            .as_mut()
+            .map(|c| c.send(status, &headers, body, head_only));
+        if !matches!(sent, Some(Ok(()))) {
+            self.conn = None;
+        }
+    }
+
+    /// Answers with a JSON body.
+    pub(crate) fn json<T: Serialize>(&mut self, status: u16, value: &T) -> Result<(), ApiError> {
+        let body = serde_json::to_vec(value).map_err(|e| ApiError::Internal(e.to_string()))?;
+        self.send(status, Some("application/json"), &body);
+        Ok(())
+    }
+
+    /// Answers with no body: 204, 304 or 200.
+    pub(crate) fn empty(&mut self, status: u16) {
+        self.send(status, None, b"");
+    }
+
+    /// Answers with headers only and then whatever `extra` headers say (a ping).
+    pub(crate) fn headers(&mut self, status: u16, extra: Vec<(&'static str, String)>, body: &[u8]) {
+        let mut headers = standard_headers(self.version);
+        headers.extend(extra);
+        let head_only = self.head.method == "HEAD";
+        self.begun = true;
+        let sent = self
+            .conn
+            .as_mut()
+            .map(|c| c.send(status, &headers, body, head_only));
+        if !matches!(sent, Some(Ok(()))) {
+            self.conn = None;
+        }
+    }
+
+    /// Begins a streamed answer and runs `body` with its writer. The connection is kept if the stream ended
+    /// cleanly.
+    pub(crate) fn stream(
+        &mut self,
+        content_type: &str,
+        body: impl FnOnce(&mut Chunked<'_, UnixStream>, &UnixStream) -> std::io::Result<()>,
+    ) {
+        let mut headers = standard_headers(self.version);
+        headers.push(("Content-Type", content_type.to_owned()));
+        self.begun = true;
+        let Some(mut conn) = self.conn.take() else {
+            return;
+        };
+        let Ok(probe) = conn.stream().try_clone() else {
+            return;
+        };
+        let finished = conn.chunked(200, &headers).and_then(|mut chunked| {
+            body(&mut chunked, &probe)?;
+            chunked.finish()
+        });
+        if finished.is_ok() {
+            self.conn = Some(conn);
+        }
+    }
+
+    /// Takes the connection over as a raw stream. Returns its two directions; what the client had already sent
+    /// is in front of the reading one.
+    pub(crate) fn hijack(
+        &mut self,
+        content_type: &str,
+    ) -> Option<(Box<dyn Write + Send>, Box<dyn Read + Send>)> {
+        self.begun = true;
+        let upgrade = self.head.upgrade();
+        let (stream, early) = self.conn.take()?.hijack(upgrade, content_type).ok()?;
+        let reader = std::io::Cursor::new(early).chain(stream.try_clone().ok()?);
+        Some((Box::new(Closing(stream)), Box::new(reader)))
+    }
+
+    /// The request's body as JSON of a type; an empty body is the type's default.
+    pub(crate) fn parse<T: serde::de::DeserializeOwned + Default>(&self) -> Result<T, ApiError> {
+        doze_dockerapi::body::parse_body_or_default(&self.body)
+    }
+}
+
+/// A hijacked connection's writing side: when the handler lets go of it, the client sees the end of the stream.
+struct Closing(UnixStream);
+
+impl Write for Closing {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0.write(data)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// Serves one connection until the client closes it or a stream takes it over. `first` is what was already read
+/// from it.
+pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>) {
+    let mut conn = Some(Conn::new(stream, first));
+    while let Some(mut current) = conn.take() {
+        let request = match current.request() {
+            Ok(Some(request)) => request,
+            Ok(None) => return,
+            Err(e) => {
+                let body = format!("{{\"message\":\"{e}\"}}");
+                let _ = current.send(
+                    400,
+                    &[("Content-Type", "application/json".to_owned())],
+                    body.as_bytes(),
+                    false,
+                );
+                return;
+            }
+        };
+        engine.busy();
+        let closes = request
+            .head
+            .header("connection")
+            .is_some_and(|c| c.eq_ignore_ascii_case("close"));
+        let mut exchange = Exchange {
+            engine,
+            conn: Some(current),
+            head: request.head,
+            body: request.body,
+            version: VERSIONS.max,
+            begun: false,
+        };
+        let outcome = answer(&mut exchange);
+        if let Err(error) = outcome {
+            if !exchange.begun {
+                match error.body() {
+                    Some(body) => exchange.send(error.status(), Some("application/json"), &body),
+                    None => exchange.empty(error.status()),
+                }
+            } else {
+                exchange.conn = None;
+            }
+        }
+        engine.idle();
+        // A client that said `Connection: close` reads until the connection ends.
+        conn = exchange.conn.take().filter(|_| !closes);
+    }
+}
+
+fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
+    let routed = route(&x.head.method, &x.head.target).map_err(ApiError::from)?;
+    x.version = VERSIONS.negotiate(routed.version)?;
+    match routed.route {
+        Route::Ping { .. }
+        | Route::Version
+        | Route::Info
+        | Route::SystemDf(_)
+        | Route::Events(_)
+        | Route::Auth => system::answer(x, routed.route),
+        Route::ImageCreate(_)
+        | Route::ImageList(_)
+        | Route::ImageInspect { .. }
+        | Route::ImageHistory { .. }
+        | Route::ImageTag { .. }
+        | Route::ImageRemove { .. }
+        | Route::ImagePrune(_) => images::answer(x, routed.route),
+        Route::ContainerLogs { .. }
+        | Route::ContainerAttach { .. }
+        | Route::ContainerWait { .. }
+        | Route::ExecCreate { .. }
+        | Route::ExecStart { .. }
+        | Route::ExecInspect { .. }
+        | Route::ExecResize { .. }
+        | Route::ContainerResize { .. }
+        | Route::ContainerStats { .. }
+        | Route::ContainerTop { .. } => streams::answer(x, routed.route),
+        Route::VolumeList(_)
+        | Route::VolumeCreate
+        | Route::VolumePrune(_)
+        | Route::VolumeRemove { .. }
+        | Route::VolumeInspect { .. }
+        | Route::NetworkList(_)
+        | Route::NetworkInspect { .. }
+        | Route::NetworkCreate
+        | Route::NetworkPrune(_)
+        | Route::NetworkRemove { .. }
+        | Route::NetworkConnect { .. }
+        | Route::NetworkDisconnect { .. } => misc::answer(x, routed.route),
+        other => containers::answer(x, other),
+    }
+}
+
+/// Docker's word for a container's state, for the tests of decision D11.
+#[cfg(test)]
+pub(crate) fn state_word_for_tests(record: &crate::state::ContainerRecord) -> &'static str {
+    inspect::state_word(record)
+}
+
+/// The 501 for a call Docker has and this engine does not, saying what it waits for.
+pub(crate) fn not_yet(what: &str, waits_for: &str) -> ApiError {
+    ApiError::NotImplemented(format!(
+        "Doze Containers does not do {what} yet: {waits_for}"
+    ))
+}

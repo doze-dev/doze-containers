@@ -1,0 +1,238 @@
+//! Images, their layers' converted forms, and what may be thrown away.
+
+use std::collections::BTreeSet;
+use std::io;
+use std::path::Path;
+
+use doze_fs::fs::{Fs, read_file, write_durably};
+use doze_oci::{BlobStore, Digest, DirIndex, Meta};
+
+use super::{ImageRecord, Store};
+
+/// The chain id of each layer: the first is its diff id; each next is the digest of the one below, a space, and
+/// its own diff id (as Docker's `ChainID`). Two images share a converted layer exactly when they share the layer
+/// and everything under it.
+#[must_use]
+pub fn chain_ids(diff_ids: &[Digest]) -> Vec<String> {
+    let mut chains: Vec<String> = Vec::with_capacity(diff_ids.len());
+    for diff_id in diff_ids {
+        let chain = match chains.last() {
+            None => diff_id.hex().to_owned(),
+            Some(below) => Digest::of(format!("sha256:{below} {diff_id}").as_bytes())
+                .hex()
+                .to_owned(),
+        };
+        chains.push(chain);
+    }
+    chains
+}
+
+/// The name of a chain's converted image in the layers directory.
+#[must_use]
+pub fn layer_file(chain: &str) -> String {
+    format!("{chain}.erofs")
+}
+
+/// The name of the directory index as it is after a chain's layer: what the layer above is converted with.
+#[must_use]
+pub fn dirs_file(chain: &str) -> String {
+    format!("{chain}.dirs")
+}
+
+/// Writes a directory index beside its layer: one line per directory, `mode uid gid mtime hex-path`.
+///
+/// # Errors
+/// The disk refuses.
+pub fn write_dirs<F: Fs>(fs: &F, path: &Path, dirs: &DirIndex) -> io::Result<()> {
+    let mut text = String::new();
+    for (name, meta) in dirs {
+        text.push_str(&format!(
+            "{:o} {} {} {} {}\n",
+            meta.mode,
+            meta.uid,
+            meta.gid,
+            meta.mtime,
+            crate::util::hex(name)
+        ));
+    }
+    write_durably(fs, path, text.as_bytes())
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| {
+            text.get(i..i + 2)
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        })
+        .collect()
+}
+
+/// Reads a directory index; `None` if it is not there or is not whole.
+///
+/// # Errors
+/// The disk refuses.
+pub fn read_dirs<F: Fs>(fs: &F, path: &Path) -> io::Result<Option<DirIndex>> {
+    let Some(bytes) = read_file(fs, path)? else {
+        return Ok(None);
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(None);
+    };
+    let mut dirs = DirIndex::new();
+    for line in text.lines() {
+        let mut fields = line.split(' ');
+        let parsed = (|| {
+            let mode = u32::from_str_radix(fields.next()?, 8).ok()?;
+            let uid = fields.next()?.parse().ok()?;
+            let gid = fields.next()?.parse().ok()?;
+            let mtime = fields.next()?.parse().ok()?;
+            Some((
+                unhex(fields.next().unwrap_or(""))?,
+                Meta {
+                    mode,
+                    uid,
+                    gid,
+                    mtime,
+                },
+            ))
+        })();
+        let Some((name, meta)) = parsed else {
+            return Ok(None);
+        };
+        dirs.insert(name, meta);
+    }
+    Ok(Some(dirs))
+}
+
+/// What a conversion in progress is called in the layers directory.
+pub const STAGING: &str = ".convert-";
+
+/// Removes conversions a crash left half-written.
+///
+/// # Errors
+/// The disk refuses.
+pub fn clear_staging<F: Fs>(fs: &F, layers: &Path) -> io::Result<()> {
+    for entry in fs.list_dir(layers)? {
+        if entry.name.starts_with(STAGING) || entry.name.ends_with(".tmp") {
+            fs.remove_file(&layers.join(&entry.name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Every blob an image needs.
+fn blobs_of(image: &ImageRecord) -> impl Iterator<Item = &Digest> {
+    [&image.digest, &image.top, &image.config]
+        .into_iter()
+        .chain(image.layers.iter().map(|l| &l.blob))
+}
+
+/// What a clean-up found and did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Settled {
+    /// Images forgotten because a blob or a converted layer of theirs is missing.
+    pub dropped: Vec<Digest>,
+    /// Converted layers and directory indexes removed because no image uses them.
+    pub layers_removed: Vec<String>,
+    /// Blobs removed because no image uses them.
+    pub blobs_removed: Vec<Digest>,
+    /// Bytes given back.
+    pub bytes: u64,
+}
+
+/// Makes the images, the blob store and the layers directory agree, and throws away what nothing uses.
+///
+/// An image is kept only if every blob and every converted layer of it is there (a power cut cannot leave one
+/// that is not, given the order of writes; a person with `rm` can). A converted layer, a directory index or a
+/// blob that no kept image names is removed, unless `keep_blobs` says otherwise: an interrupted pull's blobs
+/// are what the next pull resumes from, so the open of the store keeps them and `image.remove` does not.
+///
+/// # Errors
+/// The disk refuses.
+pub fn settle<F: Fs>(
+    state: &mut Store<F>,
+    blobs: &BlobStore<F>,
+    layers: &Path,
+    collect: bool,
+) -> io::Result<Settled> {
+    let fs = state.fs().clone();
+    let mut done = Settled::default();
+    let on_disk: BTreeSet<String> = fs.list_dir(layers)?.into_iter().map(|e| e.name).collect();
+    let before = state.images.len();
+    let mut kept = Vec::new();
+    for image in std::mem::take(&mut state.images) {
+        let whole = image
+            .layers
+            .iter()
+            .all(|l| on_disk.contains(&layer_file(&l.chain)))
+            && blobs_of(&image).all(|d| matches!(blobs.size(d), Ok(Some(_))));
+        if whole {
+            kept.push(image);
+        } else {
+            done.dropped.push(image.digest);
+        }
+    }
+    state.images = kept;
+    if state.images.len() != before {
+        state.save_images()?;
+    }
+    if !collect {
+        return Ok(done);
+    }
+    let used: BTreeSet<String> = state
+        .images
+        .iter()
+        .flat_map(|i| i.layers.iter())
+        .flat_map(|l| [layer_file(&l.chain), dirs_file(&l.chain)])
+        .collect();
+    for name in on_disk.difference(&used) {
+        let path = layers.join(name);
+        done.bytes += fs.stat(&path).map_or(0, |s| s.bytes);
+        fs.remove_file(&path)?;
+        done.layers_removed.push(name.clone());
+    }
+    if !done.layers_removed.is_empty() {
+        fs.sync_dir(layers)?;
+    }
+    let used: BTreeSet<&Digest> = state.images.iter().flat_map(blobs_of).collect();
+    for (digest, bytes) in blobs.list().map_err(io::Error::other)? {
+        if !used.contains(&digest) {
+            blobs.remove(&digest).map_err(io::Error::other)?;
+            done.bytes += bytes;
+            done.blobs_removed.push(digest);
+        }
+    }
+    Ok(done)
+}
+
+/// The image a name means: a full reference, a familiar one (`alpine`, `alpine:3.20`), a manifest digest, or a
+/// unique prefix of one (with or without `sha256:`), as Docker resolves them.
+#[must_use]
+pub fn find<'a>(images: &'a [ImageRecord], name: &str) -> Option<&'a ImageRecord> {
+    let full = name
+        .parse::<doze_oci::Reference>()
+        .map(|r| r.to_string())
+        .unwrap_or_default();
+    if let Some(image) = images
+        .iter()
+        .find(|i| i.references.iter().any(|r| *r == full || r == name))
+    {
+        return Some(image);
+    }
+    if let Some(image) = images
+        .iter()
+        .find(|i| i.digest.to_string() == name || i.config.to_string() == name)
+    {
+        return Some(image);
+    }
+    let hex = name.strip_prefix("sha256:").unwrap_or(name);
+    if hex.len() < 4 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut matches = images
+        .iter()
+        .filter(|i| i.config.hex().starts_with(hex) || i.digest.hex().starts_with(hex));
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}

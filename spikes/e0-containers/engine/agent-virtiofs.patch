@@ -1,0 +1,41 @@
+--- a/crates/doze-guest/src/linux/boot.rs
++++ b/crates/doze-guest/src/linux/boot.rs
+@@
+     step("mkdir /newroot/data", fs::create_dir_all("/newroot/data"))?;
++    // The engine's converted layers: a read-only virtio-fs share with the tag `doze-layers`, when the VM has one.
++    // A VM without it (layer disks attached at boot) is not an error; a layer named under /layers then is.
++    step("mkdir /newroot/layers", fs::create_dir_all("/newroot/layers"))?;
++    let _ = mount(
++        "doze-layers",
++        "/newroot/layers",
++        "virtiofs",
++        MountFlags::RDONLY | MountFlags::NOSUID | MountFlags::NODEV,
++        None::<&std::ffi::CStr>,
++    );
+     step(
+         "copying the agent",
+--- a/crates/doze-guest/src/linux/rootfs.rs
++++ b/crates/doze-guest/src/linux/rootfs.rs
+@@
+ fn mount_erofs(source: &Path, at: &Path) -> Result<(), Fault> {
+     fs::create_dir_all(at).map_err(|e| host(format!("making {}", shown(at)), e))?;
+-    match mount(
+-        source,
+-        at,
+-        "erofs",
+-        MountFlags::RDONLY | MountFlags::NODEV | MountFlags::NOSUID,
+-        None,
+-    ) {
++    let flags = MountFlags::RDONLY | MountFlags::NODEV | MountFlags::NOSUID;
++    // An image FILE is read with direct I/O: without it the file's pages are held twice, once as the file's own
++    // and once as EROFS's (measured: spikes/e0-containers/engine/LAYERS.md). A kernel without the option says
++    // EINVAL, and the mount is made without it.
++    let direct: Option<&std::ffi::CStr> = source.is_file().then_some(c"directio");
++    let mounted = match mount(source, at, "erofs", flags, direct) {
++        Err(Errno::INVAL) if direct.is_some() => {
++            mount(source, at, "erofs", flags, None::<&std::ffi::CStr>)
++        }
++        other => other,
++    };
++    match mounted {
+         Ok(()) => Ok(()),

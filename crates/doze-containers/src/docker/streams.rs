@@ -1,0 +1,288 @@
+//! The calls that are streams or wait: logs, attach, wait, exec, stats, top, resize.
+
+use std::io::Write;
+use std::time::Duration;
+
+use doze_containers_proto::control::Exec;
+use doze_dockerapi::body::{ExecCreateRequest, ExecStartRequest};
+use doze_dockerapi::parse::{Timestamp, parse_timestamp};
+use doze_dockerapi::route::{LogsParams, WaitCondition};
+use doze_dockerapi::{ApiError, Route};
+use doze_fs::fs::Fs;
+use serde_json::json;
+
+use super::http::peer_gone;
+use super::{Exchange, api_error, not_yet};
+use crate::engine::life::WaitFor;
+use crate::streams::{AttachOptions, LogOptions, attach, bridge, send_logs};
+use crate::util::{now_nanos, rfc3339_nanos};
+
+const RAW: &str = "application/vnd.docker.raw-stream";
+const MULTIPLEXED: &str = "application/vnd.docker.multiplexed-stream";
+
+fn nanos(text: Option<&str>) -> Result<u64, ApiError> {
+    let now = Timestamp::from_nanos(i64::try_from(now_nanos()).unwrap_or(i64::MAX));
+    let at = text
+        .filter(|t| !t.is_empty() && *t != "0")
+        .map(|t| parse_timestamp(t, now))
+        .transpose()?;
+    Ok(at.map_or(0, |t| u64::try_from(t.as_nanos()).unwrap_or(0)))
+}
+
+fn logs<F: Fs>(x: &mut Exchange<'_, F>, id: &str, params: &LogsParams) -> Result<(), ApiError> {
+    let record = x.engine.inspect(id).map_err(api_error)?;
+    if !params.stdout && !params.stderr {
+        return Err(ApiError::BadRequest(
+            "Bad parameters: you must choose at least one stream".to_owned(),
+        ));
+    }
+    let options = LogOptions {
+        follow: params.follow,
+        tail: params.tail_lines(),
+        timestamps: params.timestamps,
+        since: nanos(params.since.as_deref())?,
+        until: nanos(params.until.as_deref())?,
+        stdout: params.stdout,
+        stderr: params.stderr,
+        framed: !record.request.tty,
+    };
+    let engine = x.engine;
+    x.stream(
+        if record.request.tty { RAW } else { MULTIPLEXED },
+        |out, probe| send_logs(engine, &record.id, &options, out, &|| peer_gone(probe)),
+    );
+    Ok(())
+}
+
+fn wait<F: Fs>(
+    x: &mut Exchange<'_, F>,
+    id: &str,
+    condition: WaitCondition,
+) -> Result<(), ApiError> {
+    let id = x.engine.resolve(id).map_err(api_error)?;
+    let what = match condition {
+        WaitCondition::NotRunning => WaitFor::NotRunning,
+        WaitCondition::NextExit => WaitFor::NextExit,
+        WaitCondition::Removed => WaitFor::Removed,
+    };
+    let engine = x.engine;
+    // The headers go at once, as Docker's do: a client that waits for them before it starts the container is
+    // not kept waiting for the container to exit.
+    x.stream("application/json", |out, probe| {
+        let body = match engine.wait(&id, what, &|| peer_gone(probe)) {
+            Ok(code) => json!({ "StatusCode": code }),
+            Err(fault) if fault.code == doze_containers_proto::ErrorCode::Cancelled => {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            Err(fault) => json!({ "StatusCode": 125, "Error": { "Message": fault.message } }),
+        };
+        out.write_all(format!("{body}\n").as_bytes())
+    });
+    Ok(())
+}
+
+fn exec_create<F: Fs>(x: &mut Exchange<'_, F>, id: &str) -> Result<(), ApiError> {
+    let body: ExecCreateRequest = x.parse()?;
+    let spec = Exec {
+        container: id.to_owned(),
+        argv: body.cmd.0,
+        env: body.env,
+        user: Some(body.user).filter(|u| !u.is_empty()),
+        working_dir: Some(body.working_dir).filter(|w| !w.is_empty()),
+        tty: body.tty,
+    };
+    let exec = x.engine.exec_create(spec).map_err(api_error)?;
+    x.json(201, &json!({ "Id": exec }))
+}
+
+fn exec_start<F: Fs>(x: &mut Exchange<'_, F>, exec: &str) -> Result<(), ApiError> {
+    let body: ExecStartRequest = x.parse()?;
+    let view = x.engine.exec_inspect(exec).map_err(api_error)?;
+    let stream = x.engine.exec_start(exec).map_err(api_error)?;
+    if let Some([rows, cols]) = body.console_size {
+        let _ = x.engine.resize(
+            exec,
+            true,
+            u16::try_from(cols).unwrap_or(80),
+            u16::try_from(rows).unwrap_or(24),
+        );
+    }
+    if body.detach {
+        // Nobody reads it: its output is read and dropped so that the process is not held back by a full pipe.
+        let _ = std::thread::Builder::new()
+            .name("exec-drain".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let mut stream = stream;
+                stream.close_write();
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
+            });
+        x.empty(200);
+        return Ok(());
+    }
+    if let Some((to_client, from_client)) = x.hijack(if view.spec.tty { RAW } else { MULTIPLEXED })
+    {
+        bridge(stream, to_client, from_client);
+    }
+    Ok(())
+}
+
+fn exec_inspect<F: Fs>(x: &mut Exchange<'_, F>, exec: &str) -> Result<(), ApiError> {
+    let view = x.engine.exec_inspect(exec).map_err(api_error)?;
+    x.json(200, &json!({
+        "ID": view.id, "Running": view.running, "ExitCode": view.exit_code, "Pid": view.pid, "ContainerID": view.container,
+        "ProcessConfig": { "tty": view.spec.tty, "entrypoint": view.spec.argv.first(), "arguments": view.spec.argv.get(1..),
+            "privileged": false, "user": view.spec.user.clone().unwrap_or_default() },
+        "OpenStdin": true, "OpenStderr": true, "OpenStdout": true, "CanRemove": false, "DetachKeys": "",
+    }))
+}
+
+fn attach_to<F: Fs>(
+    x: &mut Exchange<'_, F>,
+    id: &str,
+    params: &doze_dockerapi::route::AttachParams,
+) -> Result<(), ApiError> {
+    let record = x.engine.inspect(id).map_err(api_error)?;
+    if record.asleep {
+        x.engine.rouse(&record.id).map_err(api_error)?;
+    }
+    let hub = x.engine.hub_of(&record.id);
+    let engine = x.engine;
+    let Some((mut to_client, from_client)) =
+        x.hijack(if record.request.tty { RAW } else { MULTIPLEXED })
+    else {
+        return Ok(());
+    };
+    if params.logs {
+        let options = LogOptions {
+            framed: !record.request.tty,
+            stdout: params.stdout,
+            stderr: params.stderr,
+            ..LogOptions::default()
+        };
+        let _ = send_logs(engine, &record.id, &options, &mut to_client, &|| false);
+    }
+    if params.stream {
+        let options = AttachOptions {
+            stdin: params.stdin && record.request.open_stdin,
+            output: params.stdout || params.stderr,
+        };
+        attach(&hub, options, to_client, from_client);
+    }
+    Ok(())
+}
+
+fn stats<F: Fs>(x: &mut Exchange<'_, F>, id: &str, stream: bool) -> Result<(), ApiError> {
+    let record = x.engine.inspect(id).map_err(api_error)?;
+    let engine = x.engine;
+    let sample = move || {
+        let stats = engine.stats(&record.id);
+        let now = rfc3339_nanos(now_nanos());
+        let (memory, cpu, pids) = stats.map_or((0, 0, 0), |s| {
+            (s.memory_bytes, s.cpu_usec.saturating_mul(1000), s.pids)
+        });
+        let limit = match record.request.resources.memory {
+            0 => u64::from(engine.config.memory_mb) << 20,
+            bytes => u64::try_from(bytes).unwrap_or(0),
+        };
+        let cpu_stats = json!({ "cpu_usage": { "total_usage": cpu, "usage_in_kernelmode": 0, "usage_in_usermode": 0 },
+            "system_cpu_usage": u64::try_from(now_nanos()).unwrap_or(0).saturating_mul(u64::from(engine.config.cpus)), "online_cpus": engine.config.cpus,
+            "throttling_data": { "periods": 0, "throttled_periods": 0, "throttled_time": 0 } });
+        json!({ "read": now, "preread": "0001-01-01T00:00:00Z", "name": format!("/{}", record.name), "id": record.id,
+            "pids_stats": { "current": pids }, "num_procs": 0, "storage_stats": {}, "blkio_stats": {}, "networks": {},
+            "cpu_stats": cpu_stats, "precpu_stats": { "cpu_usage": { "total_usage": 0 }, "system_cpu_usage": 0, "online_cpus": 0 },
+            "memory_stats": { "usage": memory, "limit": limit, "stats": {} } })
+    };
+    if !stream {
+        return x.json(200, &sample());
+    }
+    x.stream("application/json", |out, probe| {
+        loop {
+            out.write_all(format!("{}\n", sample()).as_bytes())?;
+            out.flush()?;
+            std::thread::sleep(Duration::from_secs(1));
+            if peer_gone(probe) {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+        }
+    });
+    Ok(())
+}
+
+/// `top`: the engine has no process list from the agent, so this runs the image's own `ps` in the container.
+fn top<F: Fs>(x: &mut Exchange<'_, F>, id: &str, ps_args: Option<&str>) -> Result<(), ApiError> {
+    let record = x.engine.inspect(id).map_err(api_error)?;
+    let mut argv = vec!["ps".to_owned()];
+    argv.extend(
+        ps_args
+            .unwrap_or("-ef")
+            .split_whitespace()
+            .map(str::to_owned),
+    );
+    let (code, output) = x
+        .engine
+        .capture(&record.id, argv, Duration::from_secs(10))
+        .map_err(|fault| match fault.exit_code {
+            Some(_) => not_yet(
+                "`top` for an image that has no `ps`",
+                "a process list from the agent",
+            ),
+            None => api_error(fault),
+        })?;
+    if code != Some(0) {
+        return Err(ApiError::Internal(format!(
+            "ps in the container failed: {}",
+            String::from_utf8_lossy(&output).trim()
+        )));
+    }
+    let text = String::from_utf8_lossy(&output);
+    let mut lines = text.lines();
+    let titles: Vec<&str> = lines
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    let processes: Vec<Vec<String>> = lines
+        .map(|line| {
+            let mut fields: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            if fields.len() > titles.len() && !titles.is_empty() {
+                let tail = fields.split_off(titles.len() - 1).join(" ");
+                fields.push(tail);
+            }
+            fields
+        })
+        .collect();
+    x.json(200, &json!({ "Titles": titles, "Processes": processes }))
+}
+
+pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
+    match route {
+        Route::ContainerLogs { id, params } => logs(x, &id, &params),
+        Route::ContainerAttach { id, params } => attach_to(x, &id, &params),
+        Route::ContainerWait { id, condition } => wait(x, &id, condition),
+        Route::ExecCreate { id } => exec_create(x, &id),
+        Route::ExecStart { id } => exec_start(x, &id),
+        Route::ExecInspect { id } => exec_inspect(x, &id),
+        Route::ExecResize { id, params } => {
+            let (cols, rows) = (
+                u16::try_from(params.width).unwrap_or(80),
+                u16::try_from(params.height).unwrap_or(24),
+            );
+            x.engine.resize(&id, true, cols, rows).map_err(api_error)?;
+            x.empty(200);
+            Ok(())
+        }
+        Route::ContainerResize { id, params } => {
+            let (cols, rows) = (
+                u16::try_from(params.width).unwrap_or(80),
+                u16::try_from(params.height).unwrap_or(24),
+            );
+            x.engine.resize(&id, false, cols, rows).map_err(api_error)?;
+            x.empty(200);
+            Ok(())
+        }
+        Route::ContainerStats { id, params } => stats(x, &id, params.stream && !params.one_shot),
+        Route::ContainerTop { id, ps_args } => top(x, &id, ps_args.as_deref()),
+        _ => Err(not_yet("this call", "nothing in the engine is behind it")),
+    }
+}

@@ -1,0 +1,273 @@
+//! Volumes and networks: what the engine keeps about them. A volume's bytes are on the VM's data disk, made by
+//! the agent the first time a container that mounts it starts; its labels and options are here.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::Arc;
+
+use doze_containers_proto::control::VolumeView;
+use doze_containers_proto::guest::{Answer, Op};
+use doze_containers_proto::{ErrorCode, Fault};
+use doze_fs::fs::Fs;
+use doze_runspec::{ContainerRequest, Mount};
+
+use super::{Engine, Inner, fault, host};
+use crate::agent::Agent;
+use crate::state::{DockerEvent, NetworkRecord, Store, VolumeRecord, What};
+use crate::util::{now_ms, random_hex};
+
+/// The three networks every Docker engine has. They exist here in name.
+pub(crate) fn default_networks<F: Fs>(store: &mut Store<F>) -> io::Result<()> {
+    if !store.networks.is_empty() {
+        return Ok(());
+    }
+    for (name, driver) in [("bridge", "bridge"), ("host", "host"), ("none", "null")] {
+        let id = random_hex(32)?;
+        store.networks.insert(
+            name.to_owned(),
+            NetworkRecord {
+                name: name.to_owned(),
+                id,
+                driver: driver.to_owned(),
+                created_ms: now_ms(),
+            },
+        );
+    }
+    store.save_networks()
+}
+
+/// Records a volume a container's request names, if it is not known yet.
+pub(crate) fn remember<F: Fs>(inner: &mut Inner<F>, name: &str) -> io::Result<()> {
+    if inner.store.volumes.contains_key(name) {
+        return Ok(());
+    }
+    let record = VolumeRecord {
+        name: name.to_owned(),
+        labels: BTreeMap::new(),
+        options: BTreeMap::new(),
+        anonymous: false,
+        created_ms: now_ms(),
+        in_guest: false,
+    };
+    inner.store.volumes.insert(name.to_owned(), record);
+    inner.store.save_volumes()
+}
+
+fn valid(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && name.len() > 1
+        && name.len() <= 255
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn users<F: Fs>(inner: &Inner<F>, volume: &str) -> Vec<String> {
+    let mounts = |c: &&crate::state::ContainerRecord| {
+        c.request
+            .mounts
+            .iter()
+            .any(|m| matches!(m, Mount::Volume { name: Some(n), .. } if n == volume))
+    };
+    inner
+        .store
+        .containers
+        .values()
+        .filter(mounts)
+        .map(|c| c.id.clone())
+        .collect()
+}
+
+impl<F: Fs> Engine<F> {
+    /// `volume.create`. The VM is not woken: the directory is made in the guest at the first start that mounts
+    /// it. Making one that exists answers the one that exists, as Docker does.
+    ///
+    /// # Errors
+    /// `invalid` for a name Docker would refuse, in its words.
+    pub fn volume_create(
+        &self,
+        name: Option<String>,
+        labels: BTreeMap<String, String>,
+        options: BTreeMap<String, String>,
+    ) -> Result<VolumeRecord, Fault> {
+        let anonymous = name.is_none();
+        let name = match name {
+            Some(name) => name,
+            None => random_hex(32).map_err(host)?,
+        };
+        if !valid(&name) {
+            let message = format!(
+                "create {name}: \"{name}\" includes invalid characters for a local volume name, only \"[a-zA-Z0-9][a-zA-Z0-9_.-]\" are allowed. If you intended to pass a host directory, use absolute path"
+            );
+            return Err(fault(ErrorCode::Invalid, message));
+        }
+        let mut inner = self.lock();
+        if let Some(known) = inner.store.volumes.get(&name) {
+            return Ok(known.clone());
+        }
+        let record = VolumeRecord {
+            name: name.clone(),
+            labels,
+            options,
+            anonymous,
+            created_ms: now_ms(),
+            in_guest: false,
+        };
+        inner.store.volumes.insert(name.clone(), record.clone());
+        inner.store.save_volumes().map_err(host)?;
+        let docker = DockerEvent {
+            kind: "volume".into(),
+            action: "create".into(),
+            id: name,
+            attributes: [("driver".to_owned(), "local".to_owned())].into(),
+        };
+        self.emit(&mut inner, What::Other, Some(docker));
+        Ok(record)
+    }
+
+    /// Every volume, with who mounts it. From stored state.
+    #[must_use]
+    pub fn volumes(&self) -> Vec<(VolumeRecord, Vec<String>)> {
+        let inner = self.lock();
+        inner
+            .store
+            .volumes
+            .values()
+            .map(|v| (v.clone(), users(&inner, &v.name)))
+            .collect()
+    }
+
+    /// A volume as the control protocol shows it.
+    #[must_use]
+    pub fn volume_view(record: &VolumeRecord, used_by: Vec<String>) -> VolumeView {
+        VolumeView {
+            name: record.name.clone(),
+            bytes: 0,
+            used_by,
+            anonymous: record.anonymous,
+            labels: record.labels.clone(),
+        }
+    }
+
+    /// `volume.remove`. If the volume has been made in the guest the VM is needed, and is woken.
+    ///
+    /// # Errors
+    /// `not-found`; `conflict` while a container (running or not) mounts it, in Docker's words.
+    pub fn volume_remove(self: &Arc<Self>, name: &str) -> Result<(), Fault> {
+        let record = {
+            let inner = self.lock();
+            let record =
+                inner.store.volumes.get(name).cloned().ok_or_else(|| {
+                    fault(ErrorCode::NotFound, format!("get {name}: no such volume"))
+                })?;
+            let users = users(&inner, name);
+            if !users.is_empty() {
+                return Err(fault(
+                    ErrorCode::Conflict,
+                    format!("remove {name}: volume is in use - [{}]", users.join(", ")),
+                ));
+            }
+            record
+        };
+        if record.in_guest {
+            match self.agent()?.call(Op::VolumeRemove {
+                name: name.to_owned(),
+            }) {
+                Ok(_) => {}
+                Err(f) if f.code == ErrorCode::NotFound => {}
+                Err(f) => return Err(f),
+            }
+        }
+        let mut inner = self.lock();
+        inner.store.volumes.remove(name);
+        inner.store.save_volumes().map_err(host)?;
+        let docker = DockerEvent {
+            kind: "volume".into(),
+            action: "destroy".into(),
+            id: name.to_owned(),
+            attributes: [("driver".to_owned(), "local".to_owned())].into(),
+        };
+        self.emit(&mut inner, What::Other, Some(docker));
+        Ok(())
+    }
+
+    /// `volumes/prune`: removes the volumes no container mounts; `all` takes named ones too, as Docker's
+    /// `--all` does. Answers the names removed.
+    ///
+    /// # Errors
+    /// What removing one refuses.
+    pub fn volume_prune(self: &Arc<Self>, all: bool) -> Result<Vec<String>, Fault> {
+        let unused: Vec<String> = {
+            let inner = self.lock();
+            inner
+                .store
+                .volumes
+                .values()
+                .filter(|v| (all || v.anonymous) && users(&inner, &v.name).is_empty())
+                .map(|v| v.name.clone())
+                .collect()
+        };
+        for name in &unused {
+            self.volume_remove(name)?;
+        }
+        Ok(unused)
+    }
+
+    /// Before a start: every named volume the request mounts exists in the guest.
+    pub(crate) fn guest_volumes(
+        &self,
+        agent: &Arc<dyn Agent>,
+        request: &ContainerRequest,
+    ) -> Result<(), Fault> {
+        for mount in &request.mounts {
+            let Mount::Volume {
+                name: Some(name), ..
+            } = mount
+            else {
+                continue;
+            };
+            let known = self
+                .lock()
+                .store
+                .volumes
+                .get(name)
+                .is_some_and(|v| v.in_guest);
+            if known {
+                continue;
+            }
+            match agent.call(Op::VolumeCreate {
+                name: name.clone(),
+                uid: 0,
+                gid: 0,
+                mode: 0o755,
+                anonymous: false,
+            }) {
+                Ok(_) => {}
+                Err(f) if f.code == ErrorCode::Unchanged => {}
+                Err(f) => return Err(f),
+            }
+            let mut inner = self.lock();
+            remember(&mut inner, name).map_err(host)?;
+            if let Some(volume) = inner.store.volumes.get_mut(name) {
+                volume.in_guest = true;
+            }
+            inner.store.save_volumes().map_err(host)?;
+        }
+        Ok(())
+    }
+
+    /// What the guest's data disk holds, when the VM is awake to say: kept for `disk.usage`, which never asks.
+    pub fn refresh_disk(&self) {
+        let Some(agent) = self.lock().agent.clone() else {
+            return;
+        };
+        if let Ok(Answer::Volumes { volumes, .. }) = agent.call(Op::VolumeList { sizes: true }) {
+            self.lock().volumes_bytes = volumes.iter().filter_map(|v| v.bytes).sum();
+        }
+    }
+
+    /// Every network, in name.
+    #[must_use]
+    pub fn networks(&self) -> Vec<NetworkRecord> {
+        self.lock().store.networks.values().cloned().collect()
+    }
+}

@@ -1,0 +1,137 @@
+//! What follows a process's end: the record, the restart policy, the removal of a `--rm` container.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use doze_containers_proto::StreamTicket;
+use doze_fs::fs::Fs;
+use doze_runspec::{Exit, RestartDecision};
+
+use super::Engine;
+use crate::state::Phase;
+use crate::util::now_ms;
+
+/// How long an exit waits for the process's last output to reach the log.
+const LAST_OUTPUT: Duration = Duration::from_secs(10);
+
+impl<F: Fs> Engine<F> {
+    /// A process ended. `ticket` says which one when the agent reported it; `None` is "whatever ran in this
+    /// container" (the VM went away, or a reconcile found it gone). Does nothing for a container that is not
+    /// running or a process that is not its current one, so the same exit may be reported twice.
+    pub(crate) fn exited(
+        self: &Arc<Self>,
+        id: &str,
+        ticket: Option<&StreamTicket>,
+        code: i32,
+        oom: bool,
+    ) {
+        if ticket.is_some_and(|t| self.exec_exited(t, code)) {
+            return;
+        }
+        let Some(waits) = self.current_process(id, ticket) else {
+            return;
+        };
+        if let (Some((hub, run)), Some(_)) = (waits, ticket) {
+            hub.wait_run(run, LAST_OUTPUT);
+        }
+        let mut inner = self.lock();
+        let Some(mut record) = inner.store.containers.get(id).cloned() else {
+            return;
+        };
+        if !matches!(record.phase, Phase::Running | Phase::Paused) {
+            return;
+        }
+        let slept = record.asleep;
+        let runtime = inner.runtime.entry(id.to_owned()).or_default();
+        let had_process = runtime.ticket.take().is_some();
+        runtime.exits += 1;
+        runtime.health = None;
+        let generation = runtime.generation;
+        let ran_for = runtime.started.map_or(Duration::ZERO, |at| at.elapsed());
+        let exit = Exit {
+            code,
+            ran_for,
+            user_stopped: record.user_stopped,
+        };
+        let decision = if slept {
+            RestartDecision::StayStopped
+        } else {
+            runtime.restart.on_exit(record.request.restart, exit)
+        };
+        let restarts = runtime.restart.restarts();
+        if had_process {
+            let _ = inner.vm.release(now_ms());
+        }
+        if !slept {
+            record.phase = Phase::Exited;
+            record.exit_code = Some(code);
+            record.oom = oom;
+            record.finished_ms = Some(now_ms());
+        }
+        let _ = inner.store.put_container(record.clone(), false);
+        if !slept {
+            self.emit_container(&mut inner, &record, "die");
+        }
+        self.changed.notify_all();
+        drop(inner);
+        self.schedule_vm_tick();
+        if slept {
+            return;
+        }
+        if record.auto_remove {
+            let _ = self.remove(id, true, true);
+        } else if let RestartDecision::RestartAfter(delay) = decision {
+            let engine = Arc::clone(self);
+            let id = id.to_owned();
+            self.timers.after(delay, move || {
+                engine.restart_by_policy(&id, generation, restarts)
+            });
+        }
+    }
+
+    /// Whether `ticket` is the container's running first process; if so, what to wait on for its last output.
+    #[allow(clippy::type_complexity)] // WHY: a pair in two options, used once, three lines above
+    fn current_process(
+        &self,
+        id: &str,
+        ticket: Option<&StreamTicket>,
+    ) -> Option<Option<(Arc<super::Hub>, u64)>> {
+        let inner = self.lock();
+        let record = inner.store.containers.get(id)?;
+        let current = ticket.is_none_or(|t| record.ticket.as_deref() == Some(t.0.as_str()));
+        if !current || !matches!(record.phase, Phase::Running | Phase::Paused) {
+            return None;
+        }
+        Some(
+            inner
+                .hubs
+                .get(id)
+                .cloned()
+                .zip(inner.runtime.get(id).map(|r| r.run)),
+        )
+    }
+
+    /// The restart a policy asked for, unless the container was started, stopped or removed meanwhile.
+    fn restart_by_policy(self: &Arc<Self>, id: &str, generation: u64, restarts: u32) {
+        let lock = self.container_lock(id);
+        let _one = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        {
+            let mut inner = self.lock();
+            let same = inner
+                .runtime
+                .get(id)
+                .is_some_and(|r| r.generation == generation);
+            let Some(mut record) = inner.store.containers.get(id).cloned() else {
+                return;
+            };
+            if !same || record.phase != Phase::Exited || record.user_stopped {
+                return;
+            }
+            record.restart_count = restarts;
+            let _ = inner.store.put_container(record, false);
+        }
+        let _ = self.start_locked(id, true);
+    }
+}

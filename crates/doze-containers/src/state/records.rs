@@ -1,0 +1,164 @@
+//! What the engine remembers, as it is written to disk.
+
+use std::collections::BTreeMap;
+
+use doze_containers_proto::control::Sleep;
+use doze_oci::{Digest, Platform};
+use doze_runspec::ContainerRequest;
+use serde::{Deserialize, Serialize};
+
+/// One layer of an image, and where its converted form is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerRecord {
+    /// The layer as the registry served it (compressed): a blob in the store.
+    pub blob: Digest,
+    /// The digest of its uncompressed tar.
+    pub diff_id: Digest,
+    /// The chain id: this layer on top of exactly the layers below it. The converted image is
+    /// `layers/<chain>.erofs`, because a layer's EROFS image depends on the directories of the layers under it.
+    pub chain: String,
+    /// The blob's size.
+    pub blob_bytes: u64,
+    /// The converted image's size.
+    pub image_bytes: u64,
+}
+
+/// An image that is wholly here: its documents in the blob store, every layer converted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageRecord {
+    /// The manifest for the platform: the image's identity here.
+    pub digest: Digest,
+    /// What the reference named at the registry: the index, when there was one.
+    pub top: Digest,
+    /// The image config, a blob in the store.
+    pub config: Digest,
+    /// Its platform.
+    pub platform: Platform,
+    /// The names that point at it, in full (`public.ecr.aws/docker/library/alpine:3.20`).
+    pub references: Vec<String>,
+    /// Its layers, lowest first.
+    pub layers: Vec<LayerRecord>,
+    /// When the pull finished: milliseconds since the Unix epoch.
+    pub pulled_ms: u64,
+}
+
+impl ImageRecord {
+    /// Bytes on disk for its layers, downloaded and converted.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.layers
+            .iter()
+            .map(|l| l.blob_bytes.saturating_add(l.image_bytes))
+            .sum()
+    }
+}
+
+/// Where a container is, as stored. Sleep is a flag beside it ([`ContainerRecord::asleep`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    /// Made, never started.
+    Created,
+    /// Its process runs.
+    Running,
+    /// Its process runs and is frozen at the user's request.
+    Paused,
+    /// Its process has ended.
+    Exited,
+}
+
+/// One container.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContainerRecord {
+    /// 64 hex digits.
+    pub id: String,
+    /// Its name, without Docker's leading slash.
+    pub name: String,
+    /// The image as it was named at create.
+    pub image: String,
+    /// The image's manifest digest: what keeps the image from being removed.
+    pub image_digest: Digest,
+    /// What was asked for.
+    pub request: ContainerRequest,
+    /// When it sleeps.
+    #[serde(default)]
+    pub sleep: Sleep,
+    /// The stack it belongs to.
+    #[serde(default)]
+    pub stack: Option<String>,
+    /// Remove it when it exits (`docker run --rm`).
+    #[serde(default)]
+    pub auto_remove: bool,
+    /// Created at: milliseconds since the Unix epoch.
+    pub created_ms: u64,
+    /// Where it is.
+    pub phase: Phase,
+    /// Stopped by the engine for being idle; to clients it is still running (decision D11).
+    #[serde(default)]
+    pub asleep: bool,
+    /// How its process last ended.
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    /// The kernel killed it for memory.
+    #[serde(default)]
+    pub oom: bool,
+    /// Why the last start failed, in Docker's words; empty otherwise.
+    #[serde(default)]
+    pub error: String,
+    /// Last started at.
+    #[serde(default)]
+    pub started_ms: Option<u64>,
+    /// Last ended at.
+    #[serde(default)]
+    pub finished_ms: Option<u64>,
+    /// Restarts its policy has made.
+    #[serde(default)]
+    pub restart_count: u32,
+    /// The user stopped or killed it, so its restart policy leaves it alone.
+    #[serde(default)]
+    pub user_stopped: bool,
+    /// The agent's ticket of its last first process: how a daemon that comes back finds the process's stream.
+    #[serde(default)]
+    pub ticket: Option<String>,
+    /// The anonymous volumes made for it, removed with it when asked.
+    #[serde(default)]
+    pub anonymous_volumes: Vec<String>,
+    /// What a Docker client sent at create, kept so `inspect` can give back fields the engine has no use for.
+    #[serde(default)]
+    pub docker: Option<serde_json::Value>,
+}
+
+/// One volume. Its bytes are on the VM's data disk; this is what the agent does not keep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeRecord {
+    /// Its name.
+    pub name: String,
+    /// Labels.
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+    /// Driver options, kept and given back; the engine has one driver and uses none.
+    #[serde(default)]
+    pub options: BTreeMap<String, String>,
+    /// Made for an image's `VOLUME` or a `-v /path`, with a name nobody chose.
+    #[serde(default)]
+    pub anonymous: bool,
+    /// Created at.
+    pub created_ms: u64,
+    /// Whether the agent has been told to make it. A volume made while the VM sleeps is made in the guest at the
+    /// first start that mounts it.
+    #[serde(default)]
+    pub in_guest: bool,
+}
+
+/// One network, in name: the guest's networking is not wired to the engine yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkRecord {
+    /// Its name.
+    pub name: String,
+    /// 64 hex digits.
+    pub id: String,
+    /// `bridge`, `host` or `null`.
+    pub driver: String,
+    /// Created at.
+    pub created_ms: u64,
+}

@@ -1,0 +1,380 @@
+//! The engine: what the control protocol and the Docker socket both ask, done once.
+//!
+//! One [`Engine`] per daemon. Its state is behind one mutex that is never held across a call to the agent, a
+//! registry or a client; each container has a lock of its own that serialises the operations on it (two
+//! `start`s, a `stop` during a `start`). Everything that waits (a `wait`, a `stop`'s grace) waits on one
+//! condition variable that every change of a container signals.
+
+mod convert;
+mod exec;
+mod exits;
+mod health;
+pub mod hub;
+mod images;
+pub mod life;
+mod reconcile;
+mod remove;
+mod sleep;
+mod start;
+mod timers;
+mod views;
+mod vm;
+mod volumes;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use doze_containers_policy::{Service, Vm, WarmWindow};
+use doze_containers_proto::control::{Exec, Sleep};
+use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
+use doze_fs::fs::Fs;
+use doze_oci::{BlobStore, ImageConfig, Transport};
+use doze_runspec::{ContainerRequest, Health, RestartState};
+
+use crate::agent::Agent;
+use crate::config::Config;
+use crate::logs::Logs;
+use crate::state::images::{clear_staging, settle};
+use crate::state::{ContainerRecord, DockerEvent, Happening, Store, What};
+use crate::util::now_nanos;
+use crate::vmm::Vmm;
+
+pub use exec::ExecView;
+pub use hub::Hub;
+pub use images::PullEvent;
+pub use timers::Timers;
+
+/// What `container.create` needs, in the engine's own terms: the control protocol's `Create` and what only a
+/// Docker client says.
+#[derive(Debug, Clone, Default)]
+pub struct CreateSpec {
+    /// The name; `None` and the engine makes one up.
+    pub name: Option<String>,
+    /// The image: a reference or a digest.
+    pub image: String,
+    /// What to run and how.
+    pub request: ContainerRequest,
+    /// When it sleeps.
+    pub sleep: Sleep,
+    /// The stack it belongs to.
+    pub stack: Option<String>,
+    /// Remove it when it exits.
+    pub auto_remove: bool,
+    /// The Docker client's create body, kept for `inspect`.
+    pub docker: Option<serde_json::Value>,
+}
+
+/// What the engine keeps about a container while the daemon lives and does not write down.
+#[derive(Debug, Default)]
+pub(crate) struct Runtime {
+    /// Counts the container's starts: a timer set for one start does nothing after the next.
+    pub generation: u64,
+    /// The agent's ticket of the running first process.
+    pub ticket: Option<StreamTicket>,
+    /// Its process id in the guest.
+    pub pid: u32,
+    /// When it last started, on this daemon's clock.
+    pub started: Option<Instant>,
+    /// Its restart policy's memory.
+    pub restart: RestartState,
+    /// Its health, when it has a check.
+    pub health: Option<Health>,
+    /// Its sleep policy, when it sleeps.
+    pub service: Option<Service>,
+    /// Frozen by the sleep policy (not by the user's `pause`).
+    pub frozen: bool,
+    /// The hub's run number of the current process: what an exit waits for.
+    pub run: u64,
+    /// How many times it has exited while this daemon watched.
+    pub exits: u64,
+}
+
+/// An exec: made, perhaps started, perhaps ended.
+#[derive(Debug, Clone)]
+pub(crate) struct ExecState {
+    pub container: String,
+    pub spec: Exec,
+    pub ticket: StreamTicket,
+    pub running: bool,
+    pub pid: u32,
+    pub exit_code: Option<i32>,
+}
+
+/// What a control-protocol stream ticket opens.
+#[derive(Debug, Clone)]
+pub enum Ticket {
+    /// A container's log.
+    Logs {
+        /// The container's id.
+        container: String,
+        /// Stay open for more.
+        follow: bool,
+        /// Only this many records from the end.
+        tail: Option<u64>,
+    },
+    /// A container's first process.
+    Attach {
+        /// The container's id.
+        container: String,
+    },
+    /// An exec, by its id.
+    Exec {
+        /// The exec's id.
+        exec: String,
+    },
+}
+
+pub(crate) struct Inner<F: Fs> {
+    pub store: Store<F>,
+    pub vm: Vm,
+    pub agent: Option<Arc<dyn Agent>>,
+    pub step: Option<String>,
+    pub problem: Option<Fault>,
+    pub runtime: HashMap<String, Runtime>,
+    pub hubs: HashMap<String, Arc<Hub>>,
+    pub locks: HashMap<String, Arc<Mutex<()>>>,
+    pub execs: BTreeMap<String, ExecState>,
+    pub tickets: HashMap<String, Ticket>,
+    /// Containers the agent holds a prepared root for.
+    pub held: HashSet<String>,
+    pub subscribers: Vec<Sender<Arc<Happening>>>,
+    pub configs: HashMap<String, Arc<ImageConfig>>,
+    /// Clients connected, and things in flight that are nobody's connection (a pull, a start).
+    pub busy: u32,
+    pub last_use_ms: u64,
+    pub clock_set: Option<Instant>,
+    pub volumes_bytes: u64,
+    pub containers_bytes: u64,
+    /// The exit codes of containers removed a moment ago, for a `wait` that outlives its container.
+    pub departed: HashMap<String, i32>,
+}
+
+/// See the module documentation.
+pub struct Engine<F: Fs> {
+    /// The settings it was opened with.
+    pub config: Config,
+    pub(crate) fs: F,
+    pub(crate) blobs: BlobStore<F>,
+    pub(crate) logs: Logs<F>,
+    pub(crate) vmm: Arc<dyn Vmm>,
+    pub(crate) transport: Box<dyn Transport + Send + Sync>,
+    pub(crate) timers: Arc<Timers>,
+    pub(crate) inner: Mutex<Inner<F>>,
+    pub(crate) changed: Condvar,
+    pub(crate) waking: Mutex<()>,
+    pub(crate) pulling: Mutex<()>,
+}
+
+impl<F: Fs> std::fmt::Debug for Engine<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Engine")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A disk error as a fault.
+pub(crate) fn host(e: impl std::fmt::Display) -> Fault {
+    Fault::new(ErrorCode::Host, e.to_string())
+}
+
+pub(crate) fn fault(code: ErrorCode, message: impl Into<String>) -> Fault {
+    Fault::new(code, message)
+}
+
+impl<F: Fs> Engine<F> {
+    /// Opens the engine over its data directory: the state, the blob store, the logs. Starts nothing.
+    ///
+    /// # Errors
+    /// The disk refuses, or the state is not what this engine wrote.
+    pub fn open(
+        config: Config,
+        fs: F,
+        vmm: Arc<dyn Vmm>,
+        transport: Box<dyn Transport + Send + Sync>,
+    ) -> io::Result<Arc<Self>> {
+        let mut store = Store::open(fs.clone(), &config.state())?;
+        let blobs = BlobStore::open(fs.clone(), &config.store()).map_err(io::Error::other)?;
+        doze_fs::fs::create_dirs_durably(&fs, &config.layers())?;
+        clear_staging(&fs, &config.layers())?;
+        settle(&mut store, &blobs, &config.layers(), false)?;
+        volumes::default_networks(&mut store)?;
+        let logs = Logs::open(fs.clone(), &config.logs(), config.log_bytes)?;
+        let vm = Vm::new(WarmWindow::For(config.warm_ms));
+        let engine = Arc::new(Self {
+            fs,
+            blobs,
+            logs,
+            vmm,
+            transport,
+            timers: Timers::start(),
+            inner: Mutex::new(Inner {
+                store,
+                vm,
+                agent: None,
+                step: None,
+                problem: None,
+                runtime: HashMap::new(),
+                hubs: HashMap::new(),
+                locks: HashMap::new(),
+                execs: BTreeMap::new(),
+                tickets: HashMap::new(),
+                held: HashSet::new(),
+                subscribers: Vec::new(),
+                configs: HashMap::new(),
+                busy: 0,
+                last_use_ms: crate::util::now_ms(),
+                clock_set: None,
+                volumes_bytes: 0,
+                containers_bytes: 0,
+                departed: HashMap::new(),
+            }),
+            changed: Condvar::new(),
+            waking: Mutex::new(()),
+            pulling: Mutex::new(()),
+            config,
+        });
+        Ok(engine)
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Inner<F>> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The lock that serialises operations on one container.
+    pub(crate) fn container_lock(&self, id: &str) -> Arc<Mutex<()>> {
+        Arc::clone(self.lock().locks.entry(id.to_owned()).or_default())
+    }
+
+    /// Records that something happened and tells everyone listening.
+    pub(crate) fn emit(&self, inner: &mut Inner<F>, what: What, docker: Option<DockerEvent>) {
+        let at = u64::try_from(now_nanos()).unwrap_or(u64::MAX);
+        let Ok(event) = inner.store.events.append(at, what, docker) else {
+            return;
+        };
+        let event = Arc::new(event);
+        inner
+            .subscribers
+            .retain(|tx| tx.send(Arc::clone(&event)).is_ok());
+    }
+
+    /// A container's event, with Docker's name for it and the attributes Docker gives it.
+    pub(crate) fn emit_container(
+        &self,
+        inner: &mut Inner<F>,
+        record: &ContainerRecord,
+        action: &str,
+    ) {
+        let mut attributes = record.request.labels.clone();
+        attributes.insert("image".into(), record.image.clone());
+        attributes.insert("name".into(), record.name.clone());
+        if action == "die" {
+            attributes.insert("exitCode".into(), record.exit_code.unwrap_or(0).to_string());
+        }
+        let docker = DockerEvent {
+            kind: "container".into(),
+            action: action.to_owned(),
+            id: record.id.clone(),
+            attributes,
+        };
+        let what = if action == "destroy" {
+            What::ContainerRemoved {
+                id: record.id.clone(),
+            }
+        } else {
+            What::Container {
+                id: record.id.clone(),
+            }
+        };
+        self.emit(inner, what, Some(docker));
+        self.changed.notify_all();
+    }
+
+    /// Everything that happens from now on, and what the log still holds from `since` on.
+    pub fn subscribe(&self, since: Option<u64>) -> (Vec<Happening>, Receiver<Arc<Happening>>) {
+        let (tx, rx) = channel();
+        let mut inner = self.lock();
+        let past = since
+            .map(|s| inner.store.events.since(s))
+            .unwrap_or_default();
+        inner.subscribers.push(tx);
+        (past, rx)
+    }
+
+    /// The id of the container a client names: its id, its name (with or without Docker's slash), or a prefix
+    /// of its id that fits no other.
+    ///
+    /// # Errors
+    /// `not-found`, or `invalid` for a prefix that fits several, in Docker's words.
+    pub fn resolve(&self, name: &str) -> Result<String, Fault> {
+        resolve(&self.lock(), name)
+    }
+
+    /// A client connected, or something began that must keep the daemon alive. Pair with [`Engine::idle`].
+    pub fn busy(&self) {
+        let mut inner = self.lock();
+        inner.busy += 1;
+        inner.last_use_ms = crate::util::now_ms();
+    }
+
+    /// The other half of [`Engine::busy`].
+    pub fn idle(&self) {
+        let mut inner = self.lock();
+        inner.busy = inner.busy.saturating_sub(1);
+        inner.last_use_ms = crate::util::now_ms();
+    }
+
+    /// A stream ticket of the control protocol: the right to open one stream, once.
+    ///
+    /// # Errors
+    /// The system's random generator cannot be read.
+    pub fn issue(&self, ticket: Ticket) -> Result<StreamTicket, Fault> {
+        let name = crate::util::random_hex(16).map_err(host)?;
+        self.lock().tickets.insert(name.clone(), ticket);
+        Ok(StreamTicket(name))
+    }
+
+    /// The same under a name the caller chose (an exec's own ticket, so that the event of its end names it).
+    pub fn issue_as(&self, name: &StreamTicket, ticket: Ticket) {
+        self.lock().tickets.insert(name.0.clone(), ticket);
+    }
+
+    /// Takes a ticket: it opens nothing a second time.
+    #[must_use]
+    pub fn redeem(&self, ticket: &StreamTicket) -> Option<Ticket> {
+        self.lock().tickets.remove(&ticket.0)
+    }
+
+    /// The hub of a container: where its output is shared out and its input comes in.
+    pub(crate) fn hub(&self, id: &str) -> Arc<Hub> {
+        Arc::clone(self.lock().hubs.entry(id.to_owned()).or_default())
+    }
+}
+
+pub(crate) fn resolve<F: Fs>(inner: &Inner<F>, name: &str) -> Result<String, Fault> {
+    let containers = &inner.store.containers;
+    if containers.contains_key(name) {
+        return Ok(name.to_owned());
+    }
+    let bare = name.strip_prefix('/').unwrap_or(name);
+    if let Some(found) = containers.values().find(|c| c.name == bare) {
+        return Ok(found.id.clone());
+    }
+    let mut matches = containers
+        .keys()
+        .filter(|id| !name.is_empty() && id.starts_with(name));
+    match (matches.next(), matches.next()) {
+        (Some(id), None) => Ok(id.clone()),
+        (Some(_), Some(_)) => Err(fault(
+            ErrorCode::Invalid,
+            format!("multiple IDs found with provided prefix: {name}"),
+        )),
+        _ => Err(fault(
+            ErrorCode::NotFound,
+            format!("No such container: {name}"),
+        )),
+    }
+}

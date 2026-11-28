@@ -1,0 +1,267 @@
+//! The VM, as the engine sees it: a helper process (`vmm/vmm.swift`) that owns the Virtualization.framework
+//! machine, found by the sockets and the lock in the run directory, and outliving this daemon.
+
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
+
+use doze_containers_proto::{ErrorCode, Fault};
+
+use crate::agent::{Agent, AgentEvent, AgentLink};
+use crate::config::Config;
+
+/// What the helper says about its VM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VmStatus {
+    /// The helper's process id.
+    pub pid: u32,
+    /// The physical footprint of the helper and of the process that holds the guest's memory, in bytes: what
+    /// `footprint` reports for the two.
+    pub footprint_bytes: u64,
+    /// When the VM was started: milliseconds since the Unix epoch.
+    pub started_ms: u64,
+}
+
+/// The VM's process, as the engine drives it.
+pub trait Vmm: Send + Sync {
+    /// Makes sure a VM is running: finds one that is, or starts one. Returns `true` if it was already running
+    /// (so the agent may hold containers this daemon has not heard of).
+    ///
+    /// # Errors
+    /// `wake-failed`, with why.
+    fn ensure(&self) -> Result<bool, Fault>;
+    /// Whether a VM is running right now, without starting one.
+    fn running(&self) -> bool;
+    /// Connects to the agent of the running VM.
+    ///
+    /// # Errors
+    /// `wake-failed` if it cannot be reached or is not ready.
+    fn connect(&self, events: Sender<AgentEvent>) -> Result<Arc<dyn Agent>, Fault>;
+    /// The helper's own report; `None` when no VM runs.
+    fn status(&self) -> Option<VmStatus>;
+    /// Stops the VM (the agent is asked to shut down; a hard stop follows after `grace`) and waits until its
+    /// process is gone.
+    ///
+    /// # Errors
+    /// The VM is still there after the grace and the hard stop.
+    fn stop(&self, grace: Duration) -> Result<(), Fault>;
+    /// Tells the VM to stop by itself at this time (milliseconds since the Unix epoch) unless told otherwise;
+    /// `None` takes the deadline away. For a daemon that is about to exit and leave a warm VM behind.
+    fn set_deadline(&self, at_ms: Option<u64>);
+}
+
+/// The real helper.
+#[derive(Debug, Clone)]
+pub struct Helper {
+    config: Config,
+}
+
+fn wake(what: impl std::fmt::Display) -> Fault {
+    Fault::new(ErrorCode::WakeFailed, what.to_string())
+}
+
+impl Helper {
+    /// The helper for this configuration.
+    #[must_use]
+    pub fn new(config: &Config) -> Self {
+        Self {
+            config: config.clone(),
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.config.run.join(name)
+    }
+
+    /// Whether a helper process holds the run directory's lock: the lock dies with the process, so this is
+    /// true exactly while one lives, whatever sockets a crash left behind.
+    fn alive(&self) -> bool {
+        match File::options()
+            .read(true)
+            .write(true)
+            .open(self.path("vmm.lock"))
+        {
+            Ok(lock) => match lock.try_lock() {
+                Ok(()) => {
+                    let _ = lock.unlock();
+                    false
+                }
+                Err(_) => true,
+            },
+            Err(_) => false,
+        }
+    }
+
+    fn admin(&self, request: &serde_json::Value) -> io::Result<serde_json::Value> {
+        let mut stream = UnixStream::connect(self.path("vmm.sock"))?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.write_all(format!("{request}\n").as_bytes())?;
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line)?;
+        serde_json::from_str(&line).map_err(io::Error::other)
+    }
+
+    /// The data disk: a clone of the empty formatted template, the first time.
+    fn data_disk(&self) -> Result<PathBuf, Fault> {
+        let disk = self.config.data_disk();
+        if disk.exists() {
+            return Ok(disk);
+        }
+        let template = self.config.assets.join("data-template.img");
+        let parent = disk.parent().unwrap_or(&self.config.data);
+        std::fs::create_dir_all(parent).map_err(wake)?;
+        // A copy on APFS is a clone: the 64 GiB sparse image costs nothing until it is written to. Staged under
+        // another name so that a crash mid-copy leaves no half disk under the real one.
+        let staged = disk.with_extension("img.tmp");
+        std::fs::copy(&template, &staged).map_err(|e| {
+            wake(format!(
+                "no data disk, and the empty one to copy ({}) cannot be read: {e}",
+                template.display()
+            ))
+        })?;
+        std::fs::rename(&staged, &disk).map_err(wake)?;
+        Ok(disk)
+    }
+
+    fn spawn(&self) -> Result<(), Fault> {
+        for name in ["vmm.sock", "agent-control.sock", "agent-streams.sock"] {
+            let _ = std::fs::remove_file(self.path(name));
+        }
+        let data = self.data_disk()?;
+        let log = File::create(self.path("vmm.log")).map_err(wake)?;
+        let binary = self.config.assets.join("doze-vmm");
+        let mut command = Command::new(&binary);
+        command
+            .arg("--run")
+            .arg(&self.config.run)
+            .arg("--kernel")
+            .arg(self.config.assets.join("Image"))
+            .arg("--initrd")
+            .arg(self.config.assets.join("initramfs.cpio"))
+            .arg("--data")
+            .arg(data)
+            .arg("--layers")
+            .arg(self.config.layers())
+            .arg("--memory")
+            .arg(self.config.memory_mb.to_string())
+            .arg("--cpus")
+            .arg(self.config.cpus.to_string());
+        if !self.config.net {
+            command.arg("--no-net");
+        }
+        // Its own process group: a Ctrl-C at the daemon's terminal, or the daemon's exit, is not the VM's.
+        command
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(log);
+        let mut child = command.spawn().map_err(|e| {
+            wake(format!(
+                "cannot start the VM helper {}: {e}",
+                binary.display()
+            ))
+        })?;
+        let mut line = String::new();
+        let said = child
+            .stdout
+            .take()
+            .map(|out| BufReader::new(out).read_line(&mut line));
+        // Reaped when it ends, whenever that is; if this daemon exits first, the helper is the system's child.
+        let _ = std::thread::Builder::new()
+            .name("vmm-wait".into())
+            .stack_size(64 * 1024)
+            .spawn(move || child.wait());
+        match said {
+            Some(Ok(n)) if n > 0 && line.trim() == "!listening" => Ok(()),
+            _ => {
+                let why = std::fs::read_to_string(self.path("vmm.log")).unwrap_or_default();
+                Err(wake(format!(
+                    "the VM helper did not start: {}",
+                    why.trim().lines().last().unwrap_or("no reason given")
+                )))
+            }
+        }
+    }
+}
+
+impl Vmm for Helper {
+    fn ensure(&self) -> Result<bool, Fault> {
+        std::fs::create_dir_all(&self.config.run).map_err(wake)?;
+        std::fs::create_dir_all(self.config.layers()).map_err(wake)?;
+        if self.alive() {
+            return Ok(true);
+        }
+        self.spawn().map(|()| false)
+    }
+
+    fn running(&self) -> bool {
+        self.alive()
+    }
+
+    fn connect(&self, events: Sender<AgentEvent>) -> Result<Arc<dyn Agent>, Fault> {
+        let link = AgentLink::connect(
+            &self.path("agent-control.sock"),
+            &self.path("agent-streams.sock"),
+            Duration::from_secs(20),
+            events,
+        )?;
+        Ok(link)
+    }
+
+    fn status(&self) -> Option<VmStatus> {
+        if !self.alive() {
+            return None;
+        }
+        let answer = self.admin(&serde_json::json!({"op": "status"})).ok()?;
+        let number = |name: &str| {
+            answer
+                .get(name)
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0)
+        };
+        Some(VmStatus {
+            pid: u32::try_from(number("pid")).unwrap_or(0),
+            footprint_bytes: number("footprint_bytes"),
+            started_ms: number("started_ms"),
+        })
+    }
+
+    fn stop(&self, grace: Duration) -> Result<(), Fault> {
+        if !self.alive() {
+            return Ok(());
+        }
+        let grace_ms = u64::try_from(grace.as_millis()).unwrap_or(3000);
+        let asked = self.admin(&serde_json::json!({"op": "stop", "grace_ms": grace_ms}));
+        let until = Instant::now() + grace + Duration::from_secs(5);
+        while self.alive() {
+            if Instant::now() > until || asked.is_err() {
+                // The helper does not answer or does not go: its pid is in the lock file.
+                let pid = std::fs::read_to_string(self.path("vmm.lock")).unwrap_or_default();
+                let _ = Command::new("/bin/kill")
+                    .arg("-KILL")
+                    .arg(pid.trim())
+                    .status();
+                std::thread::sleep(Duration::from_millis(200));
+                if self.alive() {
+                    return Err(Fault::new(
+                        ErrorCode::Host,
+                        "the VM helper could not be stopped",
+                    ));
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
+    fn set_deadline(&self, at_ms: Option<u64>) {
+        let _ = self.admin(&serde_json::json!({"op": "deadline", "at_ms": at_ms}));
+    }
+}

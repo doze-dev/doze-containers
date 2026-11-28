@@ -2921,6 +2921,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "doze-containers"
+version = "0.0.0"
+dependencies = [
+ "doze-containers-policy",
+ "doze-containers-proto",
+ "doze-dockerapi",
+ "doze-fs",
+ "doze-oci",
+ "doze-runspec",
+ "proptest",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
 name = "doze-containers-policy"
 version = "0.0.0"
 dependencies = [
@@ -3052,6 +3071,15 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "doze-ext4"
+version = "0.0.0"
+dependencies = [
+ "doze-fs",
+ "proptest",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

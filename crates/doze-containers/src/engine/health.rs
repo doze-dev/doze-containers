@@ -1,0 +1,188 @@
+//! Health checks: `doze-runspec`'s state machine, fed by probes run as execs.
+
+use std::io::Read;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use doze_containers_proto::control::Exec;
+use doze_fs::fs::Fs;
+use doze_runspec::{Health, HealthConfig, HealthEvent, ProbeResult};
+
+use super::Engine;
+
+impl<F: Fs> Engine<F> {
+    /// The daemon's own monotonic clock, as the health machine wants time: a duration since a fixed point.
+    #[must_use]
+    pub fn mono() -> Duration {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        START.get_or_init(Instant::now).elapsed()
+    }
+
+    /// A container started: if it has a health check, it is `starting` and its first probe is set.
+    pub(crate) fn begin_health(
+        self: &Arc<Self>,
+        id: &str,
+        generation: u64,
+        config: Option<HealthConfig>,
+    ) {
+        let Some(config) = config else {
+            return;
+        };
+        let health = Health::new(config, Self::mono());
+        let wait = health.next_probe_in(Self::mono());
+        if let Some(runtime) = self.lock().runtime.get_mut(id) {
+            runtime.health = Some(health);
+        }
+        self.schedule_probe(id, generation, wait);
+    }
+
+    fn schedule_probe(self: &Arc<Self>, id: &str, generation: u64, wait: Duration) {
+        let engine = Arc::clone(self);
+        let id = id.to_owned();
+        self.timers
+            .after(wait, move || engine.probe(&id, generation));
+    }
+
+    /// One probe: an exec of the check's command, its output kept, its exit code (or its timeout) recorded.
+    fn probe(self: &Arc<Self>, id: &str, generation: u64) {
+        let config = {
+            let inner = self.lock();
+            let Some(runtime) = inner
+                .runtime
+                .get(id)
+                .filter(|r| r.generation == generation && r.ticket.is_some())
+            else {
+                return;
+            };
+            let Some(health) = &runtime.health else {
+                return;
+            };
+            health.config().clone()
+        };
+        let start = Self::mono();
+        let result = self.run_probe(id, &config, start);
+        let mut inner = self.lock();
+        let Some(runtime) = inner
+            .runtime
+            .get_mut(id)
+            .filter(|r| r.generation == generation)
+        else {
+            return;
+        };
+        let Some(health) = runtime.health.as_mut() else {
+            return;
+        };
+        let events = health.probe_finished(result);
+        let wait = health.next_probe_in(Self::mono());
+        let record = inner.store.containers.get(id).cloned();
+        for event in events {
+            if let (HealthEvent::Status(_), Some(record)) = (&event, &record) {
+                self.emit_container(&mut inner, record, &event.action());
+            }
+        }
+        drop(inner);
+        self.schedule_probe(id, generation, wait);
+    }
+
+    fn run_probe(
+        self: &Arc<Self>,
+        id: &str,
+        config: &HealthConfig,
+        start: Duration,
+    ) -> ProbeResult {
+        match self.capture(id, config.argv.clone(), config.timeout) {
+            Ok((Some(code), output)) => ProbeResult::finished(start, Self::mono(), code, &output),
+            Ok((None, output)) => {
+                ProbeResult::timed_out(start, Self::mono(), config.timeout, &output)
+            }
+            Err(why) => ProbeResult::finished(start, Self::mono(), -1, why.message.as_bytes()),
+        }
+    }
+
+    /// Runs a command in a container and collects what it writes: its exit code (`None` if it was still running
+    /// after `patience`; nothing can stop it but the container's end) and its output, both streams together.
+    ///
+    /// # Errors
+    /// The container is not running, or the program cannot be run.
+    pub fn capture(
+        self: &Arc<Self>,
+        id: &str,
+        argv: Vec<String>,
+        patience: Duration,
+    ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
+        let spec = Exec {
+            container: id.to_owned(),
+            argv,
+            env: Vec::new(),
+            user: None,
+            working_dir: None,
+            tty: false,
+        };
+        let exec = self.exec_create(spec)?;
+        let mut stream = match self.exec_start(&exec) {
+            Ok(stream) => stream,
+            Err(why) => {
+                self.lock().execs.remove(&exec);
+                return Err(why);
+            }
+        };
+        stream.close_write();
+        let raw = Arc::new(Mutex::new(Vec::new()));
+        let (sink, closer) = (Arc::clone(&raw), stream.split());
+        let reader = std::thread::Builder::new()
+            .name("capture".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let mut chunk = [0u8; 8192];
+                while let Ok(n) = stream.read(&mut chunk) {
+                    let mut held = sink.lock().unwrap_or_else(PoisonError::into_inner);
+                    if n == 0 || held.len() > 1 << 20 {
+                        break;
+                    }
+                    held.extend_from_slice(chunk.get(..n).unwrap_or_default());
+                }
+            });
+        let code = self.wait_exec(&exec, patience);
+        match (code, closer, reader) {
+            (Some(_), _, Ok(reader)) => {
+                let _ = reader.join();
+            }
+            (_, Ok(closer), _) => closer.close(),
+            _ => {}
+        }
+        self.lock().execs.remove(&exec);
+        let raw = raw.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        // Docker's frames: 8 bytes of header before each piece of output.
+        let (mut output, mut rest) = (Vec::new(), raw.as_slice());
+        while let Some(&[_, _, _, _, a, b, c, d]) = rest.get(..8) {
+            let size = u32::from_be_bytes([a, b, c, d]) as usize;
+            output.extend_from_slice(rest.get(8..8 + size).unwrap_or_default());
+            rest = rest.get(8 + size..).unwrap_or_default();
+        }
+        Ok((code, output))
+    }
+
+    /// Waits for an exec's exit code for at most `patience`.
+    fn wait_exec(&self, exec: &str, patience: Duration) -> Option<i32> {
+        let until = Instant::now() + patience;
+        let mut inner = self.lock();
+        loop {
+            let code = inner.execs.get(exec)?.exit_code;
+            let now = Instant::now();
+            if code.is_some() || now >= until {
+                return code;
+            }
+            inner = self
+                .changed
+                .wait_timeout(inner, until - now)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// A container's health, as Docker words it, when it has a check and runs.
+    #[must_use]
+    pub fn health_of(&self, id: &str) -> Option<Health> {
+        self.lock().runtime.get(id).and_then(|r| r.health.clone())
+    }
+}

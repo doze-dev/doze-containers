@@ -1,0 +1,207 @@
+//! The HTTP server's framing: requests cut anywhere, pipelined, with bodies by length and in chunks, the
+//! `100 Continue`, and a connection taken over.
+
+use std::io::{Read, Write};
+
+use proptest::prelude::*;
+
+use crate::docker::http::{Body, Conn, Head, parse_head};
+
+/// A connection that hands the client's bytes over in pieces of the sizes given, and keeps what is written.
+struct Pieces {
+    input: Vec<u8>,
+    at: usize,
+    sizes: Vec<usize>,
+    turn: usize,
+    written: Vec<u8>,
+}
+
+impl Pieces {
+    fn new(input: &[u8], sizes: Vec<usize>) -> Self {
+        Self {
+            input: input.to_vec(),
+            at: 0,
+            sizes,
+            turn: 0,
+            written: Vec::new(),
+        }
+    }
+}
+
+impl Read for Pieces {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let size = self
+            .sizes
+            .get(self.turn % self.sizes.len().max(1))
+            .copied()
+            .unwrap_or(1)
+            .max(1);
+        self.turn += 1;
+        let n = size.min(buf.len()).min(self.input.len() - self.at);
+        buf[..n].copy_from_slice(&self.input[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+impl Write for Pieces {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.written.extend_from_slice(data);
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+const THREE: &[u8] = b"GET /v1.54/containers/json?all=1 HTTP/1.1\r\nHost: docker\r\nUser-Agent: Docker-Client/29.5.2 (darwin)\r\n\r\n\
+POST /v1.54/containers/create?name=web HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nContent-Length: 18\r\n\r\n{\"Image\":\"alpine\"}\
+POST /v1.54/exec/abc/start HTTP/1.1\r\nHost: docker\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n5\r\n{\"Det\r\n9\r\nach\":true\r\n1\r\n}\r\n0\r\n\r\n";
+
+#[allow(clippy::type_complexity)] // WHY: three requests as plain tuples, compared whole
+fn three(sizes: Vec<usize>) -> (Vec<(String, String, Vec<u8>)>, Vec<u8>) {
+    let mut conn = Conn::new(Pieces::new(THREE, sizes), Vec::new());
+    let mut seen = Vec::new();
+    while let Some(request) = conn.request().unwrap() {
+        seen.push((
+            request.head.method.clone(),
+            request.head.target.clone(),
+            request.body,
+        ));
+    }
+    let (stream, _) = conn.hijack(false, "x").unwrap();
+    (seen, stream.written)
+}
+
+#[test]
+fn three_pipelined_requests_are_read_whole_at_every_split_point() {
+    let whole = three(vec![THREE.len()]).0;
+    assert_eq!(whole.len(), 3);
+    assert_eq!(
+        whole[0],
+        (
+            "GET".into(),
+            "/v1.54/containers/json?all=1".into(),
+            Vec::new()
+        )
+    );
+    assert_eq!(whole[1].2, b"{\"Image\":\"alpine\"}");
+    assert_eq!(whole[2].2, b"{\"Detach\":true}");
+    for cut in 1..THREE.len() {
+        let (seen, written) = three(vec![cut, THREE.len()]);
+        assert_eq!(seen, whole, "cut after {cut} bytes");
+        assert!(
+            written.starts_with(b"HTTP/1.1 100 Continue\r\n\r\n"),
+            "the client that expects it is told to go on"
+        );
+    }
+    assert_eq!(three(vec![1]).0, whole, "a byte at a time");
+}
+
+#[test]
+fn a_request_that_ends_early_or_is_not_one_is_an_error_and_a_clean_close_is_not() {
+    let read = |bytes: &[u8]| Conn::new(Pieces::new(bytes, vec![7]), Vec::new()).request();
+    assert!(read(b"").unwrap().is_none());
+    assert!(
+        read(b"GET / HTTP/1.1\r\nHost: x\r\n").is_err(),
+        "the head never ended"
+    );
+    assert!(
+        read(b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nab").is_err(),
+        "the body never ended"
+    );
+    assert!(read(b"GARBAGE\r\n\r\n").is_err());
+    assert!(read(b"GET / SPDY/3\r\n\r\n").is_err());
+    assert!(
+        read(b"POST / HTTP/1.1\r\nContent-Length: 999999999999\r\n\r\n").is_err(),
+        "a body over the limit"
+    );
+    assert!(read(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n").is_err());
+}
+
+#[test]
+fn answers_have_a_length_or_chunks_and_a_head_request_gets_no_body() {
+    let mut conn = Conn::new(Pieces::new(b"", vec![1]), Vec::new());
+    conn.send(
+        200,
+        &[("Content-Type", "application/json".to_owned())],
+        b"{}",
+        false,
+    )
+    .unwrap();
+    conn.send(200, &[], b"OK", true).unwrap();
+    conn.send(204, &[], b"", false).unwrap();
+    {
+        let mut chunked = conn.chunked(200, &[]).unwrap();
+        chunked.write_all(b"hello").unwrap();
+        chunked.write_all(b"").unwrap();
+        chunked.write_all(&[b'x'; 300]).unwrap();
+        chunked.finish().unwrap();
+    }
+    let (stream, _) = conn
+        .hijack(true, "application/vnd.docker.raw-stream")
+        .unwrap();
+    let text = String::from_utf8(stream.written).unwrap();
+    let mut parts = text.split("HTTP/1.1 ");
+    assert_eq!(parts.next(), Some(""));
+    assert_eq!(
+        parts.next().unwrap(),
+        "200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+    );
+    assert_eq!(
+        parts.next().unwrap(),
+        "200 OK\r\nContent-Length: 2\r\n\r\n",
+        "HEAD: the length, not the body"
+    );
+    assert_eq!(parts.next().unwrap(), "204 No Content\r\n\r\n");
+    let chunked = parts.next().unwrap();
+    assert!(
+        chunked.starts_with("200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n12c\r\nxxx"),
+        "{chunked}"
+    );
+    assert!(chunked.ends_with("\r\n0\r\n\r\n"));
+    assert_eq!(
+        parts.next().unwrap(),
+        "101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"
+    );
+}
+
+#[test]
+fn a_hijack_hands_over_what_the_client_sent_after_its_request() {
+    let bytes = b"POST /containers/x/attach?stream=1&stdin=1 HTTP/1.1\r\nUpgrade: tcp\r\nConnection: Upgrade\r\n\r\ntyped early";
+    let mut conn = Conn::new(Pieces::new(bytes, vec![bytes.len()]), Vec::new());
+    let request = conn.request().unwrap().unwrap();
+    assert!(request.head.upgrade());
+    let (_, early) = conn.hijack(true, "x").unwrap();
+    assert_eq!(
+        early, b"typed early",
+        "nothing of the stream is lost to the request's reader"
+    );
+}
+
+#[test]
+fn headers_are_found_whatever_their_case() {
+    let (head, used) =
+        parse_head(b"GET /_ping HTTP/1.1\r\ncontent-LENGTH:  3 \r\nX: a: b\r\n\r\nabc")
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        (head.header("Content-Length"), head.header("x"), used),
+        (Some("3"), Some("a: b"), 53)
+    );
+    assert!(matches!(Body::of(&head).unwrap(), Body::Length(3)));
+    assert!(matches!(Body::of(&Head::default()).unwrap(), Body::None));
+    assert!(
+        parse_head(b"GET /_ping HTTP/1.1\r\nHost")
+            .unwrap()
+            .is_none()
+    );
+}
+
+proptest! {
+    /// However the bytes are cut up on the way, the same requests come out.
+    #[test]
+    fn any_cutting_of_the_bytes_gives_the_same_requests(sizes in proptest::collection::vec(1usize..40, 1..20)) {
+        prop_assert_eq!(three(sizes).0, three(vec![THREE.len()]).0);
+    }
+}

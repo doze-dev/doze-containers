@@ -1,0 +1,412 @@
+//! The rest of a container's life: stop, kill, wait, pause, rename, update, remove.
+
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+
+use doze_containers_proto::guest::Op;
+use doze_containers_proto::{ErrorCode, Fault};
+use doze_fs::fs::Fs;
+use doze_runspec::{Resources, RestartPolicy, parse_signal};
+
+use super::{Engine, fault, host};
+use crate::state::{ContainerRecord, Phase};
+
+/// What `wait` waits for, as Docker's API names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitFor {
+    /// Until it is not running (at once, if it is not).
+    NotRunning,
+    /// Until it next exits, even if it is not running now.
+    NextExit,
+    /// Until it is removed.
+    Removed,
+}
+
+fn not_running(record: &ContainerRecord) -> Fault {
+    fault(
+        ErrorCode::Conflict,
+        format!("Container {} is not running", record.id),
+    )
+}
+
+impl<F: Fs> Engine<F> {
+    /// One container, from stored state.
+    ///
+    /// # Errors
+    /// `not-found`.
+    pub fn inspect(&self, name: &str) -> Result<ContainerRecord, Fault> {
+        let inner = self.lock();
+        let id = super::resolve(&inner, name)?;
+        inner
+            .store
+            .containers
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| fault(ErrorCode::NotFound, format!("No such container: {name}")))
+    }
+
+    /// Every container, from stored state, newest first.
+    #[must_use]
+    pub fn list(&self) -> Vec<ContainerRecord> {
+        let mut all: Vec<ContainerRecord> =
+            self.lock().store.containers.values().cloned().collect();
+        all.sort_by(|a, b| {
+            b.created_ms
+                .cmp(&a.created_ms)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        all
+    }
+
+    /// Whether the container's process runs (asleep does not count).
+    pub(crate) fn is_up(record: &ContainerRecord) -> bool {
+        matches!(record.phase, Phase::Running | Phase::Paused) && !record.asleep
+    }
+
+    /// Waits until `done` says so about the container, or `patience` is over. `None`: the container is gone.
+    pub(crate) fn wait_until(
+        &self,
+        id: &str,
+        patience: Duration,
+        done: impl Fn(&super::Inner<F>, &ContainerRecord) -> bool,
+    ) -> Option<(ContainerRecord, bool)> {
+        let until = Instant::now() + patience;
+        let mut inner = self.lock();
+        loop {
+            let record = inner.store.containers.get(id)?.clone();
+            let now = Instant::now();
+            let finished = done(&inner, &record);
+            if finished || now >= until {
+                return Some((record, finished));
+            }
+            inner = self
+                .changed
+                .wait_timeout(inner, until - now)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// `container.stop`: the stop signal, then a kill after the grace.
+    ///
+    /// # Errors
+    /// `unchanged` if it is not running.
+    pub fn stop(
+        self: &Arc<Self>,
+        name: &str,
+        grace_secs: Option<u32>,
+    ) -> Result<ContainerRecord, Fault> {
+        let id = self.resolve(name)?;
+        let lock = self.container_lock(&id);
+        let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut record = self.inspect(&id)?;
+        if record.asleep {
+            return self.stop_sleeper(record);
+        }
+        if !Self::is_up(&record) {
+            return Err(fault(
+                ErrorCode::Unchanged,
+                "the container is already stopped",
+            ));
+        }
+        record.user_stopped = true;
+        self.lock()
+            .store
+            .put_container(record.clone(), false)
+            .map_err(host)?;
+        let Some(agent) = self.lock().agent.clone() else {
+            self.exited(&id, None, 255, false);
+            return self.inspect(&id);
+        };
+        if record.phase == Phase::Paused {
+            let _ = agent.call(Op::Thaw {
+                container: id.clone(),
+            });
+        }
+        let (signal, default_grace) = self.stop_rule(&record);
+        let grace = Duration::from_secs(u64::from(grace_secs.unwrap_or(default_grace)));
+        agent.call(Op::Signal {
+            container: id.clone(),
+            signal,
+            all: false,
+        })?;
+        self.emit_kill(&record, signal);
+        let down = |_: &super::Inner<F>, r: &ContainerRecord| !Self::is_up(r);
+        if let Some((_, false)) = self.wait_until(&id, grace, down) {
+            agent.call(Op::Signal {
+                container: id.clone(),
+                signal: 9,
+                all: true,
+            })?;
+            self.emit_kill(&record, 9);
+            if let Some((_, false)) = self.wait_until(&id, Duration::from_secs(10), down) {
+                return Err(fault(
+                    ErrorCode::Internal,
+                    format!("the container {} did not die of SIGKILL", record.name),
+                ));
+            }
+        }
+        let record = self.inspect(&id)?;
+        let mut inner = self.lock();
+        self.emit_container(&mut inner, &record, "stop");
+        Ok(record)
+    }
+
+    /// The signal that asks this container to stop and the seconds it then gets: the request's, the image's,
+    /// or SIGTERM and ten.
+    fn stop_rule(&self, record: &ContainerRecord) -> (i32, u32) {
+        let image = self
+            .lock()
+            .store
+            .images
+            .iter()
+            .find(|i| i.digest == record.image_digest)
+            .cloned();
+        let config = image.and_then(|i| self.image_config(&i).ok());
+        let from_image = config
+            .as_ref()
+            .map(|c| (c.config.stop_signal.clone(), c.config.stop_timeout));
+        let name = record.request.stop_signal.clone().or_else(|| {
+            from_image
+                .as_ref()
+                .map(|(s, _)| s.clone())
+                .filter(|s| !s.is_empty())
+        });
+        let signal = name
+            .and_then(|n| parse_signal(&n).ok())
+            .map_or(15, |s| i32::from(s.number()));
+        let secs = record
+            .request
+            .stop_timeout
+            .or_else(|| from_image.and_then(|(_, t)| t))
+            .unwrap_or(10);
+        (signal, u32::try_from(secs).unwrap_or(10))
+    }
+
+    /// Docker's `kill` event: a signal was sent, whoever asked.
+    fn emit_kill(&self, record: &ContainerRecord, signal: i32) {
+        let mut shown = record.clone();
+        shown
+            .request
+            .labels
+            .insert("signal".into(), signal.to_string());
+        let mut inner = self.lock();
+        self.emit_container(&mut inner, &shown, "kill");
+    }
+
+    /// `container.signal`.
+    ///
+    /// # Errors
+    /// `invalid` for a signal that is not one, `conflict` for a container that is not running.
+    pub fn kill(self: &Arc<Self>, name: &str, signal: &str) -> Result<(), Fault> {
+        let number = i32::from(
+            parse_signal(signal)
+                .map_err(|e| fault(ErrorCode::Invalid, e.to_string()))?
+                .number(),
+        );
+        let mut record = self.inspect(name)?;
+        let refused = |record: &ContainerRecord| {
+            let message = format!(
+                "cannot kill container: {name}: container {} is not running",
+                record.id
+            );
+            fault(ErrorCode::Conflict, message)
+        };
+        if !Self::is_up(&record) {
+            return Err(refused(&record));
+        }
+        let agent = self.lock().agent.clone().ok_or_else(|| refused(&record))?;
+        if matches!(number, 2 | 3 | 9 | 15) || number == self.stop_rule(&record).0 {
+            record.user_stopped = true;
+            self.lock()
+                .store
+                .put_container(record.clone(), false)
+                .map_err(host)?;
+        }
+        if record.phase == Phase::Paused && number == 9 {
+            let _ = agent.call(Op::Thaw {
+                container: record.id.clone(),
+            });
+        }
+        agent.call(Op::Signal {
+            container: record.id.clone(),
+            signal: number,
+            all: number == 9,
+        })?;
+        self.emit_kill(&record, number);
+        Ok(())
+    }
+
+    /// `wait`: blocks until the container is as `what` says, and answers its exit code. `gone` is asked now and
+    /// then; when it says the client has left, the wait ends with `cancelled`.
+    ///
+    /// # Errors
+    /// `not-found`, `cancelled`.
+    pub fn wait(&self, name: &str, what: WaitFor, gone: &dyn Fn() -> bool) -> Result<i32, Fault> {
+        let id = self.resolve(name)?;
+        let exits_before = self.lock().runtime.get(&id).map_or(0, |r| r.exits);
+        loop {
+            let done = |inner: &super::Inner<F>, r: &ContainerRecord| match what {
+                WaitFor::NotRunning => !Self::is_up(r),
+                WaitFor::NextExit => {
+                    inner.runtime.get(&id).map_or(0, |r| r.exits) > exits_before && !Self::is_up(r)
+                }
+                WaitFor::Removed => false,
+            };
+            match self.wait_until(&id, Duration::from_millis(200), done) {
+                None => return Ok(self.lock().departed.get(&id).copied().unwrap_or(0)),
+                Some((record, true)) => return Ok(record.exit_code.unwrap_or(0)),
+                Some((_, false)) => {}
+            }
+            if gone() {
+                return Err(fault(ErrorCode::Cancelled, "the client went away"));
+            }
+        }
+    }
+
+    /// `pause` and `unpause`: the container's cgroup is frozen or thawed.
+    ///
+    /// # Errors
+    /// `conflict`, in Docker's words, for a container in the wrong state.
+    pub fn pause(self: &Arc<Self>, name: &str, pause: bool) -> Result<(), Fault> {
+        let id = self.resolve(name)?;
+        let lock = self.container_lock(&id);
+        let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut record = self.inspect(&id)?;
+        let wrong = match (pause, record.phase, record.asleep) {
+            (true, Phase::Running, false) | (false, Phase::Paused, false) => None,
+            (true, Phase::Paused, false) => Some(format!("Container {id} is already paused")),
+            (false, Phase::Running, false) => Some(format!("Container {id} is not paused")),
+            _ => Some(format!("Container {id} is not running")),
+        };
+        if let Some(message) = wrong {
+            return Err(fault(ErrorCode::Conflict, message));
+        }
+        let agent = self
+            .lock()
+            .agent
+            .clone()
+            .ok_or_else(|| not_running(&record))?;
+        agent.call(if pause {
+            Op::Freeze {
+                container: id.clone(),
+            }
+        } else {
+            Op::Thaw {
+                container: id.clone(),
+            }
+        })?;
+        record.phase = if pause { Phase::Paused } else { Phase::Running };
+        let mut inner = self.lock();
+        inner
+            .store
+            .put_container(record.clone(), false)
+            .map_err(host)?;
+        self.emit_container(&mut inner, &record, if pause { "pause" } else { "unpause" });
+        Ok(())
+    }
+
+    /// `rename`.
+    ///
+    /// # Errors
+    /// `conflict` for a name that is taken, `invalid` for one that is not a name.
+    pub fn rename(&self, name: &str, new: &str) -> Result<(), Fault> {
+        let new = new.strip_prefix('/').unwrap_or(new);
+        let mut inner = self.lock();
+        let id = super::resolve(&inner, name)?;
+        if let Some(other) = inner.store.containers.values().find(|c| c.name == new) {
+            let message = format!(
+                "Conflict. The container name \"/{new}\" is already in use by container \"{}\". You have to remove (or rename) that container to be able to reuse that name.",
+                other.id
+            );
+            return Err(fault(ErrorCode::Conflict, message));
+        }
+        let fine = new.len() > 1
+            && new
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+        if !fine {
+            return Err(fault(
+                ErrorCode::Invalid,
+                format!(
+                    "Invalid container name ({new}), only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed"
+                ),
+            ));
+        }
+        let Some(mut record) = inner.store.containers.get(&id).cloned() else {
+            return Err(fault(
+                ErrorCode::NotFound,
+                format!("No such container: {name}"),
+            ));
+        };
+        let mut shown = record.clone();
+        shown
+            .request
+            .labels
+            .insert("oldName".into(), format!("/{}", record.name));
+        record.name = new.to_owned();
+        shown.name = new.to_owned();
+        inner.store.put_container(record, true).map_err(host)?;
+        self.emit_container(&mut inner, &shown, "rename");
+        Ok(())
+    }
+
+    /// `update`: the restart policy and the limits are stored. A running container's cgroup is not changed (the
+    /// agent has no request for it); the new limits apply from its next start, and the answer says so.
+    ///
+    /// # Errors
+    /// `not-found`.
+    pub fn update(
+        &self,
+        name: &str,
+        restart: Option<RestartPolicy>,
+        resources: Option<Resources>,
+    ) -> Result<Vec<String>, Fault> {
+        let mut inner = self.lock();
+        let id = super::resolve(&inner, name)?;
+        let Some(mut record) = inner.store.containers.get(&id).cloned() else {
+            return Err(fault(
+                ErrorCode::NotFound,
+                format!("No such container: {name}"),
+            ));
+        };
+        let mut warnings = Vec::new();
+        if let Some(restart) = restart {
+            record.request.restart = restart;
+        }
+        if let Some(resources) = resources {
+            if Self::is_up(&record) && resources != record.request.resources {
+                warnings.push(
+                    "Doze Containers applies new limits at the container's next start".to_owned(),
+                );
+            }
+            record.request.resources = resources;
+        }
+        inner
+            .store
+            .put_container(record.clone(), true)
+            .map_err(host)?;
+        self.emit_container(&mut inner, &record, "update");
+        Ok(warnings)
+    }
+
+    /// `restart`: stop (if it runs), then start.
+    ///
+    /// # Errors
+    /// What `stop` and `start` refuse, but for "already stopped".
+    pub fn restart(
+        self: &Arc<Self>,
+        name: &str,
+        grace_secs: Option<u32>,
+    ) -> Result<ContainerRecord, Fault> {
+        match self.stop(name, grace_secs) {
+            Ok(_) => {}
+            Err(f) if f.code == ErrorCode::Unchanged => {}
+            Err(f) => return Err(f),
+        }
+        let record = self.start(name)?;
+        let mut inner = self.lock();
+        self.emit_container(&mut inner, &record, "restart");
+        Ok(record)
+    }
+}

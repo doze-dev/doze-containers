@@ -1,0 +1,217 @@
+//! Containers: list, create, inspect, and the calls that move one through its life.
+
+use doze_dockerapi::body::{ContainerCreateRequest, ContainerUpdateRequest};
+use doze_dockerapi::route::ListParams;
+use doze_dockerapi::{ApiError, Route};
+use doze_fs::fs::Fs;
+use doze_runspec::{Resources, RestartPolicy};
+use serde_json::json;
+
+use super::create::{labels, spec};
+use super::{Exchange, api_error, inspect, not_yet};
+use crate::state::ContainerRecord;
+
+/// Docker's `name` filter: a pattern found anywhere in the name (with its slash), `^` and `$` holding it to an end.
+fn named(patterns: &[String], name: &str) -> bool {
+    let full = format!("/{name}");
+    patterns.is_empty()
+        || patterns.iter().any(|pattern| {
+            let (at_start, rest) = pattern
+                .strip_prefix('^')
+                .map_or((false, pattern.as_str()), |r| (true, r));
+            let (at_end, rest) = rest.strip_suffix('$').map_or((false, rest), |r| (true, r));
+            let fits = |hay: &str| match (at_start, at_end) {
+                (true, true) => hay == rest,
+                (true, false) => hay.starts_with(rest),
+                (false, true) => hay.ends_with(rest),
+                (false, false) => hay.contains(rest),
+            };
+            fits(&full) || fits(name)
+        })
+}
+
+fn listed<F: Fs>(x: &Exchange<'_, F>, params: &ListParams) -> Vec<ContainerRecord> {
+    let filters = &params.filters;
+    let mut all = x.engine.list();
+    let any_status = filters.contains("status");
+    all.retain(|c| {
+        let word = inspect::state_word(c);
+        let shown = params.all || any_status || params.limit.is_some() || matches!(word, "running" | "paused");
+        let labels = labels(c);
+        shown
+            && filters.exact_match("status", word)
+            && named(filters.get("name"), &c.name)
+            && (filters.get("id").is_empty() || filters.get("id").iter().any(|p| c.id.starts_with(p.as_str())))
+            && filters.match_kv_list("label", &labels)
+            && (filters.get("ancestor").is_empty() || filters.get("ancestor").iter().any(|a| *a == c.image || c.image.starts_with(&format!("{a}:"))))
+            && (filters.get("exited").is_empty() || filters.get("exited").iter().any(|code| word == "exited" && c.exit_code.map(|e| e.to_string()).as_deref() == Some(code.as_str())))
+            && (filters.get("volume").is_empty() || c.request.mounts.iter().any(|m| matches!(m, doze_runspec::Mount::Volume { name: Some(n), .. } if filters.get("volume").contains(n))))
+    });
+    if let Some(limit) = params
+        .limit
+        .and_then(|l| usize::try_from(l).ok())
+        .filter(|l| *l > 0)
+    {
+        all.truncate(limit);
+    }
+    all
+}
+
+fn update<F: Fs>(x: &mut Exchange<'_, F>, id: &str) -> Result<(), ApiError> {
+    let body: ContainerUpdateRequest = x.parse()?;
+    let record = x.engine.inspect(id).map_err(api_error)?;
+    let restart = match body
+        .restart_policy
+        .as_ref()
+        .map(|p| (p.name.as_str(), p.maximum_retry_count))
+    {
+        None | Some(("", _)) => None,
+        Some(("no", _)) => Some(RestartPolicy::No),
+        Some(("always", _)) => Some(RestartPolicy::Always),
+        Some(("unless-stopped", _)) => Some(RestartPolicy::UnlessStopped),
+        Some(("on-failure", n)) => Some(RestartPolicy::OnFailure {
+            max_retries: u32::try_from(n).unwrap_or(0),
+        }),
+        Some((other, _)) => {
+            return Err(ApiError::BadRequest(format!(
+                "invalid restart policy: unknown policy '{other}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'"
+            )));
+        }
+    };
+    let old = &record.request.resources;
+    let pick = |new: i64, old: i64| if new == 0 { old } else { new };
+    let resources = Resources {
+        memory: pick(body.memory, old.memory),
+        memory_swap: pick(body.memory_swap, old.memory_swap),
+        memory_reservation: pick(body.memory_reservation, old.memory_reservation),
+        nano_cpus: pick(body.nano_cpus, old.nano_cpus),
+        cpu_shares: pick(body.cpu_shares, old.cpu_shares),
+        cpuset_cpus: if body.cpuset_cpus.is_empty() {
+            old.cpuset_cpus.clone()
+        } else {
+            body.cpuset_cpus.clone()
+        },
+        pids_limit: body.pids_limit.or(old.pids_limit),
+        ..old.clone()
+    };
+    let warnings = x
+        .engine
+        .update(id, restart, Some(resources))
+        .map_err(api_error)?;
+    x.json(200, &json!({ "Warnings": warnings }))
+}
+
+fn create<F: Fs>(x: &mut Exchange<'_, F>, name: Option<String>) -> Result<(), ApiError> {
+    let body: ContainerCreateRequest = x.parse()?;
+    let raw = serde_json::from_slice(&x.body).unwrap_or_else(|_| json!({}));
+    if body.config.image.is_empty() {
+        return Err(ApiError::BadRequest("no image specified".to_owned()));
+    }
+    let spec = spec(name, &body, raw)?;
+    let mut warnings = Vec::new();
+    if !spec.request.ports.is_empty() {
+        warnings.push("Doze Containers records published ports and does not open them yet: container networking is not wired to the engine".to_owned());
+    }
+    let record = x.engine.create(spec).map_err(api_error)?;
+    x.json(201, &json!({ "Id": record.id, "Warnings": warnings }))
+}
+
+/// The calls that move a container and answer nothing: 204.
+fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
+    let engine = x.engine;
+    let secs = |timeout: Option<i64>| timeout.and_then(|t| u32::try_from(t).ok());
+    match route {
+        Route::ContainerStart { id, .. } => {
+            let id = engine.resolve(&id).map_err(api_error)?;
+            if engine.inspect(&id).map_err(api_error)?.asleep {
+                engine.rouse(&id).map_err(api_error)?;
+            } else {
+                engine.start(&id).map_err(api_error)?;
+            }
+        }
+        Route::ContainerStop { id, params } => {
+            drop(engine.stop(&id, secs(params.timeout)).map_err(api_error)?)
+        }
+        Route::ContainerRestart { id, params } => drop(
+            engine
+                .restart(&id, secs(params.timeout))
+                .map_err(api_error)?,
+        ),
+        Route::ContainerKill { id, signal } => engine
+            .kill(&id, signal.as_deref().unwrap_or("SIGKILL"))
+            .map_err(api_error)?,
+        Route::ContainerRemove { id, params } => engine
+            .remove(&id, params.force, params.volumes)
+            .map_err(api_error)?,
+        Route::ContainerRename { id, name } => engine.rename(&id, &name).map_err(api_error)?,
+        Route::ContainerPause { id } => engine.pause(&id, true).map_err(api_error)?,
+        Route::ContainerUnpause { id } => engine.pause(&id, false).map_err(api_error)?,
+        other => return Err(absent(&other)),
+    }
+    x.empty(204);
+    Ok(())
+}
+
+/// The 501 of each call the engine has nothing behind, saying what it waits for.
+fn absent(route: &Route) -> ApiError {
+    match route {
+        Route::Build(_) | Route::Grpc | Route::Session => not_yet(
+            "builds",
+            "BuildKit run as a container, which needs container networking",
+        ),
+        Route::ContainerArchiveGet { .. }
+        | Route::ContainerArchiveHead { .. }
+        | Route::ContainerArchivePut { .. } => not_yet(
+            "`docker cp`",
+            "an agent request that reads and writes a container's files",
+        ),
+        Route::ContainerExport { .. } | Route::ContainerChanges { .. } | Route::Commit(_) => {
+            not_yet(
+                "export, diff and commit",
+                "an agent request that reads a container's writable layer",
+            )
+        }
+        Route::ImageGet(_) | Route::ImageLoad(_) | Route::ImagePush { .. } => not_yet(
+            "image save, load and push",
+            "the engine's image store only pulls",
+        ),
+        _ => not_yet("this call", "nothing in the engine is behind it"),
+    }
+}
+
+pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
+    let engine = x.engine;
+    match route {
+        Route::ContainerList(params) => {
+            let all: Vec<_> = listed(x, &params)
+                .iter()
+                .map(|c| inspect::summary(engine, c))
+                .collect();
+            x.json(200, &all)
+        }
+        Route::ContainerCreate(params) => create(x, params.name),
+        Route::ContainerInspect { id, .. } => {
+            let record = engine.inspect(&id).map_err(api_error)?;
+            x.json(200, &inspect::container(engine, &record))
+        }
+        Route::ContainerUpdate { id } => update(x, &id),
+        Route::ContainerPrune(_) => {
+            let stopped: Vec<_> = engine
+                .list()
+                .into_iter()
+                .filter(|c| matches!(inspect::state_word(c), "exited" | "created"))
+                .collect();
+            for container in &stopped {
+                engine
+                    .remove(&container.id, false, true)
+                    .map_err(api_error)?;
+            }
+            let ids: Vec<_> = stopped.iter().map(|c| c.id.clone()).collect();
+            x.json(
+                200,
+                &json!({ "ContainersDeleted": ids, "SpaceReclaimed": 0 }),
+            )
+        }
+        other => moved(x, other),
+    }
+}

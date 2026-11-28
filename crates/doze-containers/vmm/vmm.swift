@@ -1,0 +1,337 @@
+// doze-vmm: the process that owns one Virtualization.framework VM for the Doze Containers engine.
+//
+//   doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--cpus N] [--no-net]
+//
+// One process per VM. The engine daemon starts it and may then exit: this process and the VM stay, and the next
+// daemon finds them by the sockets in DIR.
+//
+//   DIR/vmm.lock            held (flock) for as long as this process lives: one helper per run directory
+//   DIR/vmm.sock            the admin channel: one JSON line in, one JSON line out, per connection
+//                             {"op":"status"}            -> {"ok":true,"state":"running","pid":N,"vm_pid":N,
+//                                                           "footprint_bytes":N,"started_ms":N,"deadline_ms":N|null}
+//                             {"op":"stop","grace_ms":N} -> {"ok":true}  asks the agent to shut down (its own
+//                                                           connection to the control port), stops the VM hard
+//                                                           after the grace, then exits
+//                             {"op":"deadline","at_ms":N|null} -> {"ok":true}  stop as above at that time unless
+//                                                           told otherwise: how a daemon that exits leaves a warm
+//                                                           VM to sleep on time with nobody watching
+//   DIR/agent-control.sock  the guest agent's vsock port 10240 (the guest protocol)
+//   DIR/agent-streams.sock  port 10241 (one connection per process's streams)
+//   DIR/console.log         the kernel's messages and the agent's log
+//
+// The VM: our kernel and the agent as its initramfs; DISK read-write with the serial `doze-data`; the directory
+// --layers as a read-only virtio-fs share with the tag `doze-layers` (spikes/e0-containers/engine/LAYERS.md);
+// a NAT network device unless --no-net; a vsock device.
+//
+// Exit codes: 0 the guest powered off or was stopped; 1 it could not start; 3 the guest died; 64 usage;
+// 75 another helper holds this run directory.
+import Foundation
+import Virtualization
+
+// The VM's memory lives in an XPC service process, which is found by asking which process is "responsible" for
+// it. A process started from a shell or a daemon inherits its responsible process, so this one executes itself
+// again as its own; after that the VM's service is the one whose responsible process is this pid.
+if getenv("DOZE_VMM_DISCLAIMED") == nil, let path = Bundle.main.executablePath {
+    setenv("DOZE_VMM_DISCLAIMED", "1", 1)
+    var attr: posix_spawnattr_t? = nil
+    posix_spawnattr_init(&attr)
+    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETEXEC))
+    typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
+    if let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") {
+        _ = unsafeBitCast(symbol, to: Disclaim.self)(&attr, 1)
+    }
+    let arguments: [UnsafeMutablePointer<CChar>?] = CommandLine.arguments.map { strdup($0) } + [nil]
+    posix_spawn(nil, path, nil, &attr, arguments, environ)
+}
+
+signal(SIGPIPE, SIG_IGN)
+func log(_ text: String) { FileHandle.standardError.write("vmm: \(text)\n".data(using: .utf8)!) }
+func fail(_ text: String, _ code: Int32) -> Never { log(text); cleanup(); exit(code) }
+func nowMs() -> UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) }
+
+var options: [String: String] = [:]
+var flags = Set<String>()
+do {
+    var i = 1
+    let a = CommandLine.arguments
+    while i < a.count {
+        if a[i] == "--no-net" { flags.insert(a[i]); i += 1 } else if i + 1 < a.count { options[a[i]] = a[i + 1]; i += 2 } else { i += 1 }
+    }
+}
+guard let run = options["--run"], let kernel = options["--kernel"], let initrd = options["--initrd"],
+      let data = options["--data"], let layers = options["--layers"] else {
+    FileHandle.standardError.write("usage: doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--cpus N] [--no-net]\n".data(using: .utf8)!)
+    exit(64)
+}
+let sockets = ["vmm.sock", "agent-control.sock", "agent-streams.sock"].map { run + "/" + $0 }
+var owner = false
+func cleanup() { if owner { for path in sockets { unlink(path) } } }
+
+// One helper per run directory. The lock dies with the process, so a crashed helper leaves nothing to clear but
+// its sockets, which the next one unlinks once it holds the lock.
+let lock = open(run + "/vmm.lock", O_CREAT | O_RDWR, 0o600)
+guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { fail("another helper holds \(run)", 75) }
+owner = true
+_ = "\(getpid())\n".withCString { pwrite(lock, $0, strlen($0), 0) }
+
+let cfg = VZVirtualMachineConfiguration()
+cfg.platform = VZGenericPlatformConfiguration()
+cfg.cpuCount = max(1, min(Int(options["--cpus"] ?? "") ?? 2, VZVirtualMachineConfiguration.maximumAllowedCPUCount))
+cfg.memorySize = UInt64(options["--memory"] ?? "") .map { $0 << 20 } ?? (2048 << 20)
+let loader = VZLinuxBootLoader(kernelURL: URL(fileURLWithPath: kernel))
+loader.initialRamdiskURL = URL(fileURLWithPath: initrd)
+loader.commandLine = "console=hvc0 rdinit=/init quiet"
+cfg.bootLoader = loader
+let consoleLog = open(run + "/console.log", O_CREAT | O_WRONLY | O_TRUNC, 0o600)
+let console = VZVirtioConsoleDeviceSerialPortConfiguration()
+console.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: FileHandle(fileDescriptor: consoleLog))
+cfg.serialPorts = [console]
+cfg.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+cfg.socketDevices = [VZVirtioSocketDeviceConfiguration()]
+if !flags.contains("--no-net") {
+    let network = VZVirtioNetworkDeviceConfiguration()
+    network.attachment = VZNATNetworkDeviceAttachment()
+    cfg.networkDevices = [network]
+}
+let share = VZVirtioFileSystemDeviceConfiguration(tag: "doze-layers")
+share.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileURLWithPath: layers), readOnly: true))
+cfg.directorySharingDevices = [share]
+do {
+    // The data disk: its writes are on the host's disk when the guest is told so (fsync); the host's cache may
+    // hold the rest (crates/doze-guest/NOTES.md, "The transport", point 5).
+    let attachment = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: data), readOnly: false, cachingMode: .cached, synchronizationMode: .fsync)
+    let disk = VZVirtioBlockDeviceConfiguration(attachment: attachment)
+    disk.blockDeviceIdentifier = "doze-data"
+    cfg.storageDevices = [disk]
+    try cfg.validate()
+} catch { fail("configuration refused: \(error)", 1) }
+
+final class Watch: NSObject, VZVirtualMachineDelegate {
+    func guestDidStop(_ virtualMachine: VZVirtualMachine) { log("the guest powered off"); cleanup(); exit(0) }
+    func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) { fail("the guest stopped: \(error)", 3) }
+}
+let watch = Watch()
+let vm = VZVirtualMachine(configuration: cfg)
+vm.delegate = watch
+var state = "starting"
+let startedMs = nowMs()
+var deadlineMs: UInt64? = nil
+var stopping = false
+
+// ---- memory ------------------------------------------------------------------------------------------------
+
+typealias Responsible = @convention(c) (pid_t) -> pid_t
+let responsible: Responsible? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid").map { unsafeBitCast($0, to: Responsible.self) }
+var knownVmPid: pid_t? = nil
+/// The XPC service that holds the guest's memory.
+func vmPid() -> pid_t? {
+    if let known = knownVmPid, kill(known, 0) == 0 { return known }
+    var pids = [pid_t](repeating: 0, count: 16384)
+    let n = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+    for pid in pids.prefix(Int(max(n, 0))) where pid > 1 {
+        var name = [CChar](repeating: 0, count: 256)
+        proc_name(pid, &name, 256)
+        if String(cString: name).hasPrefix("com.apple.Virtualization"), responsible?(pid) == getpid() { knownVmPid = pid; return pid }
+    }
+    return nil
+}
+/// What `footprint -p` reports for a process: its physical footprint.
+func footprintOf(_ pid: pid_t) -> UInt64 {
+    var info = rusage_info_v4()
+    let ok = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+    }
+    return ok == 0 ? info.ri_phys_footprint : 0
+}
+
+// ---- vsock ports as Unix sockets (as spikes/e0-containers/guest-boot/boot.swift) -----------------------------
+
+func copy(_ from: Int32, _ to: Int32) {
+    let size = 256 * 1024
+    let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
+    defer { buffer.deallocate() }
+    outer: while true {
+        let n = read(from, buffer, size)
+        if n == 0 { break }
+        if n < 0 { if errno == EINTR { continue }; break }
+        var sent = 0
+        while sent < n {
+            let w = write(to, buffer + sent, n - sent)
+            if w < 0 { if errno == EINTR { continue }; break outer }
+            sent += w
+        }
+    }
+    shutdown(to, SHUT_WR)
+}
+final class Flag { var set = false; var gone = false }
+/// After the client's bytes have ended: if the client is gone altogether, closes the guest's connection both ways
+/// so the agent keeps the output for whoever connects next. macOS reports a hang-up only to a poll that asks for
+/// something, so this asks whether it may write and looks again 20 ms later.
+func watchForGone(_ client: Int32, _ guest: Int32, _ over: Flag) {
+    while !over.set {
+        usleep(20_000)
+        var p = pollfd(fd: client, events: Int16(POLLOUT), revents: 0)
+        if poll(&p, 1, 0) > 0 && (p.revents & Int16(POLLHUP | POLLERR | POLLNVAL)) != 0 {
+            over.gone = true
+            shutdown(guest, SHUT_RDWR)
+            return
+        }
+    }
+}
+func bridge(_ client: Int32, _ connection: VZVirtioSocketConnection) {
+    let guest = dup(connection.fileDescriptor)
+    let both = DispatchGroup()
+    let over = Flag()
+    both.enter()
+    Thread.detachNewThread { copy(client, guest); both.leave(); watchForGone(client, guest, over) }
+    both.enter()
+    Thread.detachNewThread { copy(guest, client); both.leave() }
+    both.notify(queue: .main) {
+        over.set = true
+        let end = { close(client); close(guest); connection.close() }
+        if over.gone { end() } else { DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120), execute: end) }
+    }
+}
+/// One vsock connection to the guest's port, tried again every 2 ms while the guest does not listen yet
+/// (the framework has no event for "the guest now listens").
+func dial(_ port: UInt32, until deadline: Date, _ done: @escaping (VZVirtioSocketConnection?) -> Void) {
+    DispatchQueue.main.async {
+        guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { done(nil); return }
+        device.connect(toPort: port) { result in
+            switch result {
+            case .success(let connection): done(connection)
+            case .failure:
+                if Date() < deadline { DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2)) { dial(port, until: deadline, done) } } else { done(nil) }
+            }
+        }
+    }
+}
+func listenUnix(_ path: String) -> Int32 {
+    unlink(path)
+    let listener = socket(AF_UNIX, SOCK_STREAM, 0)
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else { fail("socket path too long: \(path)", 64) }
+    withUnsafeMutableBytes(of: &address.sun_path) { raw in raw.copyBytes(from: path.utf8) }
+    let bound = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    guard bound == 0, listen(listener, 256) == 0 else { fail("cannot listen on \(path): \(String(cString: strerror(errno)))", 1) }
+    chmod(path, 0o600)
+    return listener
+}
+func expose(_ port: UInt32, at path: String) {
+    let listener = listenUnix(path)
+    Thread.detachNewThread {
+        while true {
+            let client = accept(listener, nil, nil)
+            if client < 0 { continue }
+            dial(port, until: Date().addingTimeInterval(15)) { connection in
+                if let connection = connection { bridge(client, connection) } else { close(client) }
+            }
+        }
+    }
+}
+
+// ---- stopping ----------------------------------------------------------------------------------------------
+
+/// Asks the agent to shut down over a control connection of this process's own (the daemon has closed its own,
+/// or is gone), and stops the VM hard if the guest has not powered off after the grace.
+func stop(graceMs: Int) {
+    DispatchQueue.main.async {
+        if stopping { return }
+        stopping = true
+        state = "stopping"
+        dial(10240, until: Date().addingTimeInterval(Double(graceMs) / 1000)) { connection in
+            guard let connection = connection else { return }
+            let fd = connection.fileDescriptor
+            let text = "{\"proto\":1,\"peer\":\"vmm\"}\n{\"id\":1,\"op\":\"shutdown\"}\n"
+            _ = text.withCString { write(fd, $0, strlen($0)) }
+            // Keep the connection until the guest is gone: the agent answers `done` on it as its last frame.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(graceMs)) { connection.close() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(graceMs)) {
+            log("the guest did not power off in \(graceMs) ms; stopping it")
+            vm.stop { _ in cleanup(); exit(0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { cleanup(); exit(0) }
+        }
+    }
+}
+var deadlineGeneration = 0
+func setDeadline(_ at: UInt64?) {
+    DispatchQueue.main.async {
+        deadlineMs = at
+        deadlineGeneration += 1
+        let generation = deadlineGeneration
+        guard let at = at else { return }
+        let now = nowMs()
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(at > now ? at - now : 0))) {
+            if generation == deadlineGeneration { log("the warm window ended with nobody watching"); stop(graceMs: 3000) }
+        }
+    }
+}
+
+// ---- the admin channel ---------------------------------------------------------------------------------------
+
+func admin(_ line: Data) -> [String: Any] {
+    guard let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], let op = request["op"] as? String else {
+        return ["ok": false, "error": "not a request"]
+    }
+    switch op {
+    case "status":
+        let child = vmPid()
+        return ["ok": true, "state": state, "pid": Int(getpid()), "vm_pid": child.map { Int($0) } ?? 0,
+                "footprint_bytes": footprintOf(getpid()) + (child.map(footprintOf) ?? 0), "started_ms": startedMs,
+                "deadline_ms": deadlineMs.map { $0 as Any } ?? NSNull()]
+    case "stop":
+        stop(graceMs: (request["grace_ms"] as? Int) ?? 3000)
+        return ["ok": true]
+    case "deadline":
+        setDeadline((request["at_ms"] as? NSNumber)?.uint64Value)
+        return ["ok": true]
+    default:
+        return ["ok": false, "error": "unknown op \(op)"]
+    }
+}
+func serveAdmin(_ path: String) {
+    let listener = listenUnix(path)
+    Thread.detachNewThread {
+        while true {
+            let client = accept(listener, nil, nil)
+            if client < 0 { continue }
+            Thread.detachNewThread {
+                var line = Data()
+                var byte: UInt8 = 0
+                while line.count < 4096, read(client, &byte, 1) == 1, byte != 10 { line.append(byte) }
+                var answer = (try? JSONSerialization.data(withJSONObject: admin(line))) ?? Data("{\"ok\":false}".utf8)
+                answer.append(10)
+                answer.withUnsafeBytes { _ = write(client, $0.baseAddress, answer.count) }
+                close(client)
+            }
+        }
+    }
+}
+
+expose(10240, at: sockets[1])
+expose(10241, at: sockets[2])
+// The one line on standard output, which the daemon that started this process reads through a pipe: the agent's
+// sockets are bound, so it may connect now (the connection waits in the bridge until the agent listens).
+print("!listening")
+fflush(stdout)
+for s in [SIGTERM, SIGINT] {
+    signal(s, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: s, queue: .main)
+    source.setEventHandler { stop(graceMs: 3000) }
+    source.resume()
+    _ = Unmanaged.passRetained(source as AnyObject)
+}
+vm.start { result in
+    switch result {
+    case .failure(let error): fail("start failed: \(error)", 1)
+    case .success:
+        state = "running"
+        // The admin socket appears only now: a daemon that finds it knows the framework accepted the VM.
+        serveAdmin(sockets[0])
+    }
+}
+RunLoop.main.run()

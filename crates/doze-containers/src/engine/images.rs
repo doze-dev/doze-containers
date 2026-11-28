@@ -1,0 +1,327 @@
+//! Images: pulled on the host, each layer converted to EROFS as it arrives, removed when nothing uses them.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use doze_containers_proto::control::ImageView;
+use doze_containers_proto::{ErrorCode, Fault};
+use doze_fs::fs::{Fs, read_file};
+use doze_oci::{
+    Digest, HttpRequest, HttpResponse, Platform, Progress, Puller, Reference, Transport,
+};
+
+use super::convert::Converter;
+use super::{Engine, fault, host};
+use crate::state::images::{find, settle};
+use crate::state::{DockerEvent, ImageRecord, What};
+use crate::util::now_ms;
+
+/// A step of a pull.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullEvent {
+    /// The manifest is known.
+    Resolved {
+        /// Layers in the image.
+        layers: usize,
+        /// Bytes to fetch in all.
+        bytes: u64,
+    },
+    /// A layer moved on: `cached`, `fetching`, `fetched`, `converting` or `done`.
+    Layer {
+        /// The layer's blob.
+        digest: Digest,
+        /// Where it is.
+        state: &'static str,
+        /// Its size, when the step knows it.
+        bytes: u64,
+    },
+}
+
+struct Via<'a>(&'a (dyn Transport + Send + Sync));
+
+impl Transport for Via<'_> {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, doze_oci::Error> {
+        self.0.send(request)
+    }
+}
+
+/// Docker's refusal to remove an image a container uses.
+fn in_use(name: &str, image: &ImageRecord, user: &str, force: bool) -> Fault {
+    let short = |s: &str| s.get(..12).unwrap_or(s).to_owned();
+    let (image, user) = (short(image.config.hex()), short(user));
+    let message = if force {
+        format!(
+            "conflict: unable to delete {image} (cannot be forced) - image is being used by a container {user}"
+        )
+    } else {
+        format!(
+            "conflict: unable to remove repository reference \"{name}\" (must force) - container {user} is using its referenced image {image}"
+        )
+    };
+    fault(ErrorCode::Conflict, message)
+}
+
+fn pull_fault(e: &doze_oci::Error) -> Fault {
+    let code = match e {
+        doze_oci::Error::BadReference(_)
+        | doze_oci::Error::BadPlatform(_)
+        | doze_oci::Error::BadDigest(_) => ErrorCode::Invalid,
+        _ => ErrorCode::Registry,
+    };
+    fault(code, e.to_string())
+}
+
+impl<F: Fs> Engine<F> {
+    /// `image.pull`: fetches what the store lacks, converts each layer as it arrives, and records the image. On
+    /// the host only: the VM is not woken. A pull that failed part-way starts again from the blobs and the
+    /// conversions that were finished.
+    ///
+    /// # Errors
+    /// `invalid` for a reference that is not one, `registry` for anything the registry or the image is at fault
+    /// for, `host` for the disk.
+    pub fn pull(
+        &self,
+        reference: &str,
+        platform: Option<Platform>,
+        progress: &mut dyn FnMut(PullEvent),
+    ) -> Result<ImageRecord, Fault> {
+        let parsed: Reference = reference
+            .parse()
+            .map_err(|_| fault(ErrorCode::Invalid, "invalid reference format"))?;
+        let platform = platform.unwrap_or_else(Platform::host_linux);
+        let _one = self
+            .pulling
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let known = read_file(&self.fs, &self.config.state().join("diffids.json")).map_err(host)?;
+        let mut converter = Converter {
+            engine: self,
+            layers_dir: self.config.layers(),
+            diff_ids: known
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default(),
+            done: Vec::new(),
+            dirs: None,
+            failed: None,
+        };
+        let via = Via(&*self.transport);
+        let pulled =
+            Puller::new(&via, &self.blobs).pull(&parsed, &platform, &mut |step| match step {
+                Progress::Resolved { layers, bytes } => {
+                    progress(PullEvent::Resolved { layers, bytes })
+                }
+                Progress::Cached(digest) => {
+                    progress(PullEvent::Layer {
+                        digest: digest.clone(),
+                        state: "cached",
+                        bytes: 0,
+                    });
+                    converter.layer(&digest, progress);
+                }
+                Progress::Fetching(digest, bytes) => progress(PullEvent::Layer {
+                    digest,
+                    state: "fetching",
+                    bytes,
+                }),
+                Progress::Fetched(digest) => {
+                    progress(PullEvent::Layer {
+                        digest: digest.clone(),
+                        state: "fetched",
+                        bytes: 0,
+                    });
+                    converter.layer(&digest, progress);
+                }
+            });
+        let pulled = pulled.map_err(|e| pull_fault(&e))?;
+        if let Some(why) = converter.failed {
+            return Err(why);
+        }
+        let converted: Vec<&Digest> = converter.done.iter().map(|l| &l.diff_id).collect();
+        if converted != pulled.config.rootfs.diff_ids.iter().collect::<Vec<_>>() {
+            return Err(fault(
+                ErrorCode::Registry,
+                format!("the layers of {reference} are not the ones its config names"),
+            ));
+        }
+        let record = ImageRecord {
+            digest: pulled.manifest_digest,
+            top: pulled.top,
+            config: pulled.manifest.config.digest.clone(),
+            platform: pulled.config.platform(),
+            references: vec![parsed.to_string()],
+            layers: converter.done,
+            pulled_ms: now_ms(),
+        };
+        self.keep_image(record, &parsed.to_string(), "pull")
+    }
+
+    /// Records an image under a name: the name moves to it from whatever held it.
+    fn keep_image(
+        &self,
+        record: ImageRecord,
+        name: &str,
+        action: &str,
+    ) -> Result<ImageRecord, Fault> {
+        let mut inner = self.lock();
+        for image in &mut inner.store.images {
+            image.references.retain(|r| r != name);
+        }
+        let kept = match inner
+            .store
+            .images
+            .iter_mut()
+            .find(|i| i.digest == record.digest)
+        {
+            Some(known) => {
+                known.references.push(name.to_owned());
+                known.clone()
+            }
+            None => {
+                inner.store.images.push(record.clone());
+                record
+            }
+        };
+        inner.store.save_images().map_err(host)?;
+        let attributes = BTreeMap::from([("name".to_owned(), name.to_owned())]);
+        let docker = DockerEvent {
+            kind: "image".into(),
+            action: action.into(),
+            id: name.to_owned(),
+            attributes,
+        };
+        self.emit(&mut inner, What::Other, Some(docker));
+        Ok(kept)
+    }
+
+    /// One image by any of its names.
+    ///
+    /// # Errors
+    /// `not-found`.
+    pub fn image(&self, name: &str) -> Result<ImageRecord, Fault> {
+        find(&self.lock().store.images, name)
+            .cloned()
+            .ok_or_else(|| fault(ErrorCode::NotFound, format!("No such image: {name}")))
+    }
+
+    /// An image's config, by any of its names.
+    ///
+    /// # Errors
+    /// `not-found`, or the blob store refuses.
+    pub fn config_of(&self, image: &ImageRecord) -> Result<Arc<doze_oci::ImageConfig>, Fault> {
+        self.image_config(image)
+    }
+
+    /// Every image.
+    #[must_use]
+    pub fn images(&self) -> Vec<ImageRecord> {
+        self.lock().store.images.clone()
+    }
+
+    /// `docker tag`: another name for an image.
+    ///
+    /// # Errors
+    /// `not-found`, or `invalid` for a name that is not a reference.
+    pub fn tag(&self, source: &str, name: &str) -> Result<(), Fault> {
+        let image = self.image(source)?;
+        let parsed: Reference = name
+            .parse()
+            .map_err(|_| fault(ErrorCode::Invalid, "invalid reference format"))?;
+        self.keep_image(image, &parsed.to_string(), "tag")
+            .map(|_| ())
+    }
+
+    /// `image.remove`: a name is taken away; with its last name (or by its digest) the image goes, and what only
+    /// it used is deleted. Answers what happened, as Docker lists it: `Untagged: ...`, `Deleted: ...`.
+    ///
+    /// # Errors
+    /// `not-found`; `conflict` if a container uses the image.
+    pub fn remove_image(&self, name: &str, force: bool) -> Result<Vec<(bool, String)>, Fault> {
+        let _one = self
+            .pulling
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = self.lock();
+        let image = find(&inner.store.images, name)
+            .cloned()
+            .ok_or_else(|| fault(ErrorCode::NotFound, format!("No such image: {name}")))?;
+        let full = name
+            .parse::<Reference>()
+            .map(|r| r.to_string())
+            .unwrap_or_default();
+        let last = !image.references.contains(&full) || image.references.len() <= 1;
+        let user = inner
+            .store
+            .containers
+            .values()
+            .find(|c| c.image_digest == image.digest)
+            .map(|c| c.id.clone());
+        if let (true, Some(user)) = (last, user) {
+            return Err(in_use(name, &image, &user, force));
+        }
+        let mut happened = Vec::new();
+        let Some(at) = inner
+            .store
+            .images
+            .iter()
+            .position(|i| i.digest == image.digest)
+        else {
+            return Ok(happened);
+        };
+        if last {
+            let gone = inner.store.images.remove(at);
+            happened.extend(gone.references.iter().map(|r| (false, r.clone())));
+            happened.push((true, gone.config.to_string()));
+        } else if let Some(kept) = inner.store.images.get_mut(at) {
+            kept.references.retain(|r| *r != full);
+            happened.push((false, full.clone()));
+        }
+        inner.store.save_images().map_err(host)?;
+        if last {
+            inner.configs.remove(&image.config.to_string());
+            settle(&mut inner.store, &self.blobs, &self.config.layers(), true).map_err(host)?;
+        }
+        for (deleted, what) in &happened {
+            let action = if *deleted { "delete" } else { "untag" };
+            let attributes = BTreeMap::from([("name".to_owned(), what.clone())]);
+            let docker = DockerEvent {
+                kind: "image".into(),
+                action: action.into(),
+                id: what.clone(),
+                attributes,
+            };
+            self.emit(&mut inner, What::Other, Some(docker));
+        }
+        Ok(happened)
+    }
+
+    /// An image as the control protocol shows it, with what it shares with others told apart from what is its
+    /// own.
+    #[must_use]
+    pub fn image_view(&self, image: &ImageRecord) -> ImageView {
+        let inner = self.lock();
+        let elsewhere = |chain: &str| {
+            inner
+                .store
+                .images
+                .iter()
+                .any(|i| i.digest != image.digest && i.layers.iter().any(|l| l.chain == chain))
+        };
+        let (mut unique_bytes, mut shared_bytes) = (0u64, 0u64);
+        for layer in &image.layers {
+            let bytes = layer.blob_bytes + layer.image_bytes;
+            if elsewhere(&layer.chain) {
+                shared_bytes += bytes
+            } else {
+                unique_bytes += bytes
+            }
+        }
+        ImageView {
+            digest: image.digest.clone(),
+            references: image.references.clone(),
+            platform: image.platform.clone(),
+            unique_bytes,
+            shared_bytes,
+            pulled_ms: image.pulled_ms,
+        }
+    }
+}

@@ -1,0 +1,349 @@
+//! Making a container and starting it.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use doze_containers_proto::guest::{Answer, LayerSource, Op};
+use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
+use doze_fs::fs::Fs;
+use doze_oci::ImageConfig;
+use doze_runspec::{ContainerRequest, Facts, Host, Mount, RunPlan};
+
+use super::{CreateSpec, Engine, fault, host, hub};
+use crate::agent::Agent;
+use crate::state::{ContainerRecord, ImageRecord, Phase, images};
+use crate::util::{made_up_name, now_ms, random_hex};
+
+/// Docker's rule for a container's name.
+fn valid_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && name.len() > 1
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+/// A runspec refusal as a fault: Docker answers these with 400 and the text.
+pub(crate) fn refused(e: &doze_runspec::Error) -> Fault {
+    match e {
+        doze_runspec::Error::Unsupported(text) => fault(ErrorCode::Unsupported, text.clone()),
+        doze_runspec::Error::Exec { message, exit_code } => {
+            fault(ErrorCode::Invalid, message.clone()).with_exit_code(*exit_code)
+        }
+        other => fault(ErrorCode::Invalid, other.to_string()),
+    }
+}
+
+/// The name of a new container: the one asked for, if it is a name and free, or one made up.
+fn pick_name<F: Fs>(
+    inner: &super::Inner<F>,
+    id: &str,
+    asked: Option<String>,
+) -> Result<String, Fault> {
+    let holder = |name: &str| {
+        inner
+            .store
+            .containers
+            .values()
+            .find(|c| c.name == name)
+            .map(|c| c.id.clone())
+    };
+    let Some(name) = asked else {
+        let made = (0..)
+            .map(|n| made_up_name(id, n))
+            .find(|n| holder(n).is_none());
+        return Ok(made.unwrap_or_else(|| id.to_owned()));
+    };
+    if !valid_name(&name) {
+        let message =
+            format!("Invalid container name ({name}), only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed");
+        return Err(fault(ErrorCode::Invalid, message));
+    }
+    match holder(&name) {
+        None => Ok(name),
+        Some(by) => Err(fault(
+            ErrorCode::Conflict,
+            format!(
+                "Conflict. The container name \"/{name}\" is already in use by container \"{by}\". You have to remove (or rename) that container to be able to reuse that name."
+            ),
+        )),
+    }
+}
+
+impl<F: Fs> Engine<F> {
+    /// An image's config, read from the blob store once and kept.
+    pub(crate) fn image_config(&self, image: &ImageRecord) -> Result<Arc<ImageConfig>, Fault> {
+        let key = image.config.to_string();
+        if let Some(config) = self.lock().configs.get(&key) {
+            return Ok(Arc::clone(config));
+        }
+        let bytes = self
+            .blobs
+            .read(&image.config, doze_oci::MAX_CONFIG_BYTES)
+            .map_err(host)?;
+        let config = Arc::new(ImageConfig::parse(&bytes).map_err(host)?);
+        self.lock().configs.insert(key, Arc::clone(&config));
+        Ok(config)
+    }
+
+    pub(crate) fn plan_for(
+        &self,
+        id: &str,
+        image: &ImageRecord,
+        request: &ContainerRequest,
+    ) -> Result<RunPlan, Fault> {
+        let config = self.image_config(image)?;
+        let host = Host {
+            container_id: id.to_owned(),
+            ..Host::default()
+        };
+        let facts = Facts {
+            cpus: self.config.cpus,
+            resolv_conf: b"",
+            passwd_group: None,
+        };
+        RunPlan::new(&config, request, &host, facts).map_err(|e| refused(&e))
+    }
+
+    /// `container.create`: checked as far as it can be without the VM, and stored.
+    ///
+    /// # Errors
+    /// `not-found` for an image that is not here, `conflict` for a name that is taken, `invalid` for a request
+    /// Docker would refuse, in Docker's words.
+    pub fn create(self: &Arc<Self>, spec: CreateSpec) -> Result<ContainerRecord, Fault> {
+        let id = random_hex(32).map_err(host)?;
+        let image = {
+            let inner = self.lock();
+            images::find(&inner.store.images, &spec.image).cloned()
+        }
+        .ok_or_else(|| {
+            fault(
+                ErrorCode::NotFound,
+                format!("No such image: {}", spec.image),
+            )
+        })?;
+        self.plan_for(&id, &image, &spec.request)?;
+        let mut inner = self.lock();
+        let name = pick_name(&inner, &id, spec.name)?;
+        let record = ContainerRecord {
+            id: id.clone(),
+            name,
+            image: spec.image,
+            image_digest: image.digest,
+            request: spec.request,
+            sleep: spec.sleep,
+            stack: spec.stack,
+            auto_remove: spec.auto_remove,
+            created_ms: now_ms(),
+            phase: Phase::Created,
+            asleep: false,
+            exit_code: None,
+            oom: false,
+            error: String::new(),
+            started_ms: None,
+            finished_ms: None,
+            restart_count: 0,
+            user_stopped: false,
+            ticket: None,
+            anonymous_volumes: Vec::new(),
+            docker: spec.docker,
+        };
+        inner
+            .store
+            .put_container(record.clone(), true)
+            .map_err(host)?;
+        for mount in &record.request.mounts {
+            if let Mount::Volume {
+                name: Some(name), ..
+            } = mount
+            {
+                super::volumes::remember(&mut inner, name).map_err(host)?;
+            }
+        }
+        self.emit_container(&mut inner, &record, "create");
+        Ok(record)
+    }
+
+    /// `container.start`: wakes the VM if it sleeps, prepares the root, starts the process.
+    ///
+    /// # Errors
+    /// `unchanged` if it runs already; `wake-failed`; the agent's fault for a process that could not be started,
+    /// with Docker's exit code in it.
+    pub fn start(self: &Arc<Self>, name: &str) -> Result<ContainerRecord, Fault> {
+        let id = self.resolve(name)?;
+        let lock = self.container_lock(&id);
+        let _one = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.start_locked(&id, false)
+    }
+
+    /// The start itself, with the container's lock held. `by_policy` is a restart or a wake from sleep: the
+    /// user's stop is then not forgotten by it.
+    pub(crate) fn start_locked(
+        self: &Arc<Self>,
+        id: &str,
+        by_policy: bool,
+    ) -> Result<ContainerRecord, Fault> {
+        let gone = || fault(ErrorCode::NotFound, format!("No such container: {id}"));
+        let (record, image) = {
+            let inner = self.lock();
+            let record = inner.store.containers.get(id).cloned().ok_or_else(gone)?;
+            let image = inner
+                .store
+                .images
+                .iter()
+                .find(|i| i.digest == record.image_digest)
+                .cloned();
+            (record, image)
+        };
+        if matches!(record.phase, Phase::Running | Phase::Paused) && !record.asleep {
+            return Err(fault(
+                ErrorCode::Unchanged,
+                "the container is already running",
+            ));
+        }
+        let image = image.ok_or_else(|| {
+            fault(
+                ErrorCode::NotFound,
+                format!("the image of {} is gone", record.name),
+            )
+        })?;
+        let plan = self.plan_for(id, &image, &record.request)?;
+        let health = plan.process.health.clone();
+        let agent = self.agent()?;
+        self.refresh_clock(&agent);
+        match self.launch(&agent, &record, &image, plan) {
+            Ok((ticket, pid)) => {
+                let (record, generation) = self.record_started(id, &ticket, pid, by_policy)?;
+                self.spawn_pump(&agent, id, &ticket, record.request.tty);
+                self.begin_health(id, generation, health);
+                self.begin_service(id);
+                Ok(record)
+            }
+            Err(why) => {
+                let mut inner = self.lock();
+                let mut record = inner.store.containers.get(id).cloned().ok_or_else(gone)?;
+                record.error.clone_from(&why.message);
+                record.exit_code = Some(i32::from(why.exit_code.unwrap_or(125)));
+                let _ = inner.store.put_container(record.clone(), false);
+                self.changed.notify_all();
+                drop(inner);
+                // Whoever attached before the start is let go, as Docker lets them go; a `--rm` container that
+                // never ran is removed, which is what its client waits for.
+                self.hub(id).end();
+                if record.auto_remove {
+                    let _ = self.forget(&record);
+                }
+                self.schedule_vm_tick();
+                Err(why)
+            }
+        }
+    }
+
+    /// A process runs: the record says so, the VM is held, and the start is announced.
+    fn record_started(
+        &self,
+        id: &str,
+        ticket: &StreamTicket,
+        pid: u32,
+        by_policy: bool,
+    ) -> Result<(ContainerRecord, u64), Fault> {
+        let mut inner = self.lock();
+        let Some(mut record) = inner.store.containers.get(id).cloned() else {
+            return Err(fault(
+                ErrorCode::NotFound,
+                format!("No such container: {id}"),
+            ));
+        };
+        record.phase = Phase::Running;
+        record.asleep = false;
+        record.exit_code = None;
+        record.oom = false;
+        record.error.clear();
+        record.started_ms = Some(now_ms());
+        record.finished_ms = None;
+        record.ticket = Some(ticket.0.clone());
+        if !by_policy {
+            record.user_stopped = false;
+        }
+        let runtime = inner.runtime.entry(id.to_owned()).or_default();
+        runtime.generation += 1;
+        runtime.ticket = Some(ticket.clone());
+        runtime.pid = pid;
+        runtime.started = Some(Instant::now());
+        let generation = runtime.generation;
+        let _ = inner.vm.hold(now_ms());
+        inner
+            .store
+            .put_container(record.clone(), false)
+            .map_err(host)?;
+        self.emit_container(&mut inner, &record, "start");
+        Ok((record, generation))
+    }
+
+    /// Prepare (if the agent does not hold the root already), the volumes, then `start`.
+    fn launch(
+        &self,
+        agent: &Arc<dyn Agent>,
+        record: &ContainerRecord,
+        image: &ImageRecord,
+        plan: RunPlan,
+    ) -> Result<(StreamTicket, u32), Fault> {
+        let id = &record.id;
+        if !self.lock().held.contains(id) {
+            let layers = image
+                .layers
+                .iter()
+                .map(|l| LayerSource::File {
+                    path: format!("/layers/{}", images::layer_file(&l.chain)),
+                })
+                .collect();
+            agent.call(Op::Prepare {
+                container: id.clone(),
+                layers,
+                read_only: record.request.read_only_rootfs,
+            })?;
+            self.lock().held.insert(id.clone());
+        }
+        self.guest_volumes(agent, &record.request)?;
+        let generation = self.lock().runtime.get(id).map_or(0, |r| r.generation) + 1;
+        let ticket = Self::ticket_for(id, generation);
+        let op = Op::Start {
+            container: id.clone(),
+            plan: Some(Box::new(plan)),
+            stdio: ticket.clone(),
+        };
+        match agent.call(op)? {
+            Answer::Started { pid } => Ok((ticket, pid)),
+            other => Err(fault(
+                ErrorCode::Protocol,
+                format!("`start` answered {other:?}"),
+            )),
+        }
+    }
+
+    /// One thread per running process carries its stream: output to the log and the attached, input back.
+    pub(crate) fn spawn_pump(
+        self: &Arc<Self>,
+        agent: &Arc<dyn Agent>,
+        id: &str,
+        ticket: &StreamTicket,
+        tty: bool,
+    ) {
+        let hub = self.hub(id);
+        let run = hub.expect();
+        if let Some(runtime) = self.lock().runtime.get_mut(id) {
+            runtime.run = run;
+        }
+        let (Ok(log), Ok(stream)) = (self.logs.of(id), agent.open_stream(ticket)) else {
+            hub.end();
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("pump".into())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let _ = hub::pump(stream, tty, &log, &hub);
+            });
+    }
+}

@@ -1,0 +1,14 @@
+//! The crate's tests: no VM, no network, no real disk. What needs the real VM is in
+//! `spikes/e0-containers/engine/test-vm.sh`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod http;
+mod life;
+mod logs;
+mod orderings;
+mod state;
