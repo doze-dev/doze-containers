@@ -123,6 +123,11 @@ app-bench *args:
 machine-test *args:
     bun tools/machine-test/run.ts {{ args }}
 
+# macOS: how long a new /etc/resolver route takes to be used, per trigger (HUP, flush, rename, ...), on test domains of
+# its own: one sudo. --dry-run prints the root commands only (tools/route-diag).
+route-diag *args:
+    bun tools/route-diag/run.ts {{ args }}
+
 # ── Consoles (bun) ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 # Install both consoles' packages as CI does.
