@@ -5,9 +5,11 @@ this folder. Last updated 2026-11-28.
 
 ## Rule for this period
 
-Until doze-kafka, doze-app and doze-aws are wrapped up, containers work is **platform work only**: new crates that nothing
-else in the workspace depends on. `cargo tree -i <crate>` must show the crate alone, or only other containers crates.
-Nothing in the CLI, the daemon, the app or doze-aws changes.
+Until doze-kafka, doze-app and doze-aws are wrapped up, containers work is everything that can be built and run **on its
+own**: the containers crates may depend on each other, and the engine is a standalone daemon with its own socket and its
+own test client. Nothing in the doze CLI, the doze daemon, the app or doze-aws changes, and nothing outside the containers
+crates depends on them (owner's direction, 2026-11-29: "do all that we can independently without linking it to the doze
+app yet").
 
 ## The crates
 
