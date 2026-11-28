@@ -110,7 +110,7 @@ jobs:
       matrix:
         include:
           - group: storage
-            pkgs: -p doze-fs -p kafka-storage -p kafka-meta
+            pkgs: -p doze-fs -p doze-fs-space -p kafka-storage -p kafka-meta
           - group: wire-auth-registry
             pkgs: -p kafka-wire -p kafka-auth -p kafka-registry
           - group: broker
