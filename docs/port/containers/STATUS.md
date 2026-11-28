@@ -1,0 +1,30 @@
+# Doze Containers: status
+
+What is built, stage by stage of [PLAN.md](PLAN.md) section 11. Design and experiments are in the other files of this folder.
+
+## Rule for this period
+
+Until doze-kafka, doze-app and doze-aws are wrapped up, containers work is **platform work only**: new crates that nothing
+else in the workspace depends on. `cargo tree -i <crate>` must show the crate alone. Nothing in the CLI, the daemon, the app
+or doze-aws changes.
+
+## E1: `doze-oci` (in progress)
+
+| Slice | State | Notes |
+|---|---|---|
+| Digests (`sha256`, `sha512`), streaming verifier | done 2026-11-28 | parsed strictly, so a digest is always safe as a file name |
+| References, Docker CLI normalisation | done 2026-11-28 | `alpine` is `docker.io/library/alpine:latest`; property-tested to print back to themselves |
+| Platforms and index selection | done 2026-11-28 | aliases (`aarch64`, `x86_64`, `armhf`); attestation manifests are never selected |
+| Manifests, indexes, image configs (OCI and Docker media types) | done 2026-11-28 | size and layer limits; foreign layers and schema 1 refused |
+| Blob store on the `doze-fs` seam | done 2026-11-28 | tested with a power cut after every operation of a write, every way the simulated disk loses data |
+| Layer reading: tar, gzip, zstd, whiteouts, path safety | not started | next |
+| Layer conversion to EROFS or squashfs | not started | needs a decision: write our own image writer or carry a tool |
+| Registry client: token auth, pull, resume | not started | the first slice that needs the network; shares an HTTP stack with `doze-fetch` |
+| Fuzz targets in CI | not started | the property tests cover the parsers for now |
+| The image suite of PLAN section 5 pulled and converted | not started | E1's gate |
+
+Found by the tests: staging a blob in a separate directory and renaming it into place can lose an acknowledged blob to a
+power cut, because the staging directory's entry was never flushed. Blobs are staged in the directory they will live in.
+
+Not verified: the documents in the tests are written in the shapes registries serve, not captured from one. Captured
+manifests and configs of the suite's images belong in the tests once the registry client exists.

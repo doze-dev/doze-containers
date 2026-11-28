@@ -3298,6 +3298,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "doze-oci"
+version = "0.0.0"
+dependencies = [
+ "doze-fs",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "doze-os"
 version = "0.0.0"
 dependencies = [
