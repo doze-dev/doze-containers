@@ -1,0 +1,423 @@
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/version","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/info","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/json?all=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/images/json?manifests=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/system/df","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/networks","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/volumes","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/images/create?fromImage=docker.io%2Flibrary%2Falpine&tag=3.20","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/images/create?fromImage=docker.io%2Flibrary%2Fnginx&tag=alpine","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/images/create?fromImage=docker.io%2Flibrary%2Fredis&tag=7-alpine","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/images/create?fromImage=docker.io%2Flibrary%2Fregistry&tag=2","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/create?name=doze-s2-web","client":"Docker-Client/29.7.1 (darwin)","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":false,"AttachStderr":false,"ExposedPorts":{"80/tcp":{}},"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":["A=1"],"Cmd":null,"Healthcheck":{"Test":["CMD-SHELL","wget -qO- localhost >/dev/null || exit 1"],"Interval":2000000000},"Image":"nginx:alpine","Volumes":{},"WorkingDir":"","Entrypoint":null,"Labels":{"dev.doze.s2":"1"},"HostConfig":{"Binds":["doze-s2-vol:/data"],"ContainerIDFile":"","LogConfig":{"Type":"","Config":{}},"NetworkMode":"default","PortBindings":{"80/tcp":[{"HostIp":"","HostPort":"18088"}]},"RestartPolicy":{"Name":"unless-stopped","MaximumRetryCount":0},"AutoRemove":false,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":[],"DnsSearch":[],"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":134217728,"NanoCpus":500000000,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":[],"BlkioDeviceReadBps":[],"BlkioDeviceWriteBps":[],"BlkioDeviceReadIOps":[],"BlkioDeviceWriteIOps":[],"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":[],"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":-1,"OomKillDisable":false,"PidsLimit":0,"Ulimits":[],"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{"default":{"IPAMConfig":null,"Links":null,"Aliases":null,"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"POST","target":"/v1.54/containers/03ee03b9dc837d970817d493482811c93edf8e4bfc3ea3ea1390f286070d272a/wait?condition=next-exit","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/03ee03b9dc837d970817d493482811c93edf8e4bfc3ea3ea1390f286070d272a/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/create","client":"Docker-Client/29.7.1 (darwin)","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":true,"AttachStderr":true,"Tty":true,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":["echo","tty-ok"],"Image":"alpine:3.20","Volumes":{},"WorkingDir":"","Entrypoint":null,"Labels":{"dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":{}},"NetworkMode":"default","PortBindings":{},"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"AutoRemove":true,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":[],"DnsSearch":[],"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":[],"BlkioDeviceReadBps":[],"BlkioDeviceWriteBps":[],"BlkioDeviceReadIOps":[],"BlkioDeviceWriteIOps":[],"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":[],"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":-1,"OomKillDisable":false,"PidsLimit":0,"Ulimits":[],"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{"default":{"IPAMConfig":null,"Links":null,"Aliases":null,"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"POST","target":"/v1.54/containers/809ab27c5b6b8a68b22daeb44ba180e5b9dad559d60d69b066c410b67610b294/attach?stderr=1&stdout=1&stream=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/809ab27c5b6b8a68b22daeb44ba180e5b9dad559d60d69b066c410b67610b294/wait?condition=removed","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/809ab27c5b6b8a68b22daeb44ba180e5b9dad559d60d69b066c410b67610b294/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/create","client":"Docker-Client/29.7.1 (darwin)","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":true,"AttachStdout":true,"AttachStderr":true,"Tty":false,"OpenStdin":true,"StdinOnce":true,"Env":null,"Cmd":["cat"],"Image":"alpine:3.20","Volumes":{},"WorkingDir":"","Entrypoint":null,"Labels":{"dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":{}},"NetworkMode":"default","PortBindings":{},"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"AutoRemove":true,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":[],"DnsSearch":[],"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":[],"BlkioDeviceReadBps":[],"BlkioDeviceWriteBps":[],"BlkioDeviceReadIOps":[],"BlkioDeviceWriteIOps":[],"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":[],"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":-1,"OomKillDisable":false,"PidsLimit":0,"Ulimits":[],"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{"default":{"IPAMConfig":null,"Links":null,"Aliases":null,"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"POST","target":"/v1.54/containers/018ae932500ca3bae58bf51a13d7c936bbb6effe4a3740cc0b0b5aef374c4b0f/attach?stderr=1&stdin=1&stdout=1&stream=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/018ae932500ca3bae58bf51a13d7c936bbb6effe4a3740cc0b0b5aef374c4b0f/wait?condition=removed","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/018ae932500ca3bae58bf51a13d7c936bbb6effe4a3740cc0b0b5aef374c4b0f/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/create","client":"Docker-Client/29.7.1 (darwin)","body":{"Hostname":"","Domainname":"","User":"1000","AttachStdin":false,"AttachStdout":true,"AttachStderr":true,"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":["id"],"Image":"alpine:3.20","Volumes":{},"WorkingDir":"","Entrypoint":null,"Labels":{"dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":{}},"NetworkMode":"default","PortBindings":{},"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"AutoRemove":true,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":["ALL"],"CgroupnsMode":"","Dns":null,"DnsOptions":[],"DnsSearch":[],"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":true,"SecurityOpt":["no-new-privileges"],"Tmpfs":{"/tmp":""},"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":[],"BlkioDeviceReadBps":[],"BlkioDeviceWriteBps":[],"BlkioDeviceReadIOps":[],"BlkioDeviceWriteIOps":[],"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":[],"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":-1,"OomKillDisable":false,"PidsLimit":0,"Ulimits":[],"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null,"Init":true},"NetworkingConfig":{"EndpointsConfig":{"default":{"IPAMConfig":null,"Links":null,"Aliases":null,"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"POST","target":"/v1.54/containers/498394d8628aff524f8378f65dd4813688af11b4833efcab7b5a8005d0a37091/attach?stderr=1&stdout=1&stream=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/498394d8628aff524f8378f65dd4813688af11b4833efcab7b5a8005d0a37091/wait?condition=removed","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/498394d8628aff524f8378f65dd4813688af11b4833efcab7b5a8005d0a37091/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/create","client":"Docker-Client/29.7.1 (darwin)","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":true,"AttachStderr":true,"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":["sh","-c","ls /dev | head -3"],"Image":"alpine:3.20","Volumes":{},"WorkingDir":"","Entrypoint":null,"Labels":{"dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":{}},"NetworkMode":"default","PortBindings":{},"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"AutoRemove":true,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":[],"DnsSearch":[],"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":true,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":[],"BlkioDeviceReadBps":[],"BlkioDeviceWriteBps":[],"BlkioDeviceReadIOps":[],"BlkioDeviceWriteIOps":[],"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":[],"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":-1,"OomKillDisable":false,"PidsLimit":0,"Ulimits":[],"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{"default":{"IPAMConfig":null,"Links":null,"Aliases":null,"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"POST","target":"/v1.54/containers/df452957aba724ff44f86d6562adc845e7c0178e6d419d86a559719cf5989625/attach?stderr=1&stdout=1&stream=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/df452957aba724ff44f86d6562adc845e7c0178e6d419d86a559719cf5989625/wait?condition=removed","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/df452957aba724ff44f86d6562adc845e7c0178e6d419d86a559719cf5989625/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/networks/create","client":"Docker-Client/29.7.1 (darwin)","body":{"Name":"doze-s2-net","Driver":"bridge","Scope":"","IPAM":{"Driver":"default","Options":{},"Config":[]},"Internal":false,"Attachable":false,"Ingress":false,"ConfigOnly":false,"ConfigFrom":null,"Options":{},"Labels":{"dev.doze.s2":"1"}}}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/create?name=doze-s2-a","client":"Docker-Client/29.7.1 (darwin)","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":false,"AttachStderr":false,"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":["sleep","120"],"Image":"alpine:3.20","Volumes":{},"WorkingDir":"","Entrypoint":null,"Labels":{"dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":{}},"NetworkMode":"doze-s2-net","PortBindings":{},"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"AutoRemove":false,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":[],"DnsSearch":[],"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":[],"BlkioDeviceReadBps":[],"BlkioDeviceWriteBps":[],"BlkioDeviceReadIOps":[],"BlkioDeviceWriteIOps":[],"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":[],"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":-1,"OomKillDisable":false,"PidsLimit":0,"Ulimits":[],"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{}}}}
+{"method":"POST","target":"/v1.54/containers/b07628fe250d3927892bff3204c3dac1ae0aabd8978c116f95144b83a99c1096/wait?condition=next-exit","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/b07628fe250d3927892bff3204c3dac1ae0aabd8978c116f95144b83a99c1096/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/create","client":"Docker-Client/29.7.1 (darwin)","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":true,"AttachStderr":true,"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":["ping","-c1","doze-s2-a"],"Image":"alpine:3.20","Volumes":{},"WorkingDir":"","Entrypoint":null,"Labels":{"dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":{}},"NetworkMode":"doze-s2-net","PortBindings":{},"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"AutoRemove":true,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":[],"DnsSearch":[],"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":[],"BlkioDeviceReadBps":[],"BlkioDeviceWriteBps":[],"BlkioDeviceReadIOps":[],"BlkioDeviceWriteIOps":[],"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":[],"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":-1,"OomKillDisable":false,"PidsLimit":0,"Ulimits":[],"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{}}}}
+{"method":"POST","target":"/v1.54/containers/fa632488695a23618c119fcff8f9449864f5b033fd3304b1fd86e77eef8ee34f/attach?stderr=1&stdout=1&stream=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/fa632488695a23618c119fcff8f9449864f5b033fd3304b1fd86e77eef8ee34f/wait?condition=removed","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/fa632488695a23618c119fcff8f9449864f5b033fd3304b1fd86e77eef8ee34f/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/networks/doze-s2-net","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/networks/doze-s2-net/connect","client":"Docker-Client/29.7.1 (darwin)","body":{"Container":"doze-s2-web","EndpointConfig":{"IPAMConfig":{},"Links":null,"Aliases":[],"DriverOpts":{},"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/networks/doze-s2-net/disconnect","client":"Docker-Client/29.7.1 (darwin)","body":{"Container":"doze-s2-web","Force":false}}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-web/exec","client":"Docker-Client/29.7.1 (darwin)","body":{"User":"","Privileged":false,"Tty":false,"AttachStdin":false,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":null,"WorkingDir":"","Cmd":["nginx","-v"]}}
+{"method":"POST","target":"/v1.54/exec/0fcc4552f80b13427f350d1033fca01371bc8131ff2075445d8880337744c5cb/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/exec/0fcc4552f80b13427f350d1033fca01371bc8131ff2075445d8880337744c5cb/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-web/exec","client":"Docker-Client/29.7.1 (darwin)","body":{"User":"","Privileged":false,"Tty":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":null,"WorkingDir":"","Cmd":["cat"]}}
+{"method":"POST","target":"/v1.54/exec/5ae4b5cbdfee058a31a540f7bd03144592c3e084dc1f0e5f41a5b647143a9535/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/exec/5ae4b5cbdfee058a31a540f7bd03144592c3e084dc1f0e5f41a5b647143a9535/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-web/exec","client":"Docker-Client/29.7.1 (darwin)","body":{"User":"root","Privileged":false,"Tty":false,"AttachStdin":false,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":["X=1"],"WorkingDir":"/tmp","Cmd":["env"]}}
+{"method":"POST","target":"/v1.54/exec/057f93a5bc032c45c61925efbf5f15439e100d25f1a8bb08ce0e3f11b0ee3da5/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/exec/057f93a5bc032c45c61925efbf5f15439e100d25f1a8bb08ce0e3f11b0ee3da5/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/03ee03b9dc837d970817d493482811c93edf8e4bfc3ea3ea1390f286070d272a/logs?stderr=1&stdout=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/03ee03b9dc837d970817d493482811c93edf8e4bfc3ea3ea1390f286070d272a/logs?since=1795852114&stderr=1&stdout=1&tail=5&timestamps=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/03ee03b9dc837d970817d493482811c93edf8e4bfc3ea3ea1390f286070d272a/logs?follow=1&stderr=1&stdout=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-a/wait","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-a/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-a/attach?stderr=1&stdout=1&stream=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-a/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-a/kill?signal=TERM","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/top","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/stats?stream=false","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/changes","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22dev.doze.s2%3D1%22%3Atrue%7D%7D","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-web/pause","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-web/unpause","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-web/update","client":"Docker-Client/29.7.1 (darwin)","body":{"CpuShares":0,"Memory":268435456,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":null,"BlkioDeviceReadBps":null,"BlkioDeviceWriteBps":null,"BlkioDeviceReadIOps":null,"BlkioDeviceWriteIOps":null,"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":null,"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":null,"OomKillDisable":null,"PidsLimit":null,"Ulimits":null,"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"RestartPolicy":{"Name":"","MaximumRetryCount":0}}}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-a/rename?name=doze-s2-a2","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-web/restart","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-a2/stop","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-a2/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-a2/kill","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/doze-s2-a2/wait","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/archive?path=%2Fetc%2Fnginx%2Fnginx.conf","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/v1.54/containers/doze-s2-web/archive?path=%2Ftmp%2F","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"PUT","target":"/v1.54/containers/doze-s2-web/archive?noOverwriteDirNonDir=true&path=%2Ftmp%2F","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/archive?path=%2Fetc%2Fhostname","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/doze-s2-web/export","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/commit?container=doze-s2-web&repo=docker.io%2Fdoze-s2%2Fcommitted&tag=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/images/doze-s2/committed:1/tag?repo=docker.io%2Fdoze-s2%2Fcommitted&tag=2","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/images/doze-s2/committed:1/history","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/images/doze-s2/committed:1/json","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/images/get?names=doze-s2%2Fcommitted%3A1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/images/doze-s2/committed:2","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/images/load?quiet=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/images/prune?filters=%7B%22dangling%22%3A%7B%22true%22%3Atrue%7D%2C%22label%22%3A%7B%22dev.doze.s2%3D1%22%3Atrue%7D%7D","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/volumes/create","client":"Docker-Client/29.7.1 (darwin)","body":{"Driver":"local","Labels":{"dev.doze.s2":"1"},"Name":"doze-s2-vol2"}}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/volumes/doze-s2-vol2","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/volumes?filters=%7B%22label%22%3A%7B%22dev.doze.s2%3D1%22%3Atrue%7D%7D","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/volumes/doze-s2-vol2","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/events?filters=%7B%22label%22%3A%7B%22dev.doze.s2%3D1%22%3Atrue%7D%7D","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/create","client":"Docker-Client/29.7.1 (darwin)","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":true,"AttachStderr":true,"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":["true"],"Image":"alpine:3.20","Volumes":{},"WorkingDir":"","Entrypoint":null,"Labels":{"dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":{}},"NetworkMode":"default","PortBindings":{},"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"AutoRemove":true,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":[],"DnsSearch":[],"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":[],"BlkioDeviceReadBps":[],"BlkioDeviceWriteBps":[],"BlkioDeviceReadIOps":[],"BlkioDeviceWriteIOps":[],"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":[],"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":-1,"OomKillDisable":false,"PidsLimit":0,"Ulimits":[],"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{"default":{"IPAMConfig":null,"Links":null,"Aliases":null,"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"POST","target":"/v1.54/containers/52dc81a35e34674a0a6117491f409d63cdd8f041deec726dd6bc32bdd9551a40/attach?stderr=1&stdout=1&stream=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/52dc81a35e34674a0a6117491f409d63cdd8f041deec726dd6bc32bdd9551a40/wait?condition=removed","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/52dc81a35e34674a0a6117491f409d63cdd8f041deec726dd6bc32bdd9551a40/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/build?dockerfile=Dockerfile&labels=%7B%22dev.doze.s2%22%3A%221%22%7D&t=doze-s2%2Flegacy%3A1&version=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/unknown-version (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/version","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/session","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/info","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/session","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/unknown-version (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/version","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/session","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/session","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/unknown-version (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/v1.54/images/create?fromImage=docker.io%2Fmoby%2Fbuildkit&tag=buildx-stable-1","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/images/moby/buildkit:buildx-stable-1/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/v1.54/containers/create","client":"moby-client/v0.6.0 darwin/arm64","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":false,"AttachStderr":false,"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":null,"Image":"moby/buildkit:buildx-stable-1","Volumes":null,"WorkingDir":"","Entrypoint":["/bin/true"],"Labels":null,"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":null},"NetworkMode":"none","PortBindings":null,"RestartPolicy":{"Name":"","MaximumRetryCount":0},"AutoRemove":true,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":null,"DnsSearch":null,"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":null,"BlkioDeviceReadBps":null,"BlkioDeviceWriteBps":null,"BlkioDeviceReadIOps":null,"BlkioDeviceWriteIOps":null,"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":null,"DeviceCgroupRules":null,"DeviceRequests":[{"Driver":"","Count":-1,"DeviceIDs":null,"Capabilities":[["gpu"]],"Options":{}}],"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":null,"OomKillDisable":null,"PidsLimit":null,"Ulimits":null,"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null}}}
+{"method":"POST","target":"/v1.54/containers/476a86581995bb74019d29dff9b47c650b35c1fde061351cc1c0596d868a24da/start","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/info","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/v1.54/containers/create?name=buildx_buildkit_doze-s2-builder0","client":"moby-client/v0.6.0 darwin/arm64","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":false,"AttachStderr":false,"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":["--allow-insecure-entitlement=network.host"],"Image":"moby/buildkit:buildx-stable-1","Volumes":null,"WorkingDir":"","Entrypoint":null,"Labels":null,"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":null},"NetworkMode":"","PortBindings":null,"RestartPolicy":{"Name":"unless-stopped","MaximumRetryCount":0},"AutoRemove":false,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":null,"DnsSearch":null,"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":true,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"/docker/buildx","BlkioWeight":0,"BlkioWeightDevice":null,"BlkioDeviceReadBps":null,"BlkioDeviceWriteBps":null,"BlkioDeviceReadIOps":null,"BlkioDeviceWriteIOps":null,"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":null,"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":null,"OomKillDisable":null,"PidsLimit":null,"Ulimits":null,"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"Mounts":[{"Type":"volume","Source":"buildx_buildkit_doze-s2-builder0_state","Target":"/var/lib/buildkit"}],"MaskedPaths":null,"ReadonlyPaths":null,"Init":true}}}
+{"method":"PUT","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/archive?noOverwriteDirNonDir=true&path=%2Fetc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/start","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/exec","client":"moby-client/v0.6.0 darwin/arm64","body":{"User":"","Privileged":false,"Tty":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":null,"WorkingDir":"","Cmd":["buildctl","debug","workers"]}}
+{"method":"POST","target":"/v1.54/exec/60c89bb65f463457b5adddb3a0772d4fc5080af0f7d48241b40e5e0516ac45a9/start","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/exec/60c89bb65f463457b5adddb3a0772d4fc5080af0f7d48241b40e5e0516ac45a9/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/exec","client":"moby-client/v0.6.0 darwin/arm64","body":{"User":"","Privileged":false,"Tty":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":null,"WorkingDir":"","Cmd":["buildctl","debug","workers"]}}
+{"method":"POST","target":"/v1.54/exec/e4c5e3ba5eab4eeee9f7289862804df8e8c951c5d88886358ec4c02c7226f38c/start","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/exec/e4c5e3ba5eab4eeee9f7289862804df8e8c951c5d88886358ec4c02c7226f38c/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/exec","client":"moby-client/v0.6.0 darwin/arm64","body":{"User":"","Privileged":false,"Tty":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":null,"WorkingDir":"","Cmd":["buildctl","dial-stdio"]}}
+{"method":"POST","target":"/v1.54/exec/cda00881dd0ab538618ba36b5ad905bc5a91006cc521af52817499b69f1fab13/start","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/unknown-version (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/exec","client":"moby-client/v0.6.0 darwin/arm64","body":{"User":"","Privileged":false,"Tty":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":null,"WorkingDir":"","Cmd":["buildctl","dial-stdio"]}}
+{"method":"POST","target":"/v1.54/exec/473a38174e8b680357c1ca2e103258f6ad11020db1702480e7d627515c805302/start","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/info","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/v1.54/images/load?quiet=0","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/unknown-version (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/stop","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0/json","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"DELETE","target":"/v1.54/containers/buildx_buildkit_doze-s2-builder0?force=1&v=1","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"DELETE","target":"/v1.54/volumes/buildx_buildkit_doze-s2-builder0_state","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/create?name=doze-s2-reg","client":"Docker-Client/29.7.1 (darwin)","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":false,"AttachStderr":false,"ExposedPorts":{"5000/tcp":{}},"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":null,"Image":"registry:2","Volumes":{},"WorkingDir":"","Entrypoint":null,"Labels":{"dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":{}},"NetworkMode":"default","PortBindings":{"5000/tcp":[{"HostIp":"","HostPort":"15000"}]},"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"AutoRemove":false,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":[],"DnsSearch":[],"ExtraHosts":null,"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":[],"BlkioDeviceReadBps":[],"BlkioDeviceWriteBps":[],"BlkioDeviceReadIOps":[],"BlkioDeviceWriteIOps":[],"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":[],"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":-1,"OomKillDisable":false,"PidsLimit":0,"Ulimits":[],"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{"default":{"IPAMConfig":null,"Links":null,"Aliases":null,"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"POST","target":"/v1.54/containers/0992367a3da6d4bc36a51c712d4b3b74f0c019f12a8f98ad0a0d86d2189df064/wait?condition=next-exit","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/containers/0992367a3da6d4bc36a51c712d4b3b74f0c019f12a8f98ad0a0d86d2189df064/start","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/images/alpine:3.20/tag?repo=localhost%3A15000%2Fdoze-s2%2Falpine&tag=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/images/localhost:15000/doze-s2/alpine/push?tag=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/images/localhost:15000/doze-s2/alpine:1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"POST","target":"/v1.54/images/create?fromImage=localhost%3A15000%2Fdoze-s2%2Falpine&tag=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/images/doze-s2c-api/json?manifests=1","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/images/redis:7-alpine/json?manifests=1","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/images/nginx:alpine/json?manifests=1","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/unknown-version (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/version","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/session","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/grpc","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"HEAD","target":"/_ping","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/info","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"POST","target":"/session","client":"moby-client/v0.6.0 darwin/arm64"}
+{"method":"GET","target":"/v1.54/images/doze-s2c-api/json?manifests=1","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/networks?filters=%7B%22label%22%3A%7B%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/volumes?filters=%7B%22label%22%3A%7B%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/networks/doze-s2c_back","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/networks/doze-s2c_front","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/volumes/doze-s2c_cachedata","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/volumes/create","client":"compose/5.4.0","body":{"Labels":{"com.docker.compose.config-hash":"4f9ca9ec8f489472b524e9098f657a3dfc12b0be863f79e9336f8303383543bb","com.docker.compose.project":"doze-s2c","com.docker.compose.version":"5.4.0","com.docker.compose.volume":"cachedata","dev.doze.s2":"1"},"Name":"doze-s2c_cachedata"}}
+{"method":"POST","target":"/v1.54/networks/create","client":"compose/5.4.0","body":{"Name":"doze-s2c_back","Driver":"","Scope":"","IPAM":null,"Internal":false,"Attachable":false,"Ingress":false,"ConfigOnly":false,"ConfigFrom":null,"Options":null,"Labels":{"com.docker.compose.config-hash":"936b4a10f89bacd40c866bfd112d7bc0141f4cbaa2602d2eb418101ca78b303b","com.docker.compose.network":"back","com.docker.compose.project":"doze-s2c","com.docker.compose.version":"5.4.0","dev.doze.s2":"1"}}}
+{"method":"POST","target":"/v1.54/networks/create","client":"compose/5.4.0","body":{"Name":"doze-s2c_front","Driver":"","Scope":"","IPAM":null,"Internal":false,"Attachable":false,"Ingress":false,"ConfigOnly":false,"ConfigFrom":null,"Options":null,"Labels":{"com.docker.compose.config-hash":"60507e7d7883b3267072909acfa235367c581511ccd790a87a94ff953228ebe5","com.docker.compose.network":"front","com.docker.compose.project":"doze-s2c","com.docker.compose.version":"5.4.0","dev.doze.s2":"1"}}}
+{"method":"POST","target":"/v1.54/containers/create?name=doze-s2c-cache-1","client":"compose/5.4.0","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":true,"AttachStderr":true,"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":null,"Healthcheck":{"Test":["CMD","redis-cli","ping"],"Interval":2000000000,"Timeout":2000000000,"Retries":10},"Image":"redis:7-alpine","Volumes":null,"WorkingDir":"","Entrypoint":null,"Labels":{"com.docker.compose.config-hash":"4efcc51e3213ec793667553007eda14af67196ed622396a1e18dffd0c34d7e38","com.docker.compose.container-number":"1","com.docker.compose.depends_on":"","com.docker.compose.image":"sha256:52d1ea8a654b10f06af3ecda4e9dbcd035c7868b5c49ee7975de917f81de13db","com.docker.compose.oneoff":"False","com.docker.compose.project":"doze-s2c","com.docker.compose.project.config_files":"/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/s2/work/compose/compose.yaml","com.docker.compose.project.working_dir":"/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/s2/work/compose","com.docker.compose.service":"cache","com.docker.compose.version":"5.4.0","dev.doze.s2":"1"},"HostConfig":{"Binds":["doze-s2c_cachedata:/data:rw"],"ContainerIDFile":"","LogConfig":{"Type":"","Config":null},"NetworkMode":"doze-s2c_back","PortBindings":{},"RestartPolicy":{"Name":"","MaximumRetryCount":0},"AutoRemove":false,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":null,"DnsSearch":null,"ExtraHosts":[],"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":null,"BlkioDeviceReadBps":null,"BlkioDeviceWriteBps":null,"BlkioDeviceReadIOps":null,"BlkioDeviceWriteIOps":null,"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":null,"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":null,"OomKillDisable":false,"PidsLimit":null,"Ulimits":null,"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{"doze-s2c_back":{"IPAMConfig":null,"Links":null,"Aliases":["doze-s2c-cache-1","cache"],"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/create?name=doze-s2c-api-1","client":"compose/5.4.0","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":true,"AttachStderr":true,"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":["CACHE_URL=redis://cache:6379","A=1"],"Cmd":null,"Image":"doze-s2c-api","Volumes":null,"WorkingDir":"","Entrypoint":null,"Labels":{"com.docker.compose.config-hash":"faf1fb7d4a291b0b3306a544a2fbe807a58c26df352fb2d1a78c624778e3aa47","com.docker.compose.container-number":"1","com.docker.compose.depends_on":"cache:service_healthy:false","com.docker.compose.image":"sha256:fc88f1995e5ab63fb1d090d60adcaca96f58d1b8e68b0e2aa3ebe2a11c71b6cb","com.docker.compose.oneoff":"False","com.docker.compose.project":"doze-s2c","com.docker.compose.project.config_files":"/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/s2/work/compose/compose.yaml","com.docker.compose.project.working_dir":"/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/s2/work/compose","com.docker.compose.service":"api","com.docker.compose.version":"5.4.0","dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":null},"NetworkMode":"doze-s2c_back","PortBindings":{},"RestartPolicy":{"Name":"unless-stopped","MaximumRetryCount":0},"AutoRemove":false,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":null,"DnsSearch":null,"ExtraHosts":[],"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":67108864,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":null,"BlkioDeviceReadBps":null,"BlkioDeviceWriteBps":null,"BlkioDeviceReadIOps":null,"BlkioDeviceWriteIOps":null,"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":null,"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":null,"OomKillDisable":false,"PidsLimit":null,"Ulimits":null,"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{"doze-s2c_back":{"IPAMConfig":null,"Links":null,"Aliases":["doze-s2c-api-1","api"],"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null},"doze-s2c_front":{"IPAMConfig":null,"Links":null,"Aliases":["doze-s2c-api-1","api"],"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"GET","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/json","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/create?name=doze-s2c-web-1","client":"compose/5.4.0","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":true,"AttachStderr":true,"ExposedPorts":{"80/tcp":{}},"Tty":false,"OpenStdin":false,"StdinOnce":false,"Env":null,"Cmd":null,"Image":"nginx:alpine","Volumes":null,"WorkingDir":"","Entrypoint":null,"Labels":{"com.docker.compose.config-hash":"21bbb664d8249442022ff4194a8334f730c3faba727354841831568fcc031a46","com.docker.compose.container-number":"1","com.docker.compose.depends_on":"api:service_started:false","com.docker.compose.image":"sha256:0479a5870f142f22fef1c11983253f4dee7fb63ed3e5483e751950493cd7812d","com.docker.compose.oneoff":"False","com.docker.compose.project":"doze-s2c","com.docker.compose.project.config_files":"/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/s2/work/compose/compose.yaml","com.docker.compose.project.working_dir":"/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/s2/work/compose","com.docker.compose.service":"web","com.docker.compose.version":"5.4.0","dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":null},"NetworkMode":"doze-s2c_front","PortBindings":{"80/tcp":[{"HostIp":"","HostPort":"18089"}]},"RestartPolicy":{"Name":"","MaximumRetryCount":0},"AutoRemove":false,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":null,"DnsSearch":null,"ExtraHosts":[],"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":null,"BlkioDeviceReadBps":null,"BlkioDeviceWriteBps":null,"BlkioDeviceReadIOps":null,"BlkioDeviceWriteIOps":null,"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":null,"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":null,"OomKillDisable":false,"PidsLimit":null,"Ulimits":null,"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{"doze-s2c_front":{"IPAMConfig":null,"Links":null,"Aliases":["doze-s2c-web-1","web"],"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"GET","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.oneoff%3DFalse%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/start","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"PUT","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/archive?noOverwriteDirNonDir=true&path=%2F","client":"compose/5.4.0"}
+{"method":"PUT","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/archive?noOverwriteDirNonDir=true&path=%2F","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/start","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/start","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/json","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.oneoff%3DFalse%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/json","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.oneoff%3DFalse%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/logs?stderr=1&stdout=1&tail=3","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/logs?stderr=1&stdout=1&tail=3","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/logs?stderr=1&stdout=1&tail=3","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%2C%22com.docker.compose.service%3Dweb%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/json","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/exec","client":"compose/5.4.0","body":{"User":"","Privileged":false,"Tty":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":null,"WorkingDir":"","Cmd":["nginx","-v"]}}
+{"method":"POST","target":"/v1.54/exec/9a2483d27abfd3e036f562b436caa18f53491c74c3c14c35e9d57ed36b819a4c/start","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/exec/9a2483d27abfd3e036f562b436caa18f53491c74c3c14c35e9d57ed36b819a4c/json","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/top","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/top","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/top","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/images/doze-s2c-api/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/images/doze-s2c-api/json?platform=%7B%22architecture%22%3A%22arm64%22%2C%22os%22%3A%22linux%22%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/images/redis:7-alpine/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/images/nginx:alpine/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/images/redis:7-alpine/json?platform=%7B%22architecture%22%3A%22arm64%22%2C%22os%22%3A%22linux%22%2C%22variant%22%3A%22v8%22%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/images/nginx:alpine/json?platform=%7B%22architecture%22%3A%22arm64%22%2C%22os%22%3A%22linux%22%2C%22variant%22%3A%22v8%22%7D","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/networks?filters=%7B%22label%22%3A%7B%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/volumes?filters=%7B%22label%22%3A%7B%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/images/alpine:3.20/json?manifests=1","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.oneoff%3DFalse%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/create?name=doze-s2c-tool-run-1d841bc30131","client":"compose/5.4.0","body":{"Hostname":"","Domainname":"","User":"","AttachStdin":true,"AttachStdout":true,"AttachStderr":true,"Tty":false,"OpenStdin":true,"StdinOnce":true,"Env":null,"Cmd":["echo","tool ran"],"Image":"alpine:3.20","Volumes":null,"WorkingDir":"","Entrypoint":null,"Labels":{"com.docker.compose.config-hash":"39b3f9a25b6bea72276f46e0676249ed84541b41e5794473ab146e65e429b234","com.docker.compose.depends_on":"","com.docker.compose.image":"sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d","com.docker.compose.oneoff":"True","com.docker.compose.project":"doze-s2c","com.docker.compose.project.config_files":"/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/s2/work/compose/compose.yaml","com.docker.compose.project.working_dir":"/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/s2/work/compose","com.docker.compose.service":"tool","com.docker.compose.slug":"1d841bc301314262f415ad4c888a9114759e7c77aaefb349af69c7985f5f3ff4","com.docker.compose.version":"5.4.0","dev.doze.s2":"1"},"HostConfig":{"Binds":null,"ContainerIDFile":"","LogConfig":{"Type":"","Config":null},"NetworkMode":"doze-s2c_default","PortBindings":{},"RestartPolicy":{"Name":"","MaximumRetryCount":0},"AutoRemove":true,"VolumeDriver":"","VolumesFrom":null,"ConsoleSize":[0,0],"CapAdd":null,"CapDrop":null,"CgroupnsMode":"","Dns":null,"DnsOptions":null,"DnsSearch":null,"ExtraHosts":[],"GroupAdd":null,"IpcMode":"","Cgroup":"","Links":null,"OomScoreAdj":0,"PidMode":"","Privileged":false,"PublishAllPorts":false,"ReadonlyRootfs":false,"SecurityOpt":null,"UTSMode":"","UsernsMode":"","ShmSize":0,"Isolation":"","CpuShares":0,"Memory":0,"NanoCpus":0,"CgroupParent":"","BlkioWeight":0,"BlkioWeightDevice":null,"BlkioDeviceReadBps":null,"BlkioDeviceWriteBps":null,"BlkioDeviceReadIOps":null,"BlkioDeviceWriteIOps":null,"CpuPeriod":0,"CpuQuota":0,"CpuRealtimePeriod":0,"CpuRealtimeRuntime":0,"CpusetCpus":"","CpusetMems":"","Devices":null,"DeviceCgroupRules":null,"DeviceRequests":null,"MemoryReservation":0,"MemorySwap":0,"MemorySwappiness":null,"OomKillDisable":false,"PidsLimit":null,"Ulimits":null,"CpuCount":0,"CpuPercent":0,"IOMaximumIOps":0,"IOMaximumBandwidth":0,"MaskedPaths":null,"ReadonlyPaths":null},"NetworkingConfig":{"EndpointsConfig":{"doze-s2c_default":{"IPAMConfig":null,"Links":null,"Aliases":["doze-s2c-tool-run-1d841bc30131"],"DriverOpts":null,"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}}}}
+{"method":"GET","target":"/v1.54/containers/be2948a806c564a895b247be589dff7b8c7f1a0afa86d370ae4d6eb01163c762/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/be2948a806c564a895b247be589dff7b8c7f1a0afa86d370ae4d6eb01163c762/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/be2948a806c564a895b247be589dff7b8c7f1a0afa86d370ae4d6eb01163c762/json","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/be2948a806c564a895b247be589dff7b8c7f1a0afa86d370ae4d6eb01163c762/attach?stderr=1&stdin=1&stdout=1&stream=1","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/be2948a806c564a895b247be589dff7b8c7f1a0afa86d370ae4d6eb01163c762/wait?condition=removed","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/be2948a806c564a895b247be589dff7b8c7f1a0afa86d370ae4d6eb01163c762/start","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/events?filters=%7B%22label%22%3A%7B%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.oneoff%3DFalse%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/stop","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/stop","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/stop","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.oneoff%3DFalse%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/start","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/json","client":"compose/5.4.0"}
+{"method":"PUT","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/archive?noOverwriteDirNonDir=true&path=%2F","client":"compose/5.4.0"}
+{"method":"PUT","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/archive?noOverwriteDirNonDir=true&path=%2F","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/start","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/start","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.oneoff%3DFalse%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/restart","client":"compose/5.4.0"}
+{"method":"HEAD","target":"/_ping","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22com.docker.compose.config-hash%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0/stop","client":"compose/5.4.0"}
+{"method":"DELETE","target":"/v1.54/containers/4cd52985f0074c408209d007b423c4d005d67f23fb107aed0b21576a101ed5d0?force=1&v=1","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b/stop","client":"compose/5.4.0"}
+{"method":"DELETE","target":"/v1.54/containers/ab63139079a700a5254b6bd690881fcdc5fb471dbd8fc2b86f823ef56f638d1b?force=1&v=1","client":"compose/5.4.0"}
+{"method":"POST","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc/stop","client":"compose/5.4.0"}
+{"method":"DELETE","target":"/v1.54/containers/c27298a0229f6b1b81c2243c2a69b6b31f861d4152bc39cd4fff2547f15d2fdc?force=1&v=1","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/volumes/doze-s2c_cachedata","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/networks?filters=%7B%22label%22%3A%7B%22com.docker.compose.network%3Dback%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/networks?filters=%7B%22label%22%3A%7B%22com.docker.compose.network%3Dfront%22%3Atrue%2C%22com.docker.compose.project%3Ddoze-s2c%22%3Atrue%7D%7D","client":"compose/5.4.0"}
+{"method":"DELETE","target":"/v1.54/volumes/doze-s2c_cachedata?force=1","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/networks/88bc433cb09dcdfda1b7ed1c18d9ff5b2aea367477bed65996cc4c3e14d98214","client":"compose/5.4.0"}
+{"method":"GET","target":"/v1.54/networks/c0a9caef6644dd90a7d095c7d68db313ac869a85c0a541fbb3013c08d7988ee9","client":"compose/5.4.0"}
+{"method":"DELETE","target":"/v1.54/networks/c0a9caef6644dd90a7d095c7d68db313ac869a85c0a541fbb3013c08d7988ee9","client":"compose/5.4.0"}
+{"method":"DELETE","target":"/v1.54/networks/88bc433cb09dcdfda1b7ed1c18d9ff5b2aea367477bed65996cc4c3e14d98214","client":"compose/5.4.0"}
+{"method":"GET","target":"/version","client":"docker-sdk-python/7.2.0"}
+{"method":"GET","target":"/version","client":"docker-sdk-python/7.2.0"}
+{"method":"GET","target":"/version","client":"docker-sdk-python/7.2.0"}
+{"method":"POST","target":"/v1.54/containers/create?name=testcontainers-ryuk-ea450adf-28ec-4291-b023-e35efa23a36b","client":"tc-python/4.13.3","body":{"ExposedPorts":{"8080/tcp":{}},"Tty":false,"OpenStdin":false,"StdinOnce":false,"AttachStdin":false,"AttachStdout":false,"AttachStderr":false,"Env":["RYUK_RECONNECTION_TIMEOUT=10s"],"Image":"testcontainers/ryuk:0.8.1","Volumes":{"/var/run/docker.sock":{}},"NetworkDisabled":false,"HostConfig":{"NetworkMode":"default","Binds":["/Users/dev/.dz2/p.sock:/var/run/docker.sock:rw"],"PortBindings":{"8080/tcp":[{"HostIp":"","HostPort":""}]},"AutoRemove":true},"Labels":{"org.testcontainers.lang":"python","org.testcontainers":"true","org.testcontainers.version":"4.13.3"}}}
+{"method":"GET","target":"/v1.54/containers/0f42f94212ef95b1089bfc9be3f4282c86288ff922ad05401ee9d07eeb412f59/json","client":"tc-python/4.13.3"}
+{"method":"POST","target":"/v1.54/containers/0f42f94212ef95b1089bfc9be3f4282c86288ff922ad05401ee9d07eeb412f59/start","client":"tc-python/4.13.3"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22org.testcontainers%3Dtrue%22%3Atrue%7D%7D","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/containers/json?all=1&filters=%7B%22label%22%3A%7B%22dev.doze.s2%3D1%22%3Atrue%7D%7D","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/containers/0992367a3da6?force=1&v=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/containers/b07628fe250d?force=1&v=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/containers/03ee03b9dc83?force=1&v=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/containers/doze-s2-web?force=1&v=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/containers/doze-s2-a?force=1&v=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/containers/doze-s2-a2?force=1&v=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/containers/doze-s2-reg?force=1&v=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"GET","target":"/v1.54/networks/doze-s2-net","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/networks/doze-s2-net","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/volumes/doze-s2-vol","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/images/doze-s2c-api?force=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/images/doze-s2/committed:1?force=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/images/doze-s2/legacy:1?force=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/images/doze-s2/bk:1?force=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/images/doze-s2/bk2:1?force=1","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"HEAD","target":"/_ping","client":"Docker-Client/29.7.1 (darwin)"}
+{"method":"DELETE","target":"/v1.54/images/localhost:15000/doze-s2/alpine:1?force=1","client":"Docker-Client/29.7.1 (darwin)"}
