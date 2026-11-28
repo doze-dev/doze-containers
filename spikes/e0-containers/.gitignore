@@ -9,3 +9,5 @@ kernel/config-*
 mnt-tree/
 native-work/
 __pycache__/
+vz/config-*
+erofs-boot/boot
