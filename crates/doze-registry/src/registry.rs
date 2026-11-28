@@ -100,6 +100,7 @@ pub(crate) type Reply<F> = Result<Response<<F as Fs>::File>, ApiError>;
 /// One registry owns its directory: two processes, or two of these in one process, on the same directory are not
 /// safe against each other. Within one, requests may be handled from many threads at once.
 pub struct Registry<F: Fs> {
+    pub(crate) fs: F,
     pub(crate) blobs: BlobStore<F>,
     pub(crate) repos: Repos<F>,
     pub(crate) sessions: Sessions<F>,
@@ -119,7 +120,8 @@ impl<F: Fs> fmt::Debug for Registry<F> {
 
 impl<F: Fs> Registry<F> {
     /// Opens the registry at `root`, making it if need be, and puts right what a crash left: half-written blobs are
-    /// removed, upload sessions are cut back to what they acknowledged, and stale ones are removed.
+    /// removed, upload sessions are cut back to what they acknowledged, uploads caught in the middle of being finished
+    /// are finished or made resumable again, and stale sessions are removed.
     ///
     /// # Errors
     /// The disk refuses.
@@ -131,16 +133,22 @@ impl<F: Fs> Registry<F> {
     ) -> Result<Self, Error> {
         let blobs = BlobStore::open(fs.clone(), root)?;
         let repos = Repos::open(fs.clone(), &root.join("repos"))?;
-        let sessions = Sessions::open(fs, &root.join("uploads"))?;
-        sessions.purge(clock.now_ms(), config.session_max_age_ms)?;
-        Ok(Self {
+        let sessions = Sessions::open(fs.clone(), &root.join("uploads"))?;
+        let registry = Self {
+            fs,
             blobs,
             repos,
             sessions,
             config,
             clock: Box::new(clock),
             meta: Mutex::new(()),
-        })
+        };
+        registry.settle_finishing()?;
+        let now = registry.now();
+        registry
+            .sessions
+            .purge(now, registry.config.session_max_age_ms)?;
+        Ok(registry)
     }
 
     /// The store every repository's blobs and manifests are in, for an engine that runs images straight from it.
@@ -168,7 +176,9 @@ impl<F: Fs> Registry<F> {
     pub fn collect_garbage(&self) -> Result<GcReport, Error> {
         let _meta = self.lock();
         let now = self.now();
-        let mut report = gc::collect(&self.repos, &self.blobs, now, self.config.gc_grace_ms)?;
+        let finishing = self.sessions.all()?.into_iter().filter_map(|s| s.finishing);
+        let stores = (&self.repos, &self.blobs);
+        let mut report = gc::collect(stores, finishing.collect(), now, self.config.gc_grace_ms)?;
         report.sessions = self.sessions.purge(now, self.config.session_max_age_ms)?;
         Ok(report)
     }

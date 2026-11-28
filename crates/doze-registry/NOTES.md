@@ -109,6 +109,12 @@ suite (with `OCI_AUTOMATIC_CROSSMOUNT=0`) expects 202. Fixed: no `from`, no moun
   OCI and the Docker manifest types alike. A manifest whose own `mediaType` is not one of the four manifest types is
   refused even with no `Content-Type`.
 - **A descriptor's `size` is not compared** with the size of the blob it names.
+- **A chunked upload is written once.** Finishing renames the session's file into the blob store
+  (`BlobStore::check_staged` and `adopt`); the session records the digest it is `finishing` as before the file moves,
+  so a finish cut short between the rename and the link is completed by the next `PUT` or the next opening of the
+  registry, and garbage collection keeps such a blob while its session lives. A repeated `PUT` on such a session with
+  a *different* digest is 400 `DIGEST_INVALID` and ends the session; a `PATCH` on it is 400 `BLOB_UPLOAD_INVALID`.
+  A blob pushed whole in one `POST` is streamed straight into the store, as before.
 - **Session ids** are sha256 of the time, the process id, a counter and a per-process random seed from the standard
   library, cut to the shape of a UUID. They are unique; they are not a secret to build access control on.
 
@@ -119,9 +125,6 @@ suite (with `OCI_AUTOMATIC_CROSSMOUNT=0`) expects 202. Fixed: no `from`, no moun
   (later than v1.1.0), no referrers tag-schema fallback (the API itself is served), no paging of referrers.
 - No way to delete a repository, no tag immutability, no non-HTTP API for listing images: the ECR face will need them.
 - Deletion cannot be switched off (the spec allows a registry to answer 405).
-- An upload's bytes are written twice: once into the session's file and once more into the blob store when it is
-  finished, because `doze_oci::BlobStore` can only take a blob from a reader. Wanted there: a way to adopt a staged,
-  already-flushed file under a digest the store verifies (or an ingest that can be suspended and resumed).
 - One registry per directory. Two processes on one directory are not safe against each other (session ids and the
   metadata lock are per process).
 

@@ -15,7 +15,9 @@
 //! and asking after a blob (`HEAD`) each make its link young, so the link, and with it the blob, is kept for at least
 //! half the grace period after the client last heard that the blob is there; the manifest must arrive within that.
 //! The grace period is therefore the longest a single push may take, and its default is a day. The bytes of an upload
-//! session are not in the blob store at all until the session is finished, so nothing here can touch them. And the
+//! session are not in the blob store at all until the session is finished, so nothing here can touch them. A finish
+//! that failed half way can leave its blob in the store unlinked; the session records the digest it was finishing as,
+//! and those digests are kept. And the
 //! moment between the store taking a blob and a repository linking it is covered by a lock: a collection holds the
 //! registry's metadata lock from start to end, linking takes the same lock, and a link is only written after checking
 //! under that lock that the blob is still there.
@@ -60,9 +62,12 @@ struct Plan {
 }
 
 /// Collects garbage across every repository as of `now_ms`. The caller holds the registry's metadata lock.
+///
+/// `finishing` are the digests upload sessions are being taken into the store as: blobs that may be in the store with
+/// no link yet, and are kept.
 pub(crate) fn collect<F: Fs>(
-    repos: &Repos<F>,
-    blobs: &BlobStore<F>,
+    (repos, blobs): (&Repos<F>, &BlobStore<F>),
+    finishing: BTreeSet<Digest>,
     now_ms: i64,
     grace_ms: i64,
 ) -> Result<GcReport, Error> {
@@ -72,7 +77,7 @@ pub(crate) fn collect<F: Fs>(
     }
     let stored = blobs.list()?;
     let mut report = GcReport::default();
-    let mut keep = BTreeSet::new();
+    let mut keep = finishing;
     for plan in plans {
         repos.sweep_temporaries(&plan.name)?;
         for tag in plan.dead_tags {

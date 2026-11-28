@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! <root>/uploads/<uuid>/data   the bytes received so far
-//! <root>/uploads/<uuid>/meta   {"repo","touchedMs","offset"}, written whole and renamed into place
+//! <root>/uploads/<uuid>/meta   {"repo","touchedMs","offset","finishing"?}, written whole and renamed into place
 //! ```
 //!
 //! A chunk is appended to `data`, `data` is flushed, and only then is `meta` rewritten with the new offset; the chunk is
@@ -10,6 +10,14 @@
 //! `offset` (a chunk that was arriving when the process died was never acknowledged) and removes a session whose
 //! `data` is shorter than its `offset` or whose `meta` is missing. A client that asks for the upload's status after
 //! any crash gets an offset whose bytes are all there.
+//!
+//! **Finishing.** A finished upload is not copied into the blob store: its `data` file is hashed where it lies and
+//! renamed into the store. Between that rename and the repository's link there is a moment when the session has no
+//! data and the repository has no blob, so the intent is written down first: `meta` gains `"finishing": <digest>`
+//! before the file moves. A session with `finishing` set is then settled by whoever meets it next. A repeated `PUT`
+//! whose data is gone finds the blob in the store and links it. Opening the registry does the same; or, if the file
+//! never moved, clears `finishing` and leaves the session to be carried on; or, if neither the blob nor the data is
+//! there, drops it. Garbage collection counts the `finishing` digest of every session as referenced.
 //!
 //! Sessions are bounded in number by the registry and in age here: one that has not been touched for longer than the
 //! age limit is removed when the registry opens, when a session is started, and by garbage collection.
@@ -24,8 +32,6 @@ use std::sync::{Mutex, PoisonError};
 use doze_fs::fs::{Fs, FsFile, create_dirs_durably, read_file, write_durably};
 use doze_oci::Digest;
 use serde::{Deserialize, Serialize};
-
-use crate::http::BlobReader;
 
 const CHUNK: usize = 64 * 1024;
 const META: &str = "meta";
@@ -42,6 +48,9 @@ pub(crate) struct Session {
     pub(crate) touched_ms: i64,
     /// How many bytes have been received and acknowledged.
     pub(crate) offset: u64,
+    /// The digest the upload is being taken into the blob store as, from just before its file moves there until the
+    /// session is removed.
+    pub(crate) finishing: Option<Digest>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -50,6 +59,8 @@ struct Meta {
     repo: String,
     touched_ms: i64,
     offset: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finishing: Option<Digest>,
 }
 
 /// Why a chunk was not taken.
@@ -118,12 +129,20 @@ impl<F: Fs> Sessions<F> {
         Ok(sessions)
     }
 
-    /// Cuts a session's data back to what was acknowledged; `false` if the session cannot be carried on.
+    /// Puts one session right after a crash; `false` if it cannot be carried on. One that was being finished is left
+    /// for the registry to settle, since that takes the blob store and the repositories.
     fn recover(&self, id: &str) -> io::Result<bool> {
-        let Some(session) = self.load(id)? else {
-            return Ok(false);
-        };
-        let file = match self.fs.open_existing(&self.root.join(id).join(DATA)) {
+        match self.load(id)? {
+            Some(session) if session.finishing.is_some() => Ok(true),
+            Some(session) => self.trim(&session),
+            None => Ok(false),
+        }
+    }
+
+    /// Cuts a session's data back to what was acknowledged, so that the file is exactly the upload; `false` if the
+    /// file is gone or holds less than that.
+    pub(crate) fn trim(&self, session: &Session) -> io::Result<bool> {
+        let file = match self.fs.open_existing(&self.data_path(session)) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e),
@@ -136,11 +155,45 @@ impl<F: Fs> Sessions<F> {
         Ok(size >= session.offset)
     }
 
+    /// Whether the session's bytes are still in its own file (they are not once the blob store has taken it).
+    pub(crate) fn has_data(&self, session: &Session) -> io::Result<bool> {
+        match self.fs.stat(&self.data_path(session)) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Writes down, durably, what the session is about to be taken into the blob store as (or that it no longer is).
+    pub(crate) fn set_finishing(
+        &self,
+        session: &mut Session,
+        digest: Option<Digest>,
+    ) -> io::Result<()> {
+        let marked = Session {
+            finishing: digest,
+            ..session.clone()
+        };
+        self.write_meta(&marked)?;
+        *session = marked;
+        Ok(())
+    }
+
+    /// Every session on disk.
+    pub(crate) fn all(&self) -> io::Result<Vec<Session>> {
+        let mut out = Vec::new();
+        for id in self.ids()? {
+            out.extend(self.load(&id)?);
+        }
+        Ok(out)
+    }
+
     fn write_meta(&self, session: &Session) -> io::Result<()> {
         let meta = Meta {
             repo: session.repo.clone(),
             touched_ms: session.touched_ms,
             offset: session.offset,
+            finishing: session.finishing.clone(),
         };
         let bytes = serde_json::to_vec(&meta).map_err(io::Error::other)?;
         write_durably(&self.fs, &self.root.join(&session.id).join(META), &bytes)
@@ -171,6 +224,7 @@ impl<F: Fs> Sessions<F> {
             repo: repo.to_owned(),
             touched_ms: now_ms,
             offset: 0,
+            finishing: None,
         };
         let dir = self.root.join(&session.id);
         create_dirs_durably(&self.fs, &dir)?;
@@ -191,6 +245,7 @@ impl<F: Fs> Sessions<F> {
             repo: meta.repo,
             touched_ms: meta.touched_ms,
             offset: meta.offset,
+            finishing: meta.finishing,
         }))
     }
 
@@ -218,8 +273,10 @@ impl<F: Fs> Sessions<F> {
         limits: (u64, i64),
     ) -> Result<u64, AppendError> {
         let (max_total, now_ms) = limits;
-        let path = self.root.join(&session.id).join(DATA);
-        let file = self.fs.open_existing(&path).map_err(AppendError::Disk)?;
+        let file = self
+            .fs
+            .open_existing(&self.data_path(session))
+            .map_err(AppendError::Disk)?;
         let room = max_total.saturating_sub(session.offset);
         let written = copy(body, &file, session.offset, room)
             .and_then(|n| {
@@ -256,12 +313,9 @@ impl<F: Fs> Sessions<F> {
         Ok(n)
     }
 
-    /// The bytes received so far, to be hashed into the blob store.
-    pub(crate) fn reader(&self, session: &Session) -> io::Result<BlobReader<F::File>> {
-        let file = self
-            .fs
-            .open_existing(&self.root.join(&session.id).join(DATA))?;
-        Ok(BlobReader::new(file, 0, session.offset))
+    /// Where a session's bytes are, for the blob store to take the file itself in.
+    pub(crate) fn data_path(&self, session: &Session) -> PathBuf {
+        self.root.join(&session.id).join(DATA)
     }
 
     /// Removes a session and everything in it. Its `meta` goes first, so a half-removed session is not a session.

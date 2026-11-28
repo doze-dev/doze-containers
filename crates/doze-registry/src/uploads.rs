@@ -79,7 +79,7 @@ impl<F: Fs> Registry<F> {
     }
 
     /// Finds a session of this repository and holds it for the request.
-    fn session(&self, name: &str, id: &str) -> Result<(Session, Held<'_>), ApiError> {
+    pub(crate) fn session(&self, name: &str, id: &str) -> Result<(Session, Held<'_>), ApiError> {
         let held = self.sessions.hold(id).ok_or_else(|| {
             ApiError::new(
                 409,
@@ -98,7 +98,16 @@ impl<F: Fs> Registry<F> {
 
     /// Appends the request's body to a session. A `Content-Range` must start where the upload stands; it and a
     /// `Content-Length` say how long the body must be.
-    fn append(&self, name: &str, session: &mut Session, ctx: &mut Ctx<'_>) -> Result<(), ApiError> {
+    pub(crate) fn append(
+        &self,
+        name: &str,
+        session: &mut Session,
+        ctx: &mut Ctx<'_>,
+    ) -> Result<(), ApiError> {
+        if !self.sessions.has_data(session)? {
+            let why = "the upload is being finished; send its PUT again";
+            return Err(ApiError::new(400, ErrorCode::BlobUploadInvalid, why));
+        }
         let mut expect = ctx.content_length();
         if let Some(header) = ctx.headers.get("Content-Range") {
             let (start, end) = chunk_range(header).ok_or_else(|| {
@@ -154,40 +163,6 @@ impl<F: Fs> Registry<F> {
         Ok(progress(202, name, &session))
     }
 
-    /// `PUT /v2/<name>/blobs/uploads/<id>?digest=`: an optional last chunk, then the blob is checked and kept.
-    pub(crate) fn upload_finish(&self, name: &str, id: &str, ctx: &mut Ctx<'_>) -> Reply<F> {
-        let digest = ctx
-            .query
-            .get("digest")
-            .ok_or_else(|| ApiError::digest_invalid("the digest parameter is missing"));
-        let digest = digest_of(digest?)?;
-        let (mut session, _held) = self.session(name, id)?;
-        self.append(name, &mut session, ctx)?;
-        match self
-            .blobs
-            .put_from(self.sessions.reader(&session)?, Some(&digest), None)
-        {
-            Ok(_) => {}
-            Err(doze_oci::Error::DigestMismatch { actual, .. }) => {
-                self.sessions.remove(id)?;
-                return Err(mismatch(&digest, &actual));
-            }
-            Err(e) => return Err(e.into()),
-        }
-        {
-            let _meta = self.lock();
-            if self.blobs.size(&digest)?.is_none() {
-                // A garbage collection ran between the store taking the blob and this repository linking it.
-                self.blobs
-                    .put_from(self.sessions.reader(&session)?, Some(&digest), None)?;
-            }
-            self.repos.link_blob(name, &digest, self.now())?;
-        }
-        // The blob is kept and linked; a session that cannot be removed now ages out.
-        let _ = self.sessions.remove(id);
-        Ok(created(name, &digest))
-    }
-
     /// `GET /v2/<name>/blobs/uploads/<id>`: how far the upload has got.
     pub(crate) fn upload_status(&self, name: &str, id: &str) -> Reply<F> {
         let (session, _held) = self.session(name, id)?;
@@ -215,13 +190,13 @@ fn progress<B: doze_fs::fs::FsFile>(status: u16, name: &str, session: &Session) 
 }
 
 /// The answer to a blob that is now in the repository.
-fn created<B: doze_fs::fs::FsFile>(name: &str, digest: &Digest) -> Response<B> {
+pub(crate) fn created<B: doze_fs::fs::FsFile>(name: &str, digest: &Digest) -> Response<B> {
     Response::empty(201)
         .with("Location", format!("/v2/{name}/blobs/{digest}"))
         .with("Docker-Content-Digest", digest.to_string())
 }
 
-fn mismatch(expected: &Digest, actual: &Digest) -> ApiError {
+pub(crate) fn mismatch(expected: &Digest, actual: &Digest) -> ApiError {
     ApiError::digest_invalid("the content does not match the digest")
         .detail(serde_json::json!({"expected": expected.to_string(), "actual": actual.to_string()}))
 }

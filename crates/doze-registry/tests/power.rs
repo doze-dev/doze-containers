@@ -283,7 +283,7 @@ fn every_disk_failure_leaves_the_registry_sound() {
         Op::Read,
         Op::Remove,
     ] {
-        for nth in 1..=4 {
+        for nth in 1..=12 {
             for failure in [Failure::Io, Failure::Full] {
                 let context = format!("{op:?} #{nth} {failure:?}");
                 let (w, (old, new)) = two_images();

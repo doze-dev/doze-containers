@@ -20,6 +20,7 @@
 mod blobs;
 mod doc;
 mod error;
+mod finish;
 mod gc;
 mod http;
 mod layout;
