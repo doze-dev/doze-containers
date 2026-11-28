@@ -186,6 +186,9 @@ same experiments (E0).
 
 ## 5. Benchmarks first
 
+**What is still to be spiked, and which decisions are open, is in [SPIKES.md](SPIKES.md)** (written 2026-11-28 against the goal of being a primary local source for containers). It lists 25 spikes, the six open decisions, and the order. The first round of benchmarks below is extended there to OrbStack and Docker Desktop, which have not been measured.
+
+
 Before the engine grows, a suite (a `kiri bench`-style command of ours) that reports, on the same machine, for the engine, Kiri,
 Colima and Podman:
 
