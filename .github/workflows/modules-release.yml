@@ -211,6 +211,58 @@ jobs:
           path: standalone/doze-kafka-*
           if-no-files-found: error
 
+  # kafka only: the standalone broker for Windows (x86_64). Windows has no doze module build, so this is a job of its own
+  # beside `build`. The smoke test is a Kafka client's (crates/doze-kafka/examples/smoke.rs): it makes a topic and writes
+  # a record, the broker is killed and started again, and the record is still there.
+  standalone-windows:
+    needs: plan
+    if: needs.plan.outputs.module == 'kafka'
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-key: modules-release
+      - name: The standalone broker (Windows)
+        shell: bash
+        run: |
+          DOZE_KAFKA_VERSION="$VERSION" cargo build --locked --release -p doze-kafka --no-default-features
+          cargo build --locked -p doze-kafka --example smoke
+          bin=target/release/doze-kafka.exe; smoke=target/debug/examples/smoke.exe
+          said=$("$bin" --version | tr -d '\r')
+          [ "$said" = "doze-kafka $VERSION" ] || { echo "::error::--version says '$said', not 'doze-kafka $VERSION'"; exit 1; }
+          data="$RUNNER_TEMP/smoke-data"; log="$RUNNER_TEMP/smoke.log"
+          up() {
+            "$bin" --listen 127.0.0.1:39092 --data-dir "$data" >> "$log" 2>&1 & pid=$!
+            for _ in $(seq 1 100); do (echo > /dev/tcp/127.0.0.1/39092) 2>/dev/null && return 0; sleep 0.1; done
+            echo "::error::the standalone broker did not start"; cat "$log"; exit 1
+          }
+          # TerminateProcess: no clean stop, as a crash or a closed terminal would end it.
+          down() { taskkill //F //PID "$(cat /proc/$pid/winpid)" > /dev/null; wait "$pid" 2>/dev/null || true; }
+          up
+          "$smoke" write 127.0.0.1:39092 || { cat "$log"; exit 1; }
+          # acks=all is flushed on the 500 ms timer, as Kafka does: let it run once before the kill.
+          sleep 2
+          down
+          up
+          "$smoke" check 127.0.0.1:39092 1 || { cat "$log"; exit 1; }
+          down
+          cat "$log"
+          if grep -q -E 'console is listening|schema registry is listening' "$log"; then
+            echo "::error::the standalone build serves the console or the schema registry"; exit 1
+          fi
+          mkdir -p standalone
+          cp "$bin" "standalone/doze-kafka-$TARGET.exe"
+          ls -l standalone
+      - uses: actions/upload-artifact@v4
+        with:
+          name: standalone-x86_64-pc-windows-msvc
+          path: standalone/doze-kafka-*
+          if-no-files-found: error
+
   # The registry release directory: the published index.yaml (if any) plus each accepted target.
   package:
     needs: [plan, build]
@@ -262,11 +314,11 @@ jobs:
           if-no-files-found: error
 
   # kafka only: the standalone download (docs/port/core/RELEASE.md, "The standalone kafka download"). One archive per
-  # target, named as doze's own are (doze-kafka_<v>_darwin_arm64.tar.gz), and checksums.txt. A real run puts them on the
+  # target, named as doze's own are (doze-kafka_<v>_darwin_arm64.tar.gz; a .zip for Windows, as Windows opens one), and checksums.txt. A real run puts them on the
   # GitHub release of the tag it was started by (module/kafka/v<v>), never on the bare-name `kafka` release the registry
   # reads; it is not marked latest. A manual real run has no tag, so it publishes no standalone download.
   standalone:
-    needs: [plan, build, package]
+    needs: [plan, build, standalone-windows, package]
     if: needs.plan.outputs.module == 'kafka'
     runs-on: ubuntu-24.04
     permissions:
@@ -291,7 +343,13 @@ jobs:
             cp packaging/kafka/README.md "stage/$name/README.md"
             tar -C stage -czf "dist/$name.tar.gz" "$name"
           done
-          (cd dist && sha256sum ./*.tar.gz | sed 's| \./| |' > checksums.txt && cat checksums.txt)
+          name="doze-kafka_${VERSION}_windows_amd64"
+          mkdir -p "stage/$name"
+          cp "bin/doze-kafka-x86_64-pc-windows-msvc.exe" "stage/$name/doze-kafka.exe"
+          cp LICENSE NOTICE "stage/$name/"
+          cp packaging/kafka/README.md "stage/$name/README.md"
+          (cd stage && zip -qr "../dist/$name.zip" "$name")
+          (cd dist && sha256sum ./*.tar.gz ./*.zip | sed 's| \./| |' > checksums.txt && cat checksums.txt)
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:
@@ -311,7 +369,7 @@ jobs:
           fi
           gh release view "$tag" -R "$REPO" > /dev/null 2>&1 || \
             gh release create "$tag" -R "$REPO" --verify-tag --latest=false --title "doze-kafka $VERSION" \
-              --notes "A Kafka broker for local development: one binary, a single node, data on disk. This is the standalone build, with no web console, schema registry, TLS or doze module face; doze users get the full build through \`doze\`. Unpack, then run \`./doze-kafka\` (it listens on 127.0.0.1:9092); README.md inside says more. \`checksums.txt\` holds the SHA-256 of each archive."
+              --notes "A Kafka broker for local development: one binary, a single node, data on disk. This is the standalone build, with no web console, schema registry, TLS or doze module face; doze users get the full build through \`doze\`. Unpack, then run \`./doze-kafka\` (\`.\\doze-kafka.exe\` on Windows; it listens on 127.0.0.1:9092); README.md inside says more. \`checksums.txt\` holds the SHA-256 of each archive."
           for attempt in 1 2 3; do
             gh release upload "$tag" -R "$REPO" dist/* --clobber && break
             [ "$attempt" = 3 ] && exit 1
