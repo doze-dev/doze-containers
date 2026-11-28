@@ -1,0 +1,17 @@
+[package]
+name = "doze-containers-policy"
+version = "0.0.0"
+description = "When Doze Containers sleeps and wakes: the VM's and each service's state machines, the learned warm window, and the wake budget, as pure functions of events and a clock"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"
