@@ -1,0 +1,25 @@
+[package]
+name = "doze-registry"
+version = "0.0.0"
+description = "The server side of the OCI Distribution API for Doze Containers, as pure request handling over a content store. No sockets, no async runtime, no UI."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Blobs live in doze-oci's content-addressed store and manifests are checked by its parser.
+doze-oci = { path = "../doze-oci" }
+# Every byte of disk goes through the seam, so the registry runs on the simulated disk with power cuts.
+doze-fs = { path = "../doze-fs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+doze-fs = { path = "../doze-fs", features = ["sim"] }
+proptest = "1"
