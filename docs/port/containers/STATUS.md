@@ -17,7 +17,7 @@ or doze-aws changes.
 | Platforms and index selection | done 2026-11-28 | aliases (`aarch64`, `x86_64`, `armhf`); attestation manifests are never selected |
 | Manifests, indexes, image configs (OCI and Docker media types) | done 2026-11-28 | size and layer limits; foreign layers and schema 1 refused |
 | Blob store on the `doze-fs` seam | done 2026-11-28 | tested with a power cut after every operation of a write, every way the simulated disk loses data |
-| Layer reading: tar, gzip, zstd, whiteouts, path safety | not started | next |
+| Layer reading: tar, gzip, zstd (several frames, skippable frames), whiteouts, path safety, diff ids | done 2026-11-28 | our own tar reader (PAX records are length-prefixed and binary; the `tar` crate splits them on newlines). Checked on the 19 layers of `alpine:3.20`, `postgres:16` and `node:22-slim` from Docker Hub: every diff id matches the image's config |
 | Layer conversion to EROFS or squashfs | not started | needs a decision: write our own image writer or carry a tool |
 | Registry client: token auth, pull, resume | not started | the first slice that needs the network; shares an HTTP stack with `doze-fetch` |
 | Fuzz targets in CI | not started | the property tests cover the parsers for now |
@@ -26,5 +26,6 @@ or doze-aws changes.
 Found by the tests: staging a blob in a separate directory and renaming it into place can lose an acknowledged blob to a
 power cut, because the staging directory's entry was never flushed. Blobs are staged in the directory they will live in.
 
-Not verified: the documents in the tests are written in the shapes registries serve, not captured from one. Captured
-manifests and configs of the suite's images belong in the tests once the registry client exists.
+The index, manifest and config Docker Hub served for those three images are in `crates/doze-oci/tests/fixtures` and are
+read by `tests/real.rs`. Not verified: zstd layers from a real registry (the three images are gzip), images with extended
+attributes or device nodes, and registries other than Docker Hub.

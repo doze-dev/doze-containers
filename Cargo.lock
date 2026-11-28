@@ -2982,6 +2982,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "doze-dockerapi"
+version = "0.0.0"
+dependencies = [
+ "doze-oci",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "doze-doctor"
 version = "0.0.0"
 dependencies = [
@@ -3302,10 +3313,13 @@ name = "doze-oci"
 version = "0.0.0"
 dependencies = [
  "doze-fs",
+ "flate2",
  "proptest",
+ "ruzstd",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tar",
  "thiserror 2.0.21",
 ]
 
