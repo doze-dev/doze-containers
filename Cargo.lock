@@ -885,7 +885,11 @@ version = "0.0.0"
 dependencies = [
  "aws-auth",
  "aws-core",
+ "aws-model-dynamodb",
+ "aws-model-kms",
  "aws-model-lambda",
+ "aws-model-secrets-manager",
+ "aws-model-sns",
  "aws-model-sqs",
  "aws-peers",
  "aws-schema",
@@ -1238,6 +1242,7 @@ dependencies = [
  "aws-model-eventbridge",
  "aws-model-s3",
  "aws-model-sfn",
+ "aws-model-sqs",
  "aws-schema",
  "aws-seal",
  "aws-wire",
@@ -1493,6 +1498,8 @@ name = "aws-sqs"
 version = "0.0.0"
 dependencies = [
  "aws-core",
+ "aws-gateway",
+ "aws-iam",
  "aws-model-sqs",
  "aws-peers",
  "aws-schema",
@@ -1575,6 +1582,7 @@ dependencies = [
  "crc32fast",
  "getrandom 0.4.3",
  "http",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
