@@ -168,6 +168,14 @@ Grouped by theme. Each has a recommended answer. "Lands in" says where it is wri
   machine. Windows: WSL 2 required, path translation, line endings, Defender, PowerShell completions, no Windows containers (refused
   with the reason). macOS: notarisation, login item, local network permission, Rosetta, Time Machine. *Lands in:* PLAN 4.3, J16.
 
+### Added by issue mining (S1, 2026-11-28)
+
+G27 to G46 are in [spikes/S1-issue-mining.md](spikes/S1-issue-mining.md): host power and network transitions, the idle budget of a running VM, API
+liveness and named startup, container addressing, the port forwarder at scale, a mount-type matrix, guest sysctl defaults, emulation
+reliability, install privileges, release signing, data location, terminal correctness, update control, an OCI-native store, API exposure
+options, log growth, the missing scope items, licence checks, not rewriting what we do not own, and Compose semantics that depend on the
+engine. They are requirements of the same standing as G1 to G26.
+
 ## 5. Docker Desktop parity: what a replacer expects
 
 Status: **plan** (in the plan), **new** (this review adds it), **later**, or **refused** (said first on the comparison page). Based on my

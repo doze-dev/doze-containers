@@ -1,0 +1,34 @@
+name: doze-s2c
+services:
+  cache:
+    image: redis:7-alpine
+    labels: { dev.doze.s2: "1" }
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, timeout: 2s, retries: 10 }
+    volumes: ["cachedata:/data"]
+    networks: [back]
+  api:
+    build: ../api
+    labels: { dev.doze.s2: "1" }
+    depends_on: { cache: { condition: service_healthy } }
+    environment: { CACHE_URL: "redis://cache:6379" }
+    env_file: [.env]
+    configs: [appconf]
+    secrets: [tok]
+    deploy: { resources: { limits: { memory: 64M } } }
+    restart: unless-stopped
+    networks: [back, front]
+  web:
+    image: nginx:alpine
+    labels: { dev.doze.s2: "1" }
+    ports: ["18089:80"]
+    depends_on: [api]
+    networks: [front]
+  tool:
+    image: alpine:3.20
+    profiles: [tools]
+    command: ["echo", "tool ran"]
+    labels: { dev.doze.s2: "1" }
+volumes: { cachedata: { labels: { dev.doze.s2: "1" } } }
+networks: { back: { labels: { dev.doze.s2: "1" } }, front: { labels: { dev.doze.s2: "1" } } }
+configs: { appconf: { content: "k=v" } }
+secrets: { tok: { environment: TOK } }

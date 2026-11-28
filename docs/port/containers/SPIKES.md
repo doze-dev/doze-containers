@@ -17,6 +17,16 @@ three platforms and the AWS container services in 1.0 (PLAN sections 3, 4, 9 and
 
 **Not clear:** the six decisions in section 4, and the unknowns in section 3 that could move them.
 
+## 1.1 Results so far (2026-11-28)
+
+| Spike | Status | Where |
+|---|---|---|
+| **S1** issue mining | **done** | [spikes/S1-issue-mining.md](spikes/S1-issue-mining.md): about 2,000 issues from 16 repositories, merged into 20 new requirements (G27 to G46) |
+| **S2** API traffic capture | **done for the docker CLI, Compose, buildx and Testcontainers for Python** | [spikes/S2-api-capture.md](spikes/S2-api-capture.md): 54 endpoints, two hijack protocols (`tcp`, and `h2c` for BuildKit), the Ryuk socket-mount failure |
+| S8 build through the shim | **partly answered:** the protocol is known | S2, result 4 |
+| S12 engine socket in a container | **partly answered:** the failure is reproduced and the design is stated | S2, results 6 and 7 |
+| S3, S4, S5, S6, S7, S9 to S11, S13 to S25 | **not done** | below; several need an install, an account or a Windows machine, see section 7 |
+
 ## 2. How we avoid missing things
 
 Requirements so far came from the journeys, from Kiri's README and from my knowledge of Docker Desktop. That is how things get missed.
@@ -67,11 +77,23 @@ Two cheap spikes replace it with evidence, and they go first:
 | S24 | **Recordings from real AWS** | ECS, ELBv2 and the EC2 networking calls need recordings: a safe account, a budget, and the scenarios first (PLAN 13). The recordings are most of the work and cost usage, so they start now | L |
 | S25 | **ECR hostname** | Can a `doze-names` route carry `*.dkr.ecr.*.amazonaws.com`, and what must a client outside the engine trust | S |
 
+### New from S1 and S2
+
+| # | Spike | The question | Effort |
+|---|---|---|---|
+| S26 | **Host power and network transition matrix** | suspend, resume, shutdown, lid and network change on all three OSes: sockets, port forwards, clock, DNS and restart policies survive (G27) | M |
+| S27 | **API liveness and named startup** | a watchdog outside the daemon, state from the probe, named start stages with timeouts, readiness never gated on SSH (G29) | S |
+| S28 | **Container addressing and the forwarder** | routable container IPs or a stated refusal, source-IP preservation, address pools that avoid VPN collisions, forwarding at scale and UDP (G30, G31) | M |
+| S29 | **The mount-type matrix** | directory, single file, nested, socket, fifo, read-only parent, propagation, SSH agent, and the client-versus-engine path problem (G32); extends S6 | M |
+| S30 | **Release safety** | signing and notarisation of every binary, scanning against Defender and XProtect reputation, staged rollout, rollback, every macOS beta (G36) | M |
+| S31 | **The tools slice** | read the trackers of Testcontainers, kind, VS Code Dev Containers, JetBrains, LocalStack and Traefik, and capture their API use as S2 did | M |
+| S32 | **The first capture's gaps** | replay the S2 battery against Podman's compatibility API and Docker Desktop, and add `kind`, Testcontainers for Java and Go, `docker context` over ssh | M |
+
 ## 4. Decisions that are not made
 
 | # | Decision | What is needed first |
 |---|---|---|
-| Q1 | **Own runtime and shim, or wrap real `dockerd`, or a hybrid.** The plan chose our own for weight and brand, but never costed the compatibility risk of a Docker-compatible engine written from scratch | S2 and S3 |
+| Q1 | **Own runtime and shim, or wrap real `dockerd`, or a hybrid.** The plan chose our own for weight and brand, but never costed the compatibility risk of a Docker-compatible engine written from scratch. **S2 gives the size of the shim for the main clients (54 endpoints, two hijack protocols) and a test battery; S1 says the risk is in semantics and BuildKit pass-through, not endpoint count** | S3, using the S2 battery |
 | Q2 | **Kubernetes.** Many Docker Desktop users use its cluster, and the owner wants to be the primary local source. Options: a plain single-node `doze k8s` (not EKS), `kind` and `k3d` through the compat kernel only, or refused. Today D10 is "open" | S1 and a `kind` test |
 | Q3 | **Local AI and GPUs.** People run models in containers. A macOS VM has no GPU, so containers cannot use it; some tools instead run a model on the host. Stance needed: refuse, point at a host runner, or integrate one | S1 |
 | Q4 | **The Windows substrate:** WSL 2 with Microsoft's kernel, WSL 2 with a global custom kernel, or our own Hyper-V VM | S10 |
@@ -97,3 +119,12 @@ kernel source offer, and Rosetta's terms for redistribution.
 Everything about OrbStack, Docker Desktop's internals and Windows here is from memory. S1 and S2 exist partly to correct that. Apple's
 containerization framework, Rosetta in a VM, WSL 2's custom kernel and name-resolution rules, and the behaviour of every client listed
 in S2 are unchecked.
+
+## 7. What is blocked on you, or on something I cannot do here
+
+| Spike | Blocked on |
+|---|---|
+| S4 (OrbStack, Docker Desktop benchmarks) | installing both on your Mac, which changes your machine and, for OrbStack, has licence terms. Say if you want this and I will do it |
+| S10 (Windows) | a Windows 11 machine; the friend starts next week |
+| S24 (recordings from real AWS) | a safe AWS account and a budget |
+| S5, S6, S7, S16 and the others that need long runs or `sudo` (`powermetrics`) | time; S7's host tracing needs administrator rights |
