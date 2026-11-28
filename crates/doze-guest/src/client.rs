@@ -375,6 +375,7 @@ impl Client {
     }
 }
 
+pub mod engine;
 mod streams;
 
 #[cfg(test)]

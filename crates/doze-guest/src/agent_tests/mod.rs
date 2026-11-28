@@ -145,6 +145,35 @@ impl Runtime for Fake {
     fn stream(&mut self, stdio: &StreamTicket) -> (u64, u64) {
         self.streams.get(&stdio.0).copied().unwrap_or((0, 0))
     }
+    fn net(&mut self, call: crate::runtime::NetCall<'_>) -> Result<Answer, Fault> {
+        use crate::runtime::NetCall;
+        let (what, detail) = match &call {
+            NetCall::Uplink => ("net_uplink", String::new()),
+            NetCall::Create(spec) => ("net_create", spec.bridge.clone()),
+            NetCall::Remove(spec) => ("net_remove", spec.bridge.clone()),
+            NetCall::Connect {
+                container,
+                interface,
+                ..
+            } => ("net_connect", format!("{container} {}", interface.name)),
+            NetCall::Disconnect {
+                container,
+                interface,
+                ..
+            } => ("net_disconnect", format!("{container} {interface}")),
+            NetCall::Dns { container, .. } => ("net_dns", (*container).to_owned()),
+            NetCall::Firewall(policy) => ("net_firewall", policy.networks.len().to_string()),
+            NetCall::Dial {
+                container, port, ..
+            } => ("net_dial", format!("{container} {port}")),
+        };
+        self.call(what, detail)?;
+        Ok(match call {
+            NetCall::Uplink => Answer::Uplink(doze_containers_proto::guest::UplinkInfo::default()),
+            _ => Answer::Done {},
+        })
+    }
+
     fn volume_create(&mut self, name: &str, owner: (u32, u32), mode: u32) -> Result<(), Fault> {
         self.call(
             "volume_create",
@@ -236,5 +265,6 @@ fn code(answer: Result<Answer, Fault>) -> ErrorCode {
 }
 
 mod edges;
+mod net;
 mod props;
 mod rules;

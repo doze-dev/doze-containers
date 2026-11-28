@@ -4,9 +4,12 @@
 //! to) and calls a [`Runtime`] to do things. On Linux that is the real one; in the unit tests it is a fake that
 //! records, so the rules are tested on any system.
 
-use doze_containers_proto::guest::{ContainerStats, LayerSource, VolumeListing};
+use doze_containers_proto::guest::{
+    Answer, ContainerStats, LayerSource, NetworkSpec, VolumeListing,
+};
 use doze_containers_proto::{Fault, StreamTicket};
 use doze_runspec::RunPlan;
+use doze_runspec::net::{DnsView, Interface, Policy, Route};
 
 /// How a process ended, as `waitpid` tells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,9 +135,75 @@ pub trait Runtime {
     /// `unsupported` without a data disk.
     fn volume_list(&mut self, sizes: bool) -> Result<(Vec<VolumeListing>, u64, u64), Fault>;
 
+    /// Everything about networks. The agent has checked the request against what it holds; the runtime does
+    /// it. Answers `done` unless the call's documentation says otherwise.
+    ///
+    /// # Errors
+    /// The kernel's refusal; `unsupported` where there is no network to speak of.
+    fn net(&mut self, call: NetCall<'_>) -> Result<Answer, Fault>;
+
     /// Kills what still runs and flushes disks. The caller answers the request and then powers off.
     ///
     /// # Errors
     /// None that should stop the shutdown; reported for the log.
     fn shutdown(&mut self) -> Result<(), Fault>;
+}
+
+/// One thing to do about networks; see [`Runtime::net`].
+#[derive(Debug)]
+pub enum NetCall<'a> {
+    /// What the VM's own interface has. Answers `uplink`.
+    Uplink,
+    /// Make a network's bridge.
+    Create(&'a NetworkSpec),
+    /// Remove a network's bridge.
+    Remove(&'a NetworkSpec),
+    /// Give a running container one more interface.
+    Connect {
+        /// The container.
+        container: &'a str,
+        /// Its first process.
+        pid: u32,
+        /// The interface to make.
+        interface: &'a Interface,
+        /// Its default routes from now on.
+        routes: &'a [Route],
+        /// Its `/etc/hosts` and `/etc/resolv.conf` from now on.
+        files: (Option<&'a str>, Option<&'a str>),
+    },
+    /// Take an interface away from a running container.
+    Disconnect {
+        /// The container.
+        container: &'a str,
+        /// Its first process.
+        pid: u32,
+        /// The interface's name inside it.
+        interface: &'a str,
+        /// Its default routes from now on.
+        routes: &'a [Route],
+        /// Its `/etc/hosts` and `/etc/resolv.conf` from now on.
+        files: (Option<&'a str>, Option<&'a str>),
+    },
+    /// Replace what a container's DNS server answers.
+    Dns {
+        /// The container.
+        container: &'a str,
+        /// The view from now on.
+        view: DnsView,
+    },
+    /// Replace the firewall.
+    Firewall(&'a Policy),
+    /// Connect to a container's port and make the connection a stream.
+    Dial {
+        /// The container.
+        container: &'a str,
+        /// Its first process.
+        pid: u32,
+        /// The port.
+        port: u16,
+        /// The address, when the engine names one.
+        address: Option<std::net::IpAddr>,
+        /// The stream's ticket.
+        stdio: &'a StreamTicket,
+    },
 }

@@ -16,6 +16,7 @@ runtime: there is no runc, containerd or dockerd under it. Last updated 2026-11-
 | `pressure` (unasked) | a pressure-stall trigger on `/proc/pressure/memory` per level (`some`, `full`), waited on with `poll(2)`; in the VM only |
 | `list` | every container held, its state and last exit, each process's ticket, pid, bytes of output held and bytes thrown away |
 | `volume-create`, `-remove`, `-prune`, `-list` | directories on the data disk; see "The data disk and volumes" |
+| `uplink`, `network-*`, `dns-replace`, `firewall`, `dial` | see "Networking" |
 | `stats` | `memory.current`, `usage_usec` of `cpu.stat`, `pids.current` |
 | `resize`, `set-clock`, `shutdown`, `release` | `TIOCSWINSZ`; `clock_settime`; kill everything, wait for the cgroups to empty, unmount every container's root and then the data disk (so it is marked clean), power off; unmount and remove exactly what `prepare` made |
 | exits | one thread waits for every child; a tracked one is reported after its output has been sent, with `oom` from `oom_kill` in `memory.events`; any other is an orphan and is only reaped |
@@ -66,8 +67,11 @@ Where the agent does something other than the first brief said:
 
 ## Not built, or built in part
 
-- **Networking beyond loopback.** A container's network namespace has `lo`, up, and nothing else. Not started, by
-  instruction: it comes next, on `doze-runspec`'s network plan.
+- **Networking**: see "Networking". Not built there: published UDP by `dial`; ports published on a loopback
+  address or reached at 127.0.0.1 from inside the VM; a port published across address families; SCTP;
+  per-port filtering against a container using a neighbour's address on its own network (ARP spoofing), as
+  under Docker's bridge; a lease kept across boots (INIT-REBOOT), which would not help while the host's first
+  answer is the slow part.
 - **Custom seccomp profiles.** The default profile (Moby's) or none; `doze-runspec` already refuses a custom one.
 - **x86-64.** The seccomp compiler makes and tests an x86-64 filter, and nothing else of the agent has run there.
 - **Host devices** are refused with `unsupported` and the name.
@@ -227,11 +231,96 @@ after 200,000 entries, in which case `complete` is false and the number is a low
 not in memory; so a volume of a million files costs the same 0.5 s and is reported as incomplete. Without
 `sizes` the answer costs one `readdir`. The walk of a million files to the end was not run.
 
+## Networking
+
+Everything is decided on the host by `doze_runspec::net` and arrives as data: addresses, Ethernet addresses,
+interface names and their order, routes, `/etc/hosts` and `resolv.conf`, what each container's DNS server
+answers, what may talk to what, which ports are published. The agent makes it so and decides nothing.
+
+**The VM's own interface.** A thread started at the first moment of the boot finds the virtio-net device,
+brings it up and runs a DHCP client of the agent's own (`dhcp.rs`, pure; `linux/uplink.rs`): DISCOVER, OFFER,
+REQUEST, ACK over a UDP socket bound to the device (`SO_BINDTODEVICE`), asking for broadcast replies, which an
+interface with no address accepts; no packet socket is needed. The address, the default route and the MTU are
+set by route-netlink. The lease is renewed at T1 by a unicast REQUEST; a NAK or an expiry starts again. The
+resolvers of the lease are where containers' questions go when a plan names none. `ready` does not wait for
+any of this; `uplink` says what is known.
+
+Under Virtualization.framework's NAT device the VM gets an address in 192.168.64.0/24 from the Mac (router
+and resolver 192.168.64.1, lease one hour). **The Mac reaches the VM's address and the VM reaches the Mac
+and the internet.** The first OFFER is slow and it is the host's doing: it came 120 to 490 ms after the
+first DISCOVER over a dozen boots (the ACK after the REQUEST took about 1 ms every time), and sending the
+DISCOVER more often did not bring it sooner. So the lease is known about 280 to 310 ms after the VM starts,
+on a thread that holds nothing up.
+
+**Networks and interfaces.** `network-create` makes a bridge with the name, addresses and MTU given, and a
+fixed random Ethernet address (left alone, a bridge takes the lowest address among its ports and every
+container's memory of its gateway would go stale as containers come and go). An internal network's bridge
+has its address too, so that the VM reaches its containers; they get no route through it and the firewall
+drops what they send to it. A container's interface is one end of a veth pair, created by one request
+directly inside the container's network namespace under its final name, with its Ethernet address and MTU
+(it never exists in the VM's namespace); the other end, `vd<n>`, is a port of the bridge. Addresses, routes,
+loopback and the plan's settings are set by a thread that joins the namespace for that and ends
+(`linux/net/mod.rs`, `inside`). All of it happens between `clone3` and the program: the child waits for its
+configuration, which it is sent only after its network is whole. `host` clones without a new network
+namespace; `container:X` clones without one and joins X's as its first act; `none` gets loopback.
+`network-connect` and `network-disconnect` do the same on a running container and replace its default
+routes and its `/etc/hosts` (a file of the agent's, bound in: written in place). A network with
+inter-container traffic off has every port isolated (`IFLA_BRPORT_ISOLATED`): its containers reach the
+bridge and nothing else on it. Everything is route-netlink built in `netlink/` and decoded again in its
+tests; no program is run.
+
+**Names.** Each container on a user-defined network has a DNS server at 127.0.0.11:53, UDP and TCP. The two
+sockets are opened inside the container's namespace by a thread that joins it for that, and served by
+threads of the agent; no process runs in the container and nothing is redirected. (Docker listens on a
+random port there and adds NAT rules inside the container to move port 53 to it; as root on port 53 itself
+no rules are needed, and the container cannot take the port, which is taken.) The answers are
+`doze_runspec::net::answer`. A question it does not answer goes to the view's resolvers, or the lease's
+when it names none, each tried for 4 s (Moby's `extIOTimeout`), then SERVFAIL. Each forward has its own
+socket in the AGENT's namespace, connected to the resolver (the kernel takes replies from that address and
+port only), with a source port the kernel picks at random and a query id picked at random here; the reply is
+matched on that id and returned under the client's own. At most 100 forwards are open per container and 16
+TCP clients; past that the answer is SERVFAIL at once (UDP) or the connection is closed (TCP). A packet
+marked as a response is dropped without a reply. `dns-replace` swaps a container's view between two
+questions; a forward on its way finishes as it was asked.
+
+**The firewall** is nftables, built by hand as netlink batches (`nft/`): no `nft`, no iptables. One `inet`
+table `doze` with six chains: `guard` (raw prerouting: a packet from a bridge whose source is not that
+network's subnet is dropped, and so is one claiming a network's subnet from anywhere else), `dnat_in` and
+`dnat_out` (published ports, one rule each), `input` (established; nothing from an internal network;
+nothing new from the uplink but ICMP and the DHCP client's broadcasts), `forward` (policy drop; established;
+nothing in or out of an internal network; connections a published port rewrote; a bridge to the uplink),
+`masq_out` (masquerade leaving by the uplink for networks that have it on, and the hairpin case).
+`firewall` carries the whole `Policy`; the rules are generated from it as descriptions
+(`nft::ruleset`), which a pure evaluator walks as netfilter would and which is tested against
+`doze_runspec::net::allowed` packet by packet; the descriptions become one batch that keeps the table and
+chains, flushes them and fills them again, and the kernel commits it as one generation: there is no moment
+without rules. One replacement takes about 20 ms on this kernel (the commit waits for the kernel to let go of
+the old rules), so an engine should send `firewall` only when the policy has changed: a container without
+published ports coming or going does not change it.
+
+**Published ports, two ways.** (a) In the guest: DNAT at the VM's address and at every bridge's gateway
+address, TCP and UDP, reached from the Mac, from other containers (other networks included) and from the
+publishing container itself. (b) `dial`: the agent connects to the container's address and port from its own
+namespace and hands the connection to the engine as a stream under a ticket; the engine can then serve the
+Mac's `localhost:PORT` with no address of the guest being reachable. The connection is copied both ways with
+nothing held (TCP's flow control end to end), half-close is passed on in both directions, and all dialled
+connections are closed when the control connection closes. A connection waits 30 s for the engine to come
+for it. **UDP by this road is not built.** It would need: a `dial` variant that makes a UDP socket connected
+to the container's port, a framing on the stream for datagram boundaries (two bytes of length before each),
+and on the engine side a table from the Mac-side sender to its stream, with an idle timeout, since UDP has
+no end.
+
+**What the engine must do** (the tests' engine, `client::engine::Networks`, is the model): create the
+default bridge like any other network; send `firewall` when the policy changes; after any change of names
+send `dns-replace` to every running container that has a DNS server; connect networks one at a time when it
+wants a fixed interface order; pass the VM's lease (`uplink`) into its own state as the host's address,
+routes and resolvers.
+
 ## Every unsafe block
 
-All 21 are in `src/sys/` (17 in `mod.rs`, 4 in `filters.rs`), in 15 functions. `unsafe_code` is `deny` for the
+All 22 are in `src/sys/` (18 in `mod.rs`, 4 in `filters.rs`), in 16 functions. `unsafe_code` is `deny` for the
 crate; each function allows it locally, and clippy's `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block`
-are `deny`. Three are new with the transport: two in `vsock_bind`, one in `default_sigpipe`.
+are `deny`. Three came with the transport (two in `vsock_bind`, one in `default_sigpipe`) and one with networking (`bind_to_device`).
 
 | Function | Unsafe operation | Why it is sound |
 |---|---|---|
@@ -250,6 +339,7 @@ are `deny`. Three are new with the transport: two in `vsock_bind`, one in `defau
 | `vsock_bind` | `mem::zeroed::<sockaddr_vm>()` | an all-zero `sockaddr_vm` is a valid value of the type (integers and padding only) |
 | | `bind` | reads exactly `size_of::<sockaddr_vm>()` bytes from a pointer to that live, initialised struct; the socket is borrowed for the call. |
 | `default_sigpipe` | `signal(SIGPIPE, SIG_DFL)` | installs no handler and passes no pointer; called in the single-threaded child just before `execve`, so a container's program does not inherit the agent's ignored SIGPIPE |
+| `bind_to_device` | `setsockopt(SO_BINDTODEVICE)` | reads exactly the interface name's bytes from the caller's string, borrowed for the call; the socket is borrowed for the call. It is what lets the DHCP client use a UDP socket on an interface with no address (and so need no packet socket and no `sockaddr_ll`) |
 | `bpf_load_device_program` | `syscall(SYS_bpf, BPF_PROG_LOAD)` | reads `size_of::<ProgLoad>()` bytes of a live `#[repr(C)]` struct laid out as the start of `union bpf_attr`; its two pointers are to the caller's slices, borrowed for the call |
 | | `OwnedFd::from_raw_fd` | the descriptor the kernel just returned, which nothing else owns |
 | `bpf_attach_device_program` | `syscall(SYS_bpf, BPF_PROG_ATTACH)` | reads `size_of::<ProgAttach>()` bytes of a live `#[repr(C)]` struct holding two borrowed descriptors and numbers; no pointers |
@@ -262,15 +352,20 @@ itself or reads outside its record.
 
 Everything else that touches the kernel is `rustix`'s safe API: the new mount API, `pivot_root`, `setns`, `openat2`,
 capabilities and the other `prctl`s, ids, rlimits, the pty, `sendmsg`, netlink, `poll`, `clock_settime`, `reboot`,
-`statvfs`, the xattr calls, `lseek` with `SEEK_DATA`/`SEEK_HOLE`, `accept` and `shutdown` on the vsock and Unix sockets.
+`statvfs`, the xattr calls, `lseek` with `SEEK_DATA`/`SEEK_HOLE`, `accept` and `shutdown` on the vsock and Unix sockets, every netlink socket (route and netfilter), `setns` for
+the threads that work inside a container's network namespace, `getrandom`. The DNS server and the dialled
+connections use the standard library's sockets.
 
 ## What was tested, in which ring
 
 | Ring | What | Count | Command |
 |---|---|---|---|
-| a. Pure, on macOS | the protocol's rules over a fake runtime (now with `list`, the volume requests, a volume in use not removable, exits kept for an engine that is away) and a 400-case property test; the child's step order; mount options; cgroup files; the failure pipe; capability masks; the probe; netlink; ids and volume names; **Docker's stream framing** (encode, decode across any split); **the backlog** (bound, whole frames, counts, put back); **the outbox**; **the ext4 superblock check** (a real superblock's bytes; blank, not ext4, each refused feature by name, block and inode size); the client against a scripted agent on Unix sockets; the device program and the seccomp compiler as before | 76 tests | `cargo test -p doze-guest` |
-| | `doze-containers-proto` with the golden lines for `list`, `listed`, `dropped_bytes` and the four volume requests and their answers | 12 tests | `cargo test -p doze-containers-proto` |
-| b. Linux 6.8, root, privileged container on Colima, data on an ext4 loop device made with the line above | the 76 again on Linux, then 38 tests against a real `doze-guest --listen DIR --data DIR` over Unix sockets: the 23 of before (all that ran on `--stdio`), plus 8 of the transport (stdin half-close; engine away and back with one container running, one exited meanwhile and one idle; the 1 MiB bound and the count; ticket twice, unknown, after release, garbage hello; 50 streams of 1 MiB each way; 1 GiB of output; 200 open/close cycles with the agent's descriptors counted before and after) and 7 of volumes (copy-up of a tree with hard links, a sparse file, xattrs, odd owners and modes, symlinks, a fifo; never again once non-empty; `nocopy`; read-only; shared between two containers; remove while mounted refused; subpath through an escaping symlink; names; the writable layer across stop and start and a killed agent; 100 create/mount/remove cycles leaving nothing; a 96 MiB disk filled: the container gets ENOSPC, the agent answers and names it, the others run) | 76 + 38 tests | `spikes/e0-containers/guest-boot/test-linux.sh` |
+| a. Pure, on macOS | the protocol's rules over a fake runtime (now with `list`, the volume requests, a volume in use not removable, exits kept for an engine that is away) and a 400-case property test; the child's step order; mount options; cgroup files; the failure pipe; capability masks; the probe; netlink; ids and volume names; **Docker's stream framing** (encode, decode across any split); **the backlog** (bound, whole frames, counts, put back); **the outbox**; **the ext4 superblock check** (a real superblock's bytes; blank, not ext4, each refused feature by name, block and inode size); the client against a scripted agent on Unix sockets; the device program and the seccomp compiler as before; **networking**: the DHCP packets built and read back, a server's packets parsed, 2 fuzz properties; every route-netlink request decoded by readers written apart from the builders (11); the agent's network rules (4); **the firewall**: rule descriptions walked by a pure evaluator and compared with `doze_runspec::net::allowed` on 22,038 packets over 4 policies (0 differ, 666 left out by `nft::LEFT`), and the netlink batch decoded by an independent reader (8) | 104 tests | `cargo test -p doze-guest` |
+| | `doze-containers-proto` with the golden lines for `list`, `listed`, `dropped_bytes`, the four volume requests and their answers, and (`tests/wire_net.rs`) the nine network requests and their answers | 12 + 5 tests | `cargo test -p doze-containers-proto` |
+| b. Linux 6.8, root, privileged container on Colima, data on an ext4 loop device made with the line above | the 76 again on Linux, then 38 tests against a real `doze-guest --listen DIR --data DIR` over Unix sockets: the 23 of before (all that ran on `--stdio`), plus 8 of the transport (stdin half-close; engine away and back with one container running, one exited meanwhile and one idle; the 1 MiB bound and the count; ticket twice, unknown, after release, garbage hello; 50 streams of 1 MiB each way; 1 GiB of output; 200 open/close cycles with the agent's descriptors counted before and after) and 7 of volumes (copy-up of a tree with hard links, a sparse file, xattrs, odd owners and modes, symlinks, a fifo; never again once non-empty; `nocopy`; read-only; shared between two containers; remove while mounted refused; subpath through an escaping symlink; names; the writable layer across stop and start and a killed agent; 100 create/mount/remove cycles leaving nothing; a 96 MiB disk filled: the container gets ENOSPC, the agent answers and names it, the others run) | 104 + 40 tests | `spikes/e0-containers/guest-boot/test-linux.sh` |
+| | **the firewall against real packets** (`firewall`): a namespace as the VM, one as the outside, 9 containers on 5 bridges (two plain, one with IPv6, internal, masquerade off, inter-container off); 982 paths (ICMP, TCP, UDP; published ports by every road; the hairpin) decided as `allowed` says, before and after 200 replacements of the rules under traffic (no allowed connection failed, no forbidden packet arrived) | 1 of the 40 | `test-linux.sh firewall` |
+| | **the recorded Docker scenarios through the real agent** (`the_recorded_network`): all 102 of `doze-runspec/tests/oracle/net-golden` replayed (80 with containers looked into, none skipped), the agent in a namespace of its own with an uplink: 12,402 fields compared from inside the containers (interfaces and their order, addresses, Ethernet addresses, MTU, routes, `/etc/hosts`, `resolv.conf`, settings), among them 3,408 lookups against the real server at 127.0.0.11 (the shuffled shared alias, PTR, the empty AAAA, NXDOMAIN against passed-on) and 1,172 recorded reachability verdicts with real pings and TCP connections, plus 341 UDP paths against `allowed`; after every scenario no interface is left and the agent's descriptors are as before. **LEFT: 20 differences**: 18 verdicts for a published port reached at 127.0.0.1 from the engine host itself (Docker's userland proxy; `nft::LEFT`), and 2 in `subnet-overlaps-host-route` (the same two the pure oracle test leaves) | 1 of the 40 | `test-linux.sh "the_recorded_network --nocapture"` |
+| c. Our kernel 6.18.58 under Virtualization.framework, the agent as `/init`, over vsock | **networking** (`-- net`): the VM's lease, the Mac reaching it and it reaching the Mac and the internet; a network, addresses, Ethernet address, MTU, routes, settings; names (name, alias, name.network, reverse, a container started later and one stopped, a name outside passed on), a page fetched by name through an nc server; `connect` and `disconnect` of a running container; `dial` (half-close, a closed port, a ticket in use, 200 connections to node); ten reachability paths over two networks and an internal one; alpine fetching example.com by name (skipped without internet); a published port from the Mac at the VM's address, from containers by three roads, the hairpin, and by `dial`; two postgres:16 containers, one asking the other by name with psql; 10,000 DNS questions; forged answers and spoofed sources; a default container's four refused changes; 200 containers and 50 networks leaving no interface, socket or route | 60 checks | `-- net` |
 | c. Our kernel 6.18.58 under Virtualization.framework, the agent as `/init`, over vsock, with a 64 GiB data disk | everything that passed on the console: the 38 lifecycle checks on three real images, the boundary table (58), and now the transport's 21 (as ring b's, on vsock, plus reconnect) and the data disk left clean after it all | 117 checks | `guest-boot/build-kernel.sh && guest-boot/build.sh && cargo run --release -p doze-guest --example vmtest -- all` |
 | | the transport alone; the boundary alone; memory pressure in a 256 MB guest | 23; 62; 3 | `-- transport`, `-- boundary`, `-- pressure` |
 | | **volumes**: postgres:16 on a named volume (initdb, table, row, stop, release, a NEW container finds the row); listing with sizes and users; remove while mounted refused; **copy-up compared entry by entry with what Docker 29.5.2 recorded** for postgres `/var/lib/postgresql/data` (1 entry), node:22-slim `/usr/local/lib/node_modules` (4,542) and alpine `/etc` (131): path, type, mode, owner, size, link count, times, link targets, content hashes; not filled twice; shared; read-only; subpath escape; name escape; the writable layer across stop/start; **discard measured on the host**; **the VM's process killed** with 1,100 rows committed, a transaction open and a file being written, then a new VM: journal replayed, every committed row there, the open one not, layers and volumes there; then `e2fsck -fn` on the host: clean | 21 checks | `-- volumes` |
@@ -344,11 +439,57 @@ after the file was deleted (no `fstrim`: the `discard` mount option does it).
 Copy-up: node:22-slim's `/usr/local/lib/node_modules` (4,542 entries) in 273 to 287 ms; alpine's `/etc` (131) in
 18 ms.
 
-Sizes: the binary is **1,042,288 bytes** (static, `aarch64-unknown-linux-musl`, stripped, `opt-level = "z"`;
-901,080 before this task), the initramfs **1,042,944 bytes** (the binary and nothing else; no e2fsprogs), the
-kernel **8,472,584 bytes** (7,872,520 before; vsock and ext4 with its journal are the difference). Kernel
-options added in `guest-boot/boundary.config`: `CONFIG_VSOCKETS`, `CONFIG_VIRTIO_VSOCKETS`, `CONFIG_EXT4_FS`,
-`CONFIG_EXT4_FS_POSIX_ACL`, `CONFIG_EXT4_FS_SECURITY`.
+Networking (`-- net-bench`, 10 runs each unless said; load average 9 to 11; two runs of the whole set, both
+shown):
+
+| | median | worst |
+|---|---|---|
+| VM start to `ready`, with the network device attached (1 layer disk) | 146 ms, 153 ms | 152 ms, 223 ms |
+| VM start to the lease being known to the engine | 283 ms, 185 ms | 704 ms, 252 ms |
+| the agent's first DISCOVER to the address being set | 133 ms, 28 ms | 513 ms, 73 ms |
+| `start` to first output, alpine `echo hi`, no network plan | 1.4 ms, 1.3 ms | 1.9 ms, 2.0 ms |
+| the same on one network (veth pair, address, route, announcement, DNS sockets and threads) | 2.0 ms, 1.5 ms | 3.8 ms, 1.9 ms |
+| `start` to the first DNS answer printed (`nslookup peer` as the command) | 1.9 ms, 1.7 ms | 2.6 ms, 2.0 ms |
+
+So a network costs a start about 0.3 to 0.5 ms, and the first name is answered within the same 2 ms. The
+device adds nothing measurable to `ready`: DHCP is on its own thread. How long the lease takes is the host's
+answer to the first DISCOVER, which varied from 2 ms to half a second between boots (see "Networking").
+These starts are faster than the last set's (7 ms) because the machine was less contended at that moment and
+the timer here starts after `prepare`; they compare with each other, not with that table. The first set was
+taken before the address announcement was added (a wait of well under a millisecond for the link). Not in
+these numbers: what the engine does before `start` when names or the policy change (`dns-replace` to each
+running container, and `firewall`, about 20 ms, only when a network or a published port changed).
+
+| | |
+|---|---|
+| ping, 200 at 10 ms, container to container | 0.030 ms average (0.008 to 0.28) |
+| container to its gateway (the VM) | 0.037 ms average |
+| container to the Mac | 0.21 ms average |
+| TCP, 4 GiB of zeros (`dd` into `nc`, to `nc`), container to container, 3 runs | 1773, 1721, 1546 MiB/s |
+| the same, container to the VM's own namespace | 1370, 1468, 1422 MiB/s |
+| `dial` + stream connection + `GET` + answer + close, node's http server, 1,000 one after another | 0.50 ms median, 1,300 to 1,700 a second on one engine thread; worst 122 ms (one in a thousand) |
+| 1 GiB from a container over a dialled connection (container, agent, vsock, the harness's bridge, a Unix socket), 3 runs | 812, 937, 852 MB/s |
+| postgres over a dialled connection: dial, start-up message, ready for a query (n=50) | 1.3 to 1.8 ms median, 4.7 ms worst |
+| one `select 1` on it (mean of 200 per connection) | 0.07 to 0.10 ms |
+| 10,000 DNS questions, 100 at a time from node, one in ten passed on to the Mac's resolver | 113 to 203 ms in all; 9,000 right, 1,000 passed on and answered, none wrong or failed |
+| the guest's `AnonPages` across them (every process's memory, the agent's included) | 432 kB before, 444 kB after |
+| 200 containers started and released on a network, one after another | 9 ms each |
+| a network made and removed (bridge, and the firewall replaced twice) | 45 ms each |
+
+The latency a dialled connection adds per new connection is about 0.3 to 0.5 ms: the `dial` request and its
+answer, the stream connection through the harness's bridge, the hello and its answer.
+
+Sizes: the binary is **1,243,728 bytes** (static, `aarch64-unknown-linux-musl`, stripped, `opt-level = "z"`;
+1,042,288 before networking: DHCP, route-netlink, the nftables encoder, the DNS loop and `doze-runspec`'s
+network model), the initramfs **1,244,672 bytes**, the kernel **9,418,760 bytes** (8,472,584 before). Kernel
+options added for networking in `guest-boot/boundary.config`: `NET_CORE`, `VIRTIO_NET`, `VETH`, `BRIDGE`,
+`PACKET`, `IPV6`, `NETFILTER`, `NETFILTER_ADVANCED`, `NETFILTER_NETLINK`, `NF_CONNTRACK`, `NF_NAT`, `NF_TABLES`,
+`NF_TABLES_INET`, `NF_TABLES_IPV4`, `NF_TABLES_IPV6`, `NFT_CT`, `NFT_NAT`, `NFT_MASQ`, and `NFT_REJECT`,
+`NFT_REJECT_INET`, `NFT_FIB`, `NFT_FIB_INET`, `NFT_FIB_IPV4`, `NFT_FIB_IPV6`, which the rules do not use and
+which can come out. `PACKET` is not used by the agent either (containers with `CAP_NET_RAW` may use it, as
+under Docker). There is no `BRIDGE_NETFILTER`, on purpose: switched frames must not pass the IP rules. Before
+that, for the transport and the data disk: `VSOCKETS`, `VIRTIO_VSOCKETS`, `EXT4_FS`, `EXT4_FS_POSIX_ACL`,
+`EXT4_FS_SECURITY`.
 
 ## Security notes
 
@@ -406,6 +547,27 @@ reasoning.
 - **The stream channel.** A ticket is a name the engine chose for a process it started; the stream port accepts
   only tickets of processes that are held, one connection each, and a hello of at most 1024 bytes within 10 s.
   A container that floods its output blocks on its own pipe; with nobody connected the agent keeps 1 MiB of it.
+- **A container's network is not its own to change.** A default container has `CAP_NET_RAW` and not
+  `CAP_NET_ADMIN`, as under Docker: it cannot add an address or a route, take its interface down, make an
+  interface or load firewall rules (four of these tried in ring c: all "Operation not permitted"; nftables needs
+  the same capability and no image at hand has a program to try it). With `--cap-add NET_ADMIN` it can change
+  its own namespace only: the bridges and the rules are in the VM's.
+- **What `CAP_NET_RAW` gives**, here as under Docker's bridge: raw and packet sockets, so ping, and frames with
+  any source. A source address outside the container's own network's subnets is dropped where it enters the
+  VM (the `guard` chain; tried with a privileged container that gave itself another network's address and the
+  resolver's: nothing crossed and nothing reached a socket of the VM). A source address of a NEIGHBOUR on the
+  same network, and forged ARP, are not stopped: Docker does not stop them either. Stopping them needs a filter
+  per bridge port, which is not built.
+- **Names cannot be forged from inside.** A container's DNS server listens only in that container's own
+  namespace, so nothing a container sends reaches another container's server. Answers from outside are
+  accepted only on a socket in the agent's namespace that is connected to the resolver asked, under a random
+  id and from a random port; a container cannot address that socket as the resolver (the guard drops the
+  claim) and cannot see the id. Tried: 20,000 forged answers sent at 127.0.0.11 changed nobody's answers, the
+  sender's included; a response-marked packet gets no reply. A container can exhaust its OWN server's 100
+  forwards (it then gets SERVFAIL); each container has its own.
+- **Published ports are the only way in from outside the VM**: the input and forward chains drop everything
+  else that arrives on the uplink but ICMP and replies. The vsock ports are not IP and are not reachable from
+  the network.
 
 **What is still open:**
 
@@ -427,6 +589,28 @@ reasoning.
   then kills it, not the agent.
 
 ## Not verified
+
+- **Networking on IPv6 in the VM.** Ring b replays the recorded IPv6 scenarios (addresses, routes, lookups,
+  reachability) on Colima's kernel; ring c ran IPv4 only, and the Mac's NAT gives the VM no IPv6.
+- **The firewall's atomic replacement on our kernel.** The 200 replacements under traffic ran on Colima's 6.8;
+  on 6.18 the rules were replaced a few hundred times in the scenarios with nothing seen wrong.
+- **Which of two things stops a spoofed source in the VM**: the check passed before the firewall was in as
+  well as after, so something else (not found out; reverse-path filtering is off by default) also stops that
+  particular packet. The guard chain's part is shown by the evaluator against `allowed` and by ring b's
+  packets, not by the VM scenario.
+- **A lease that is renewed, refused or runs out.** The lease is an hour; no test waited. The renewal code
+  ran in no ring. A VM that sleeps past its lease, or whose host network changes under it, was not tried.
+- **Upstream resolvers that fail**: the 4 s per resolver, the second resolver, SERVFAIL after the last; DNS
+  over TCP to the embedded server (the code is there; busybox's nslookup does not use it), truncated answers.
+- **A one-off stall**: in one benchmark run the third 1 GiB transfer over a dialled connection fell to
+  1 MB/s and the control connection then broke; the guest's log was not being kept. It did not happen again in
+  eight further runs with the log on. Not explained.
+- **More than a few dozen networks or containers at once**; the 100-forward and 16-client bounds under a real
+  load; `dial` with thousands of connections open at once (each is two threads in the agent).
+- **`host` and `container:X` together with published ports**, and a container whose `container:X` target is
+  restarted under it.
+- **Network changes while the engine is away**: the agent keeps networks and endpoints across a reconnect and
+  `network-list` says what it holds, but no test reconciled an engine's state from it.
 
 - **vsock's close under Virtualization.framework.** What was seen: the guest is not told a peer has gone until
   a write is lost, and a closed connection's buffers stay for seconds. The agent works around the first; whether

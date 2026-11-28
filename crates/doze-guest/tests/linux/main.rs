@@ -18,11 +18,13 @@
 mod boundary;
 mod copyup;
 mod disk;
+mod firewall;
 mod hostile;
 mod inside;
 mod leaks;
 mod lifecycle;
 mod many;
+mod netmatrix;
 mod streams;
 mod transport;
 mod volumes;
@@ -65,13 +67,27 @@ impl Agent {
 
     /// The same, with a directory of the caller's choosing standing for the data disk.
     pub(crate) fn start_on(name: &str, data: &Path) -> Self {
+        Self::start_wrapped(name, data, &[], &[])
+    }
+
+    /// The same, started by `wrapper` (a command that runs the agent somewhere else, such as `nsenter` into
+    /// another network namespace; empty for none) and with `more` arguments of the agent's own.
+    pub(crate) fn start_wrapped(name: &str, data: &Path, wrapper: &[&str], more: &[&str]) -> Self {
         let state = PathBuf::from(format!("/run/doze-guest-test/{name}"));
         let cgroup = PathBuf::from(format!("/sys/fs/cgroup/doze-guest-test-{name}"));
         let sockets = PathBuf::from(format!("/run/doze-guest-test/sockets-{name}"));
         // Sockets of an agent that was here before (and was killed) are not this one's.
         let _ = std::fs::remove_dir_all(&sockets);
         std::fs::create_dir_all(&sockets).unwrap();
-        let child = Command::new(AGENT)
+        let mut command = match wrapper.split_first() {
+            Some((program, arguments)) => {
+                let mut command = Command::new(program);
+                command.args(arguments).arg(AGENT);
+                command
+            }
+            None => Command::new(AGENT),
+        };
+        let child = command
             .arg("--listen")
             .arg(&sockets)
             .arg("--state")
@@ -80,6 +96,7 @@ impl Agent {
             .arg(&cgroup)
             .arg("--data")
             .arg(data)
+            .args(more)
             .spawn()
             .unwrap();
         let (client, capabilities) = Self::connect(&sockets);

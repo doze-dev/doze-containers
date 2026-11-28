@@ -64,6 +64,22 @@ pub fn check_volume_name(name: &str) -> Result<(), Fault> {
     Err(Fault::new(ErrorCode::Invalid, message))
 }
 
+/// Checks the name of a network interface (a bridge, or a container's `eth0`): what the kernel takes, which is
+/// at most 15 bytes, and of that only letters, digits, `_`, `.` and `-` after a letter or digit (so never a
+/// path, a `.` or a `..`).
+///
+/// # Errors
+/// [`ErrorCode::Invalid`] for anything else.
+pub fn check_interface_name(name: &str) -> Result<(), Fault> {
+    if plain(name, 15) {
+        return Ok(());
+    }
+    Err(Fault::new(
+        ErrorCode::Invalid,
+        format!("{name:?} is not a network interface's name (1 to 15 of [a-zA-Z0-9_.-])"),
+    ))
+}
+
 /// The name the agent gives the anonymous volume at mount number `index` of a container's plan. It starts with
 /// an underscore, which no name of [`check_volume_name`] does, so it can never be a user's.
 #[must_use]

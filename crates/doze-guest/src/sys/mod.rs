@@ -316,3 +316,31 @@ pub(crate) fn default_sigpipe() {
     // disposition of one signal for this process, which is about to execve.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
 }
+
+/// Ties a socket to one network interface (`SO_BINDTODEVICE`): it sends by that interface and hears only what
+/// arrives on it, whatever the routes say. The DHCP client needs this before the machine has an address or a
+/// route at all.
+///
+/// # Errors
+/// The kernel's refusal: no such interface, or a name longer than an interface's can be.
+#[allow(unsafe_code)]
+pub(crate) fn bind_to_device(socket: BorrowedFd<'_>, interface: &str) -> io::Result<()> {
+    let name = interface.as_bytes();
+    let length = libc::socklen_t::try_from(name.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: setsockopt reads `length` bytes from the pointer, which is to the caller's string of exactly
+    // that length, borrowed for the call; the descriptor is open (borrowed for the call).
+    let set = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_BINDTODEVICE,
+            name.as_ptr().cast(),
+            length,
+        )
+    };
+    if set == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}

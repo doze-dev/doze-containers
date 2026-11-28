@@ -372,3 +372,11 @@ pub(crate) fn join(pid: u32) -> Result<(), ChildError> {
     }
     chdir("/").map_err(|e| refused("chdir to /", e))
 }
+
+/// Joins the network namespace of process `pid` (a container that shares another's network), and nothing else.
+pub(crate) fn join_net(pid: u32) -> Result<(), ChildError> {
+    let path = format!("/proc/{pid}/ns/net");
+    let file = File::open(&path).map_err(|e| failed(format!("opening {path}"), &e))?;
+    move_into_link_name_space(file.as_fd(), Some(LinkNameSpaceType::Network))
+        .map_err(|e| refused("joining the network namespace", e))
+}

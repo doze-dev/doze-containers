@@ -4,6 +4,18 @@ use doze_runspec::ContainerRequest;
 
 use crate::{Image, Vm, command, images};
 
+/// "what: median, worst, best" in milliseconds, to three places.
+pub(crate) fn summary(what: &str, samples: &mut [Duration]) -> String {
+    samples.sort();
+    let ms = |d: &Duration| d.as_secs_f64() * 1000.0;
+    let median = (ms(&samples[(samples.len() - 1) / 2]) + ms(&samples[samples.len() / 2])) / 2.0;
+    format!(
+        "{what}: median {median:.3} ms, worst {:.3} ms, best {:.3} ms",
+        ms(samples.last().unwrap()),
+        ms(&samples[0])
+    )
+}
+
 fn report(what: &str, mut samples: Vec<Duration>) {
     let in_order: Vec<String> = samples
         .iter()

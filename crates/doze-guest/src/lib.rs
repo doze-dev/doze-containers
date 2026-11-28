@@ -37,12 +37,14 @@ pub mod cgroupfs;
 #[cfg(unix)]
 pub mod client;
 pub mod devfilter;
+pub mod dhcp;
 pub mod ext4sb;
 pub mod failure;
 pub mod ids;
 pub mod link;
 pub mod mountopts;
 pub mod netlink;
+pub mod nft;
 pub mod plan;
 pub mod probe;
 pub mod runtime;

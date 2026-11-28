@@ -5,7 +5,10 @@ use std::fs::{self, File};
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd, OwnedFd};
 
+use crate::runtime::NetCall;
+use doze_containers_proto::guest::Answer;
 use doze_containers_proto::{ErrorCode, Fault};
+use doze_runspec::net::NetPlan;
 use doze_runspec::{MountSource, RunPlan};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::time::Timespec;
@@ -89,6 +92,23 @@ impl LinuxRuntime {
         Ok(())
     }
 
+    /// A running container's `/etc/hosts` and `/etc/resolv.conf` are files of the agent's, bound into it:
+    /// written in place, the container reads the new content at once.
+    pub(super) fn rewrite_files(
+        &self,
+        container: &str,
+        (hosts, resolv_conf): (Option<&str>, Option<&str>),
+    ) -> Result<(), Fault> {
+        for (name, content) in [("hosts", hosts), ("resolv.conf", resolv_conf)] {
+            if let Some(content) = content {
+                let path = self.layout.container(container).join("etc").join(name);
+                fs::write(&path, content)
+                    .map_err(|e| host(format!("writing {}", path.display()), e))?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn write_etc(&self, container: &str, plan: &RunPlan) -> Result<String, Fault> {
         let etc = self.layout.container(container).join("etc");
         let files = [
@@ -112,6 +132,7 @@ impl LinuxRuntime {
         cgroup: &std::path::Path,
         config: &ChildConfig,
         (container, ticket): (&str, &str),
+        net: Option<&NetPlan>,
     ) -> Result<u32, Fault> {
         let spawn_error =
             |what: &str, e: std::io::Error| host(format!("starting the process: {what}"), e);
@@ -151,6 +172,15 @@ impl LinuxRuntime {
         let pid = sys::spawn(&request).map_err(|e| spawn_error("clone3", e))?;
         let _ = self.wake.send(());
         drop((fds, config_read, report_write, cgroup_dir));
+        // The child waits for its configuration. Until it gets it, its network namespace is ours to fill:
+        // the program never runs without its interfaces, addresses, routes and DNS server.
+        if let Some(plan) = net
+            && let Err(fault) = self.net.attach(container, pid, plan)
+        {
+            let _ = sys::kill(pid, 9);
+            self.net.ended(container);
+            return Err(fault);
+        }
 
         // A child that dies early closes its end; the write then fails and the report says why, or is empty.
         let _ = File::from(config_write).write_all(&json);
@@ -167,5 +197,61 @@ impl LinuxRuntime {
         self.streams.insert(ticket.to_owned(), stream);
         self.tickets.insert(pid, ticket.to_owned());
         Ok(pid)
+    }
+
+    /// Everything about networks, handed to [`crate::linux::net::Net`].
+    pub(super) fn net_call(&mut self, call: NetCall<'_>) -> Result<Answer, Fault> {
+        const DONE: Answer = Answer::Done {};
+        match call {
+            NetCall::Uplink => Ok(self.net.uplink_answer()),
+            NetCall::Create(spec) => self.net.create(spec).map(|()| DONE),
+            NetCall::Remove(spec) => self.net.remove(spec).map(|()| DONE),
+            NetCall::Connect {
+                container,
+                interface,
+                routes,
+                files,
+                ..
+            } => {
+                self.net.connect(container, interface, routes)?;
+                self.rewrite_files(container, files).map(|()| DONE)
+            }
+            NetCall::Disconnect {
+                container,
+                interface,
+                routes,
+                files,
+                ..
+            } => {
+                self.net.disconnect(container, interface, routes)?;
+                self.rewrite_files(container, files).map(|()| DONE)
+            }
+            NetCall::Dns { container, view } => {
+                self.net.dns_replace(container, view).map(|()| DONE)
+            }
+            NetCall::Firewall(policy) => self.net.firewall(policy).map(|()| DONE),
+            NetCall::Dial {
+                container,
+                port,
+                address,
+                stdio,
+                ..
+            } => {
+                if self
+                    .registry
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains_key(&stdio.0)
+                {
+                    return Err(Fault::new(
+                        ErrorCode::Conflict,
+                        "the stream ticket is in use",
+                    ));
+                }
+                self.net
+                    .dial(container, port, address, stdio)
+                    .map(|()| DONE)
+            }
+        }
     }
 }

@@ -52,6 +52,11 @@ impl Conn {
         let _ = shutdown(&self.0, Shutdown::Both);
     }
 
+    /// Ends this side's writing only: the other end reads the end of the stream and may go on writing.
+    pub(crate) fn close_write(&self) {
+        let _ = shutdown(&self.0, Shutdown::Write);
+    }
+
     /// Whether the other end is gone altogether (not merely done writing).
     pub(crate) fn hung_up(&self) -> bool {
         let mut waiting = [PollFd::new(&self.0, PollFlags::OUT)];

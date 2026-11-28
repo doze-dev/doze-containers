@@ -98,6 +98,42 @@ impl Client {
         Ok(())
     }
 
+    /// `dial`, then the stream connection for it: a TCP connection to `port` of `container`, as a socket of
+    /// the caller's. What is written goes to the container's server, what it sends is read; shutting down the
+    /// writing side is passed on as the end of the request, and the answer still arrives.
+    ///
+    /// # Errors
+    /// The agent's fault (nothing listens, the container is not running), or the connection failed.
+    pub fn dial(
+        &mut self,
+        container: &str,
+        port: u16,
+        ticket: &StreamTicket,
+    ) -> Result<UnixStream, Fault> {
+        let op = Op::Dial {
+            container: container.to_owned(),
+            port,
+            address: None,
+            stdio: ticket.clone(),
+        };
+        self.call(op)?;
+        let what = "opening the stream connection of a dial";
+        let mut conn = UnixStream::connect(&self.streams).map_err(|e| gone(what, e))?;
+        let hello = Hello {
+            proto: GUEST_PROTO,
+            peer: "engine".to_owned(),
+            version: String::new(),
+            stream: Some(ticket.clone()),
+        };
+        conn.write_all(&wire::encode(&hello)?)
+            .map_err(|e| gone(what, e))?;
+        let answer = read_line(&mut conn).map_err(|e| gone(what, e))?;
+        if let Ok(Frame::Err { fault, .. }) = wire::decode::<Frame>(&answer) {
+            return Err(fault);
+        }
+        Ok(conn)
+    }
+
     /// `start`, then attach to the new process's stream.
     ///
     /// # Errors

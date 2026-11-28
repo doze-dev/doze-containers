@@ -19,6 +19,7 @@ use crate::link::{CONTROL_PORT, Link, MAX_HELLO, STREAM_PORT, stream_hello};
 use crate::linux::channel::Channel;
 use crate::linux::conn::{Conn, Listener};
 use crate::linux::greet::greeting;
+use crate::linux::net::Dials;
 use crate::linux::runtime::LinuxRuntime;
 use crate::linux::stream::Registry;
 use crate::linux::{boot, log};
@@ -131,7 +132,7 @@ fn first_line(conn: &Conn) -> Option<Vec<u8>> {
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
 /// One stream connection: its hello, then the process it names, or a refusal in one line.
-fn stream(conn: Conn, registry: &Registry) {
+fn stream(conn: Conn, registry: &Registry, dials: &Dials) {
     conn.read_within(Some(HELLO_WITHIN));
     let ticket = match first_line(&conn) {
         Some(line) => stream_hello(&line),
@@ -141,6 +142,20 @@ fn stream(conn: Conn, registry: &Registry) {
         )),
     };
     conn.read_within(None);
+    let hello = Hello {
+        proto: GUEST_PROTO,
+        peer: "agent".to_owned(),
+        version: String::new(),
+        stream: None,
+    };
+    let greeting = wire::encode(&hello).unwrap_or_default();
+    // A connection dialled into a container is not a process's stream: it is copied both ways as it is.
+    if let Ok(ticket) = &ticket
+        && dials.holds(&ticket.0)
+        && dials.serve(&ticket.0, &conn, &greeting)
+    {
+        return;
+    }
     let found = ticket.and_then(|ticket| {
         let held = registry
             .lock()
@@ -154,13 +169,6 @@ fn stream(conn: Conn, registry: &Registry) {
             )
         })
     });
-    let hello = Hello {
-        proto: GUEST_PROTO,
-        peer: "agent".to_owned(),
-        version: String::new(),
-        stream: None,
-    };
-    let greeting = wire::encode(&hello).unwrap_or_default();
     let refused = match found {
         Ok(stream) => match conn.try_clone() {
             Ok(spare) => stream
@@ -181,14 +189,16 @@ fn stream(conn: Conn, registry: &Registry) {
 
 /// What the agent serves on, and with.
 pub(crate) struct Setup {
-    layout: Layout,
-    exe: CString,
+    pub(crate) layout: Layout,
+    pub(crate) exe: CString,
     /// Whether layers arrive as block devices (the VM), which is where EROFS is a must.
-    block_layers: bool,
-    control: Listener,
-    streams: Listener,
+    pub(crate) block_layers: bool,
+    pub(crate) control: Listener,
+    pub(crate) streams: Listener,
     /// The data disk: where it is mounted, none, or why the one that is there was refused.
-    data: Result<Option<PathBuf>, Fault>,
+    pub(crate) data: Result<Option<PathBuf>, Fault>,
+    /// The VM's own network interface; on a Linux host, nothing (the host has its own).
+    pub(crate) uplink: crate::linux::uplink::Shared,
 }
 
 /// One control connection, to its end. Says whether the engine asked for `shutdown`.
@@ -222,7 +232,7 @@ fn converse(reader: &Conn, shared: &Shared, channel: &Channel, refusal: Option<&
 /// Serves until the engine says `shutdown` (true), or there will never be another control connection (false:
 /// the agent was on standard input, and it ended). A control connection that closes is not an end: the
 /// containers run on, their exits are kept, and the next connection is greeted afresh.
-fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
+pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
     let Setup {
         layout,
         exe,
@@ -230,6 +240,7 @@ fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
         mut control,
         mut streams,
         data,
+        uplink,
     } = setup;
     let mut layout = layout;
     let disk = match data {
@@ -244,7 +255,10 @@ fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
     };
     let registry = Registry::default();
     let (wake, woken) = mpsc::channel();
-    let (runtime, volumes) = LinuxRuntime::new(layout.clone(), registry.clone(), exe, wake);
+    let (runtime, volumes) =
+        LinuxRuntime::new(layout.clone(), registry.clone(), exe, (wake, uplink));
+    let dials = runtime.dials();
+    let dialled = dials.clone();
     let (greeting, refusal) = greeting(&layout, block_layers, disk.or(volumes));
     let attachable = registry.clone();
     let shared: Shared = Arc::new(Mutex::new(Agent::new(runtime)));
@@ -254,8 +268,8 @@ fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
     }
     std::thread::spawn(move || {
         while let Ok(Some((_, conn))) = streams.accept() {
-            let registry = registry.clone();
-            std::thread::spawn(move || stream(conn, &registry));
+            let (registry, dials) = (registry.clone(), dials.clone());
+            std::thread::spawn(move || stream(conn, &registry, &dials));
         }
     });
     loop {
@@ -279,6 +293,7 @@ fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
         for stream in held {
             stream.detach();
         }
+        dialled.close_all();
     }
     // The engine is gone and cannot come back. Nothing it started should outlive it.
     let _ = shared
@@ -291,7 +306,7 @@ fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
 
 /// The agent's binary by a path that names it in every copy of the mount namespace (which `/proc/self/exe`
 /// does not: its mount belongs to the namespace the agent was started in).
-fn own_exe() -> CString {
+pub(crate) fn own_exe() -> CString {
     let path = std::env::current_exe()
         .ok()
         .and_then(|path| path.to_str().and_then(|p| CString::new(p).ok()));
@@ -313,6 +328,7 @@ pub(crate) fn pid1() -> ExitCode {
         log(&format!("cannot set the system up: {why}"));
         power_off();
     }
+    let uplink = crate::linux::uplink::start();
     let listen = |port, what: &str| {
         Listener::vsock(port).inspect_err(|e| {
             log(&format!(
@@ -341,70 +357,11 @@ pub(crate) fn pid1() -> ExitCode {
         control,
         streams,
         data: crate::linux::datadisk::mount_disk(),
+        uplink,
     };
     serve(setup, &channel);
     // The answer to `shutdown` was the agent's last frame; give the transport a moment to carry it.
     std::thread::sleep(Duration::from_millis(20));
     crate::linux::datadisk::unmount();
     power_off()
-}
-
-fn usage() -> ExitCode {
-    eprintln!(
-        "doze-guest: `--listen DIR` (control.sock and streams.sock in DIR) or `--stdio --streams SOCKET`, with --state DIR, --cgroup DIR, --data DIR and --exe PATH"
-    );
-    ExitCode::from(64)
-}
-
-/// A child of the engine on a Linux host: the protocol on Unix sockets, or on standard input and output.
-pub(crate) fn hosted(args: &[String]) -> ExitCode {
-    let mut layout = Layout {
-        state: "/run/doze-guest".into(),
-        cgroups: "/sys/fs/cgroup/doze".into(),
-        data: None,
-    };
-    let mut data = Ok(None);
-    let (mut exe, mut stdio, mut listen, mut streams) = (own_exe(), false, None, None);
-    let mut rest = args.iter();
-    while let Some(flag) = rest.next() {
-        if flag == "--stdio" {
-            stdio = true;
-            continue;
-        }
-        match (flag.as_str(), rest.next()) {
-            ("--listen", Some(dir)) => listen = Some(PathBuf::from(dir)),
-            ("--streams", Some(path)) => streams = Some(PathBuf::from(path)),
-            ("--state", Some(dir)) => layout.state = dir.into(),
-            ("--cgroup", Some(dir)) => layout.cgroups = dir.into(),
-            // A directory that stands for the data disk: on a Linux host the engine gives the agent one.
-            ("--data", Some(dir)) => {
-                data = crate::linux::datadisk::open(std::path::Path::new(dir)).map(Some)
-            }
-            ("--exe", Some(path)) => exe = CString::new(path.as_str()).unwrap_or(exe),
-            _ => return usage(),
-        }
-    }
-    let streams = streams.or_else(|| listen.as_ref().map(|dir| dir.join("streams.sock")));
-    let control = match (&listen, stdio) {
-        (Some(dir), false) => Listener::unix(&dir.join("control.sock")),
-        (None, true) => Ok(Listener::Stdio(false)),
-        _ => return usage(),
-    };
-    let (Ok(control), Some(Ok(streams))) = (control, streams.map(|path| Listener::unix(&path)))
-    else {
-        eprintln!("doze-guest: cannot listen on the sockets asked for");
-        return ExitCode::from(74);
-    };
-    // Orphans of the containers fall to this process, as they would to process 1.
-    let _ = rustix::process::set_child_subreaper(rustix::process::getpid().into());
-    let setup = Setup {
-        layout,
-        exe,
-        block_layers: false,
-        control,
-        streams,
-        data,
-    };
-    serve(setup, &Arc::new(Channel::default()));
-    ExitCode::SUCCESS
 }

@@ -18,7 +18,11 @@ mod creds;
 mod datadisk;
 mod enter;
 mod greet;
+mod hosted;
 mod init;
+mod net;
+mod nftsend;
+mod nl;
 mod pressure;
 mod rootfs;
 mod runtime;
@@ -26,6 +30,7 @@ mod serve;
 mod stdio;
 mod stream;
 mod tree;
+mod uplink;
 mod volume;
 
 use std::process::ExitCode;
@@ -53,7 +58,8 @@ pub(crate) fn main() -> ExitCode {
     match args.get(1).map(String::as_str) {
         Some("--child") => child::main(),
         Some("--") => init::main(rest),
-        Some("--stdio" | "--listen") => serve::hosted(args.get(1..).unwrap_or_default()),
+        Some("--nft-apply") => nftsend::main(rest),
+        Some("--stdio" | "--listen") => hosted::hosted(args.get(1..).unwrap_or_default()),
         None if std::process::id() == 1 => serve::pid1(),
         _ => {
             eprintln!(

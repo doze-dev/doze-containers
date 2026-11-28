@@ -133,13 +133,21 @@ fn a_full_data_disk_is_the_containers_trouble_and_not_the_agents() {
     // A new container cannot be started while the disk is full if its mount points have to be made (this
     // image has no /etc/resolv.conf): the agent says why, in words, and is none the worse.
     agent.prepare("new");
-    let fault = agent.begin("new", &request("true")).unwrap_err();
-    assert!(
-        fault.message.ends_with("no space left on device"),
-        "{}",
-        fault.message
-    );
-    assert_eq!(fault.exit_code, Some(125));
+    // (Whether there is room for three empty files depends on what the file system had put aside when the
+    // disk filled; both outcomes are right, and a refusal must be this one.)
+    match agent.begin("new", &request("true")) {
+        Ok(started) => {
+            agent.wait(&started);
+        }
+        Err(fault) => {
+            assert!(
+                fault.message.ends_with("no space left on device"),
+                "{}",
+                fault.message
+            );
+            assert_eq!(fault.exit_code, Some(125));
+        }
+    }
     agent.release("new");
 
     // Removing the volume gives the space back.

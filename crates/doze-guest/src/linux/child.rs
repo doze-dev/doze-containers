@@ -70,7 +70,12 @@ fn become_container(
             etc,
             agent,
             volumes,
-        } => new_container(config, [root, etc, agent, volumes], handover),
+        } => {
+            if let Some(pid) = config.join_net {
+                crate::linux::enter::join_net(pid)?;
+            }
+            new_container(config, [root, etc, agent, volumes], handover)
+        }
         Target::Join { pid } => {
             join(*pid)?;
             // The process-id namespace takes effect for children: the child is the process, and this one only

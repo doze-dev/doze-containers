@@ -295,6 +295,12 @@ pub(crate) fn run(name: &str) {
     if name == "disk-bench" {
         return crate::cuts::disk_bench(&all);
     }
+    if name == "net-bench" {
+        return crate::netbench::run(&all);
+    }
+    if name == "net" {
+        return crate::net::run(&all);
+    }
     if name == "volumes" {
         return crate::volumes::run(&all);
     }

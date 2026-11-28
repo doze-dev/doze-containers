@@ -20,7 +20,10 @@ for line in sys.stdin:
 [ -n "$tests" ] || { echo "no test binaries were built" >&2; exit 1; }
 name="doze-guest-test-$$"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT INT TERM
+# The network scenarios recorded from Docker (doze-runspec's oracle), for the test that replays them.
+golden="$repo/crates/doze-runspec/tests/oracle/net-golden"
 docker run --rm --privileged --name "$name" -v "$CARGO_TARGET_DIR:$CARGO_TARGET_DIR:ro" \
+  -v "$golden:/net-golden:ro" -e DOZE_NET_GOLDEN=/net-golden -e DOZE_NET_ONLY="${DOZE_NET_ONLY:-}" \
   -e TESTS="$tests" -e FILTER="${1:-}" alpine:3 sh -euc '
 # cgroup v2 lets a cgroup hand controllers to its children only if it holds no processes itself: move out of the way.
 mkdir -p /sys/fs/cgroup/init
@@ -38,7 +41,7 @@ rm -f "$root/etc/hosts" "$root/etc/hostname" "$root/etc/resolv.conf"
 # A data disk for the agents: an ext4 file system as the host would make it (the same mke2fs line as mkdata.sh),
 # on a loop device, mounted as the agent mounts the real one. Every agent of a test gets a directory of it. A second,
 # small one is for filling up.
-apk add -q e2fsprogs attr >/dev/null
+apk add -q e2fsprogs attr nftables iproute2 socat >/dev/null
 features=none,has_journal,ext_attr,dir_index,filetype,extent,64bit,flex_bg,sparse_super,large_file,huge_file,dir_nlink,extra_isize,metadata_csum
 for disk in data:6G data-small:96M; do
   name=${disk%%:*}; size=${disk##*:}

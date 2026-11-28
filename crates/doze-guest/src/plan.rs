@@ -38,6 +38,10 @@ pub struct ChildConfig {
     pub target: Target,
     /// What to run and how, as the engine sent it.
     pub plan: RunPlan,
+    /// For a container that shares another's network (`--network container:X`): X's first process, in the
+    /// agent's process ids. The child joins that network namespace before anything else.
+    #[serde(default)]
+    pub join_net: Option<u32>,
 }
 
 #[cfg(test)]
@@ -78,6 +82,7 @@ pub(crate) mod tests {
                 volumes: "/data/volumes".into(),
             },
             plan: plan(&["sh", "-c", "echo hi"]),
+            join_net: None,
         };
         let json = serde_json::to_vec(&config).unwrap();
         assert_eq!(

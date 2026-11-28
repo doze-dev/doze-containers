@@ -47,6 +47,13 @@ console.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil,
 cfg.serialPorts = [console]
 cfg.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 cfg.socketDevices = [VZVirtioSocketDeviceConfiguration()]
+// The VM's network: Virtualization.framework's NAT (vmnet's shared mode: a private subnet on the Mac, a DHCP
+// server, and address translation to wherever the Mac can reach). DOZE_NO_NET=1 leaves it out.
+if ProcessInfo.processInfo.environment["DOZE_NO_NET"] == nil {
+    let network = VZVirtioNetworkDeviceConfiguration()
+    network.attachment = VZNATNetworkDeviceAttachment()
+    cfg.networkDevices = [network]
+}
 do {
     cfg.storageDevices = try a[5...].map { arg in
         let writable = arg.hasPrefix("rw:")

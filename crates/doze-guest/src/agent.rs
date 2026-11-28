@@ -46,6 +46,10 @@ pub struct Agent<R> {
     last_exit: BTreeMap<String, (i32, bool)>,
     /// The named volumes each container mounts, from the plan of its latest start.
     mounted: BTreeMap<String, BTreeSet<String>>,
+    /// The networks that exist, by name.
+    networks: BTreeMap<String, doze_containers_proto::guest::NetworkSpec>,
+    /// The interfaces each running container has: (its name inside, the network).
+    endpoints: BTreeMap<String, Vec<(String, String)>>,
     shut_down: bool,
 }
 
@@ -85,6 +89,7 @@ fn not_running(container: &str) -> Fault {
 const DONE: Answer = Answer::Done {};
 
 mod more;
+mod net;
 
 impl<R: Runtime> Agent<R> {
     /// An agent with nothing prepared.
@@ -95,6 +100,8 @@ impl<R: Runtime> Agent<R> {
             processes: BTreeMap::new(),
             last_exit: BTreeMap::new(),
             mounted: BTreeMap::new(),
+            networks: BTreeMap::new(),
+            endpoints: BTreeMap::new(),
             shut_down: false,
         }
     }
@@ -205,16 +212,18 @@ impl<R: Runtime> Agent<R> {
             Op::SetClock { unix_nanos } => self.runtime.set_clock(unix_nanos).map(|()| DONE),
             Op::Stats => self.stats(),
             Op::List => Ok(Answer::Listed(self.list())),
-            op @ (Op::VolumeCreate { .. }
-            | Op::VolumeRemove { .. }
-            | Op::VolumePrune { .. }
-            | Op::VolumeList { .. }) => self.volume_op(op),
             Op::Shutdown => {
                 // A shutdown goes ahead whatever the runtime says: the VM is about to be stopped anyway.
                 let _ = self.runtime.shutdown();
                 self.shut_down = true;
                 Ok(DONE)
             }
+            // Everything else is about volumes or networks.
+            op @ (Op::VolumeCreate { .. }
+            | Op::VolumeRemove { .. }
+            | Op::VolumePrune { .. }
+            | Op::VolumeList { .. }) => self.volume_op(op),
+            op => self.net_op(op),
         }
     }
 
@@ -270,7 +279,9 @@ impl<R: Runtime> Agent<R> {
         self.free_ticket(&stdio)?;
         let plan = Self::plan(plan, "start")?;
         let volumes = named_volumes(&plan)?;
+        let interfaces = self.check_net(container, &plan)?;
         let pid = self.runtime.start(container, &plan, &stdio)?;
+        self.endpoints.insert(container.to_owned(), interfaces);
         self.mounted.insert(container.to_owned(), volumes);
         self.containers
             .insert(container.to_owned(), Phase::Running { pid, frozen: false });
@@ -348,6 +359,7 @@ impl<R: Runtime> Agent<R> {
         self.containers.remove(container);
         self.last_exit.remove(container);
         self.mounted.remove(container);
+        self.endpoints.remove(container);
         Ok(DONE)
     }
 
@@ -376,6 +388,8 @@ impl<R: Runtime> Agent<R> {
                 .insert(process.container.clone(), Phase::Exited);
             self.last_exit
                 .insert(process.container.clone(), (exit_code, oom));
+            // Its network namespace went with it, and every interface in it.
+            self.endpoints.remove(&process.container);
         }
         let (_, dropped_bytes) = self.runtime.stream(&process.ticket);
         Some(Frame::Event(Event::Exited {

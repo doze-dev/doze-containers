@@ -8,18 +8,20 @@ use std::sync::{Arc, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use doze_containers_proto::guest::{ContainerStats, LayerSource, VolumeListing};
+use doze_containers_proto::guest::{Answer, ContainerStats, LayerSource, VolumeListing};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_runspec::RunPlan;
+use doze_runspec::net::Namespace;
 use rustix::time::{ClockId, Timespec, clock_settime};
 
 use crate::cgroupfs;
 use crate::ids::Layout;
+use crate::linux::net::{Dials, Net};
 use crate::linux::stream::{Registry, Stream};
 use crate::linux::volume::Volumes;
-use crate::linux::{host, rootfs};
+use crate::linux::{host, rootfs, uplink};
 use crate::plan::{ChildConfig, Target};
-use crate::runtime::Runtime;
+use crate::runtime::{NetCall, Runtime};
 use crate::steps::steps;
 use crate::sys::{self};
 
@@ -46,6 +48,11 @@ pub(crate) struct LinuxRuntime {
     read_only: BTreeSet<String>,
     /// The volumes on the data disk, if there is one.
     volumes: Option<Volumes>,
+    /// Networks, interfaces, DNS servers, the firewall.
+    net: Net,
+    /// The first process of each running container, both ways.
+    first: BTreeMap<u32, String>,
+    pids: BTreeMap<String, u32>,
 }
 
 impl std::fmt::Debug for LinuxRuntime {
@@ -74,21 +81,24 @@ impl LinuxRuntime {
         layout: Layout,
         registry: Registry,
         exe: CString,
-        wake: Sender<()>,
+        (wake, uplink): (Sender<()>, uplink::Shared),
     ) -> (Self, Option<Fault>) {
         let (volumes, fault) = match layout.volumes().map(Volumes::open) {
             Some(Ok(volumes)) => (Some(volumes), None),
             Some(Err(fault)) => (None, Some(fault)),
             None => (None, None),
         };
-        (Self::with(layout, registry, exe, wake, volumes), fault)
+        (
+            Self::with(layout, registry, exe, (wake, uplink), volumes),
+            fault,
+        )
     }
 
     fn with(
         layout: Layout,
         registry: Registry,
         exe: CString,
-        wake: Sender<()>,
+        (wake, uplink): (Sender<()>, uplink::Shared),
         volumes: Option<Volumes>,
     ) -> Self {
         Self {
@@ -100,11 +110,23 @@ impl LinuxRuntime {
             tickets: BTreeMap::new(),
             read_only: BTreeSet::new(),
             volumes,
+            net: Net::new(uplink),
+            first: BTreeMap::new(),
+            pids: BTreeMap::new(),
         }
     }
 
     /// A process has been reaped: its output threads, to be joined before its exit is reported.
+    /// Where a stream connection finds a connection dialled into a container.
+    pub(crate) fn dials(&self) -> Dials {
+        self.net.dials.clone()
+    }
+
     pub(crate) fn ended(&mut self, pid: u32) -> Vec<JoinHandle<()>> {
+        if let Some(container) = self.first.remove(&pid) {
+            self.pids.remove(&container);
+            self.net.ended(&container);
+        }
         let stream = self
             .tickets
             .remove(&pid)
@@ -185,6 +207,36 @@ impl Runtime for LinuxRuntime {
             .volumes()
             .map(|dir| dir.display().to_string())
             .unwrap_or_default();
+        // Whose network: its own (made here, as the plan says), the agent's, or another container's.
+        let space = plan
+            .net
+            .as_ref()
+            .map(|net| net.namespace.clone())
+            .unwrap_or_default();
+        let (namespaces, join_net) = match &space {
+            Namespace::Private => (NAMESPACES, None),
+            Namespace::Host => (NAMESPACES & !sys::CLONE_NEWNET, None),
+            Namespace::Container(other) => match self.pids.get(other) {
+                Some(pid) => (NAMESPACES & !sys::CLONE_NEWNET, Some(*pid)),
+                None => {
+                    let _ = cgroupfs::remove(&cgroup, &mut pause);
+                    let text = format!("cannot join network of a non running container: {other}");
+                    return Err(Fault::new(ErrorCode::Conflict, text).with_exit_code(125));
+                }
+            },
+        };
+        // A container in another's network has that container's `/etc/hosts`, `hostname` and `resolv.conf`:
+        // the very files, so that what changes for the one changes for the other.
+        let etc = match &space {
+            Namespace::Container(other) => self
+                .layout
+                .container(other)
+                .join("etc")
+                .display()
+                .to_string(),
+            _ => etc,
+        };
+        let net = plan.net.clone().filter(|_| space == Namespace::Private);
         let config = ChildConfig {
             target: Target::Root {
                 root,
@@ -193,11 +245,22 @@ impl Runtime for LinuxRuntime {
                 volumes,
             },
             plan,
+            join_net,
         };
-        self.launch(NAMESPACES, &cgroup, &config, (container, &stdio.0))
+        let pid = self
+            .launch(
+                namespaces,
+                &cgroup,
+                &config,
+                (container, &stdio.0),
+                net.as_ref(),
+            )
             .inspect_err(|_| {
                 let _ = cgroupfs::remove(&cgroup, &mut pause);
-            })
+            })?;
+        self.first.insert(pid, container.to_owned());
+        self.pids.insert(container.to_owned(), pid);
+        Ok(pid)
     }
 
     fn exec(
@@ -210,12 +273,14 @@ impl Runtime for LinuxRuntime {
         let config = ChildConfig {
             target: Target::Join { pid: init },
             plan: plan.clone(),
+            join_net: None,
         };
         self.launch(
             0,
             &self.layout.cgroup(container),
             &config,
             (container, &stdio.0),
+            None,
         )
     }
 
@@ -286,6 +351,10 @@ impl Runtime for LinuxRuntime {
         held
     }
 
+    fn net(&mut self, call: NetCall<'_>) -> Result<Answer, Fault> {
+        self.net_call(call)
+    }
+
     fn volume_create(&mut self, name: &str, owner: (u32, u32), mode: u32) -> Result<(), Fault> {
         self.volumes
             .as_ref()
@@ -330,6 +399,7 @@ impl Runtime for LinuxRuntime {
             }
             pause();
         }
+        self.net.shutdown();
         for container in fs::read_dir(self.layout.state.join("c"))
             .into_iter()
             .flatten()
