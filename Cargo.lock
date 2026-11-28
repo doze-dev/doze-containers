@@ -3397,6 +3397,7 @@ name = "doze-store"
 version = "0.0.0"
 dependencies = [
  "doze-fs",
+ "doze-runtime",
  "postcard",
  "redb",
  "serde",
