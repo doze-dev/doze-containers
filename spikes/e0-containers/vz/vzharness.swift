@@ -121,6 +121,13 @@ func makeConfig(_ g: Guest) throws -> VZVirtualMachineConfiguration {
     cfg.serialPorts = [ser]
     cfg.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
     cfg.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+    if scenario == "rosetta" {
+        // Rosetta for Linux: a virtio-fs share the guest mounts as tag "rosetta" and registers with binfmt_misc.
+        let share = try VZLinuxRosettaDirectoryShare()
+        let fs = VZVirtioFileSystemDeviceConfiguration(tag: "rosetta")
+        fs.share = share
+        cfg.directorySharingDevices = [fs]
+    }
     try cfg.validate()
     return cfg
 }
@@ -463,8 +470,41 @@ func fmt(_ x: Double) -> String { String(format: "%.1f", x) }
     exit(0)
 }
 
+@MainActor func runRosetta() async {
+    // rosetta: does an x86_64 binary run in the guest through Rosetta, and what does it cost against the same work natively?
+    let g = Guest(); g.attach()
+    func cmd(_ c: String, _ mark: String) async -> Double {
+        let t = now(); g.send(c + "; echo " + mark)
+        if let m = await g.waitMark(mark, timeout: 90) { return (m - t) * 1000 }
+        return -1
+    }
+    do {
+        print("Rosetta availability: \(VZLinuxRosettaDirectoryShare.availability.rawValue) (0 not supported, 1 not installed, 2 installed)")
+        let cfg = try makeConfig(g)
+        let vm = VZVirtualMachine(configuration: cfg)
+        try await vm.start()
+        guard await g.waitReady() != nil else { print("no READY"); exit(1) }
+        let loop = "i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done"
+        let nat0 = await cmd("/bin/busybox sh -c '\(loop)'", "N0_DONE")
+        var nat: [String] = [], x86: [String] = [], x86first = ""
+        let first = await cmd("/usr/local/bin/busybox-x86 uname -m", "X0_DONE")
+        x86first = fmt(first)
+        for k in 1...4 {
+            nat.append(fmt(await cmd("/bin/busybox sh -c '\(loop)'", "N\(k)_DONE")))
+            x86.append(fmt(await cmd("/usr/local/bin/busybox-x86 sh -c '\(loop)'", "X\(k)_DONE")))
+        }
+        let trivNat = await cmd("/bin/busybox true", "TN_DONE"), trivX86 = await cmd("/usr/local/bin/busybox-x86 true", "TX_DONE")
+        print("first x86 command (uname -m, includes loading Rosetta): \(x86first) ms")
+        print("200,000-iteration shell loop, native arm64 busybox: \(nat.joined(separator: ", ")) ms (first run \(fmt(nat0)))")
+        print("200,000-iteration shell loop, x86_64 busybox through Rosetta: \(x86.joined(separator: ", ")) ms")
+        print("trivial command: native \(fmt(trivNat)) ms, x86 \(fmt(trivX86)) ms")
+        try await vm.stop()
+    } catch { print("error: \(error)") }
+    exit(0)
+}
+
 Task { @MainActor in
     FileHandle.standardError.write("task begin\n".data(using: .utf8)!)
-    if scenario == "boot" { await runBoot(args.count > 5 ? Int(args[5]) ?? 5 : 5) } else if scenario == "save" { await runSave() } else if scenario == "idle" { await runIdle() } else if scenario == "runidle" { await runRunIdle() } else if scenario == "memtouch" { await runMemTouch() } else if scenario == "srv" { await runSrv() } else if scenario == "fresh" { await runFresh() } else { await runFull() }
+    if scenario == "boot" { await runBoot(args.count > 5 ? Int(args[5]) ?? 5 : 5) } else if scenario == "save" { await runSave() } else if scenario == "idle" { await runIdle() } else if scenario == "runidle" { await runRunIdle() } else if scenario == "memtouch" { await runMemTouch() } else if scenario == "srv" { await runSrv() } else if scenario == "fresh" { await runFresh() } else if scenario == "rosetta" { await runRosetta() } else { await runFull() }
 }
 dispatchMain()

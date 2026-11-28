@@ -23,9 +23,10 @@ three platforms and the AWS container services in 1.0 (PLAN sections 3, 4, 9 and
 |---|---|---|
 | **S1** issue mining | **done** | [spikes/S1-issue-mining.md](spikes/S1-issue-mining.md): about 2,000 issues from 16 repositories, merged into 20 new requirements (G27 to G46) |
 | **S2** API traffic capture | **done for the docker CLI, Compose, buildx and Testcontainers for Python** | [spikes/S2-api-capture.md](spikes/S2-api-capture.md): 54 endpoints, two hijack protocols (`tcp`, and `h2c` for BuildKit), the Ryuk socket-mount failure |
+| **S13** x86 on Apple silicon | **first result:** Rosetta works in a Virtualization.framework guest; start-up about 7 ms over native, about 2.2 times slower on a CPU-bound shell loop; needs `binfmt_misc` and virtio-fs in the kernel | [spikes/S13-rosetta.md](spikes/S13-rosetta.md) |
 | S8 build through the shim | **partly answered:** the protocol is known | S2, result 4 |
 | S12 engine socket in a container | **partly answered:** the failure is reproduced and the design is stated | S2, results 6 and 7 |
-| S3, S4, S5, S6, S7, S9 to S11, S13 to S25 | **not done** | below; several need an install, an account or a Windows machine, see section 7 |
+| S3, S4, S5, S6, S7, S9 to S11, S14 to S25 | **not done** | below; several need an install, an account or a Windows machine, see section 7 |
 
 ## 2. How we avoid missing things
 
