@@ -7,11 +7,10 @@
 //! hold of *before* the pivot, as a detached mount that needs no path afterwards.
 
 use doze_containers_proto::{ErrorCode, Fault};
-use doze_runspec::{GeneratedFile, MountSource, PlannedMount};
+use doze_runspec::{GeneratedFile, MountSource, PlannedMount, RunPlan};
 
 use crate::ids::inside;
 use crate::mountopts::{MountOptions, mount_options};
-use crate::plan::RunPlan;
 
 /// One thing the child does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,13 +191,19 @@ pub fn steps(plan: &RunPlan) -> Result<Vec<Step>, Fault> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::tests::spec;
+    use crate::plan::tests::plan_of;
     use doze_runspec::{ContainerRequest, Mount};
 
+    /// The plan of a request for an image that declares a volume at `/data`.
     fn plan(request: &ContainerRequest) -> RunPlan {
-        let mut s = spec(&["true"]);
-        s.image_volumes = vec!["/data".into()];
-        RunPlan::from_request(request, &s, 2).unwrap()
+        let mut plan = plan_of(&ContainerRequest {
+            command: Some(vec!["true".into()]),
+            ..request.clone()
+        });
+        let mut with_volume = request.clone();
+        with_volume.command = Some(vec!["true".into()]);
+        plan.mounts = doze_runspec::mount_plan(&with_volume, &["/data".to_owned()]).unwrap();
+        plan
     }
 
     fn position(steps: &[Step], want: impl Fn(&Step) -> bool) -> usize {

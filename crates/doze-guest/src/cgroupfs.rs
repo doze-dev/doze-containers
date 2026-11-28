@@ -106,7 +106,7 @@ fn write_plan(dir: &Path, files: &[(String, String)]) -> Result<(), Fault> {
     Ok(())
 }
 
-/// How often [`remove`] and [`set_frozen`] look again before giving up.
+/// How often [`remove`] looks again before giving up.
 pub const TRIES: u32 = 2_000;
 
 /// Removes the container's cgroup. A cgroup whose last process has just died stays busy for a moment, so a busy
@@ -115,6 +115,7 @@ pub const TRIES: u32 = 2_000;
 /// # Errors
 /// Still busy (something runs in it), or the kernel refused.
 pub fn remove(dir: &Path, pause: &mut dyn FnMut()) -> Result<(), Fault> {
+    remove_children(dir, 0);
     let mut last = None;
     for _ in 0..TRIES {
         match fs::remove_dir(dir) {
@@ -131,6 +132,23 @@ pub fn remove(dir: &Path, pause: &mut dyn FnMut()) -> Result<(), Fault> {
     Err(host("removing", dir, &e))
 }
 
+/// Removes the cgroups under `dir`, deepest first: a container that may write its cgroup tree (a privileged
+/// one) can have made some, and a cgroup with children cannot be removed. Only directories are removed, and
+/// only empty ones (`rmdir`); nothing is deleted. A child that is still busy is found out by the caller, whose
+/// own `rmdir` then fails.
+fn remove_children(dir: &Path, depth: u8) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        // `file_type` does not follow symlinks; a cgroup tree has none, and a test directory might.
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) && depth < 32 {
+            remove_children(&entry.path(), depth + 1);
+            let _ = fs::remove_dir(entry.path());
+        }
+    }
+}
+
 /// The number after `key` in a flat keyed file (`cpu.stat`, `memory.events`, `cgroup.events`).
 #[must_use]
 pub fn keyed(text: &str, key: &str) -> Option<u64> {
@@ -140,19 +158,25 @@ pub fn keyed(text: &str, key: &str) -> Option<u64> {
     })
 }
 
-/// Freezes or thaws the cgroup and waits until `cgroup.events` says it is so, looking again after `pause` up to
-/// [`TRIES`] times.
+/// Freezes or thaws the cgroup and waits until `cgroup.events` says it is so.
+///
+/// `events` gives the contents of the cgroup's `cgroup.events`: at once the first time, and after that only when
+/// the kernel says the file has changed (on Linux, `poll` for `POLLPRI` on it; there is no timer and no retry
+/// loop). It gives `None` when it has waited as long as it will.
 ///
 /// # Errors
 /// The kernel refused, or the cgroup did not get there.
-pub fn set_frozen(dir: &Path, frozen: bool, pause: &mut dyn FnMut()) -> Result<(), Fault> {
+pub fn set_frozen(
+    dir: &Path,
+    frozen: bool,
+    events: &mut dyn FnMut() -> Option<String>,
+) -> Result<(), Fault> {
     let want = u64::from(frozen);
     write(dir, "cgroup.freeze", if frozen { "1" } else { "0" })?;
-    for _ in 0..TRIES {
-        if keyed(&read(dir, "cgroup.events")?, "frozen") == Some(want) {
+    while let Some(text) = events() {
+        if keyed(&text, "frozen") == Some(want) {
             return Ok(());
         }
-        pause();
     }
     let state = if frozen { "freeze" } else { "thaw" };
     Err(Fault::new(
@@ -217,186 +241,5 @@ pub fn stats(dir: &Path, container: &str) -> Result<ContainerStats, Fault> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn files(list: &[(&str, &str)]) -> Vec<(String, String)> {
-        list.iter()
-            .map(|(n, c)| ((*n).to_owned(), (*c).to_owned()))
-            .collect()
-    }
-
-    #[test]
-    fn the_plan_is_written_file_by_file_in_order() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("doze").join("c1");
-        create(
-            &dir,
-            &files(&[
-                ("memory.max", "67108864"),
-                ("memory.swap.max", "0"),
-                ("cpu.max", "50000 100000"),
-                ("pids.max", "10"),
-            ]),
-            &mut || {},
-        )
-        .unwrap();
-        assert_eq!(
-            fs::read_to_string(dir.join("memory.max")).unwrap(),
-            "67108864"
-        );
-        assert_eq!(
-            fs::read_to_string(dir.join("cpu.max")).unwrap(),
-            "50000 100000"
-        );
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
-    }
-
-    #[test]
-    fn a_file_name_cannot_leave_the_cgroup() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("c1");
-        for bad in ["../x", "a/b", "", ".hidden", "memory max"] {
-            let fault = create(&dir, &files(&[(bad, "1")]), &mut || {}).unwrap_err();
-            assert_eq!(fault.code, ErrorCode::Invalid, "{bad:?}");
-            assert!(!dir.exists());
-        }
-    }
-
-    #[test]
-    fn a_refused_value_names_the_file_and_leaves_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("c1");
-        let _ = dir;
-        // A file where the parent directory should be stands in for the kernel refusing.
-        let blocked = tmp.path().join("blocked");
-        fs::write(&blocked, "").unwrap();
-        let fault = create(&blocked.join("c1"), &[], &mut || {}).unwrap_err();
-        assert_eq!(fault.code, ErrorCode::Host);
-        assert!(fault.message.contains("blocked"), "{}", fault.message);
-    }
-
-    #[test]
-    fn in_a_real_cgroup_a_missing_file_is_a_missing_feature_but_swap_is_passed_over() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        // What the kernel would have made: the cgroup's own files, and the memory controller's without swap.
-        fs::write(dir.join("cgroup.procs"), "").unwrap();
-        fs::write(dir.join("memory.max"), "max").unwrap();
-        write_plan(
-            dir,
-            &files(&[("memory.max", "100"), ("memory.swap.max", "100")]),
-        )
-        .unwrap();
-        assert_eq!(fs::read_to_string(dir.join("memory.max")).unwrap(), "100");
-        assert!(!dir.join("memory.swap.max").exists());
-        let fault = write_plan(dir, &files(&[("cpu.max", "50000 100000")])).unwrap_err();
-        assert_eq!(
-            fault.message,
-            "the kernel has no cgroup file cpu.max: its controller is missing or off"
-        );
-    }
-
-    #[test]
-    fn an_old_cgroup_is_replaced_and_a_missing_one_removes_fine() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("c1");
-        create(&dir, &[], &mut || {}).unwrap();
-        create(&dir, &files(&[("pids.max", "5")]), &mut || {}).unwrap();
-        fs::remove_file(dir.join("pids.max")).unwrap();
-        remove(&dir, &mut || {}).unwrap();
-        remove(&dir, &mut || {}).unwrap();
-        assert!(!dir.exists());
-    }
-
-    #[test]
-    fn keyed_files_parse() {
-        let events = "populated 1\nfrozen 0\n";
-        assert_eq!(keyed(events, "frozen"), Some(0));
-        assert_eq!(keyed(events, "populated"), Some(1));
-        assert_eq!(keyed(events, "froze"), None);
-        assert_eq!(
-            keyed("usage_usec 1234\nuser_usec 1000\n", "usage_usec"),
-            Some(1234)
-        );
-        assert_eq!(keyed("frozen x\n", "frozen"), None);
-        assert_eq!(keyed("", "frozen"), None);
-    }
-
-    #[test]
-    fn freezing_waits_for_the_kernel_to_say_so() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        fs::write(dir.join("cgroup.events"), "populated 1\nfrozen 0\n").unwrap();
-        let mut looks = 0;
-        set_frozen(dir, true, &mut || {
-            looks += 1;
-            if looks == 3 {
-                fs::write(dir.join("cgroup.events"), "populated 1\nfrozen 1\n").unwrap();
-            }
-        })
-        .unwrap();
-        assert_eq!(looks, 3);
-        assert_eq!(fs::read_to_string(dir.join("cgroup.freeze")).unwrap(), "1");
-        set_frozen(dir, false, &mut || {
-            fs::write(dir.join("cgroup.events"), "frozen 0\n").unwrap()
-        })
-        .unwrap();
-        assert_eq!(fs::read_to_string(dir.join("cgroup.freeze")).unwrap(), "0");
-        let mut tries = 0;
-        let fault = set_frozen(dir, true, &mut || tries += 1).unwrap_err();
-        assert_eq!(tries, TRIES);
-        assert!(fault.message.contains("did not freeze"));
-    }
-
-    #[test]
-    fn stats_oom_and_pids_read_back() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        assert!(!oom_killed(dir));
-        fs::write(
-            dir.join("memory.events"),
-            "low 0\nhigh 0\nmax 12\noom 1\noom_kill 1\noom_group_kill 0\n",
-        )
-        .unwrap();
-        assert!(oom_killed(dir));
-        fs::write(dir.join("memory.events"), "oom 0\noom_kill 0\n").unwrap();
-        assert!(!oom_killed(dir));
-        fs::write(dir.join("cgroup.procs"), "12\n345\n").unwrap();
-        assert_eq!(pids(dir).unwrap(), vec![12, 345]);
-        assert_eq!(
-            stats(dir, "c").unwrap(),
-            ContainerStats {
-                container: "c".into(),
-                memory_bytes: 0,
-                cpu_usec: 0,
-                pids: 0
-            }
-        );
-        fs::write(dir.join("memory.current"), "4096\n").unwrap();
-        fs::write(dir.join("cpu.stat"), "usage_usec 77\nuser_usec 70\n").unwrap();
-        fs::write(dir.join("pids.current"), "2\n").unwrap();
-        assert_eq!(
-            stats(dir, "c").unwrap(),
-            ContainerStats {
-                container: "c".into(),
-                memory_bytes: 4096,
-                cpu_usec: 77,
-                pids: 2
-            }
-        );
-        assert!(stats(&dir.join("nope"), "c").is_err());
-        kill_all(dir).unwrap();
-        assert_eq!(fs::read_to_string(dir.join("cgroup.kill")).unwrap(), "1");
-    }
-
-    #[test]
-    fn controllers_are_turned_on_one_at_a_time() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        fs::write(dir.join("cgroup.controllers"), "cpuset cpu memory pids\n").unwrap();
-        // A plain file keeps only the last write; a real cgroup accumulates. The calls are what is checked.
-        assert_eq!(enable_controllers(dir).unwrap(), vec!["+pids"]);
-        assert!(enable_controllers(&dir.join("nope")).is_err());
-    }
-}
+#[path = "cgroupfs_tests.rs"]
+mod tests;

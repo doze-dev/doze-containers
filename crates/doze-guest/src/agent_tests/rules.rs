@@ -5,7 +5,7 @@ use doze_containers_proto::guest::{Answer, Event, Frame, Op};
 
 use super::*;
 use crate::agent::{Agent, Phase};
-use crate::plan::tests::spec;
+use crate::plan::tests::plan;
 use crate::runtime::ExitStatus;
 
 #[test]
@@ -165,11 +165,11 @@ fn each_thing_is_refused_in_the_wrong_state() {
         code(ask(&mut agent, start("c", "has space"))),
         ErrorCode::Invalid
     );
-    let mut empty = spec(&["x"]);
-    empty.argv.clear();
+    let mut empty = plan(&["x"]);
+    empty.process.argv.clear();
     let no_command = Op::Start {
         container: "c".into(),
-        spec: Box::new(empty),
+        plan: Some(Box::new(empty)),
         stdio: ticket("t"),
     };
     assert_eq!(

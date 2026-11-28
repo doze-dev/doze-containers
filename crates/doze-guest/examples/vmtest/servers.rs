@@ -92,7 +92,7 @@ pub(crate) fn postgres(vm: &mut Vm, image: &Image, t: &mut Tally) {
     let pids = stats(vm, "pg").pids;
     t.check("the server's processes are in its cgroup", pids >= 6, pids);
     // The image's stop signal (SIGINT: a fast shutdown), as `docker stop` would send.
-    let stop = i32::from(vm.spec("pg", image, &request).stop_signal.number());
+    let stop = i32::from(vm.spec("pg", image, &request).process.stop_signal.number());
     signal(vm, "pg", stop, false);
     let exit = vm.client.wait_exit(&server, 2).unwrap();
     t.check(

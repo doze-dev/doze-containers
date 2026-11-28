@@ -5,7 +5,7 @@ use doze_containers_proto::guest::{Answer, Event, Frame, Op};
 
 use super::*;
 use crate::agent::Agent;
-use crate::plan::{PLAN_LABEL, RunPlan, tests::spec};
+use crate::plan::tests::plan_of;
 use crate::runtime::ExitStatus;
 
 #[test]
@@ -57,37 +57,52 @@ fn stats_cover_running_containers_and_the_rest_is_passed_on() {
 }
 
 #[test]
-fn the_plan_in_the_label_is_the_plan_the_runtime_gets() {
+fn the_plan_sent_is_the_plan_the_runtime_gets_and_a_request_without_one_is_a_protocol_error() {
     let mut agent = Agent::new(Fake::default());
     ask(&mut agent, prepare("c")).unwrap();
-    let mut s = spec(&["sh"]);
     let request = doze_runspec::ContainerRequest {
+        command: Some(vec!["sh".into()]),
         cap_drop: vec!["ALL".into()],
         ..Default::default()
     };
-    RunPlan::from_request(&request, &s, 2)
-        .unwrap()
-        .attach(&mut s)
-        .unwrap();
-    started(ask(
-        &mut agent,
-        Op::Start {
-            container: "c".into(),
-            spec: Box::new(s.clone()),
-            stdio: ticket("t"),
-        },
-    ));
+    let start = Op::Start {
+        container: "c".into(),
+        plan: Some(Box::new(plan_of(&request))),
+        stdio: ticket("t"),
+    };
+    started(ask(&mut agent, start));
     assert_eq!(
         agent.runtime().calls.last().unwrap(),
         "start c [\"sh\"] t caps=0"
     );
-    s.labels.insert(PLAN_LABEL.into(), "nonsense".into());
-    let bad = Op::Exec {
+    let calls = agent.runtime().calls.len();
+    let bare = Op::Exec {
         container: "c".into(),
-        spec: Box::new(s),
+        plan: None,
         stdio: ticket("t2"),
     };
-    assert_eq!(code(ask(&mut agent, bad)), ErrorCode::Invalid);
+    let fault = ask(&mut agent, bare).unwrap_err();
+    assert_eq!(
+        (fault.code, fault.message.as_str()),
+        (ErrorCode::Protocol, "exec carries no plan")
+    );
+    ask(&mut agent, prepare("d")).unwrap();
+    let bare = Op::Start {
+        container: "d".into(),
+        plan: None,
+        stdio: ticket("t3"),
+    };
+    let fault = ask(&mut agent, bare).unwrap_err();
+    assert_eq!(
+        (fault.code, fault.message.as_str()),
+        (ErrorCode::Protocol, "start carries no plan")
+    );
+    assert_eq!(
+        agent.runtime().calls.len(),
+        calls + 1,
+        "only the prepare reached the runtime"
+    );
+    assert_eq!(agent.phase("d"), Some(crate::agent::Phase::Prepared));
 }
 
 #[test]

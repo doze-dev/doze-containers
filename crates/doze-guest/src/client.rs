@@ -49,6 +49,8 @@ pub struct Client<W> {
     pub hello: Option<Hello>,
     /// The agent's capabilities, once it is ready.
     pub ready: Option<Capabilities>,
+    /// What the agent said it lacks, if it answered `not-ready`: the missing features and the fault.
+    pub not_ready: Option<(Vec<String>, Fault)>,
     /// When the `ready` frame arrived.
     pub ready_at: Option<Instant>,
     answers: BTreeMap<u64, Result<Answer, Fault>>,
@@ -56,6 +58,8 @@ pub struct Client<W> {
     pub output: BTreeMap<String, Output>,
     /// Exits by ticket.
     pub exits: BTreeMap<String, Exit>,
+    /// The levels of the `pressure` events seen, in order.
+    pub pressure: Vec<String>,
     /// Lines that were neither frames nor streams (kernel messages, the agent's log).
     pub noise: Vec<String>,
     /// Noise lines that start with `!` (a harness's own markers, such as `!vm-start`), with when each arrived.
@@ -105,10 +109,12 @@ impl<W: Write> Client<W> {
             patience: Duration::from_secs(60),
             hello: None,
             ready: None,
+            not_ready: None,
             ready_at: None,
             answers: BTreeMap::new(),
             output: BTreeMap::new(),
             exits: BTreeMap::new(),
+            pressure: Vec::new(),
             noise: Vec::new(),
             marks: Vec::new(),
         }
@@ -127,6 +133,7 @@ impl<W: Write> Client<W> {
                     self.ready = Some(capabilities);
                     self.ready_at = Some(now);
                 }
+                Ok(Frame::NotReady { missing, fault }) => self.not_ready = Some((missing, fault)),
                 Ok(Frame::Ok { id, answer }) => drop(self.answers.insert(id, Ok(answer))),
                 Ok(Frame::Err { id, fault }) => drop(self.answers.insert(id, Err(fault))),
                 Ok(Frame::Event(Event::Exited {
@@ -143,7 +150,7 @@ impl<W: Write> Client<W> {
                         },
                     );
                 }
-                Ok(Frame::Event(Event::Pressure { .. })) => {}
+                Ok(Frame::Event(Event::Pressure { level })) => self.pressure.push(level),
                 Err(_) => match wire::decode::<Hello>(&json) {
                     Ok(hello) => self.hello = Some(hello),
                     Err(_) => self.noise.push(String::from_utf8_lossy(&json).into_owned()),
@@ -229,8 +236,12 @@ impl<W: Write> Client<W> {
         };
         self.write(&wire::encode(&hello)?)?;
         self.until("the agent's ready frame", |c| {
-            c.ready.is_some() || c.answers.contains_key(&0)
+            c.ready.is_some() || c.not_ready.is_some() || c.answers.contains_key(&0)
         })?;
+        if let Some((_, fault)) = &self.not_ready {
+            return Err(fault.clone());
+        }
+        // An error no request asked for (id 0): the agent could not read our hello, or speaks another protocol.
         if let Some(Err(fault)) = self.answers.remove(&0) {
             return Err(fault);
         }

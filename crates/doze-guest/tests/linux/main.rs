@@ -15,6 +15,7 @@
 // WHY: each test is one scripted session with a real kernel, read top to bottom.
 #![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 
+mod boundary;
 mod hostile;
 mod inside;
 mod leaks;
@@ -30,9 +31,8 @@ use std::time::Duration;
 use doze_containers_proto::guest::{Answer, Capabilities, ContainerStats, LayerSource, Op};
 use doze_containers_proto::{Fault, StreamTicket};
 use doze_guest::client::{Client, Exit};
-use doze_guest::plan::RunPlan;
 use doze_oci::ImageConfig;
-use doze_runspec::{ContainerRequest, Host, ProcessSpec};
+use doze_runspec::{ContainerRequest, Facts, Host, RunPlan};
 
 pub(crate) const AGENT: &str = env!("CARGO_BIN_EXE_doze-guest");
 
@@ -115,19 +115,17 @@ impl Agent {
             .unwrap_or_else(|fault| panic!("prepare: {}", fault.message));
     }
 
-    /// The spec `doze-runspec` makes for a request (there is no image: the request names the command), with its
-    /// run plan attached.
-    pub(crate) fn spec(&self, container: &str, request: &ContainerRequest) -> ProcessSpec {
+    /// The plan `doze-runspec` makes for a request (there is no image: the request names the command).
+    pub(crate) fn spec(&self, container: &str, request: &ContainerRequest) -> RunPlan {
         let host = Host {
             container_id: container.to_owned(),
             ..Host::default()
         };
-        let mut spec = doze_runspec::resolve(&ImageConfig::default(), request, &host).unwrap();
-        RunPlan::from_request(request, &spec, self.capabilities.cpus)
-            .unwrap()
-            .attach(&mut spec)
-            .unwrap();
-        spec
+        let facts = Facts {
+            cpus: self.capabilities.cpus,
+            ..Facts::default()
+        };
+        RunPlan::new(&ImageConfig::default(), request, &host, facts).unwrap()
     }
 
     pub(crate) fn begin(
@@ -139,7 +137,7 @@ impl Agent {
         let stdio = self.ticket();
         self.call(Op::Start {
             container: container.to_owned(),
-            spec: Box::new(spec),
+            plan: Some(Box::new(spec)),
             stdio: stdio.clone(),
         })?;
         Ok(stdio)
@@ -154,7 +152,7 @@ impl Agent {
         let stdio = self.ticket();
         self.call(Op::Exec {
             container: container.to_owned(),
-            spec: Box::new(spec),
+            plan: Some(Box::new(spec)),
             stdio: stdio.clone(),
         })?;
         Ok(stdio)

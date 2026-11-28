@@ -8,10 +8,9 @@ use std::collections::BTreeMap;
 
 use doze_containers_proto::guest::{Answer, Event, Frame, Op, Request};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
-use doze_runspec::ProcessSpec;
+use doze_runspec::RunPlan;
 
 use crate::ids::{check_container_id, check_ticket};
-use crate::plan::{PLAN_LABEL, RunPlan};
 use crate::runtime::{ExitStatus, Runtime};
 
 /// Where a container is in its life.
@@ -150,14 +149,14 @@ impl<R: Runtime> Agent<R> {
             }
             Op::Start {
                 container,
-                spec,
+                plan,
                 stdio,
-            } => self.start(&container, *spec, stdio),
+            } => self.start(&container, plan, stdio),
             Op::Exec {
                 container,
-                spec,
+                plan,
                 stdio,
-            } => self.exec(&container, *spec, stdio),
+            } => self.exec(&container, plan, stdio),
             Op::Signal {
                 container,
                 signal,
@@ -207,19 +206,21 @@ impl<R: Runtime> Agent<R> {
         Ok(())
     }
 
-    fn plan(&self, spec: &mut ProcessSpec) -> Result<RunPlan, Fault> {
-        if spec.argv.is_empty() {
+    /// The plan of a `start` or `exec`, which must be there and must run something.
+    fn plan(plan: Option<Box<RunPlan>>, op: &str) -> Result<Box<RunPlan>, Fault> {
+        let Some(plan) = plan else {
+            return Err(fault(ErrorCode::Protocol, format!("{op} carries no plan")));
+        };
+        if plan.process.argv.is_empty() {
             return Err(fault(ErrorCode::Invalid, "no command specified"));
         }
-        let plan = RunPlan::of(spec, self.runtime.cpus())?;
-        spec.labels.remove(PLAN_LABEL);
         Ok(plan)
     }
 
     fn start(
         &mut self,
         container: &str,
-        mut spec: ProcessSpec,
+        plan: Option<Box<RunPlan>>,
         stdio: StreamTicket,
     ) -> Result<Answer, Fault> {
         match self.containers.get(container) {
@@ -239,8 +240,8 @@ impl<R: Runtime> Agent<R> {
             ));
         }
         self.free_ticket(&stdio)?;
-        let plan = self.plan(&mut spec)?;
-        let pid = self.runtime.start(container, &spec, &plan, &stdio)?;
+        let plan = Self::plan(plan, "start")?;
+        let pid = self.runtime.start(container, &plan, &stdio)?;
         self.containers
             .insert(container.to_owned(), Phase::Running { pid, frozen: false });
         self.processes.insert(
@@ -257,7 +258,7 @@ impl<R: Runtime> Agent<R> {
     fn exec(
         &mut self,
         container: &str,
-        mut spec: ProcessSpec,
+        plan: Option<Box<RunPlan>>,
         stdio: StreamTicket,
     ) -> Result<Answer, Fault> {
         let (init, frozen) = self.running(container)?;
@@ -268,8 +269,8 @@ impl<R: Runtime> Agent<R> {
             ));
         }
         self.free_ticket(&stdio)?;
-        let plan = self.plan(&mut spec)?;
-        let pid = self.runtime.exec(container, init, &spec, &plan, &stdio)?;
+        let plan = Self::plan(plan, "exec")?;
+        let pid = self.runtime.exec(container, init, &plan, &stdio)?;
         self.processes.insert(
             pid,
             Process {

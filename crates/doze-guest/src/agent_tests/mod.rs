@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use doze_containers_proto::guest::{Answer, ContainerStats, Frame, LayerSource, Op, Request};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
-use doze_runspec::ProcessSpec;
+use doze_runspec::RunPlan;
 
 use crate::agent::Agent;
-use crate::plan::{PLAN_LABEL, RunPlan, tests::spec};
+use crate::plan::tests::plan;
 use crate::runtime::Runtime;
 
 #[derive(Debug, Default)]
@@ -42,9 +42,6 @@ impl Fake {
 }
 
 impl Runtime for Fake {
-    fn cpus(&self) -> u32 {
-        2
-    }
     fn prepare(
         &mut self,
         container: &str,
@@ -76,43 +73,33 @@ impl Runtime for Fake {
     fn start(
         &mut self,
         container: &str,
-        spec: &ProcessSpec,
         plan: &RunPlan,
         stdio: &StreamTicket,
     ) -> Result<u32, Fault> {
+        let caps = plan.capabilities.len();
         self.call(
             "start",
             format!(
-                "{container} {:?} {} caps={}",
-                spec.argv,
-                stdio.0,
-                plan.capabilities.len()
+                "{container} {:?} {} caps={caps}",
+                plan.process.argv, stdio.0
             ),
         )?;
         assert!(self.prepared.contains(container), "started without a root");
-        assert!(
-            !spec.labels.contains_key(PLAN_LABEL),
-            "the plan label reached the runtime"
-        );
         Ok(self.spawn(container))
     }
     fn exec(
         &mut self,
         container: &str,
         init: u32,
-        spec: &ProcessSpec,
-        _: &RunPlan,
+        plan: &RunPlan,
         stdio: &StreamTicket,
     ) -> Result<u32, Fault> {
         self.call(
             "exec",
-            format!("{container} {init} {:?} {}", spec.argv, stdio.0),
+            format!("{container} {init} {:?} {}", plan.process.argv, stdio.0),
         )?;
-        assert_eq!(
-            self.running.get(&init).map(String::as_str),
-            Some(container),
-            "exec into a dead container"
-        );
+        let known = self.running.get(&init).map(String::as_str);
+        assert_eq!(known, Some(container), "exec into a dead container");
         Ok(self.spawn(container))
     }
     fn signal(&mut self, pid: u32, signal: i32) -> Result<(), Fault> {
@@ -188,7 +175,7 @@ fn prepare(c: &str) -> Op {
 fn start(c: &str, t: &str) -> Op {
     Op::Start {
         container: c.to_owned(),
-        spec: Box::new(spec(&["sh"])),
+        plan: Some(Box::new(plan(&["sh"]))),
         stdio: ticket(t),
     }
 }
@@ -196,7 +183,7 @@ fn start(c: &str, t: &str) -> Op {
 fn exec(c: &str, t: &str) -> Op {
     Op::Exec {
         container: c.to_owned(),
-        spec: Box::new(spec(&["ps"])),
+        plan: Some(Box::new(plan(&["ps"]))),
         stdio: ticket(t),
     }
 }

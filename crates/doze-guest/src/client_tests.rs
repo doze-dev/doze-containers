@@ -92,12 +92,13 @@ fn a_refusal_in_place_of_ready_is_the_handshakes_error() {
         version: String::new(),
         stream: None,
     });
-    wire_bytes.extend(line(&Frame::Err {
-        id: 0,
-        fault: Fault::new(
-            ErrorCode::Host,
-            "the kernel 5.4 cannot run containers: it lacks erofs",
-        ),
+    let fault = Fault::new(
+        ErrorCode::Host,
+        "the kernel 5.4 cannot run containers: it lacks erofs",
+    );
+    wire_bytes.extend(line(&Frame::NotReady {
+        missing: vec!["erofs".into()],
+        fault,
     }));
     let mut client = Client::new(io::Cursor::new(wire_bytes), Vec::new());
     assert!(
@@ -107,4 +108,5 @@ fn a_refusal_in_place_of_ready_is_the_handshakes_error() {
             .message
             .contains("lacks erofs")
     );
+    assert_eq!(client.not_ready.unwrap().0, ["erofs"]);
 }

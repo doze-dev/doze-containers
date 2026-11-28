@@ -79,7 +79,7 @@ pub(crate) fn lifecycle(vm: &mut Vm, image: &Image, t: &mut Tally) {
     let spec = vm.spec("x", image, &command(&["nosuch"]));
     t.check(
         "exec of a missing program is 127",
-        vm.exec("l-spin", spec).unwrap_err().hint.as_deref() == Some("exit-code=127"),
+        vm.exec("l-spin", spec).unwrap_err().exit_code == Some(127),
         (),
     );
 

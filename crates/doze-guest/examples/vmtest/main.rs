@@ -22,6 +22,7 @@
 #![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 
 mod bench;
+mod boundary;
 mod lifecycle;
 mod scenarios;
 mod servers;
@@ -33,9 +34,8 @@ use std::time::{Duration, Instant};
 use doze_containers_proto::guest::{Answer, Capabilities, LayerSource, Op};
 use doze_containers_proto::{Fault, StreamTicket};
 use doze_guest::client::{Client, Exit};
-use doze_guest::plan::RunPlan;
 use doze_oci::ImageConfig;
-use doze_runspec::{ContainerRequest, Host, ProcessSpec};
+use doze_runspec::{ContainerRequest, Facts, Host, RunPlan};
 
 #[derive(Debug)]
 pub struct Image {
@@ -117,7 +117,7 @@ impl Vm {
         let dir = repo().join("spikes/e0-containers");
         let mut command = Command::new(dir.join("guest-boot/out/boot"));
         command
-            .arg(dir.join("vz/Image-run"))
+            .arg(dir.join("guest-boot/out/Image"))
             .arg(dir.join("guest-boot/out/initramfs.cpio"))
             .arg(memory_mb.to_string())
             .arg("");
@@ -133,9 +133,9 @@ impl Vm {
         } else {
             Stdio::inherit()
         });
-        let mut child = command
-            .spawn()
-            .expect("guest-boot/out/boot (run guest-boot/build.sh first)");
+        let mut child = command.spawn().expect(
+            "guest-boot/out/boot (run guest-boot/build-kernel.sh and guest-boot/build.sh first)",
+        );
         let mut client = Client::new(child.stdout.take().unwrap(), child.stdin.take().unwrap());
         client.patience = Duration::from_secs(120);
         let capabilities = match client.handshake() {
@@ -193,35 +193,34 @@ impl Vm {
             .unwrap_or_else(|fault| panic!("prepare {container}: {}", fault.message));
     }
 
-    /// The spec `doze-runspec` makes from the image's config and a request, with its run plan attached.
-    pub fn spec(&self, container: &str, image: &Image, request: &ContainerRequest) -> ProcessSpec {
+    /// The plan `doze-runspec` makes from the image's config and a request: everything the agent carries out.
+    pub fn spec(&self, container: &str, image: &Image, request: &ContainerRequest) -> RunPlan {
         let host = Host {
             container_id: container.to_owned(),
             ..Host::default()
         };
-        let mut spec = doze_runspec::resolve(&image.config, request, &host).unwrap();
-        RunPlan::from_request(request, &spec, self.capabilities.cpus)
-            .unwrap()
-            .attach(&mut spec)
-            .unwrap();
-        spec
+        let facts = Facts {
+            cpus: self.capabilities.cpus,
+            ..Facts::default()
+        };
+        RunPlan::new(&image.config, request, &host, facts).unwrap()
     }
 
-    pub fn start(&mut self, container: &str, spec: ProcessSpec) -> Result<StreamTicket, Fault> {
+    pub fn start(&mut self, container: &str, spec: RunPlan) -> Result<StreamTicket, Fault> {
         let stdio = self.ticket();
         self.call(Op::Start {
             container: container.to_owned(),
-            spec: Box::new(spec),
+            plan: Some(Box::new(spec)),
             stdio: stdio.clone(),
         })?;
         Ok(stdio)
     }
 
-    pub fn exec(&mut self, container: &str, spec: ProcessSpec) -> Result<StreamTicket, Fault> {
+    pub fn exec(&mut self, container: &str, spec: RunPlan) -> Result<StreamTicket, Fault> {
         let stdio = self.ticket();
         self.call(Op::Exec {
             container: container.to_owned(),
-            spec: Box::new(spec),
+            plan: Some(Box::new(spec)),
             stdio: stdio.clone(),
         })?;
         Ok(stdio)
@@ -236,7 +235,7 @@ impl Vm {
     ) -> (Exit, String, String) {
         self.prepare(container, image);
         let spec = self.spec(container, image, request);
-        let streams = if spec.tty { 1 } else { 2 };
+        let streams = if spec.process.tty { 1 } else { 2 };
         let stdio = self
             .start(container, spec)
             .unwrap_or_else(|fault| panic!("start {container}: {}", fault.message));

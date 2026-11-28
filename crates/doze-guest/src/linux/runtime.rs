@@ -11,16 +11,18 @@ use std::time::Duration;
 
 use doze_containers_proto::guest::{ContainerStats, LayerSource};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
-use doze_runspec::ProcessSpec;
+use doze_runspec::RunPlan;
+use rustix::event::{PollFd, PollFlags, poll};
 use rustix::time::{ClockId, Timespec, clock_settime};
 
 use crate::cgroupfs;
+use crate::devfilter;
 use crate::failure::verdict;
 use crate::ids::Layout;
 use crate::link::SharedSink;
 use crate::linux::stdio::{self, Streams, Wiring};
 use crate::linux::{host, rootfs};
-use crate::plan::{ChildConfig, RunPlan, Target};
+use crate::plan::{ChildConfig, Target};
 use crate::runtime::Runtime;
 use crate::steps::steps;
 use crate::sys::{self, Spawn};
@@ -38,7 +40,6 @@ pub(crate) struct LinuxRuntime {
     sink: SharedSink,
     /// The agent's own binary, which every child executes first.
     exe: CString,
-    cpus: u32,
     /// Tells the reaper that there is a child to wait for.
     wake: Sender<()>,
     streams: BTreeMap<String, Streams>,
@@ -55,19 +56,52 @@ impl std::fmt::Debug for LinuxRuntime {
     }
 }
 
+/// How long a freeze or thaw may take before the agent says it did not happen. The kernel finishes one in
+/// well under a millisecond; this only bounds a kernel that never does.
+const FREEZE_WAIT_MS: i32 = 10_000;
+
+/// The contents of a cgroup's `cgroup.events`: at once the first time, then when the kernel signals a change
+/// (`POLLPRI` on the open file, which is how kernfs announces one). `None` when the wait ran out.
+fn changed(events: &File, first: &mut bool) -> Option<String> {
+    if !std::mem::take(first) {
+        let mut waiting = [PollFd::new(events, PollFlags::PRI)];
+        let timeout = Timespec {
+            tv_sec: i64::from(FREEZE_WAIT_MS / 1000),
+            tv_nsec: 0,
+        };
+        match poll(&mut waiting, Some(&timeout)) {
+            Ok(ready) if ready > 0 => {}
+            _ => return None,
+        }
+    }
+    // Reading through this descriptor is what tells kernfs which change it has seen.
+    let mut text = vec![0u8; 256];
+    let read = rustix::io::pread(events, &mut text, 0).ok()?;
+    Some(String::from_utf8_lossy(text.get(..read)?).into_owned())
+}
+
 fn pause() {
     std::thread::sleep(Duration::from_micros(500));
 }
 
+/// Loads the plan's device rules as a cgroup device program and attaches it to the container's cgroup.
+fn device_filter(
+    cgroup: &std::path::Path,
+    rules: &[doze_runspec::DeviceRule],
+) -> Result<(), Fault> {
+    let refused = |e| host("installing the device filter (cgroup BPF)", e);
+    let program = sys::bpf_load_device_program(&devfilter::bytes(&devfilter::program(rules)))
+        .map_err(refused)?;
+    let cgroup = File::open(cgroup).map_err(refused)?;
+    sys::bpf_attach_device_program(cgroup.as_fd(), program.as_fd()).map_err(refused)
+}
+
 impl LinuxRuntime {
     pub(crate) fn new(layout: Layout, sink: SharedSink, exe: CString, wake: Sender<()>) -> Self {
-        let cpus =
-            std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(1));
         Self {
             layout,
             sink,
             exe,
-            cpus,
             wake,
             streams: BTreeMap::new(),
             tickets: BTreeMap::new(),
@@ -124,10 +158,10 @@ impl LinuxRuntime {
     ) -> Result<u32, Fault> {
         let spawn_error =
             |what: &str, e: std::io::Error| host(format!("starting the process: {what}"), e);
-        let wiring = if config.spec.tty {
+        let wiring = if config.plan.process.tty {
             stdio::terminal()
         } else {
-            stdio::pipes(config.spec.open_stdin)
+            stdio::pipes(config.plan.process.open_stdin)
         };
         let mut wiring: Wiring = wiring.map_err(|e| spawn_error("standard streams", e))?;
         let pipe = || rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC);
@@ -179,10 +213,6 @@ impl LinuxRuntime {
 }
 
 impl Runtime for LinuxRuntime {
-    fn cpus(&self) -> u32 {
-        self.cpus
-    }
-
     fn prepare(
         &mut self,
         container: &str,
@@ -205,7 +235,6 @@ impl Runtime for LinuxRuntime {
     fn start(
         &mut self,
         container: &str,
-        spec: &ProcessSpec,
         plan: &RunPlan,
         stdio: &StreamTicket,
     ) -> Result<u32, Fault> {
@@ -213,6 +242,13 @@ impl Runtime for LinuxRuntime {
         steps(plan)?;
         let cgroup = self.layout.cgroup(container);
         cgroupfs::create(&cgroup, &plan.cgroup.files, &mut pause)?;
+        // The device rules go on before anything is in the cgroup: no process of the container ever runs
+        // without them. A plan with no rules (a privileged container) gets no filter.
+        if !plan.devices.is_empty() {
+            device_filter(&cgroup, &plan.devices).inspect_err(|_| {
+                let _ = cgroupfs::remove(&cgroup, &mut pause);
+            })?;
+        }
         let etc = self.write_etc(container, plan)?;
         let root = self.layout.root(container).display().to_string();
         let agent = self.exe.to_string_lossy().into_owned();
@@ -220,7 +256,6 @@ impl Runtime for LinuxRuntime {
         plan.mounts.rootfs_read_only |= self.read_only.contains(container);
         let config = ChildConfig {
             target: Target::Root { root, etc, agent },
-            spec: spec.clone(),
             plan,
         };
         self.launch(NAMESPACES, &cgroup, &config, &stdio.0)
@@ -233,13 +268,11 @@ impl Runtime for LinuxRuntime {
         &mut self,
         container: &str,
         init: u32,
-        spec: &ProcessSpec,
         plan: &RunPlan,
         stdio: &StreamTicket,
     ) -> Result<u32, Fault> {
         let config = ChildConfig {
             target: Target::Join { pid: init },
-            spec: spec.clone(),
             plan: plan.clone(),
         };
         self.launch(0, &self.layout.cgroup(container), &config, &stdio.0)
@@ -272,7 +305,11 @@ impl Runtime for LinuxRuntime {
     }
 
     fn freeze(&mut self, container: &str, frozen: bool) -> Result<(), Fault> {
-        cgroupfs::set_frozen(&self.layout.cgroup(container), frozen, &mut pause)
+        let cgroup = self.layout.cgroup(container);
+        let events = File::open(cgroup.join("cgroup.events"))
+            .map_err(|e| host("opening cgroup.events", e))?;
+        let mut first = true;
+        cgroupfs::set_frozen(&cgroup, frozen, &mut || changed(&events, &mut first))
     }
 
     fn resize(&mut self, stdio: &StreamTicket, cols: u16, rows: u16) -> Result<(), Fault> {

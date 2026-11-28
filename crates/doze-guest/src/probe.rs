@@ -22,6 +22,9 @@ pub struct Evidence {
     pub freezer: bool,
     /// Whether `/proc/sys/kernel/seccomp` is there.
     pub seccomp: bool,
+    /// Whether the kernel took a device program for a cgroup (`bpf(2)` with `BPF_PROG_TYPE_CGROUP_DEVICE`):
+    /// found out by loading one.
+    pub device_filter: bool,
     /// Whether `/proc/self/ns/user` is there.
     pub userns: bool,
     /// Whether `/proc/sys/fs/binfmt_misc` is there.
@@ -58,6 +61,7 @@ pub fn capabilities(evidence: &Evidence) -> Capabilities {
     add("overlayfs", fs("overlay"));
     add("cgroup2", fs("cgroup2"));
     add("cgroup.freeze", evidence.freezer);
+    add("cgroup.devices", evidence.device_filter);
     for controller in evidence.controllers.split_whitespace() {
         add(&format!("cgroup.{controller}"), true);
     }
@@ -88,8 +92,10 @@ pub fn required(block_layers: bool) -> Vec<&'static str> {
         "overlayfs",
         "cgroup2",
         "cgroup.freeze",
+        "cgroup.devices",
         "cgroup.memory",
         "cgroup.pids",
+        "seccomp",
     ];
     if block_layers {
         needed.insert(0, "erofs");
@@ -97,30 +103,34 @@ pub fn required(block_layers: bool) -> Vec<&'static str> {
     needed
 }
 
+/// The needed features this kernel lacks, by name; empty when it can run containers.
+#[must_use]
+pub fn missing(capabilities: &Capabilities, block_layers: bool) -> Vec<String> {
+    required(block_layers)
+        .into_iter()
+        .filter(|name| !capabilities.features.iter().any(|f| f == name))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Refuses a kernel that lacks a needed feature, naming every one that is missing.
 ///
 /// # Errors
 /// [`ErrorCode::Host`] with the names.
 pub fn check(capabilities: &Capabilities, block_layers: bool) -> Result<(), Fault> {
-    let missing: Vec<&str> = required(block_layers)
-        .into_iter()
-        .filter(|name| !capabilities.features.iter().any(|f| f == name))
-        .collect();
+    let missing = missing(capabilities, block_layers);
     if missing.is_empty() {
         return Ok(());
     }
-    Err(Fault {
-        code: ErrorCode::Host,
-        message: format!(
-            "the kernel {} cannot run containers: it lacks {}",
-            capabilities.kernel,
-            missing.join(", ")
-        ),
-        hint: Some(
-            "build the guest kernel with the options in spikes/e0-containers/kernel/run.config"
-                .to_owned(),
-        ),
-    })
+    let message = format!(
+        "the kernel {} cannot run containers: it lacks {}",
+        capabilities.kernel,
+        missing.join(", ")
+    );
+    let hint = "build the guest kernel with the options in spikes/e0-containers/kernel/run.config";
+    let mut fault = Fault::new(ErrorCode::Host, message);
+    fault.hint = Some(hint.to_owned());
+    Err(fault)
 }
 
 #[cfg(test)]
@@ -137,6 +147,7 @@ mod tests {
             cpus: 2,
             freezer: true,
             seccomp: true,
+            device_filter: true,
             userns: true,
             binfmt_misc: false,
         }
@@ -156,6 +167,7 @@ mod tests {
                 "overlayfs",
                 "cgroup2",
                 "cgroup.freeze",
+                "cgroup.devices",
                 "cgroup.cpuset",
                 "cgroup.cpu",
                 "cgroup.memory",

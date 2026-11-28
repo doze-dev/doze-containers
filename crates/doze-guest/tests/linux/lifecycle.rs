@@ -31,8 +31,8 @@ fn exit_codes_signals_and_failures_to_start() {
         "unable to start container process: exec: \"nosuch\": executable file not found in $PATH"
     );
     assert_eq!(
-        (fault.code, fault.hint.as_deref()),
-        (ErrorCode::NotFound, Some("exit-code=127"))
+        (fault.code, fault.exit_code),
+        (ErrorCode::NotFound, Some(127))
     );
     let fault = agent
         .begin(
@@ -47,7 +47,7 @@ fn exit_codes_signals_and_failures_to_start() {
         fault.message,
         "unable to start container process: exec: \"/etc/passwd\": permission denied"
     );
-    assert_eq!(fault.hint.as_deref(), Some("exit-code=126"));
+    assert_eq!(fault.exit_code, Some(126));
     let fault = agent
         .begin(
             "c",
@@ -58,7 +58,7 @@ fn exit_codes_signals_and_failures_to_start() {
         )
         .unwrap_err();
     assert!(
-        fault.message.contains("is a directory") && fault.hint.as_deref() == Some("exit-code=126"),
+        fault.message.contains("is a directory") && fault.exit_code == Some(126),
         "{}",
         fault.message
     );
@@ -281,7 +281,7 @@ fn exec_joins_a_running_container() {
             },
         )
         .unwrap_err();
-    assert_eq!(fault.hint.as_deref(), Some("exit-code=127"));
+    assert_eq!(fault.exit_code, Some(127));
     let fault = agent
         .exec(
             "c",

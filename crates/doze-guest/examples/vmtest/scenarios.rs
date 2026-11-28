@@ -117,19 +117,20 @@ fn alpine(vm: &mut Vm, image: &Image, t: &mut Tally) {
 }
 
 fn failures(vm: &mut Vm, image: &Image, t: &mut Tally) {
-    // A default container may make device nodes (CAP_MKNOD). The control console must not open for it.
+    // A default container may make device nodes (CAP_MKNOD). The control console must not open for it: the
+    // device rules refuse (EPERM), and behind them the console is exclusive (EBUSY).
     let consoles = "for n in 0 1; do mknod /dev/c$n c 229 $n; (echo x > /dev/c$n) 2>&1; done; true";
     let (_, out, _) = vm.run("a-console", image, &shell(consoles));
     t.check(
         "a container cannot open the control console, even with a device node for it",
-        out.matches("Resource busy").count() >= 1
+        out.matches("Operation not permitted").count() == 2
             && !vm.client.noise.iter().any(|line| line == "x"),
         (&out, &vm.client.noise),
     );
     vm.prepare("a-missing", image);
     let spec = vm.spec("a-missing", image, &command(&["nosuch"]));
     let fault = vm.start("a-missing", spec).unwrap_err();
-    t.check("a missing program is Docker's 127", fault.message == "unable to start container process: exec: \"nosuch\": executable file not found in $PATH" && fault.hint.as_deref() == Some("exit-code=127"), &fault);
+    t.check("a missing program is Docker's 127", fault.message == "unable to start container process: exec: \"nosuch\": executable file not found in $PATH" && fault.exit_code == Some(127), &fault);
     let spec = vm.spec("a-missing", image, &command(&["/etc/passwd"]));
     let fault = vm.start("a-missing", spec).unwrap_err();
     t.check(
@@ -137,7 +138,7 @@ fn failures(vm: &mut Vm, image: &Image, t: &mut Tally) {
         fault
             .message
             .ends_with("exec: \"/etc/passwd\": permission denied")
-            && fault.hint.as_deref() == Some("exit-code=126"),
+            && fault.exit_code == Some(126),
         &fault,
     );
     let spec = vm.spec("a-missing", image, &shell("echo after the failures"));
@@ -218,11 +219,60 @@ fn streams(vm: &mut Vm, image: &Image, t: &mut Tally) {
     vm.release("s-tty");
 }
 
+/// A small VM, and a container with no limit that takes all its memory: the agent says the guest is short of
+/// memory before the kernel kills the container.
+fn pressure(image: &Image) {
+    println!("memory pressure in a 256 MB guest");
+    let mut vm = Vm::boot(&[image], 256);
+    let mut t = Tally {
+        passed: 0,
+        failed: Vec::new(),
+    };
+    // Fill the page cache from the image's files, then take all the memory there is: the kernel has to reclaim
+    // (which stalls tasks, which is what pressure measures) before it gives up and kills.
+    let hog = "find /usr -type f -exec cat {} + > /dev/null 2>&1; tail /dev/zero";
+    let request = ContainerRequest {
+        entrypoint: Some(vec![String::new()]),
+        ..shell(hog)
+    };
+    let (exit, _, _) = vm.run("p-hog", image, &request);
+    println!(
+        "    pressure events: {:?}; the hog: {exit:?}",
+        vm.client.pressure
+    );
+    let some = vm.client.pressure.iter().any(|level| level == "some");
+    t.check(
+        "the guest reported memory pressure",
+        some,
+        &vm.client.pressure,
+    );
+    t.check(
+        "the kernel killed the container, not the agent: 137, oom",
+        exit.code == 137 && exit.oom,
+        exit,
+    );
+    let after = ContainerRequest {
+        entrypoint: Some(vec![String::new()]),
+        ..shell("echo still here")
+    };
+    let (exit, out, _) = vm.run("p-after", image, &after);
+    t.check(
+        "the agent goes on",
+        exit.code == 0 && out == "still here\n",
+        &out,
+    );
+    vm.shutdown();
+    assert!(t.failed.is_empty(), "{:?}", t.failed);
+}
+
 pub(crate) fn run(name: &str) {
     let all = images();
     let [alpine_image, node_image, postgres_image] = all.as_slice() else {
         panic!()
     };
+    if name == "pressure" {
+        return pressure(node_image);
+    }
     let mut vm = Vm::boot(&all.iter().collect::<Vec<_>>(), 1024);
     println!(
         "ready {:?} after VM start, 19 layer disks attached",
@@ -236,7 +286,17 @@ pub(crate) fn run(name: &str) {
     if name == "sh" {
         // `vmtest sh` with DOZE_SH='script': runs it in an alpine container and prints what came out.
         let script = std::env::var("DOZE_SH").expect("DOZE_SH");
-        let (exit, out, err) = vm.run("sh", alpine_image, &shell(&script));
+        let image = match std::env::var("DOZE_IMAGE").as_deref() {
+            Ok("node") => node_image,
+            Ok("postgres") => postgres_image,
+            _ => alpine_image,
+        };
+        let privileged = std::env::var_os("DOZE_PRIVILEGED").is_some();
+        let request = doze_runspec::ContainerRequest {
+            privileged,
+            ..shell(&script)
+        };
+        let (exit, out, err) = vm.run("sh", image, &request);
         println!("{exit:?}\n--- stdout\n{out}--- stderr\n{err}");
     }
     let wanted = |part: &str| name == "all" || name == part;
@@ -249,6 +309,9 @@ pub(crate) fn run(name: &str) {
     }
     if wanted("lifecycle") {
         crate::lifecycle::lifecycle(&mut vm, alpine_image, &mut t);
+    }
+    if wanted("boundary") {
+        crate::boundary::boundary(&mut vm, node_image, &mut t);
     }
     if wanted("node") {
         crate::servers::node(&mut vm, node_image, &mut t);

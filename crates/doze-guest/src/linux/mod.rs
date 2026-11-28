@@ -13,6 +13,7 @@ mod child;
 mod creds;
 mod enter;
 mod init;
+mod pressure;
 mod rootfs;
 mod runtime;
 mod serve;

@@ -21,9 +21,12 @@ fn it_is_process_1_alone_with_its_own_names() {
     };
     let out = agent.sh("c", "echo $$; ls /proc | grep -c '^[0-9]'; hostname; cat /proc/sys/kernel/domainname; cat /etc/hostname; grep -c '\\sbox' /etc/hosts; ip -o link | wc -l; ip -o link | grep -c 'lo:.*UP'; readlink /proc/self/ns/pid", asked);
     let got = lines(&out);
+    // The shell, and the one or two of its pipeline that exist at the moment `ls` reads /proc.
+    assert!(matches!(got[1], "2" | "3"), "only its own processes: {out}");
+    assert_eq!(got[0], "1", "{out}");
     assert_eq!(
-        &got[..8],
-        ["1", "3", "box", "example.test", "box", "0", "1", "1"],
+        &got[2..8],
+        ["box", "example.test", "box", "0", "1", "1"],
         "{out}"
     );
     let host_pid_ns = std::fs::read_link("/proc/self/ns/pid").unwrap();

@@ -74,7 +74,7 @@ fn become_container(
                 Some(child) => relay(child, report),
                 None => {
                     let root = creds::current_root()?;
-                    if config.spec.tty {
+                    if config.plan.process.tty {
                         terminal(root.as_fd(), handover, false)?;
                     }
                     Ok(root)

@@ -95,8 +95,7 @@ impl ChildError {
         }
     }
 
-    /// The fault the engine gets. The exit code rides in the hint as `exit-code=N`, because a fault has no field
-    /// for it.
+    /// The fault the engine gets, with the exit code Docker would report.
     #[must_use]
     pub fn fault(&self) -> Fault {
         let code = match self.exit_code {
@@ -104,11 +103,8 @@ impl ChildError {
             126 => ErrorCode::Invalid,
             _ => ErrorCode::Host,
         };
-        Fault {
-            code,
-            message: format!("unable to start container process: {}", self.message),
-            hint: Some(format!("exit-code={}", self.exit_code)),
-        }
+        let message = format!("unable to start container process: {}", self.message);
+        Fault::new(code, message).with_exit_code(self.exit_code)
     }
 }
 
@@ -145,7 +141,7 @@ mod tests {
             fault.message,
             "unable to start container process: exec: \"nosuch\": executable file not found in $PATH"
         );
-        assert_eq!(fault.hint.as_deref(), Some("exit-code=127"));
+        assert_eq!(fault.exit_code, Some(127));
         assert_eq!(fault.code, ErrorCode::NotFound);
     }
 
@@ -157,7 +153,7 @@ mod tests {
             fault.message,
             "unable to start container process: exec: \"/etc/passwd\": permission denied"
         );
-        assert_eq!(fault.hint.as_deref(), Some("exit-code=126"));
+        assert_eq!(fault.exit_code, Some(126));
         assert_eq!(ChildError::exec("/bin/x", EACCES).exit_code, 126);
         assert_eq!(
             ChildError::exec("/bin/x", ENOEXEC).message,
@@ -176,7 +172,7 @@ mod tests {
             "unable to start container process: pivot_root: errno 22"
         );
         assert_eq!(fault.code, ErrorCode::Host);
-        assert_eq!(fault.hint.as_deref(), Some("exit-code=125"));
+        assert_eq!(fault.exit_code, Some(125));
         let broken = verdict(b"{\"step\":\"mo").unwrap_err();
         assert!(broken.message.contains("ended while reporting"));
         let user = doze_runspec::resolve_user("bob", b"", b"", &[]).unwrap_err();

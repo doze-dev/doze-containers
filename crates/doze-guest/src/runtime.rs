@@ -6,9 +6,7 @@
 
 use doze_containers_proto::guest::{ContainerStats, LayerSource};
 use doze_containers_proto::{Fault, StreamTicket};
-use doze_runspec::ProcessSpec;
-
-use crate::plan::RunPlan;
+use doze_runspec::RunPlan;
 
 /// How a process ended, as `waitpid` tells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,9 +30,6 @@ impl ExitStatus {
 
 /// What the agent asks of the system. Every method does one thing and reports the kernel's refusal as a fault.
 pub trait Runtime {
-    /// How many CPUs the guest has (for the default plan's limits).
-    fn cpus(&self) -> u32;
-
     /// Mounts the layers and stacks them into the container's root.
     ///
     /// # Errors
@@ -59,7 +54,6 @@ pub trait Runtime {
     fn start(
         &mut self,
         container: &str,
-        spec: &ProcessSpec,
         plan: &RunPlan,
         stdio: &StreamTicket,
     ) -> Result<u32, Fault>;
@@ -72,7 +66,6 @@ pub trait Runtime {
         &mut self,
         container: &str,
         init: u32,
-        spec: &ProcessSpec,
         plan: &RunPlan,
         stdio: &StreamTicket,
     ) -> Result<u32, Fault>;

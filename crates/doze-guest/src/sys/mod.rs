@@ -2,6 +2,10 @@
 //! that cannot be separated) that `rustix` has no safe form of, with the reason it is sound written on the block.
 //! `NOTES.md` lists them. The rest of the crate is safe code that calls these.
 
+mod filters;
+
+pub(crate) use filters::{bpf_attach_device_program, bpf_load_device_program, seccomp_filter};
+
 use std::ffi::{CStr, c_char, c_long};
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};

@@ -85,14 +85,14 @@ impl Walk<'_> {
                 .map(drop)
                 .map_err(|e| refused(format!("making /{at}"), e)),
             Step::Devices => self.devices(),
-            Step::Terminal if self.config.spec.tty => terminal(
+            Step::Terminal if self.config.plan.process.tty => terminal(
                 self.root()?.as_fd(),
                 self.handover,
                 self.config.plan.mounts.console,
             ),
             Step::Terminal => Ok(()),
             Step::WorkingDir => {
-                let cwd = self.config.spec.working_dir.as_str();
+                let cwd = self.config.plan.process.working_dir.as_str();
                 let relative =
                     inside(cwd).map_err(|f| ChildError::other("working directory", f.message))?;
                 ensure(self.root()?.as_fd(), &relative, false, false)
@@ -130,7 +130,7 @@ impl Walk<'_> {
     }
 
     fn names(&self) -> Done {
-        let spec = &self.config.spec;
+        let spec = &self.config.plan.process;
         rustix::system::sethostname(spec.hostname.as_bytes())
             .map_err(|e| refused("setting the host name", e))?;
         if !spec.domainname.is_empty() {
@@ -141,7 +141,7 @@ impl Walk<'_> {
     }
 
     fn oom_score(&self) -> Done {
-        let score = self.config.spec.oom_score_adj;
+        let score = self.config.plan.process.oom_score_adj;
         if score == 0 {
             return Ok(());
         }
@@ -166,6 +166,8 @@ impl Walk<'_> {
         let tree = self.slots.get_mut(slot).and_then(Option::take);
         let tree = tree.ok_or_else(|| ChildError::other(&what, "its source was never taken"))?;
         set_options(tree.as_fd(), options).map_err(|e| failed(&what, &e))?;
+        // The mount point is made as what the source is: a file (or a device node) goes over a file.
+        let file = file || !is_dir(tree.as_fd()).map_err(|e| refused(&what, e))?;
         let place = ensure(self.root()?.as_fd(), at, file, false).map_err(|e| refused(&what, e))?;
         attach(tree, place).map_err(|e| refused(&what, e))
     }

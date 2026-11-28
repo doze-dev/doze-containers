@@ -5,9 +5,8 @@ use std::fs::File;
 use std::io::Read as _;
 use std::os::fd::BorrowedFd;
 
-use doze_runspec::{
-    ExecUser, FileKind, Ulimit, capability_sets, env_value, look_path, resolve_user, with_home,
-};
+use doze_runspec::RunPlan;
+use doze_runspec::{ExecUser, FileKind, Ulimit, env_value, look_path, resolve_user, with_home};
 use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, fstat, openat2, stat};
 use rustix::io::Errno;
 use rustix::process::{Resource, Rlimit, chdir, setrlimit, umask};
@@ -23,6 +22,8 @@ use crate::capmask::{CapMasks, masks, to_drop};
 use crate::failure::ChildError;
 use crate::linux::tree::{failed, refused};
 use crate::plan::ChildConfig;
+use crate::seccomp::cbpf::Insn;
+use crate::seccomp::{Arch, Context, default_filter, kernel_version};
 use crate::sys;
 
 /// The most of `/etc/passwd` or `/etc/group` that is read.
@@ -137,6 +138,32 @@ fn become_user(user: &ExecUser, caps: CapMasks) -> Result<(), ChildError> {
     Ok(())
 }
 
+/// Docker's default system-call filter for this container, as bytes for `seccomp(2)`; `None` for a container
+/// that is privileged or asked for `seccomp=unconfined`.
+fn system_call_filter(plan: &RunPlan) -> Result<Option<Vec<u8>>, ChildError> {
+    if !plan.seccomp_confined() {
+        return Ok(None);
+    }
+    let what = "building the seccomp filter";
+    let arch =
+        Arch::host().ok_or_else(|| ChildError::other(what, "no profile for this architecture"))?;
+    let release = rustix::system::uname()
+        .release()
+        .to_string_lossy()
+        .into_owned();
+    let context = Context {
+        arch,
+        capabilities: plan
+            .capabilities
+            .iter()
+            .map(|cap| cap.name().to_owned())
+            .collect(),
+        kernel: kernel_version(&release),
+    };
+    let filter = default_filter(&context).map_err(|why| ChildError::other(what, why))?;
+    Ok(Some(filter.into_iter().flat_map(Insn::bytes).collect()))
+}
+
 fn c_strings(what: &str, texts: &[String]) -> Result<Vec<CString>, ChildError> {
     texts
         .iter()
@@ -164,11 +191,21 @@ pub(crate) fn run(config: &ChildConfig, root: BorrowedFd<'_>) -> ChildError {
 type Program = (CString, Vec<CString>, Vec<CString>);
 
 fn prepare(config: &ChildConfig, root: BorrowedFd<'_>) -> Result<Program, ChildError> {
-    let (spec, plan) = (&config.spec, &config.plan);
-    let passwd = image_file(root, "etc/passwd");
-    let group = image_file(root, "etc/group");
-    let user = resolve_user(&spec.user, &passwd, &group, &plan.group_add)
-        .map_err(|e| ChildError::from_runspec("user", &e))?;
+    let (spec, plan) = (&config.plan.process, &config.plan);
+    let (passwd, group) = match plan.user {
+        Some(_) => (Vec::new(), Vec::new()),
+        None => (
+            image_file(root, "etc/passwd"),
+            image_file(root, "etc/group"),
+        ),
+    };
+    // The host resolved the user if it could read the image's files; otherwise it is resolved here, by the same
+    // function, from the files as this container sees them.
+    let user = match &plan.user {
+        Some(user) => user.clone(),
+        None => resolve_user(&spec.user, &passwd, &group, &plan.group_add)
+            .map_err(|e| ChildError::from_runspec("user", &e))?,
+    };
     let env = with_home(spec.env.clone(), &user.home);
     let argv = spec.exec_argv();
     let cwd = spec.working_dir.as_str();
@@ -181,14 +218,21 @@ fn prepare(config: &ChildConfig, root: BorrowedFd<'_>) -> Result<Program, ChildE
         let _ = rustix::fs::fchown(rustix::stdio::stdin(), Some(Uid::from_raw(user.uid)), None);
     }
     umask(Mode::from_raw_mode(0o022));
+    let filter = system_call_filter(plan)?;
     if spec.security.no_new_privileges {
         set_no_new_privs(true).map_err(|e| refused("no_new_privs", e))?;
+    } else if let Some(filter) = &filter {
+        // Without no_new_privs only a process with CAP_SYS_ADMIN may install a filter, so it goes in now,
+        // before the capabilities are cut, as runc does. Everything from here to execve passes the filter
+        // (the unit tests check that list against the profile).
+        sys::seccomp_filter(filter).map_err(|e| failed("installing the seccomp filter", &e))?;
     }
-    let sets = plan
-        .capability_sets
-        .clone()
-        .unwrap_or_else(|| capability_sets(&plan.capabilities, user.uid));
+    let sets = plan.capability_sets(user.uid);
     become_user(&user, masks(&sets))?;
+    if let (true, Some(filter)) = (spec.security.no_new_privileges, &filter) {
+        // With no_new_privs the filter goes in last, when the process has nothing left to give up.
+        sys::seccomp_filter(filter).map_err(|e| failed("installing the seccomp filter", &e))?;
+    }
     chdir(cwd).map_err(|e| refused(format!("chdir to cwd ({cwd:?}) set in config.json"), e))?;
     sys::block_signals(false).map_err(|e| failed("unblocking signals", &e))?;
     let path =

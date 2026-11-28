@@ -67,17 +67,49 @@ pub(crate) fn run() {
         &all.iter().collect::<Vec<_>>(),
     );
     let mut vm = Vm::boot(&[alpine, node], 1024);
-    starts(
-        &mut vm,
-        "alpine `echo hi`",
-        alpine,
-        &command(&["echo", "hi"]),
-    );
-    starts(
-        &mut vm,
-        "node `console.log` (through its entrypoint)",
-        node,
-        &command(&["node", "-e", "console.log(1)"]),
-    );
+    // The same start three ways: both filters (the default), the device program alone, and neither.
+    let unconfined = |request: ContainerRequest| ContainerRequest {
+        security_opts: vec!["seccomp=unconfined".into()],
+        ..request
+    };
+    let privileged = |request: ContainerRequest| ContainerRequest {
+        privileged: true,
+        ..request
+    };
+    let echo = || command(&["echo", "hi"]);
+    let js = || command(&["node", "-e", "console.log(1)"]);
+    for round in 1..=2 {
+        println!("round {round}");
+        starts(
+            &mut vm,
+            "alpine `echo hi`, device rules + seccomp (default)",
+            alpine,
+            &echo(),
+        );
+        starts(
+            &mut vm,
+            "alpine `echo hi`, device rules only (seccomp=unconfined)",
+            alpine,
+            &unconfined(echo()),
+        );
+        starts(
+            &mut vm,
+            "alpine `echo hi`, no filters (privileged)",
+            alpine,
+            &privileged(echo()),
+        );
+        starts(
+            &mut vm,
+            "node `console.log`, device rules + seccomp (default)",
+            node,
+            &js(),
+        );
+        starts(
+            &mut vm,
+            "node `console.log`, no filters (privileged)",
+            node,
+            &privileged(js()),
+        );
+    }
     vm.shutdown();
 }

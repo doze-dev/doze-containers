@@ -8,7 +8,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::agent::{Agent, Phase};
-use crate::plan::tests::spec;
+use crate::plan::tests::plan;
 use crate::runtime::ExitStatus;
 
 fn any_op() -> impl Strategy<Value = Op> {
@@ -23,12 +23,13 @@ fn any_op() -> impl Strategy<Value = Op> {
         }),
         (c.clone(), t.clone()).prop_map(|(container, stdio)| Op::Start {
             container,
-            spec: Box::new(spec(&["sh"])),
+            // One start in eight carries no plan: a protocol error that must change nothing.
+            plan: (stdio.0 != "t3").then(|| Box::new(plan(&["sh"]))),
             stdio
         }),
         (c.clone(), t.clone()).prop_map(|(container, stdio)| Op::Exec {
             container,
-            spec: Box::new(spec(&["ps"])),
+            plan: Some(Box::new(plan(&["ps"]))),
             stdio
         }),
         (c.clone(), -1i32..70, any::<bool>()).prop_map(|(container, signal, all)| Op::Signal {

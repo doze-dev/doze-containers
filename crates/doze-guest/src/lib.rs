@@ -11,11 +11,14 @@
 //! - [`agent`]: the protocol's rules and the agent's only state, over the [`runtime::Runtime`] trait.
 //! - [`link`] and [`mux`]: the control channel behind a trait, and the temporary framing that carries standard
 //!   streams on the one console until vsock gives each stream its own connection.
-//! - [`plan`]: the run plan (`doze-runspec`'s plans that the protocol does not carry yet) and the child's
-//!   configuration.
+//! - [`plan`]: what the agent hands the child it clones: the engine's `doze_runspec::RunPlan` and where things
+//!   are on the agent's side.
 //! - [`steps`] and [`mountopts`]: the order of everything the child does, and mount options as kernel arguments.
 //! - [`cgroupfs`]: a cgroup v2 directory as files under an injected path.
 //! - [`failure`]: how a failure before `execve` reaches the engine, in Docker's wording.
+//! - [`devfilter`] and [`seccomp`]: what makes a container a boundary. The device rules of the plan as an eBPF
+//!   program for the cgroup, and Moby's default system-call profile compiled to a classic-BPF filter. Both are
+//!   generated here, pure, and tested against small interpreters.
 //! - [`capmask`], [`probe`], [`netlink`], [`ids`]: capability masks, the kernel-feature probe, the one netlink
 //!   message, and the names that become paths.
 //! - [`client`]: the engine's side of the channel, small and blocking, as the tests and the VM harness use it.
@@ -28,6 +31,7 @@ pub mod agent;
 pub mod capmask;
 pub mod cgroupfs;
 pub mod client;
+pub mod devfilter;
 pub mod failure;
 pub mod ids;
 pub mod link;
@@ -37,6 +41,7 @@ pub mod netlink;
 pub mod plan;
 pub mod probe;
 pub mod runtime;
+pub mod seccomp;
 pub mod steps;
 
 #[cfg(target_os = "linux")]

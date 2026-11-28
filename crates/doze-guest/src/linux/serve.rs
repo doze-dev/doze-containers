@@ -14,6 +14,7 @@ use rustix::system::{RebootCommand, reboot};
 
 use crate::agent::Agent;
 use crate::cgroupfs;
+use crate::devfilter;
 use crate::ids::Layout;
 use crate::link::{Incoming, Link, MuxLink, MuxSink, SharedSink};
 use crate::linux::runtime::LinuxRuntime;
@@ -53,6 +54,12 @@ fn evidence(layout: &Layout) -> Evidence {
             .map_or(1, |n| u32::try_from(n.get()).unwrap_or(1)),
         freezer,
         seccomp: PathBuf::from("/proc/sys/kernel/seccomp").exists(),
+        // The honest test of the device controller: hand the kernel a program (one that refuses everything)
+        // and see whether its verifier takes it. It is never attached.
+        device_filter: crate::sys::bpf_load_device_program(&devfilter::bytes(&devfilter::program(
+            &[],
+        )))
+        .is_ok(),
         userns: PathBuf::from("/proc/self/ns/user").exists(),
         binfmt_misc: PathBuf::from("/proc/sys/fs/binfmt_misc").exists(),
     }
@@ -182,14 +189,11 @@ fn announce(sink: &SharedSink, layout: &Layout, block_layers: bool) -> Option<Fa
         },
     );
     match &refusal {
-        // There is no frame for "not ready"; the refusal goes out as the error of request 0.
-        Some(fault) => send(
-            sink,
-            &Frame::Err {
-                id: 0,
-                fault: fault.clone(),
-            },
-        ),
+        Some(fault) => {
+            let missing = probe::missing(&capabilities, block_layers);
+            let fault = fault.clone();
+            send(sink, &Frame::NotReady { missing, fault });
+        }
         None => send(sink, &Frame::Ready(capabilities)),
     }
     refusal
@@ -292,6 +296,8 @@ pub(crate) fn pid1() -> ExitCode {
     if shared_console {
         let _ = LOG.set(sink.clone());
     }
+    // The VM is the guest whose memory the engine may grow; on a Linux host the engine sees memory itself.
+    crate::linux::pressure::start(&sink);
     let layout = Layout {
         state: "/run/doze".into(),
         cgroups: "/sys/fs/cgroup/doze".into(),
