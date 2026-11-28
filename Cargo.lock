@@ -2896,6 +2896,7 @@ dependencies = [
  "doze-config",
  "doze-control",
  "doze-daemon",
+ "doze-desk",
  "doze-detect",
  "doze-display",
  "doze-doctor",
