@@ -67,6 +67,9 @@ here.
 - **A guest that ticks every 100 ms is not idle.** The first harness init had a `TICK` loop; the quiet initramfs has none.
 - **Check a hypothesis by removing it**, not by reading the code: a patched build that skipped the suspected NAT timeout showed it was not the cause.
 
+**Step-by-step guides for the other two platforms:** [WINDOWS.md](WINDOWS.md) (written for a friend to run on a Windows desktop with WSL 2) and
+[LINUX.md](LINUX.md) (baselines, rootless feasibility, and what test machine to get). macOS results were taken on the owner's Mac.
+
 ## Windows: what to do first, and what does not port
 
 The Windows track starts here (PLAN 11.1). The question list is in the plan; this is the practical side.
