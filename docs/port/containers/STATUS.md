@@ -1,7 +1,7 @@
 # Doze Containers: status
 
 What is built, and how each piece was checked. The design is in [PLAN.md](PLAN.md); the experiments are in the other files of
-this folder. Last updated 2026-11-28.
+this folder. Last updated 2026-11-29.
 
 ## Rule for this period
 
@@ -22,22 +22,23 @@ app yet").
 | `doze-runspec` | From an image config and a request to the whole plan the agent executes (`RunPlan`): argv, environment, user and groups, capabilities, device rules, cgroup v2 values, mounts, generated `/etc` files; restart and health state machines | 103 tests. **Compared with a real Docker engine (Moby 29.5.2, runc 1.3.5) on 256 recorded cases: 10,641 of 10,654 fields agree**; the 13 left are deliberate | Moby 27/28, runc 1.2, cgroup v1, the systemd cgroup driver |
 | `doze-containers-policy` | When the VM and each service sleep and wake (PLAN 4.2), as state machines fed events and a clock; the learned warm window; the wake budget as code | 28 tests, with property tests that the VM is never stopped while held and that nothing on the wake path retries by itself | the numbers themselves on Linux and Windows (E0 there is not run) |
 | `doze-containers-proto` | The control protocol (clients to the engine) and the guest protocol (the engine to the agent), as wire types and a codec, framed as `doze-control` frames its own | 10 tests that hold the wire lines byte for byte | nothing speaks the control protocol yet |
-| `doze-guest` | The agent: PID 1 in the VM and the container runtime. Namespaces, cgroup v2, overlay over EROFS layer disks, `pivot_root`, capabilities, a device filter (eBPF) and Docker's default seccomp profile, exec, freeze, OOM and memory-pressure reporting. 901 KB static. All `unsafe` in `src/sys/` (18 blocks) | 69 tests on macOS, 23 more as root on Linux 6.8, **97 checks in a VM on our own 6.18 kernel**, including about 25 escape attempts that fail in a default container and succeed in a privileged one. Runs `alpine`, `node` and `postgres` through their own entrypoints | x86-64; a plain Linux host; rootless; networking beyond loopback; named volumes; vsock (the channel is the virtio console); side by side with Docker |
+| `doze-guest` | The agent: PID 1 in the VM and the container runtime. Namespaces, cgroup v2, overlay over EROFS layers (disks at boot, or files of a virtio-fs share), `pivot_root`, capabilities, a device filter (eBPF) and Docker's default seccomp profile; exec with and without a terminal; freeze; OOM, memory-pressure and disk-full events; vsock with one connection per stream; a persistent data disk; named and anonymous volumes with Docker's copy-up; networking (bridges and veths by netlink, the embedded DNS server, nftables by hand, published ports, `dial` for TCP and UDP); file copy, `diff`, `export`, `top`, live `update`; x86-64 images through Rosetta. All `unsafe` in `src/sys/` (22 blocks) | Rerun here on our kernel: `all` 117, `net` 74, `volumes` 27, `tty` 5, `engine-ops` 16, `rosetta` 71, `disk-full` 12; macOS 185+. The 102 networking scenarios recorded from Docker replay with real packets on Linux 6.8; `docker cp` matched on 71 of 81 recorded cases; postgres on a volume survives a hard kill of the VM | bind mounts from the Mac (in progress); a full Linux-ring run with every change in; a quiet machine |
+| `doze-ext4` | Our own ext4 formatter: an empty, sparse data disk made on the host | 47 tests. **Byte-identical to `mke2fs` 1.47.0 on 48 option sets**; `e2fsck` clean; mounted under a workload on Linux 6.8 and our 6.18; 24 crash cuts with journal replay; the agent's volume tests on its images | x86-64 kernels; Windows hosts; e2fsprogs other than 1.47.0 |
+| `doze-containers` | **The engine**, standalone: a daemon with its own socket, a Swift helper that owns the VM and outlives the daemon, crash-safe state, the control protocol and a test client (`dzc`), the container lifecycle with logs on the host, sleep and wake, networking, published ports on the Mac that wake a sleeping container, the data disk from `doze-ext4`, and a Docker API socket | 34 tests. **The real `docker` CLI and the real Compose plugin run against it.** Rerun here: `docker run` from a sleeping VM in 431 ms; a published nginx answering from fully asleep in 695 ms; `compose up --wait`/`down -v`. Agent's runs: battery 18 of 28, side by side with Moby 50 of 54, a soak of 29,384 runs with 30 daemon kills | the registry inside it, `docker build`, UDP and IPv6 relays (pass 3, in progress); memory returned to macOS; launchd |
 
-Subagents wrote `doze-registry`, `doze-dockerapi`, `doze-compose`, `doze-runspec` and `doze-guest` from written briefs. Their tests and the
+Subagents wrote every crate but `doze-oci` and `doze-containers-policy` from written briefs. Their tests and the
 checks named above were run again here; their code was not read line by line. Each has a `NOTES.md` with a "Not verified"
 list that is the honest edge of what is known.
 
 ## The pieces meet
 
-`spikes/e0-containers/guest-boot`: a kernel of ours (Linux 6.18.58, 7.9 MB) boots under Virtualization.framework with
-`doze-guest` as PID 1 and `doze-oci`'s EROFS layer images as read-only disks. Driven over the guest protocol with plans
-from `doze-runspec`, it runs the real images through their own entrypoints. No Docker, containerd or runc is involved.
+The stock `docker` CLI on the Mac, pointed at `doze-containers`' socket, pulls from public registries, runs containers in
+a VM of ours on a kernel of ours with `doze-guest` as PID 1, connects them on networks with names, publishes their ports on
+the Mac's `localhost`, and puts them to sleep when idle. No Docker engine, containerd or runc is involved. Run it with
+`spikes/e0-containers/engine/env.sh` and `dzc`; nothing of it is wired into Doze.
 
-Measured by the agent's harness on a busy machine, so upper bounds (ten runs, median / worst): VM start to agent ready
-149 / 167 ms with one layer disk and 310 / 318 ms with nineteen; container start to first output 3.6 / 4.9 ms for
-`alpine` with both filters on; `postgres:16` from start to accepting connections, `initdb` included, 505 to 531 ms.
-Not measured: any of it after the VM has sat idle, which is where macOS adds its penalty (EXPERIMENTS.md).
+The wake from a fully stopped VM costs what the platform costs (about 0.3 to 0.7 s on an M5 Pro, most of it the kernel's
+boot and the Mac's DHCP answer). It is handled in the experience, not chased as a number: decision D20, UX.md section 8.
 
 ## Found on the way
 
@@ -45,21 +46,44 @@ Not measured: any of it after the VM has sat idle, which is where macOS adds its
   are staged in the directory they will live in.
 - The `tar` crate splits PAX records on newlines, so a binary extended attribute with a newline byte in it (a file
   capability can have one) is misread. Layers are read by our own reader.
+- macOS 27 sometimes does not wake a `read` on a Unix stream socket when the peer shuts down right after writing
+  (reproduced in 50 lines of C with none of our code, `guest-boot/eof-wakeup.c`). The engine must never wait unbounded in
+  `read` on a Unix or vsock socket.
+- overlayfs drops `CAP_SYS_RESOURCE` from the mounter, so a container root cannot use the ext4 reserve; a full disk blocked
+  new containers until the agent made their mount points through a remount with the reserve group.
+- Docker's embedded DNS server does not hold port 53 inside a container; ours did, and a container could not run its own
+  DNS server.
+- Under Rosetta, seccomp sees arm64 system calls: the arm64 filter is the right one, and the x86-64 one kills the container.
 - A layer may put files in a directory it never mentions. Stacked with overlayfs, an invented directory would replace the
   lower layer's owner and mode, so the converter carries the lower layers' directory metadata forward.
 
 ## Decisions taken while building (say if any should change)
 
+Owner's decisions: own ext4 formatter (2026-11-29); unknown Compose keys stay a warning (2026-11-28); the cold wake is
+handled in the experience (D20, 2026-11-29); anonymous volumes as Docker has them.
+
+Taken here, for the owner to confirm:
 - **Our own EROFS writer**, not a carried tool, so nothing extra ships on three platforms.
 - **One EROFS image per layer, stacked with overlayfs**, not one flattened image per image: layers stay shared between images.
+- **Layers reach a running VM as files of a read-only virtio-fs share**, mounted as file-backed EROFS with `directio`
+  (measured against boot-time disks, NBD over vsock, USB hot-attach and a pool disk: `spikes/e0-containers/engine/LAYERS.md`).
 - **The HTTP transport is not in `doze-oci`**: the engine supplies it, so the crate has no sockets and no TLS stack.
-- **Nothing on a wake path retries by itself**: a failed VM or service start is shown, and the next request tries again.
+- **Nothing on a wake path retries by itself**, with one exception: after a wake, a connection to a published port is
+  redialled every 3 ms until the program listens (at most 30 s).
+- **`host.docker.internal` and `host-gateway`** are the VM's router, which is the Mac.
+- **The engine daemon stays while any port is published**, so "no process of ours while idle" holds only with nothing
+  published, until launchd holds the listening sockets.
+- **The engine names anonymous volumes** (64 hex digits); the agent keeps and removes them as Docker does.
+- **Journal size of the data disk: 64 MiB** (mke2fs's table would give 512 MiB at 64 GiB).
 
-## Not built yet, and why
+## Not built yet
 
-| Piece | Why not yet |
+| Piece | State |
 |---|---|
-| Container networking (a bridge, published ports, DNS between containers), named volumes, virtio-fs binds, vsock | the next standalone pieces of the agent; none needs the rest of Doze |
-| The engine daemon, the Docker socket, the VM lifecycle in Rust | this is where the pieces hook into each other and into Doze; after the three products wrap up |
-| Linux and Windows measurements (E0) | need the machines |
-| Fuzz targets in CI | CI changes are outside the rule above; the property tests cover the parsers for now |
+| Bind mounts from the Mac (virtio-fs) | in progress in `doze-guest` |
+| The registry inside the engine, `docker build` (BuildKit), UDP and IPv6 port relays, the wake event, the waking page, calibration | in progress in `doze-containers` (pass 3) |
+| Returning a warm VM's memory to macOS (balloon, free-page reporting) | in progress; a warm VM grew to 405 MB in the soak and keeps it |
+| Hooking into Doze: launchd/systemd socket activation, `.doze` names, the app's pages, the CLI | after doze-kafka, doze-app and doze-aws wrap up; facts for it in `crates/doze-containers/NOTES.md` |
+| Linux host (no VM) and Windows (WSL 2) | need the machines; `spikes/e0-containers/{LINUX,WINDOWS}.md` |
+| The ECS, ECR, ELBv2 and Lambda container faces in doze-aws | after the engine is hooked in |
+| Fuzz targets in CI | CI changes are outside the rule above; property tests cover the parsers for now |
