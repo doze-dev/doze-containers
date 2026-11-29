@@ -30,6 +30,7 @@ impl<R: Runtime> Agent<R> {
                     .filter(|name| self.volume_remove(name).is_ok());
                 Ok(Answer::Pruned(removed.collect()))
             }
+            Op::Trim => self.runtime.trim().map(|bytes| Answer::Trimmed { bytes }),
             Op::VolumeList { sizes } => {
                 let (mut volumes, disk_bytes, disk_free_bytes) = self.runtime.volume_list(sizes)?;
                 for volume in &mut volumes {

@@ -245,6 +245,7 @@ pub(crate) fn dialled(vm: &mut Vm, net: &mut Net, (alpine, node): (&Image, &Imag
         address: None,
         stdio: ticket.clone(),
         protocol: None,
+        wait_ms: 0,
     });
     t.check(
         "a ticket in use is refused",

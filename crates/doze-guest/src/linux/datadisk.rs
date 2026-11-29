@@ -15,8 +15,9 @@
 //!
 //! Mount options, and why:
 //!
-//! - `discard`: blocks freed by a delete are given back to the host as they are freed, so the sparse image file
-//!   shrinks again.
+//! - no `discard`: freed blocks are given back to the host by a trim of the whole file system every ten
+//!   minutes and when the engine asks (see `trim`), not one request per freed extent at the moment it is freed,
+//!   which made deleting many small files about twice as slow.
 //! - `noinit_itable`: the kernel does not zero the inode tables in the background. The image is a sparse file
 //!   that reads as zeros where nothing was written, so they are zero already; zeroing them would write (and so
 //!   allocate on the host) a gigabyte of zeros for a 64 GiB disk.
@@ -94,13 +95,16 @@ pub(crate) fn mount_disk() -> Result<Option<PathBuf>, Fault> {
         };
         let _ = rustix::time::clock_settime(rustix::time::ClockId::Realtime, later);
     }
-    let options = format!("discard,noinit_itable,resuid={RESERVED_FOR},resgid={RESERVED_FOR}");
+    let options = format!(
+        "{}noinit_itable,resuid={RESERVED_FOR},resgid={RESERVED_FOR}",
+        test_options()
+    );
     let options = std::ffi::CString::new(options).map_err(|e| refusal(e.to_string()))?;
     mount(
         &device,
         MOUNT_POINT,
         "ext4",
-        MountFlags::NOSUID | MountFlags::NODEV,
+        MountFlags::NOSUID | MountFlags::NODEV | test_flags(),
         Some(options.as_c_str()),
     )
     .map_err(|e| refusal(format!("the kernel will not mount the data disk: {e}")))?;
@@ -147,4 +151,33 @@ pub(crate) fn unmount() {
     }
     log("the data disk is still in use at shutdown; making it read-only");
     let _ = rustix::mount::mount_remount(MOUNT_POINT, MountFlags::RDONLY, "");
+}
+
+/// Mount options a measurement asks for on the kernel's command line (`doze.disk=discard,noatime`); nothing
+/// in normal use. Only these two are taken.
+fn test_options() -> String {
+    let line = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+    let asked = line
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix("doze.disk="))
+        .unwrap_or_default();
+    asked
+        .split(',')
+        .filter(|option| *option == "discard")
+        .map(|option| format!("{option},"))
+        .collect()
+}
+
+/// `noatime` asked for on the kernel's command line (`doze.disk=noatime`): a mount flag, not an option of ext4.
+fn test_flags() -> MountFlags {
+    let line = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+    let asked = line
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix("doze.disk="))
+        .unwrap_or_default();
+    if asked.split(',').any(|option| option == "noatime") {
+        MountFlags::NOATIME
+    } else {
+        MountFlags::empty()
+    }
 }

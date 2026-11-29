@@ -69,7 +69,9 @@ pub(crate) fn dns_under_load(
         ..ContainerRequest::default()
     };
     let resolver = net.start(vm, "upstream", node, &resolver_request);
-    vm.client.wait_output(&resolver, |o| o.stdout.windows(5).any(|w| w == b"ready")).unwrap();
+    vm.client
+        .wait_output(&resolver, |o| o.stdout.windows(5).any(|w| w == b"ready"))
+        .unwrap();
     let upstream = ip_of(net, "upstream");
     let script = "const {Resolver} = require('dns').promises; const r = new Resolver({timeout: 5000, tries: 2}); r.setServers(['127.0.0.11']); (async () => { let ok = 0, passed = 0, bad = 0, failed = 0; const began = Date.now(); for (let b = 0; b < 100; b++) { await Promise.all(Array.from({length: 100}, (_, i) => { const name = i % 10 == 9 ? 'udp.doze.test' : 't1'; return r.resolve4(name).then(a => { if (name == 't1') { if (a.length == 1 && a[0] == process.env.T1) ok++; else bad++; } else if (a.length == 1 && a[0] == '10.9.8.7') passed++; else bad++; }).catch(() => failed++); })); } console.log(`${ok} ${passed} ${bad} ${failed} ${Date.now() - began}`); })()";
     let request = ContainerRequest {

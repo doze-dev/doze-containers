@@ -344,3 +344,35 @@ pub(crate) fn bind_to_device(socket: BorrowedFd<'_>, interface: &str) -> io::Res
         Err(io::Error::last_os_error())
     }
 }
+
+/// Asks the file system on `dir` to tell the device which of its free blocks hold nothing (`FITRIM`), all of
+/// them, so that the host can give their space back. Gives how many bytes the file system reported trimmed.
+///
+/// # Errors
+/// The kernel's refusal: a file system or device that does not support it, or no permission.
+#[allow(unsafe_code)]
+pub(crate) fn fitrim(dir: BorrowedFd<'_>) -> io::Result<u64> {
+    /// `struct fstrim_range` of `<linux/fs.h>`.
+    #[repr(C)]
+    struct FstrimRange {
+        start: u64,
+        len: u64,
+        minlen: u64,
+    }
+    /// `_IOWR('X', 121, struct fstrim_range)`.
+    const FITRIM: u32 = 0xC018_5879;
+    let mut range = FstrimRange {
+        start: 0,
+        len: u64::MAX,
+        minlen: 0,
+    };
+    // SAFETY: FITRIM reads and writes exactly one `struct fstrim_range` through the pointer, which is to a
+    // live, initialised value of that layout (three u64, `#[repr(C)]`) borrowed for the call; the descriptor is
+    // open (borrowed for the call).
+    let done = unsafe { libc::ioctl(dir.as_raw_fd(), FITRIM as _, &raw mut range) };
+    if done == 0 {
+        Ok(range.len)
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}

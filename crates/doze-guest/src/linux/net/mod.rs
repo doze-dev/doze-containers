@@ -18,6 +18,7 @@
 
 mod dial;
 mod dialudp;
+mod dialwait;
 mod dns;
 mod forward;
 mod links;

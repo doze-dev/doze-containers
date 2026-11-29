@@ -198,11 +198,12 @@ fn run(shared: &Shared) -> io::Result<()> {
     let began = Instant::now();
     let mut rtnl = Rtnl::open()?;
     let Some(link) = first_ethernet(&mut rtnl)? else {
-        log(&format!(
-            "no network interface of the VM's own among {:?}",
-            rtnl.links()?
-        ));
-        return Ok(());
+        // A VM started without a network device: said once, as the reason there is no lease.
+        let links: Vec<String> = rtnl.links()?.into_iter().map(|l| l.name).collect();
+        return Err(io::Error::other(format!(
+            "the VM has no network device (interfaces: {})",
+            links.join(", ")
+        )));
     };
     let mac = link.mac.unwrap_or_default();
     shared

@@ -367,6 +367,16 @@ impl Runtime for LinuxRuntime {
         let _ = rootfs::release(&self.layout, container);
     }
 
+    fn trim(&mut self) -> Result<u64, Fault> {
+        match &self.layout.data {
+            Some(data) => crate::linux::trim::now(data),
+            None => Err(Fault::new(
+                ErrorCode::Unsupported,
+                "this agent has no data disk to trim",
+            )),
+        }
+    }
+
     fn net(&mut self, call: NetCall<'_>) -> Result<Answer, Fault> {
         self.net_call(call)
     }

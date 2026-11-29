@@ -274,6 +274,7 @@ fn endings(vm: &mut Vm, net: &mut Net, alpine: &Image, t: &mut Tally) {
         address: None,
         stdio: ticket,
         protocol: Some("sctp".into()),
+        wait_ms: 0,
     });
     t.check(
         "a protocol the agent does not know is refused as invalid",
@@ -293,6 +294,7 @@ fn endings(vm: &mut Vm, net: &mut Net, alpine: &Image, t: &mut Tally) {
         address: None,
         stdio: unclaimed,
         protocol: Some("udp".into()),
+        wait_ms: 0,
     });
     let during = sockets(vm, net, alpine, "count1");
     let engine_closed: Vec<Udp> = open.drain(..2).collect();

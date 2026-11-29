@@ -101,6 +101,9 @@ pub struct Client {
     pub output: BTreeMap<String, Output>,
     /// Exits by ticket.
     pub exits: BTreeMap<String, Exit>,
+    /// The order answers and exits arrived in, as `answer <id>` and `exited <ticket>`: an engine relies on a
+    /// process's `started` coming before its `exited`. Kept to the last 10,000.
+    pub arrivals: std::collections::VecDeque<String>,
     /// The levels of the `pressure` events seen, in order.
     pub pressure: Vec<String>,
     /// The `disk` events seen, in order: whether it is full, and the bytes free for containers.
@@ -199,6 +202,7 @@ impl Client {
             answers: BTreeMap::new(),
             output: BTreeMap::new(),
             exits: BTreeMap::new(),
+            arrivals: std::collections::VecDeque::new(),
             pressure: Vec::new(),
             disk: Vec::new(),
             anonymous: BTreeMap::new(),
@@ -208,6 +212,13 @@ impl Client {
         })
     }
 
+    fn arrived(&mut self, what: String) {
+        if self.arrivals.len() >= 10_000 {
+            self.arrivals.pop_front();
+        }
+        self.arrivals.push_back(what);
+    }
+
     fn take_frame(&mut self, line: &[u8], now: Instant) {
         match wire::decode::<Frame>(line) {
             Ok(Frame::Ready(capabilities)) => {
@@ -215,7 +226,15 @@ impl Client {
                 self.ready_at = Some(now);
             }
             Ok(Frame::NotReady { missing, fault }) => self.not_ready = Some((missing, fault)),
-            Ok(Frame::Ok { id, answer }) => drop(self.answers.insert(id, Ok(answer))),
+            Ok(Frame::Ok { id, answer }) => {
+                let started = if matches!(answer, Answer::Started { .. }) {
+                    " started"
+                } else {
+                    ""
+                };
+                self.arrived(format!("answer {id}{started}"));
+                drop(self.answers.insert(id, Ok(answer)));
+            }
             Ok(Frame::Err { id, fault }) => drop(self.answers.insert(id, Err(fault))),
             Ok(Frame::Event(Event::Exited {
                 stdio,
@@ -224,6 +243,7 @@ impl Client {
                 dropped_bytes,
                 ..
             })) => {
+                self.arrived(format!("exited {}", stdio.0));
                 self.exits.insert(
                     stdio.0,
                     Exit {

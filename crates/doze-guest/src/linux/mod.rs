@@ -39,6 +39,7 @@ mod shares;
 mod stdio;
 mod stream;
 mod tree;
+mod trim;
 mod uplink;
 mod volume;
 mod witness;

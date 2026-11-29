@@ -24,6 +24,8 @@ struct Fake {
     /// Calls to refuse, by name.
     refuse: BTreeSet<&'static str>,
     oom: BTreeSet<String>,
+    /// What each `dial` asked to carry, in order.
+    carried: Vec<crate::runtime::Carries>,
     /// The volumes that exist.
     volumes: BTreeSet<String>,
     /// Those of them that were made anonymous.
@@ -179,6 +181,7 @@ impl Runtime for Fake {
                 ..
             } => {
                 let udp = matches!(carries, crate::runtime::Carries::Udp);
+                self.carried.push(*carries);
                 let detail = format!("{container} {port}{}", if udp { " udp" } else { "" });
                 ("net_dial", detail)
             }

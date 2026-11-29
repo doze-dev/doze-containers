@@ -109,8 +109,12 @@ fn frame(shared: &Shared, channel: &Channel, line: &[u8], refusal: Option<&Fault
     let mut agent = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let answer = agent.handle(request);
     let done = agent.is_shut_down();
-    drop(agent);
+    // The answer goes out BEFORE the lock is let go of. A process that ends within a millisecond of its start
+    // has its exit made by the reaper's thread, which needs this lock: written after the lock was dropped, the
+    // answer could follow the exit, and an engine that learns of a process from the answer to `start` would
+    // be told of its end first and drop it (a `docker run --rm alpine true` that waited for ever).
     channel.answer(&answer);
+    drop(agent);
     done
 }
 
@@ -401,6 +405,7 @@ pub(crate) fn pid1() -> ExitCode {
         uplink,
     };
     crate::linux::diskwatch::start(&setup.data, &channel);
+    crate::linux::trim::start(&setup.data);
     serve(setup, &channel);
     // The answer to `shutdown` was the agent's last frame; give the transport a moment to carry it.
     std::thread::sleep(Duration::from_millis(20));

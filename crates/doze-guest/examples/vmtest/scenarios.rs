@@ -313,6 +313,15 @@ pub(crate) fn run(name: &str) {
     if name == "tty" {
         return crate::ttyexec::run(&all);
     }
+    if name == "dial-wait" {
+        return crate::agentasks::dial_wait(&all);
+    }
+    if name == "quick-exit" {
+        return crate::agentasks::quick_exit(&all);
+    }
+    if name == "disk-trim" {
+        return crate::agentasks::disk_trim(&all);
+    }
     if name == "order" {
         return crate::lifecycle::order(&all);
     }

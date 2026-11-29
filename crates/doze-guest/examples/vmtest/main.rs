@@ -21,6 +21,7 @@
 // WHY: each scenario is one scripted session with a VM, read top to bottom.
 #![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 
+mod agentasks;
 mod bench;
 mod binds;
 mod boundary;
@@ -190,7 +191,17 @@ impl Vm {
             .arg(out.join("Image"))
             .arg(out.join("initramfs.cpio"))
             .arg(memory_mb.to_string())
-            .arg("");
+            // DOZE_CMDLINE: more of the kernel's command line, for a measurement (`doze.disk=discard`).
+            .arg(
+                HARNESS_ENV
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(n, _)| n == "DOZE_CMDLINE")
+                    .map(|(_, v)| v.clone())
+                    .or_else(|| std::env::var("DOZE_CMDLINE").ok())
+                    .unwrap_or_default(),
+            );
         // DOZE_SHARE_LAYERS=1: no disk per layer; the directory of layers is one read-only virtio-fs share
         // and each layer is mounted from its file there, as the engine does it.
         if shared_layers() {

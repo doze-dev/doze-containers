@@ -497,11 +497,66 @@ routes and resolvers.
   what is new is that standard error never overtakes standard output written before it. Keeping the order
   always would need one pipe for both, which is what a terminal is.
 
+## What the engine's author asked for, 2026-11-30
+
+Measurements below were taken after 01:15 with no network device in any VM (`DOZE_NO_NET=1` is the default
+for every set but the four about networking) and at most one VM start per 10 s, the rule on this Mac while
+its Wi-Fi drops are looked into (docs/port/containers/HOST-NETWORK.md).
+
+- **The data disk is no longer mounted with `discard`.** `linux/trim.rs` trims the whole file system
+  (`FITRIM`) every ten minutes when blocks were freed since the last look, and the new op `trim` does it on
+  the engine's request (answers `trimmed {bytes}`). `doze.disk=discard` and `doze.disk=noatime` on the
+  kernel's command line (`DOZE_CMDLINE` for `vmtest`) bring the options back for a measurement only.
+  Measured by `vmtest disk-trim` (01:23, load average 4 to 5, no network device; times by node's monotonic
+  clock in the container, each step ending in a `sync`; medians of 3 runs):
+
+  | | volume, 1,000 files write / delete | volume, 5,000 | writable layer, 1,000 | writable layer, 5,000 |
+  |---|---|---|---|---|
+  | no `discard` (now) | 16 / 6 ms | 39 / 21 ms | 9 / 6 ms | 45 / 23 ms |
+  | `discard` (before) | 10 / 7 ms | 40 / 23 ms | 12 / 6 ms | 43 / 26 ms |
+  | `noatime` | 9 / 6 ms | 38 / 22 ms | 9 / 6 ms | 45 / 25 ms |
+  | `discard,noatime` | 9 / 7 ms | 46 / 30 ms | 11 / 7 ms | 47 / 26 ms |
+
+  **No difference that the noise does not cover.** `discard` did not make small files slower here, and
+  `noatime` did not make them faster (`relatime`, the default, already writes an access time at most once a
+  day). ext4 sends the TRIMs of `discard` after the journal commits, not inside the `unlink`, so the cost the
+  engine saw (small-file writes on volumes and the writable layer about twice Kiri's) is likely not this; it
+  was not found here. `discard` is gone anyway: with the periodic trim nothing is lost, and TRIM traffic under
+  a heavy delete load is avoided. What the Mac gets back, by `du` on the 16 GiB image: without `discard`,
+  86,640 kB before, 1,135,424 kB with 1 GiB written and deleted, **24,432 kB after `trim`** (and the small files
+  of the measurement given back too); with `discard`, 23,068 kB before and 23,264 kB after the same gigabyte,
+  given back as it was deleted. So the guarantee holds, with a delay of up to ten minutes or until the engine
+  asks.
+- **`dial` may wait for its port** (`wait_ms`, TCP only; a UDP port has no state to wait for). With it the
+  agent answers at once, connects in a thread of its own, trying again on a refusal after 2, 4, 8 ... up to
+  100 ms between tries until the bound, and the stream connection's one-line answer says whether it
+  connected (the agent's hello) or not (an `err` with the last refusal and the number of tries). The agent's
+  lock is not held while it waits. `vmtest dial-wait` (01:19, load 5.6, no network device), 4 checks: a dial at once to a server that listens
+  1.5 s after its start is refused without a wait; with a wait of 5 s it connects 1.58 s after the dial and the
+  request is answered; a port that never listens is refused after the 400 ms wait ("tried 9 times"); a waiting
+  dial is answered at once and the agent answers `list` meanwhile.
+- **An exit that came before the answer to its start.** The reply to a request was written after the
+  agent's lock was let go of; a process that ended within a millisecond (`docker run --rm alpine true`) had
+  its end made by the reaper's thread in that gap, so the engine heard `exited` for a ticket it had not yet
+  been told was started, and dropped it. The answer is now written while the lock is held, so nothing the
+  request caused can come before it. Ring a: a process that ends at every point after its start is reported
+  once, under its ticket. Ring b: 200 `true` containers, each `exited` after its `started` on the wire (the
+  test client now records the order frames arrive in). Ring c: `vmtest quick-exit` (01:16, load 6, no network
+  device), 6 checks: the first container after each of five fresh boots, and 200 in one VM, every end reported
+  and none before the answer to its start. Ring b passed the same for 200 (01:17).
+- **`id` showed group 0 twice.** `doze_runspec::resolve_user` put the primary group first and then every group
+  that lists the user, and Alpine's `/etc/group` lists root in group 0. Each group is now kept once, which is
+  what `id` prints under Docker (the recorded comment in `doze-runspec/tests/users.rs` said so already; its
+  expected list had the repeat). Fixed in doze-runspec; its oracle test is green.
+- **`spikes/e0-containers/engine/build-agent.sh` builds this agent.** It takes the last commit (not the
+  working tree) of the agent and the crates it needs; a copy of it pointed at a directory of mine (so as not to
+  touch the engine's `out/`) built HEAD (ebc0c35e9) without change: 1,428,968 bytes, initramfs 1,429,504.
+
 ## Every unsafe block
 
-All 22 are in `src/sys/` (18 in `mod.rs`, 4 in `filters.rs`), in 16 functions. `unsafe_code` is `deny` for the
+All 23 are in `src/sys/` (19 in `mod.rs`, 4 in `filters.rs`), in 17 functions. `unsafe_code` is `deny` for the
 crate; each function allows it locally, and clippy's `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block`
-are `deny`. Three came with the transport (two in `vsock_bind`, one in `default_sigpipe`) and one with networking (`bind_to_device`). Networking, bind mounts, file copy, Rosetta and the volume work added none.
+are `deny`. Three came with the transport (two in `vsock_bind`, one in `default_sigpipe`) and one with networking (`bind_to_device`). Networking, bind mounts, file copy, Rosetta and the volume work added none; the trim of 2026-11-30 added `fitrim`.
 
 | Function | Unsafe operation | Why it is sound |
 |---|---|---|
@@ -521,6 +576,7 @@ are `deny`. Three came with the transport (two in `vsock_bind`, one in `default_
 | | `bind` | reads exactly `size_of::<sockaddr_vm>()` bytes from a pointer to that live, initialised struct; the socket is borrowed for the call. |
 | `default_sigpipe` | `signal(SIGPIPE, SIG_DFL)` | installs no handler and passes no pointer; called in the single-threaded child just before `execve`, so a container's program does not inherit the agent's ignored SIGPIPE |
 | `bind_to_device` | `setsockopt(SO_BINDTODEVICE)` | reads exactly the interface name's bytes from the caller's string, borrowed for the call; the socket is borrowed for the call. It is what lets the DHCP client use a UDP socket on an interface with no address (and so need no packet socket and no `sockaddr_ll`) |
+| `fitrim` | `ioctl(FITRIM)` | reads and writes exactly one `struct fstrim_range` (three u64, `#[repr(C)]`) through a pointer to a live, initialised value borrowed for the call; the directory's descriptor is borrowed for the call. It replaces the `discard` mount option (rustix has no FITRIM) |
 | `bpf_load_device_program` | `syscall(SYS_bpf, BPF_PROG_LOAD)` | reads `size_of::<ProgLoad>()` bytes of a live `#[repr(C)]` struct laid out as the start of `union bpf_attr`; its two pointers are to the caller's slices, borrowed for the call |
 | | `OwnedFd::from_raw_fd` | the descriptor the kernel just returned, which nothing else owns |
 | `bpf_attach_device_program` | `syscall(SYS_bpf, BPF_PROG_ATTACH)` | reads `size_of::<ProgAttach>()` bytes of a live `#[repr(C)]` struct holding two borrowed descriptors and numbers; no pointers |

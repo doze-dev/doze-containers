@@ -3,23 +3,27 @@
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use doze_containers_proto::{ErrorCode, Fault};
+use doze_containers_proto::Fault;
 use doze_runspec::net::Policy;
 
 use crate::linux::{nftsend, uplink};
 use crate::nft::{self, Uplink};
+
+/// The name the rules give the way out when there is none (at most 15 bytes, like any interface name).
+const NO_UPLINK: &str = "doze-no-uplink";
 
 static SEQ: AtomicU32 = AtomicU32::new(1);
 
 /// Replaces the rules with those of `policy`. The uplink is the interface the agent found (or was told of);
 /// its addresses are the lease's and whatever the policy says the host has.
 pub(super) fn apply(policy: &Policy, uplink: &uplink::State) -> Result<(), Fault> {
-    if uplink.interface.is_empty() {
-        return Err(Fault::new(
-            ErrorCode::Unsupported,
-            "this machine has no interface that leads out, so there is nothing to make rules about",
-        ));
-    }
+    // A VM with no network device still has networks, and their isolation is the rules' as much as ever; the
+    // rules about the way out then name an interface no device has, and match nothing.
+    let interface = if uplink.interface.is_empty() {
+        NO_UPLINK.to_owned()
+    } else {
+        uplink.interface.clone()
+    };
     let mut addresses: Vec<IpAddr> = uplink
         .lease
         .iter()
@@ -36,7 +40,7 @@ pub(super) fn apply(policy: &Policy, uplink: &uplink::State) -> Result<(), Fault
     let rules = nft::ruleset(
         policy,
         &Uplink {
-            interface: uplink.interface.clone(),
+            interface,
             addresses,
         },
     );

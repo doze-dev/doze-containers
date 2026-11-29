@@ -301,3 +301,37 @@ fn exec_joins_a_running_container() {
     agent.release("c");
     agent.shutdown();
 }
+
+/// A process that ends within a millisecond of its start: its `exited` never comes before the answer to the
+/// `start` that made it (an engine learns of the process from that answer, and would drop an end it has not
+/// been told of the beginning of). 200 containers that run `true`.
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn an_exit_never_comes_before_the_answer_to_its_start() {
+    let mut agent = Agent::start("quick-exit");
+    for n in 0..200 {
+        let name = format!("q{n}");
+        agent.prepare(&name);
+        let stdio = agent
+            .begin(&name, &request("true"))
+            .unwrap_or_else(|f| panic!("{name}: {}", f.message));
+        assert_eq!(agent.client.wait_exit(&stdio).unwrap().code, 0, "{name}");
+        agent.release(&name);
+    }
+    let mut started = 0usize;
+    let mut exited = 0usize;
+    for arrival in &agent.client.arrivals {
+        if arrival.ends_with(" started") {
+            started += 1;
+        } else if arrival.starts_with("exited ") {
+            exited += 1;
+            assert!(
+                exited <= started,
+                "an exit came before the answer to its start: {:?}",
+                agent.client.arrivals
+            );
+        }
+    }
+    assert_eq!((started, exited), (200, 200));
+    agent.shutdown();
+}

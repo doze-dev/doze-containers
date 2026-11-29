@@ -114,7 +114,26 @@ impl Client {
         port: u16,
         ticket: &StreamTicket,
     ) -> Result<UnixStream, Fault> {
-        self.dialled(container, port, ticket, None)
+        self.dialled(container, port, ticket, (None, 0))
+    }
+
+    /// `dial` with `wait_ms`: the agent keeps connecting until the port listens or `wait_ms` has passed, and
+    /// the stream connection's answer says which. Gives the connection, or the agent's fault.
+    ///
+    /// # Errors
+    /// The port did not listen in time (the agent's last refusal), or the connection failed.
+    pub fn dial_within(
+        &mut self,
+        container: &str,
+        port: u16,
+        ticket: &StreamTicket,
+        wait_ms: u64,
+    ) -> Result<UnixStream, Fault> {
+        let patience = self.patience;
+        self.patience = patience.max(std::time::Duration::from_millis(wait_ms + 3000));
+        let dialled = self.dialled(container, port, ticket, (None, wait_ms));
+        self.patience = patience;
+        dialled
     }
 
     /// `dial` with `"protocol":"udp"`, then the stream connection for it: a UDP socket in the guest connected
@@ -129,7 +148,7 @@ impl Client {
         port: u16,
         ticket: &StreamTicket,
     ) -> Result<Framed<UnixStream>, Fault> {
-        self.dialled(container, port, ticket, Some("udp"))
+        self.dialled(container, port, ticket, (Some("udp"), 0))
             .map(Framed::new)
     }
 
@@ -138,7 +157,7 @@ impl Client {
         container: &str,
         port: u16,
         ticket: &StreamTicket,
-        protocol: Option<&str>,
+        (protocol, wait_ms): (Option<&str>, u64),
     ) -> Result<UnixStream, Fault> {
         let op = Op::Dial {
             container: container.to_owned(),
@@ -146,6 +165,7 @@ impl Client {
             address: None,
             stdio: ticket.clone(),
             protocol: protocol.map(str::to_owned),
+            wait_ms,
         };
         self.call(op)?;
         let what = "opening the stream connection of a dial";

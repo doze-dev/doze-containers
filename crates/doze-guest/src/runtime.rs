@@ -137,6 +137,17 @@ pub trait Runtime {
     /// `not-found` if there is none; the disk's refusal.
     fn volume_remove(&mut self, name: &str) -> Result<(), Fault>;
 
+    /// Trims the data disk's file system now; gives the bytes it reported trimmed.
+    ///
+    /// # Errors
+    /// `unsupported` without a data disk; the kernel's refusal.
+    fn trim(&mut self) -> Result<u64, Fault> {
+        Err(Fault::new(
+            doze_containers_proto::ErrorCode::Unsupported,
+            "this agent has no data disk to trim",
+        ))
+    }
+
     /// The volumes on the data disk (their `used_by` left empty: the agent fills it in), and the disk's size
     /// and free space in bytes.
     ///
@@ -267,6 +278,9 @@ pub enum Carries {
     Tcp,
     /// A connected UDP socket.
     Udp,
+    /// A TCP connection to a port that may not be listening yet: tried again, in the guest, until it listens
+    /// or this many milliseconds have passed.
+    TcpWithin(u64),
 }
 
 impl Carries {

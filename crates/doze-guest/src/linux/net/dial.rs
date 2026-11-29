@@ -12,11 +12,13 @@ use std::net::{Shutdown, SocketAddr, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use doze_containers_proto::{ErrorCode, Fault};
+use doze_containers_proto::guest::Frame;
+use doze_containers_proto::{ErrorCode, Fault, wire};
 
 use crate::linux::conn::Conn;
 use crate::linux::host;
 use crate::linux::net::dialudp;
+use crate::linux::net::dialwait::{self, Pending};
 use crate::runtime::Carries;
 
 /// How long a connection waits for the engine to come for it.
@@ -52,6 +54,8 @@ impl Made {
 #[derive(Default)]
 struct Inner {
     waiting: HashMap<String, (Made, Instant)>,
+    /// Dials still connecting (a port that may not listen yet), and how long they may take.
+    pending: HashMap<String, (Arc<Pending>, Duration)>,
     /// The two ends of every connection being copied, to close them all when the engine goes.
     live: Vec<(String, Conn, Made)>,
 }
@@ -73,12 +77,33 @@ impl Dials {
             .waiting
             .retain(|_, (_, since)| since.elapsed() < UNCLAIMED);
         if inner.waiting.contains_key(ticket)
+            || inner.pending.contains_key(ticket)
             || inner.live.iter().any(|(live, _, _)| live == ticket)
         {
             return Err(Fault::new(
                 ErrorCode::Conflict,
                 "the stream ticket is in use",
             ));
+        }
+        if let Carries::TcpWithin(ms) = carries {
+            let bound = Duration::from_millis(ms);
+            let pending = Arc::new(Pending::default());
+            inner
+                .pending
+                .insert(ticket.to_owned(), (pending.clone(), bound));
+            drop(inner);
+            let (dials, ticket) = (self.clone(), ticket.to_owned());
+            std::thread::spawn(move || {
+                let outcome = dialwait::connect(to, bound).map(|stream| {
+                    let _ = stream.set_nodelay(true);
+                    dials
+                        .lock()
+                        .waiting
+                        .insert(ticket, (Made::Tcp(stream), Instant::now()));
+                });
+                pending.settle(outcome);
+            });
+            return Ok(());
         }
         drop(inner);
         let made = match carries {
@@ -88,6 +113,7 @@ impl Dials {
                 let _ = stream.set_nodelay(true);
                 Made::Tcp(stream)
             }
+            Carries::TcpWithin(_) => return Ok(()),
             Carries::Udp => Made::Udp(
                 dialudp::socket(to).map_err(|e| host(format!("a UDP socket to {to}"), e))?,
             ),
@@ -100,13 +126,25 @@ impl Dials {
 
     /// Whether a connection waits under `ticket`.
     pub(crate) fn holds(&self, ticket: &str) -> bool {
-        self.lock().waiting.contains_key(ticket)
+        let inner = self.lock();
+        inner.waiting.contains_key(ticket) || inner.pending.contains_key(ticket)
     }
 
     /// The engine came with `ticket`: after `greeting`, `conn` and the dialled connection are one. Returns
     /// `false` (and leaves `conn` alone) if nothing waits under that ticket. Blocks until both directions
     /// have ended.
     pub(crate) fn serve(&self, ticket: &str, conn: &Conn, greeting: &[u8]) -> bool {
+        // A dial still connecting: wait for it (a little past its own bound), and say so if it failed.
+        let pending = self.lock().pending.remove(ticket);
+        if let Some((pending, bound)) = pending
+            && let Err(fault) = pending.wait(bound + Duration::from_secs(2))
+        {
+            if let Ok(line) = wire::encode(&Frame::Err { id: 0, fault }) {
+                let _ = conn.write_all(&line);
+            }
+            conn.close();
+            return true;
+        }
         let Some((made, _)) = self.lock().waiting.remove(ticket) else {
             return false;
         };
@@ -129,6 +167,7 @@ impl Dials {
     pub(crate) fn close_all(&self) {
         let mut inner = self.lock();
         inner.waiting.clear();
+        inner.pending.clear();
         for (_, conn, made) in inner.live.drain(..) {
             conn.close();
             made.close();

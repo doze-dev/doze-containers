@@ -61,7 +61,13 @@ impl<R: Runtime> Agent<R> {
                 address,
                 stdio,
                 protocol,
-            } => self.dial(&container, (address, port), &stdio, protocol.as_deref()),
+                wait_ms,
+            } => self.dial(
+                &container,
+                (address, port),
+                &stdio,
+                (protocol.as_deref(), wait_ms),
+            ),
             _ => Err(fault(ErrorCode::Internal, "not a network request")),
         }
     }
@@ -73,9 +79,14 @@ impl<R: Runtime> Agent<R> {
         container: &str,
         (address, port): (Option<std::net::IpAddr>, u16),
         stdio: &StreamTicket,
-        protocol: Option<&str>,
+        (protocol, wait_ms): (Option<&str>, u64),
     ) -> Result<Answer, Fault> {
-        let Some(carries) = Carries::named(protocol) else {
+        // A wait means something for TCP only: a UDP port has no state to wait for.
+        let carries = Carries::named(protocol).map(|carries| match carries {
+            Carries::Tcp if wait_ms > 0 => Carries::TcpWithin(wait_ms),
+            other => other,
+        });
+        let Some(carries) = carries else {
             let said = protocol.unwrap_or_default();
             let message = format!("dial: unknown protocol {said:?} (tcp or udp)");
             return Err(fault(ErrorCode::Invalid, message));

@@ -4,7 +4,7 @@ use doze_containers_proto::ErrorCode;
 use doze_containers_proto::guest::{Answer, Event, Frame, Op};
 
 use super::*;
-use crate::agent::Agent;
+use crate::agent::{Agent, Phase};
 use crate::plan::tests::plan_of;
 use crate::runtime::ExitStatus;
 
@@ -225,4 +225,49 @@ fn releasing_what_is_not_held_clears_its_leftovers_and_is_still_not_found() {
     // A name that is no container id is refused before anything is touched.
     assert_eq!(code(ask(&mut agent, release("../x"))), ErrorCode::Invalid);
     assert_eq!(agent.runtime().calls.len(), 1);
+}
+
+/// A process that ends at once, its end seen at every point of what follows its `start`: before anything
+/// else is asked, after a `list`, after a `resize` of a ticket it has none for, after a second container's
+/// start, after a refused `release`. Each time: exactly one `exited`, under the process's own ticket, and the
+/// container is exited. (Of the real agent's half: the answer to `start` is written before the reaper can
+/// take the agent's lock to make the exit, see `linux/serve.rs`, `frame`; ring b checks the order on the wire.)
+#[test]
+fn a_process_that_ends_at_once_is_reported_once_whatever_comes_between() {
+    let between: [Option<Op>; 5] = [
+        None,
+        Some(Op::List),
+        Some(Op::Resize {
+            stdio: ticket("nobody"),
+            cols: 80,
+            rows: 24,
+        }),
+        Some(start("other", "t-other")),
+        Some(Op::Release {
+            container: "c".into(),
+            volumes: Vec::new(),
+        }),
+    ];
+    for (n, step) in between.into_iter().enumerate() {
+        let mut agent = Agent::new(Fake::default());
+        ask(&mut agent, prepare("c")).unwrap();
+        ask(&mut agent, prepare("other")).unwrap();
+        let pid = started(ask(&mut agent, start("c", "t1")));
+        if let Some(op) = step {
+            let _ = ask(&mut agent, op);
+        }
+        let frame = agent.exited(pid, ExitStatus::Code(0));
+        assert!(
+            matches!(&frame, Some(Frame::Event(Event::Exited { stdio, exit_code: 0, .. })) if stdio.0 == "t1"),
+            "point {n}: {frame:?}"
+        );
+        assert_eq!(agent.phase("c"), Some(Phase::Exited), "point {n}");
+        assert!(
+            agent.exited(pid, ExitStatus::Code(0)).is_none(),
+            "point {n}: reported twice"
+        );
+    }
+    // An end the agent does not know (a child that failed before it was registered, an orphan) is no event.
+    let mut agent = Agent::new(Fake::default());
+    assert!(agent.exited(4242, ExitStatus::Code(0)).is_none());
 }

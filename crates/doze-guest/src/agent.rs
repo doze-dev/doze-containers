@@ -229,7 +229,8 @@ impl<R: Runtime> Agent<R> {
             op @ (Op::VolumeCreate { .. }
             | Op::VolumeRemove { .. }
             | Op::VolumePrune { .. }
-            | Op::VolumeList { .. }) => self.volume_op(op),
+            | Op::VolumeList { .. }
+            | Op::Trim) => self.volume_op(op),
             op if host::about_host(&op) => self.host_op(op),
             op => self.net_op(op),
         }
