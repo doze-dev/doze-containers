@@ -101,6 +101,32 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
       - run: cargo check --workspace --exclude doze-app --all-targets
 
+  # doze Kafka's own tests on Windows (PR #197: the first run found that the broker could neither start nor be stopped
+  # cleanly there). Five groups side by side; with a warm cache the slowest, broker, takes about 9 minutes.
+  windows-kafka:
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: storage
+            pkgs: -p doze-fs -p doze-fs-space -p kafka-storage -p kafka-meta
+          - group: wire-auth-registry
+            pkgs: -p kafka-wire -p kafka-auth -p kafka-registry
+          - group: broker
+            pkgs: -p kafka-broker
+          - group: server-console
+            pkgs: -p kafka-server -p kafka-console
+          - group: module
+            pkgs: -p doze-kafka
+    name: windows-kafka (${{ matrix.group }})
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - run: cargo test ${{ matrix.pkgs }} --no-fail-fast
+        shell: bash
+
   # The desktop app (apps/doze-app, docs/port/app/PLAN.md step 0.1): GPUI pulls in a few hundred crates and its macOS renderer
   # compiles Metal shaders, so the app is not a default member and has this job of its own. It lints and tests the app (with and
   # without offscreen capture) and doze-os's `ui` feature, holds the app to its own weight line (docs/port/weight.md, "The desktop
@@ -723,7 +749,7 @@ jobs:
   # was skipped (a label other than `ci` skips them all), so a skipped run never counts as green.
   all-green:
     if: always()
-    needs: [gate, check, os, modules, windows, macos, weight, weight-doze, weight-lean, weight-tls-idle, web, console-check, console-e2e, supply-chain, fuzz]
+    needs: [gate, check, os, modules, windows, windows-kafka, macos, weight, weight-doze, weight-lean, weight-tls-idle, web, console-check, console-e2e, supply-chain, fuzz]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed

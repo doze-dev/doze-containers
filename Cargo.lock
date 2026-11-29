@@ -3088,7 +3088,15 @@ name = "doze-fs"
 version = "0.0.0"
 dependencies = [
  "doze-fs",
+ "doze-fs-space",
  "rustix",
+]
+
+[[package]]
+name = "doze-fs-space"
+version = "0.0.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
