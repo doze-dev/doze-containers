@@ -1066,6 +1066,12 @@ optionally a directory name inside the device, so one fixed share of the home di
 `{"op":"share-add","host_path":"/Users/me","tag":"home"}` and works the same (`vmtest binds-bench` boots with
 one fixed device beside the dynamic one).
 
+**Decided for now** (the owner was not there to ask; each is the choice closest to Docker's behaviour and can
+be changed in the engine without touching the agent): shares per bind as above, since the agent serves a
+fixed home share equally; a missing source is made by the engine for `-v` and refused for `--mount`; a `:ro`
+bind is a read-only mount from a WRITABLE share, so file events work as they do under Docker Desktop, and a
+host-enforced read-only share is something the engine may offer on top.
+
 **Who does what.**
 
 | Step | Who | Why |
@@ -1187,14 +1193,14 @@ With it (`vmtest binds-watch`, busybox `inotifyd` and node's `fs.watch` reading 
 
 | Change on the Mac | inotify in the container | First event after |
 |---|---|---|
-| edit in place | `IN_MODIFY` on the file | 4 to 17 ms |
+| edit in place | `IN_MODIFY` on the file | 2 to 29 ms |
 | create | `IN_MODIFY` on the new file (not `IN_CREATE`) | 4 to 80 ms |
-| delete | in the top directory: create, delete and close of `.doze-file-event`; below it: `IN_MODIFY` on the directory | 5 to 13 ms |
+| delete | in the top directory: create, delete and close of `.doze-file-event`; below it: `IN_MODIFY` on the directory | 4 to 24 ms |
 | rename | `IN_MODIFY` on the new name, and the delete's event for the old | 5 to 49 ms |
 | save by rename | `IN_MODIFY` on the file; node then reads the NEW content | 4 to 131 ms |
 
-(The low figures are from a run at load 20 to 35, the high ones at load 66.) The reader in a loop: 0.10 to
-0.19% of reads bad, from 72 to 82%.
+(Over eight runs at load 13 to 66; about 4 to 6 ms when the machine was least busy.) The reader in a loop:
+0.10 to 0.60% of reads bad, from 71 to 83%.
 
 What it is not: `IN_CREATE`, `IN_DELETE` and `IN_MOVED_*` for the real names are never raised (only a real
 create or delete raises them). Tools that rescan on any event in a directory (chokidar, so webpack, vite,
@@ -1203,8 +1209,8 @@ nodemon) or that rebuild on any write (most Go and Rust watchers) work; one that
 FILE that is then replaced by rename stays on the old file, as on Linux, but gets no `IN_DELETE_SELF`.
 
 What it costs: one request for a batch of paths; in the guest two calls to the host for each path and one
-directory listing for each directory. 2,000 files changed at once took 2.7 s to pass on at load 66 (1.3 ms a
-path). Each touch comes back from the host's watcher as a change of the same path; `hostwatch::Changes` (pure,
+directory listing for each directory. 2,000 files changed at once took 0.4 s to pass on at load 15 (0.2 ms a
+path) and 2.5 to 3.8 s at load 28 to 66. Each touch comes back from the host's watcher as a change of the same path; `hostwatch::Changes` (pure,
 tested) drops it by comparing modification time, size and inode with what was last passed on (3,500 to 5,800
 echoes dropped for those 2,000 files). A change made by a container comes back the same way and is passed on
 once, so the container hears its own write twice. The touch needs a share the host made WRITABLE: on a

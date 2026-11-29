@@ -174,10 +174,12 @@ fn observe(
             if let Some(bridge) = bridge.as_deref_mut() {
                 bridge.pump(rig);
             }
+            // Until the first line, wait for it; after it, take in whatever else comes, 2 ms at a time.
+            let got = first.is_some();
             let _ = rig
                 .vm
                 .client
-                .wait_output(stdio, |o| o.stdout.len() > before);
+                .wait_output(stdio, |o| !got && o.stdout.len() > before);
             if first.is_none() && rig.vm.client.stdout(stdio).len() > before {
                 first = Some(start.elapsed());
             }
@@ -308,21 +310,8 @@ pub(crate) fn events(rig: &mut Rig, t: &mut Tally) {
     seed(&tree);
     std::thread::sleep(Duration::from_millis(300));
     bridge.pump(rig);
-    let beside = watcher(rig, "b-beside", false, mount.clone());
     let stdio = watcher(rig, "b-node", true, mount.clone());
-    let node = observe(rig, &stdio, &tree, (Some(&mut bridge), WINDOW * 3));
-    if std::env::var_os("DOZE_WATCH_LOG").is_some() {
-        println!(
-            "      inotifyd beside node: {:?}",
-            rig.vm.client.stdout(&beside)
-        );
-        println!(
-            "      node: {:?} {:?}",
-            rig.vm.client.stdout(&stdio),
-            rig.vm.client.stderr(&stdio)
-        );
-    }
-    stop(rig, "b-beside", &beside);
+    let node = observe(rig, &stdio, &tree, (Some(&mut bridge), WINDOW));
     report("node's fs.watch, reading the file on each event", &node);
     stop(rig, "b-node", &stdio);
     let read = |action: &str, wanted: &str| {
