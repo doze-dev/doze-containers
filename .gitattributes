@@ -9,3 +9,8 @@ crates/doze-cli/tests/fixtures/** -text
 crates/doze-cli/tests/transcripts/** -text
 # doze-detect's oracle corpus and Go's scaffolds: compared byte for byte, so no line-ending conversion on checkout.
 crates/doze-detect/tests/fixtures/** -text
+# kafka-console: the web sources are hashed into the embedded bundle's stamp, and the bundle, the API's TypeScript types
+# and the recorder's golden files are compared byte for byte, so no line-ending conversion on checkout (Windows).
+web/** -text
+crates/kafka-console/web-dist/** -text
+crates/kafka-console/src/recorder/tests/golden/** -text
