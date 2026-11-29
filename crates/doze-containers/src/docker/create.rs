@@ -190,6 +190,12 @@ pub(crate) fn spec(
     request.restart = restart(host)?;
     request.links.clone_from(&host.links);
     let stack = config.labels.get("com.docker.compose.project").cloned();
+    let bind_must_exist = host
+        .mounts
+        .iter()
+        .filter(|m| m.r#type == "bind")
+        .map(|m| m.source.clone())
+        .collect();
     Ok(CreateSpec {
         name,
         image: config.image.clone(),
@@ -198,6 +204,7 @@ pub(crate) fn spec(
         stack,
         auto_remove: host.auto_remove,
         docker: Some(raw),
+        bind_must_exist,
     })
 }
 

@@ -141,3 +141,32 @@ proptest! {
         prop_assert!(kept.is_empty() == written.is_empty() || !kept.is_empty() || lines == 0 || bound < 300_000);
     }
 }
+
+#[test]
+fn a_detach_sequence_is_found_across_chunks_and_a_broken_one_is_given_back() {
+    let mut detach = crate::streams::Detach::new(vec![0x10, 0x11]);
+    assert_eq!(
+        detach.feed(b"ab\x10"),
+        (b"ab".to_vec(), false),
+        "a partial match is held back"
+    );
+    assert_eq!(
+        detach.feed(b"c"),
+        (b"\x10c".to_vec(), false),
+        "and given back when the next byte breaks it"
+    );
+    assert_eq!(detach.feed(b"x\x10"), (b"x".to_vec(), false));
+    assert_eq!(
+        detach.feed(b"\x11rest"),
+        (Vec::new(), true),
+        "completed across two chunks; what follows is dropped"
+    );
+    let mut none = crate::streams::Detach::new(Vec::new());
+    assert_eq!(none.feed(b"\x10\x11"), (b"\x10\x11".to_vec(), false));
+    let mut repeat = crate::streams::Detach::new(vec![0x10, 0x11]);
+    assert_eq!(
+        repeat.feed(b"\x10\x10\x11"),
+        (b"\x10".to_vec(), true),
+        "a restart of the sequence inside a partial one"
+    );
+}

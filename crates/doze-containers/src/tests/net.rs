@@ -171,6 +171,10 @@ fn ask(port: u16) -> std::io::Result<Vec<u8>> {
     Ok(answer)
 }
 
+/// The tests that listen on ports of this Mac run one at a time: a port one test found free may be taken by
+/// another before it is bound.
+static PORTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -181,6 +185,9 @@ fn free_port() -> u16 {
 
 #[test]
 fn a_published_port_is_carried_to_the_container_and_given_back_when_it_exits() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (_, world, engine) = up();
     let port = free_port();
     let id = on(
@@ -200,6 +207,9 @@ fn a_published_port_is_carried_to_the_container_and_given_back_when_it_exits() {
 
 #[test]
 fn a_port_held_by_another_process_refuses_the_start_and_leaves_nothing() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (_, world, engine) = up();
     let holder = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = holder.local_addr().unwrap().port();
@@ -230,6 +240,9 @@ fn a_port_held_by_another_process_refuses_the_start_and_leaves_nothing() {
 
 #[test]
 fn a_connection_to_a_sleeping_container_wakes_it_on_the_same_port() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (_, world, engine) = up();
     let port = free_port();
     let id = on(
@@ -255,4 +268,42 @@ fn a_connection_to_a_sleeping_container_wakes_it_on_the_same_port() {
     eventually("the listener goes with the container", || {
         ask(port).is_err()
     });
+}
+
+#[test]
+fn a_wake_is_an_event_with_its_cause_and_the_wire_line_is_held() {
+    let (_, _world, engine) = up();
+    let (_, live) = engine.subscribe(None);
+    engine.because("a connection to published port 8080 of web");
+    engine.agent().unwrap();
+    let wake = std::iter::from_fn(|| live.recv_timeout(std::time::Duration::from_secs(5)).ok())
+        .find(|h| matches!(h.what, crate::state::What::Wake { .. }))
+        .expect("a wake event");
+    let docker = wake.docker.clone().unwrap();
+    assert_eq!(
+        (docker.kind.as_str(), docker.action.as_str()),
+        ("daemon", "wake")
+    );
+    assert_eq!(
+        docker.attributes["cause"],
+        "a connection to published port 8080 of web"
+    );
+    assert!(
+        engine.engine_view().wakes_in_ms.is_some(),
+        "the wake joined this machine's record"
+    );
+    // The control protocol's line for it, byte for byte.
+    let event = doze_containers_proto::control::Event {
+        seq: 7,
+        at_ms: 1000,
+        kind: doze_containers_proto::control::EventKind::Wake {
+            cause: "docker: POST /containers/create".into(),
+            took_ms: 612,
+            stages: vec![("kernel booted, agent ready".into(), 258)],
+        },
+    };
+    assert_eq!(
+        serde_json::to_string(&event).unwrap(),
+        r#"{"seq":7,"at_ms":1000,"event":"wake","cause":"docker: POST /containers/create","took_ms":612,"stages":[["kernel booted, agent ready",258]]}"#
+    );
 }

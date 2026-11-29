@@ -319,3 +319,96 @@ fn a_sleeping_container_is_running_to_its_clients_and_wakes_on_use() {
     engine.rouse(&id).unwrap();
     assert!(world.running().contains(&id) && !engine.inspect(&id).unwrap().asleep);
 }
+
+/// The h2h soak's failure: a daemon left the warm VM a deadline and exited; the next daemon ran containers on it
+/// and the deadline powered the guest off under them ("unexpected EOF"). Starts run across the deadline, under a
+/// daemon that took the VM over before it and under one that came after it.
+#[test]
+fn starts_across_a_warm_vm_deadline_left_by_the_last_daemon_all_work() {
+    let (fs, world, engine) = up();
+    let id = made(&engine, "runs", RestartPolicy::No);
+    engine.start(&id).unwrap();
+    engine.hand_over();
+    assert_eq!(
+        world.state.lock().unwrap().deadline,
+        None,
+        "a VM that runs a container gets no deadline"
+    );
+    world.exit(&id, 0);
+    eventually("it has ended", || phase(&engine, &id) == Phase::Exited);
+    engine.hand_over();
+    crate::agent::Agent::close(&*engine.agent().unwrap());
+    drop(engine);
+    for (round, deadline_in_ms) in [(0, 150_i64), (1, -50)] {
+        // The deadline the last daemon left: still to come, then already past when the next one connects.
+        world.state.lock().unwrap().deadline =
+            Some(crate::util::now_ms().saturating_add_signed(deadline_in_ms));
+        let engine = crate::testkit::engine(&fs.process_restart(), &world, config());
+        engine.resume();
+        let began = std::time::Instant::now();
+        let mut n = 0;
+        while began.elapsed() < std::time::Duration::from_millis(400) {
+            let id = made(&engine, &format!("r{round}-{n}"), RestartPolicy::No);
+            engine
+                .start(&id)
+                .unwrap_or_else(|f| panic!("start {n} of round {round}: {}", f.message));
+            world.exit(&id, 0);
+            eventually("it has ended", || phase(&engine, &id) == Phase::Exited);
+            n += 1;
+        }
+        assert!(n > 3, "starts ran across the deadline");
+        assert!(world.state.lock().unwrap().vm_up);
+        engine.hand_over();
+        crate::agent::Agent::close(&*engine.agent().unwrap());
+    }
+}
+
+/// A file changed on the Mac under a directory a running container binds is told to the agent (`file-events`).
+#[test]
+fn a_change_on_the_mac_under_a_bound_directory_is_told_to_the_agent() {
+    let (_fs, world, engine) = up();
+    let dir = std::env::temp_dir().join(format!("doze-watch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let request = ContainerRequest {
+        mounts: vec![doze_runspec::Mount::Bind {
+            source: dir.display().to_string(),
+            target: "/w".into(),
+            read_only: false,
+            propagation: None,
+        }],
+        ..ContainerRequest::default()
+    };
+    let spec = CreateSpec {
+        name: Some("watches".into()),
+        image: IMAGE.to_owned(),
+        request,
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    engine.start(&id).unwrap();
+    // FSEvents starts reporting a moment after the watch is made (a change in the first second or so after it can
+    // be missed): the file is written again every half second, as an editor would, until one is heard.
+    let told = || {
+        world
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|c| c == "file-events")
+    };
+    for n in 0..40 {
+        if told() {
+            break;
+        }
+        std::fs::write(dir.join("changed.txt"), format!("{n}")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        told(),
+        "the agent heard of the change: {:?}",
+        world.state.lock().unwrap().calls
+    );
+}

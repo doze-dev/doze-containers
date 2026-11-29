@@ -63,7 +63,14 @@ impl<F: Fs> Engine<F> {
             let exec = inner.execs.values().any(|e| e.container == id && e.running);
             let used = inner.runtime.get_mut(id).filter(|r| r.carrying > 0 || exec);
             if let Some(service) = used.and_then(|r| r.service.as_mut()) {
+                // Not a tick at all: a rule of "after 0 s" would otherwise send it to sleep under the connection.
                 let _ = service.activity(now_ms());
+                drop(inner);
+                let engine = Arc::clone(self);
+                let id = id.to_owned();
+                self.timers
+                    .after(Duration::from_millis(500), move || engine.service_tick(&id));
+                return;
             }
             let action = inner
                 .runtime

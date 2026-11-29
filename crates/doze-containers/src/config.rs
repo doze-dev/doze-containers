@@ -23,6 +23,21 @@ pub struct Config {
     pub net: bool,
     /// The most bytes of log kept per container, over its two segments.
     pub log_bytes: u64,
+    /// How long a wake may take before a browser's request to a published port is answered with the waking page
+    /// (UX section 8: the "needs feedback" tier), in milliseconds.
+    pub waking_page_ms: u64,
+    /// How long the VM sits with nothing running before the memory its guest has freed is asked back (one
+    /// balloon cycle: `spikes/e0-containers/engine/memory/REPORT.md`); `None` never asks.
+    pub reclaim_idle_ms: Option<u64>,
+    /// Whether published ports are carried over the VM's own address when it answers (the fast road), and not
+    /// only through the agent's `dial`.
+    pub relay_via_vm: bool,
+    /// The loopback port the engine's own registry is served on while the daemon runs; `None` for no registry.
+    pub registry_port: Option<u16>,
+    /// Blobs fetched at once by a pull (Docker: 3). Layers are converted in order as they become whole.
+    pub pull_workers: usize,
+    /// A request to the agent this often while the VM is up; `None`, none.
+    pub heartbeat_ms: Option<u64>,
 }
 
 impl Config {
@@ -39,6 +54,12 @@ impl Config {
             idle_exit_ms: Some(30_000),
             net: true,
             log_bytes: 512 << 20,
+            waking_page_ms: 1000,
+            reclaim_idle_ms: Some(10_000),
+            relay_via_vm: true,
+            registry_port: Some(5050),
+            pull_workers: 4,
+            heartbeat_ms: None,
         }
     }
 

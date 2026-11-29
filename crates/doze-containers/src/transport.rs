@@ -48,6 +48,12 @@ impl Https {
                 .max_redirects(0)
                 .max_redirects_will_error(false)
                 .timeout_connect(Some(std::time::Duration::from_secs(20)))
+                // A registry or CDN connection that stops sending must not hold a pull for ever (seen: a stalled
+                // IPv6 connection to a CDN, no bytes for minutes). ureq has no per-read timeout, so the bound is on
+                // the whole: the head within a minute, a body within half an hour (a 1 GiB layer at 0.6 MB/s).
+                // What was fetched whole before stays in the store, and the pull asked again starts from there.
+                .timeout_recv_response(Some(std::time::Duration::from_secs(60)))
+                .timeout_recv_body(Some(std::time::Duration::from_secs(1800)))
                 .user_agent(concat!("doze-containers/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .into()
@@ -81,6 +87,78 @@ impl Transport for Https {
             headers,
             body: Box::new(response.into_body().into_reader()),
         })
+    }
+}
+
+/// What a push needs of HTTP beyond a GET: is a blob there, begin an upload, send bytes.
+pub trait Upload {
+    /// `HEAD url`: the status.
+    ///
+    /// # Errors
+    /// The connection failing.
+    fn head(&self, url: &str) -> Result<u16, Error>;
+    /// `POST url` with no body: the status and the `Location` header.
+    ///
+    /// # Errors
+    /// The connection failing.
+    fn post(&self, url: &str) -> Result<(u16, Option<String>), Error>;
+    /// `PUT url` with `body` of `len` bytes: the status and what the server said.
+    ///
+    /// # Errors
+    /// The connection failing.
+    fn put(
+        &self,
+        url: &str,
+        content_type: &str,
+        body: &mut dyn std::io::Read,
+        len: u64,
+    ) -> Result<(u16, String), Error>;
+}
+
+#[cfg(feature = "tls")]
+impl Upload for Https {
+    fn head(&self, url: &str) -> Result<u16, Error> {
+        let response = self
+            .agent()
+            .head(url)
+            .call()
+            .map_err(|e| Error::Transport(e.to_string()))?;
+        Ok(response.status().as_u16())
+    }
+
+    fn post(&self, url: &str) -> Result<(u16, Option<String>), Error> {
+        let response = self
+            .agent()
+            .post(url)
+            .header("Content-Length", "0")
+            .send_empty()
+            .map_err(|e| Error::Transport(e.to_string()))?;
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        Ok((response.status().as_u16(), location))
+    }
+
+    fn put(
+        &self,
+        url: &str,
+        content_type: &str,
+        body: &mut dyn std::io::Read,
+        len: u64,
+    ) -> Result<(u16, String), Error> {
+        let request = self
+            .agent()
+            .put(url)
+            .header("Content-Type", content_type)
+            .header("Content-Length", len.to_string());
+        let mut response = request
+            .send(ureq::SendBody::from_reader(body))
+            .map_err(|e| Error::Transport(e.to_string()))?;
+        let status = response.status().as_u16();
+        let said = response.body_mut().read_to_string().unwrap_or_default();
+        Ok((status, said.chars().take(300).collect()))
     }
 }
 

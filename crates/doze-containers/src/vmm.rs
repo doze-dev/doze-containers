@@ -57,6 +57,20 @@ pub trait Vmm: Send + Sync {
     /// Tells the VM to stop by itself at this time (milliseconds since the Unix epoch) unless told otherwise;
     /// `None` takes the deadline away. For a daemon that is about to exit and leave a warm VM behind.
     fn set_deadline(&self, at_ms: Option<u64>);
+    /// Asks the guest's balloon for all memory above `target_mb` back, so that pages the guest touched and then
+    /// freed return to the host; `None` lets the guest have all of its memory again. A VM whose kernel has no
+    /// balloon driver ignores it.
+    fn balloon(&self, target_mb: Option<u32>) {
+        let _ = target_mb;
+    }
+    /// What the VM's bind device shows from now on: a name in the device for each host directory.
+    ///
+    /// # Errors
+    /// The helper could not change the device.
+    fn set_binds(&self, dirs: &std::collections::BTreeMap<String, String>) -> Result<(), Fault> {
+        let _ = dirs;
+        Ok(())
+    }
 }
 
 /// The real helper.
@@ -210,7 +224,25 @@ impl Vmm for Helper {
         std::fs::create_dir_all(&self.config.run).map_err(wake)?;
         std::fs::create_dir_all(self.config.layers()).map_err(wake)?;
         if self.alive() {
-            return Ok(true);
+            // Taken over: the deadline a daemon before this one left is taken away before anything else. If it
+            // fired already the guest is shutting down; that VM is let end and a new one started, rather than
+            // connecting to one that is going (h2h soak: runs failed with "unexpected EOF" as it powered off).
+            let claimed = self.admin(&serde_json::json!({"op": "deadline", "at_ms": null}));
+            let stopping = claimed
+                .as_ref()
+                .ok()
+                .and_then(|a| a.get("stopping"))
+                .and_then(serde_json::Value::as_bool);
+            if stopping != Some(true) {
+                return Ok(true);
+            }
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            while self.alive() {
+                if std::time::Instant::now() > until {
+                    return Err(wake("the VM that was stopping did not end within 20 s"));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
         self.spawn().map(|()| false)
     }
@@ -278,5 +310,25 @@ impl Vmm for Helper {
 
     fn set_deadline(&self, at_ms: Option<u64>) {
         let _ = self.admin(&serde_json::json!({"op": "deadline", "at_ms": at_ms}));
+    }
+
+    fn set_binds(&self, dirs: &std::collections::BTreeMap<String, String>) -> Result<(), Fault> {
+        match self.admin(&serde_json::json!({ "op": "binds", "dirs": dirs })) {
+            Ok(answer) if answer.get("ok").and_then(serde_json::Value::as_bool) == Some(true) => {
+                Ok(())
+            }
+            Ok(_) => Err(Fault::new(
+                ErrorCode::Host,
+                "the VM has no device for bind mounts (an older helper)",
+            )),
+            Err(e) => Err(Fault::new(
+                ErrorCode::Host,
+                format!("the VM helper did not take the bind directories: {e}"),
+            )),
+        }
+    }
+
+    fn balloon(&self, target_mb: Option<u32>) {
+        let _ = self.admin(&serde_json::json!({"op": "balloon", "target_mb": target_mb.unwrap_or(self.config.memory_mb)}));
     }
 }

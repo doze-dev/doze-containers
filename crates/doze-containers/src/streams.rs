@@ -103,13 +103,59 @@ pub fn send_logs<F: Fs>(
 }
 
 /// Which directions of an attachment the client asked for.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 pub struct AttachOptions {
     /// The client's bytes go to the process's standard input.
     pub stdin: bool,
     /// The process's output comes back.
     pub output: bool,
+    /// The keys that detach the client (Docker's default `ctrl-p,ctrl-q`); none for a client that may not detach.
+    pub detach_keys: Vec<u8>,
 }
+
+/// Finds a detach sequence in a client's input, as Moby's `escapeProxy` does: the keys of a partial match are held
+/// back, and given back if the next byte breaks the match.
+#[derive(Debug, Default)]
+pub struct Detach {
+    keys: Vec<u8>,
+    matched: usize,
+}
+
+impl Detach {
+    /// A matcher for `keys`; with none, nothing ever detaches.
+    #[must_use]
+    pub fn new(keys: Vec<u8>) -> Self {
+        Self { keys, matched: 0 }
+    }
+
+    /// Takes a chunk of input; answers the bytes to pass on, and whether the sequence was completed (the bytes
+    /// after it are then dropped, as Moby drops them).
+    pub fn feed(&mut self, chunk: &[u8]) -> (Vec<u8>, bool) {
+        let mut out = Vec::with_capacity(chunk.len());
+        for &byte in chunk {
+            if self.keys.is_empty() {
+                out.push(byte);
+                continue;
+            }
+            if self.keys.get(self.matched) == Some(&byte) {
+                self.matched += 1;
+                if self.matched == self.keys.len() {
+                    return (out, true);
+                }
+                continue;
+            }
+            out.extend_from_slice(self.keys.get(..self.matched).unwrap_or_default());
+            self.matched = usize::from(self.keys.first() == Some(&byte));
+            if self.matched == 0 {
+                out.push(byte);
+            }
+        }
+        (out, false)
+    }
+}
+
+/// What ends a client's connection from the side that reads its input (a detach).
+pub type Closer = Box<dyn Fn() + Send + Sync>;
 
 /// Joins a client's connection to a container's process through its hub, until the process's output ends or the
 /// client leaves. `to_client` and `from_client` are the two directions of the client's connection.
@@ -118,10 +164,12 @@ pub fn attach(
     options: AttachOptions,
     mut to_client: Box<dyn Write + Send>,
     mut from_client: Box<dyn Read + Send>,
+    close: Closer,
 ) {
     let output = options.output.then(|| hub.subscribe());
     if options.stdin {
         let hub = Arc::clone(hub);
+        let mut detach = Detach::new(options.detach_keys.clone());
         let _ = std::thread::Builder::new()
             .name("attach-in".into())
             .stack_size(128 * 1024)
@@ -130,7 +178,15 @@ pub fn attach(
                 loop {
                     match from_client.read(&mut chunk) {
                         Ok(0) | Err(_) => break,
-                        Ok(n) => hub.write_stdin(chunk.get(..n).unwrap_or_default()),
+                        Ok(n) => {
+                            let (pass, detached) = detach.feed(chunk.get(..n).unwrap_or_default());
+                            hub.write_stdin(&pass);
+                            if detached {
+                                // The client leaves; the process and its input stay as they are.
+                                close();
+                                return;
+                            }
+                        }
                     }
                 }
                 hub.close_stdin();
@@ -156,10 +212,13 @@ pub fn bridge(
     stream: Box<dyn Duplex>,
     mut to_client: Box<dyn Write + Send>,
     mut from_client: Box<dyn Read + Send>,
+    detach_keys: Vec<u8>,
+    close: Closer,
 ) {
     let Ok(mut input) = stream.split() else {
         return;
     };
+    let mut detach = Detach::new(detach_keys);
     let _ = std::thread::Builder::new()
         .name("exec-in".into())
         .stack_size(128 * 1024)
@@ -169,8 +228,13 @@ pub fn bridge(
                 match from_client.read(&mut chunk) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        if input.write_all(chunk.get(..n).unwrap_or_default()).is_err() {
+                        let (pass, detached) = detach.feed(chunk.get(..n).unwrap_or_default());
+                        if input.write_all(&pass).is_err() {
                             break;
+                        }
+                        if detached {
+                            close();
+                            return;
                         }
                     }
                 }

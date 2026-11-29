@@ -5,6 +5,7 @@
 
 mod containers;
 mod create;
+mod files;
 pub mod http;
 mod images;
 mod inspect;
@@ -57,6 +58,8 @@ pub(crate) struct Exchange<'a, F: Fs> {
     pub version: ApiVersion,
     /// An answer has begun: an error can no longer be sent as one.
     pub begun: bool,
+    /// Headers to add to the next streamed answer.
+    pub extra: Vec<(&'static str, String)>,
 }
 
 fn standard_headers(version: ApiVersion) -> Vec<(&'static str, String)> {
@@ -124,6 +127,7 @@ impl<F: Fs> Exchange<'_, F> {
     ) {
         let mut headers = standard_headers(self.version);
         headers.push(("Content-Type", content_type.to_owned()));
+        headers.append(&mut self.extra);
         self.begun = true;
         let Some(mut conn) = self.conn.take() else {
             return;
@@ -142,15 +146,15 @@ impl<F: Fs> Exchange<'_, F> {
 
     /// Takes the connection over as a raw stream. Returns its two directions; what the client had already sent
     /// is in front of the reading one.
-    pub(crate) fn hijack(
-        &mut self,
-        content_type: &str,
-    ) -> Option<(Box<dyn Write + Send>, Box<dyn Read + Send>)> {
+    pub(crate) fn hijack(&mut self, content_type: &str) -> Option<Hijacked> {
         self.begun = true;
         let upgrade = self.head.upgrade();
         let (stream, early) = self.conn.take()?.hijack(upgrade, content_type).ok()?;
         let reader = std::io::Cursor::new(early).chain(stream.try_clone().ok()?);
-        Some((Box::new(Closing(stream)), Box::new(reader)))
+        let closing = stream.try_clone().ok()?;
+        let close: crate::streams::Closer =
+            Box::new(move || drop(closing.shutdown(std::net::Shutdown::Both)));
+        Some((Box::new(Closing(stream)), Box::new(reader), close))
     }
 
     /// The request's body as JSON of a type; an empty body is the type's default.
@@ -158,6 +162,13 @@ impl<F: Fs> Exchange<'_, F> {
         doze_dockerapi::body::parse_body_or_default(&self.body)
     }
 }
+
+/// A connection taken over: the way to the client, the way from it, and what closes it.
+pub(crate) type Hijacked = (
+    Box<dyn Write + Send>,
+    Box<dyn Read + Send>,
+    crate::streams::Closer,
+);
 
 /// A hijacked connection's writing side: when the handler lets go of it, the client sees the end of the stream.
 struct Closing(UnixStream);
@@ -182,7 +193,18 @@ impl Drop for Closing {
 pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>) {
     let mut conn = Some(Conn::new(stream, first));
     while let Some(mut current) = conn.take() {
-        let request = match current.request() {
+        // The head first: a body that is an archive (`docker cp` into a container) is read by its handler as it
+        // comes; every other body is JSON and is read whole here, within its bound.
+        let request = match current.head().and_then(|head| match head {
+            Some(head) if streams_body(&head) => Ok(Some(http::Request {
+                head,
+                body: Vec::new(),
+            })),
+            Some(head) => current
+                .read_body(&head)
+                .map(|body| Some(http::Request { head, body })),
+            None => Ok(None),
+        }) {
             Ok(Some(request)) => request,
             Ok(None) => return,
             Err(e) => {
@@ -208,6 +230,7 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
             body: request.body,
             version: VERSIONS.max,
             begun: false,
+            extra: Vec::new(),
         };
         let outcome = answer(&mut exchange);
         if let Err(error) = outcome {
@@ -229,6 +252,17 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
 fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     let routed = route(&x.head.method, &x.head.target).map_err(ApiError::from)?;
     x.version = VERSIONS.negotiate(routed.version)?;
+    let path = x.head.target.split('?').next().unwrap_or_default();
+    x.engine.because(format!(
+        "docker: {} {}",
+        x.head.method,
+        path.trim_start_matches("/v1.")
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+    ));
+    if matches!(routed.route, Route::ContainerCreate(_)) {
+        // A create is followed by a start in every `docker run` and every Compose `up`: the boot begins now.
+        x.engine.wake_early("docker: POST /containers/create");
+    }
     match routed.route {
         Route::Ping { .. }
         | Route::Version
@@ -242,7 +276,22 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         | Route::ImageHistory { .. }
         | Route::ImageTag { .. }
         | Route::ImageRemove { .. }
-        | Route::ImagePrune(_) => images::answer(x, routed.route),
+        | Route::ImagePrune(_)
+        | Route::ImagePush { .. }
+        | Route::ImageGet(_)
+        | Route::ImageLoad(_) => images::answer(x, routed.route),
+        Route::ContainerArchiveHead { .. }
+        | Route::ContainerArchiveGet { .. }
+        | Route::ContainerArchivePut { .. }
+        | Route::ContainerExport { .. }
+        | Route::ContainerChanges { .. } => files::answer(x, routed.route),
+        Route::ContainerTop { ref ps_args, .. }
+            if ps_args
+                .as_deref()
+                .is_none_or(|a| a.is_empty() || a == "-ef") =>
+        {
+            files::answer(x, routed.route)
+        }
         Route::ContainerLogs { .. }
         | Route::ContainerAttach { .. }
         | Route::ContainerWait { .. }
@@ -273,6 +322,13 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
 #[cfg(test)]
 pub(crate) fn state_word_for_tests(record: &crate::state::ContainerRecord) -> &'static str {
     inspect::state_word(record)
+}
+
+/// Whether a request's body is read by its handler as a stream: an archive put into a container, an image archive.
+fn streams_body(head: &Head) -> bool {
+    let path = head.target.split('?').next().unwrap_or_default();
+    (head.method == "PUT" && path.ends_with("/archive"))
+        || (head.method == "POST" && path.ends_with("/images/load"))
 }
 
 /// The 501 for a call Docker has and this engine does not, saying what it waits for.

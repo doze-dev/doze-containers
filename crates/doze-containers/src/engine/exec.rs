@@ -69,6 +69,7 @@ impl<F: Fs> Engine<F> {
             running: false,
             pid: 0,
             exit_code: None,
+            detach_keys: Vec::new(),
         };
         self.lock().execs.insert(id.clone(), state);
         Ok(id)
@@ -228,6 +229,23 @@ impl<F: Fs> Engine<F> {
     #[must_use]
     pub fn exec_ticket(&self, exec: &str) -> Option<StreamTicket> {
         self.lock().execs.get(exec).map(|e| e.ticket.clone())
+    }
+
+    /// The keys that detach a client from an exec, set at its creation.
+    pub fn set_exec_detach_keys(&self, exec: &str, keys: Vec<u8>) {
+        if let Some(state) = self.lock().execs.get_mut(exec) {
+            state.detach_keys = keys;
+        }
+    }
+
+    /// The same, read when the exec starts.
+    #[must_use]
+    pub fn exec_detach_keys(&self, exec: &str) -> Vec<u8> {
+        self.lock()
+            .execs
+            .get(exec)
+            .map(|e| e.detach_keys.clone())
+            .unwrap_or_default()
     }
 
     /// The exec an agent ticket belongs to.

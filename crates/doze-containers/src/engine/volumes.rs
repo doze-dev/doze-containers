@@ -225,12 +225,12 @@ impl<F: Fs> Engine<F> {
             else {
                 continue;
             };
-            let known = self
+            let (known, anonymous) = self
                 .lock()
                 .store
                 .volumes
                 .get(name)
-                .is_some_and(|v| v.in_guest);
+                .map_or((false, false), |v| (v.in_guest, v.anonymous));
             if known {
                 continue;
             }
@@ -239,7 +239,7 @@ impl<F: Fs> Engine<F> {
                 uid: 0,
                 gid: 0,
                 mode: 0o755,
-                anonymous: false,
+                anonymous,
             }) {
                 Ok(_) => {}
                 Err(f) if f.code == ErrorCode::Unchanged => {}

@@ -207,6 +207,77 @@ fn prune<F: Fs>(
     )
 }
 
+/// `docker push`: the engine sends an image it has to a registry on this machine.
+fn push<F: Fs>(x: &mut Exchange<'_, F>, name: String, tag: Option<String>) -> Result<(), ApiError> {
+    let engine = x.engine;
+    let target = match tag.filter(|t| !t.is_empty()) {
+        Some(tag) => format!("{name}:{tag}"),
+        None => name,
+    };
+    engine.image(&target).map_err(api_error)?;
+    x.stream("application/json", |out, _| {
+        out.write_all(
+            &ProgressMessage::status(&format!(
+                "The push refers to repository [{}]",
+                target.rsplit_once(':').map_or(target.as_str(), |(r, _)| r)
+            ))
+            .to_line(),
+        )?;
+        let mut lines = Vec::new();
+        let pushed = engine.push(&target, &mut |event| {
+            lines.push(match event {
+                crate::engine::PushEvent::Exists(d) => {
+                    ProgressMessage::layer_status(&short(&d), "Layer already exists")
+                }
+                crate::engine::PushEvent::Pushed(d) => {
+                    ProgressMessage::layer_status(&short(&d), "Pushed")
+                }
+                crate::engine::PushEvent::Manifest(d, size) => ProgressMessage::status(&format!(
+                    "{}: digest: {d} size: {size}",
+                    target.rsplit_once(':').map_or("latest", |(_, t)| t)
+                )),
+            });
+        });
+        for line in &lines {
+            out.write_all(&line.to_line())?;
+        }
+        match pushed {
+            Ok(_) => Ok(()),
+            Err(fault) => out.write_all(&ProgressMessage::error(&fault.message).to_line()),
+        }
+    });
+    Ok(())
+}
+
+/// `docker load`: the archive is read from the client as it comes; each image in it becomes runnable.
+fn load<F: Fs>(x: &mut Exchange<'_, F>, quiet: bool) -> Result<(), ApiError> {
+    let Some(mut conn) = x.conn.take() else {
+        return Ok(());
+    };
+    let (loaded, whole) = {
+        let mut body = conn
+            .body(&x.head)
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        let loaded = x.engine.load(&mut body);
+        (loaded, body.drain(1 << 20))
+    };
+    if whole {
+        x.conn = Some(conn);
+    }
+    let loaded = loaded.map_err(api_error)?;
+    let shown = |name: &String| {
+        name.parse::<doze_oci::Reference>()
+            .map_or_else(|_| name.clone(), |r| r.familiar())
+    };
+    let lines: Vec<u8> = loaded
+        .iter()
+        .flat_map(|n| ProgressMessage::stream(&format!("Loaded image: {}\n", shown(n))).to_line())
+        .collect();
+    let _ = quiet;
+    x.stream("application/json", |out, _| out.write_all(&lines));
+    Ok(())
+}
+
 pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
     let engine = x.engine;
     match route {
@@ -229,6 +300,20 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
         }
         Route::ImageRemove { name, params } => remove(x, &name, params.force),
         Route::ImagePrune(filters) => prune(x, &filters),
+        Route::ImageGet(params) => {
+            let names = params.names.clone();
+            for name in &names {
+                engine.image(name).map_err(api_error)?;
+            }
+            x.stream("application/x-tar", |out, _| {
+                engine
+                    .save(&names, out)
+                    .map_err(|f| std::io::Error::other(f.message))
+            });
+            Ok(())
+        }
+        Route::ImageLoad(params) => load(x, params.quiet),
+        Route::ImagePush { name, params } => push(x, name, params.tag),
         _ => Err(super::not_yet(
             "this call",
             "nothing in the engine is behind it",

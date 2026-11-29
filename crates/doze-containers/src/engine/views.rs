@@ -76,9 +76,15 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// It is not there, or the disk refuses.
     pub fn blob(&self, digest: &doze_oci::Digest) -> Result<Vec<u8>, doze_containers_proto::Fault> {
-        self.blobs
+        self.blobs()
             .read(digest, doze_oci::MAX_CONFIG_BYTES)
             .map_err(super::host)
+    }
+
+    /// A blob's size, if the store has it.
+    #[must_use]
+    pub fn blob_size(&self, digest: &doze_oci::Digest) -> Option<u64> {
+        self.blobs().size(digest).ok().flatten()
     }
 
     /// `disk.usage`, from what the engine holds: nothing is walked and the VM is not asked.

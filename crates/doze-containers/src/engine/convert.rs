@@ -14,9 +14,9 @@ use crate::state::LayerRecord;
 use crate::state::images::{STAGING, dirs_file, layer_file, read_dirs, write_dirs};
 
 /// Reads an [`FsFile`] front to back.
-struct FromStart<T: FsFile> {
-    file: T,
-    at: u64,
+pub(super) struct FromStart<T: FsFile> {
+    pub(super) file: T,
+    pub(super) at: u64,
 }
 
 impl<T: FsFile> Read for FromStart<T> {
@@ -112,7 +112,7 @@ impl<F: Fs> Converter<'_, F> {
 
     fn convert(&mut self, blob: &Digest, progress: &mut dyn FnMut(PullEvent)) -> Result<(), Fault> {
         let fs = &self.engine.fs;
-        let blob_bytes = self.engine.blobs.size(blob).map_err(host)?.unwrap_or(0);
+        let blob_bytes = self.engine.blobs().size(blob).map_err(host)?.unwrap_or(0);
         if self.cached(blob, blob_bytes)? {
             progress(PullEvent::Layer {
                 digest: blob.clone(),
@@ -133,7 +133,7 @@ impl<F: Fs> Converter<'_, F> {
             STAGED.fetch_add(1, Ordering::Relaxed)
         );
         let staged = self.layers_dir.join(name);
-        let file = self.engine.blobs.open_blob(blob).map_err(host)?;
+        let file = self.engine.blobs().open_blob(blob).map_err(host)?;
         let mut magic = [0u8; 4];
         let got = file.read_at(&mut magic, 0).map_err(host)?;
         let kind = kind_of(magic.get(..got).unwrap_or_default());

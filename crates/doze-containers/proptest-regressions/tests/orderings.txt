@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 7cae992298983fabfd8ec05e0e20dd21c8949add3fefc4a91ebc7d4f8a8072a4 # shrinks to steps = [Remove(0, true), Start(2), Kill(2), Remove(0, true), Create(0, false), Start(1), Kill(1), DaemonRestart, Start(0), DaemonRestart, Start(0), Pause(1, true), Remove(0, false), Start(0), Exit(2, 0), Create(2, false)]
+cc 90515f89de41bd5f472bb0ab00bfeee110430eb53ddc1fb68a331d387261c8aa # shrinks to steps = [Exit(0, 2), Kill(1), Pause(0, false), Pause(2, false), Start(1), Stop(2), Start(1), Create(1, true), Stop(1), Start(0), Create(0, true), Stop(2), Start(0), Exit(2, 2), Create(2, true), Stop(0), Remove(1, false)]

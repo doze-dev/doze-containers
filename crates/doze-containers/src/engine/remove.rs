@@ -15,7 +15,7 @@ impl<F: Fs> Engine<F> {
     ///
     /// # Errors
     /// `conflict` for a running container without `force`, in Docker's words.
-    pub fn remove(self: &Arc<Self>, name: &str, force: bool, _volumes: bool) -> Result<(), Fault> {
+    pub fn remove(self: &Arc<Self>, name: &str, force: bool, volumes: bool) -> Result<(), Fault> {
         let id = self.resolve(name)?;
         let lock = self.container_lock(&id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -44,11 +44,21 @@ impl<F: Fs> Engine<F> {
                 let _ = self.wait_until(&id, Duration::from_secs(10), |_, r| !Self::is_up(r));
             }
         }
-        self.forget(&record)
+        self.forget_with(&record, volumes || record.auto_remove)
     }
 
     /// Takes a stopped container out of the guest, the logs and the state.
     pub(crate) fn forget(self: &Arc<Self>, record: &ContainerRecord) -> Result<(), Fault> {
+        self.forget_with(record, record.auto_remove)
+    }
+
+    /// The same, saying whether the container's anonymous volumes go with it (`rm -v`, `--rm`).
+    fn forget_with(self: &Arc<Self>, record: &ContainerRecord, volumes: bool) -> Result<(), Fault> {
+        let anonymous = if volumes {
+            record.anonymous_volumes.clone()
+        } else {
+            Vec::new()
+        };
         let id = &record.id;
         let (agent, held) = {
             let inner = self.lock();
@@ -58,7 +68,7 @@ impl<F: Fs> Engine<F> {
             Some(agent) if held => {
                 let _ = agent.call(Op::Release {
                     container: id.clone(),
-                    volumes: Vec::new(),
+                    volumes: anonymous.clone(),
                 });
             }
             Some(_) => {}
@@ -89,6 +99,7 @@ impl<F: Fs> Engine<F> {
         self.net_leave(id);
         let _ = self.logs.remove(id);
         let mut inner = self.lock();
+        Self::forget_volumes(&mut inner, id, &anonymous);
         inner.held.remove(id);
         inner.runtime.remove(id);
         inner.hubs.remove(id);
@@ -102,7 +113,31 @@ impl<F: Fs> Engine<F> {
             .insert(id.clone(), record.exit_code.unwrap_or(0));
         inner.store.remove_container(id).map_err(host)?;
         self.emit_container(&mut inner, record, "destroy");
+        drop(inner);
+        self.unshare_unused();
         Ok(())
+    }
+
+    /// The records of a removed container's anonymous volumes go with it.
+    fn forget_volumes(inner: &mut super::Inner<F>, id: &str, anonymous: &[String]) {
+        if !anonymous.is_empty() {
+            // A volume another container still mounts stays (the agent keeps it too).
+            let others: Vec<&ContainerRecord> = inner
+                .store
+                .containers
+                .values()
+                .filter(|c| c.id != id)
+                .collect();
+            let free: Vec<String> = anonymous
+                .iter()
+                .filter(|v| !others.iter().any(|c| c.anonymous_volumes.contains(v)))
+                .cloned()
+                .collect();
+            for name in free {
+                inner.store.volumes.remove(&name);
+            }
+            let _ = inner.store.save_volumes();
+        }
     }
 
     /// Releases what containers removed while the VM slept left on its data disk.

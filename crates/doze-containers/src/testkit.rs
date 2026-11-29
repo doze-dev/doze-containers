@@ -44,6 +44,8 @@ pub struct State {
     pub boots: u32,
     pub stops: u32,
     pub deadline: Option<u64>,
+    /// A deadline fired: the guest was asked to shut down and powers off at this time (the helper's grace).
+    pub powers_off_at: Option<u64>,
     /// Containers whose first process ignores SIGTERM.
     pub stubborn: Vec<String>,
     /// Every request the agent got, by name.
@@ -65,6 +67,27 @@ pub struct World {
 }
 
 impl World {
+    /// The helper's deadline: once it has passed, the guest powers off, whoever is connected. Says whether it
+    /// did so now.
+    fn enforce_deadline(state: &mut State) -> bool {
+        let now = crate::util::now_ms();
+        if let Some(at) = state.deadline.filter(|at| now >= *at) {
+            // The guest is told to shut down; it takes a little while, and nothing cancels it.
+            state.deadline = None;
+            state.powers_off_at = Some(at.max(now).saturating_add(100));
+        }
+        if state.powers_off_at.is_some_and(|at| now >= at) && state.vm_up {
+            state.powers_off_at = None;
+            state.vm_up = false;
+            state.stops += 1;
+            state.held.clear();
+            state.streams.clear();
+            state.events = None;
+            return true;
+        }
+        false
+    }
+
     pub fn running(&self) -> Vec<String> {
         let state = self.state.lock().unwrap();
         state
@@ -141,6 +164,16 @@ struct FakeAgent(Arc<World>);
 impl Vmm for FakeVmm {
     fn ensure(&self) -> Result<bool, Fault> {
         let mut state = self.0.state.lock().unwrap();
+        // As the helper: a deadline that has not passed is taken away; a VM a deadline is shutting down is
+        // waited for, and a new one started.
+        World::enforce_deadline(&mut state);
+        state.deadline = None;
+        while state.powers_off_at.is_some() {
+            drop(state);
+            std::thread::sleep(Duration::from_millis(10));
+            state = self.0.state.lock().unwrap();
+            World::enforce_deadline(&mut state);
+        }
         let existed = state.vm_up;
         if !existed {
             state.boots += 1;
@@ -198,6 +231,12 @@ impl Agent for FakeAgent {
     #[allow(clippy::too_many_lines)]
     fn call(&self, op: Op) -> Result<Answer, Fault> {
         let mut state = self.0.state.lock().unwrap();
+        if World::enforce_deadline(&mut state) || !state.vm_up {
+            return Err(Fault::new(
+                ErrorCode::Internal,
+                "unexpected EOF: the guest powered off",
+            ));
+        }
         if !state.vm_up {
             return Err(Fault::new(ErrorCode::Internal, "the VM is down"));
         }
@@ -437,6 +476,8 @@ impl Transport for Registry {
 pub fn config() -> Config {
     let mut config = Config::new(Path::new("/data"), Path::new("/run"), Path::new("/assets"));
     config.idle_exit_ms = Some(0);
+    // The fake guest's address is no address: published ports go the `dial` road.
+    config.relay_via_vm = false;
     config
 }
 

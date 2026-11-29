@@ -41,6 +41,16 @@ pub enum What {
     },
     /// A pull moved on.
     Pull(PullProgress),
+    /// The VM was woken.
+    Wake {
+        /// What asked for it.
+        cause: String,
+        /// Milliseconds until the agent was ready.
+        took_ms: u64,
+        /// The stages, each with its milliseconds.
+        #[serde(default)]
+        stages: Vec<(String, u64)>,
+    },
     /// Something only Docker's event stream reports (an image was tagged, a volume was made).
     Other,
 }

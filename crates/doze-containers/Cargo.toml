@@ -24,6 +24,8 @@ doze-runspec = { path = "../doze-runspec" }
 doze-containers-proto = { path = "../doze-containers-proto" }
 doze-containers-policy = { path = "../doze-containers-policy" }
 doze-dockerapi = { path = "../doze-dockerapi" }
+# The registry the daemon serves on loopback, over the engine's own blob store.
+doze-registry = { path = "../doze-registry" }
 doze-fs = { path = "../doze-fs" }
 # The data disk is formatted by our own formatter the first time: no mke2fs anywhere.
 doze-ext4 = { path = "../doze-ext4" }
@@ -33,6 +35,10 @@ thiserror = "2"
 # SIGTERM and SIGINT as a flag the daemon looks at: the one safe way to hear a signal under `unsafe_code = forbid`
 # (its registry crate is in the lock already, through tokio).
 signal-hook = { version = "0.3", default-features = false }
+# IPv6 listeners of published ports set IPV6_V6ONLY, which std cannot (in the lock already, through tokio).
+socket2 = "0.6"
+# FSEvents on the directories containers bind, told to the guest as `file-events` (in the lock already).
+notify = "8"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"], optional = true }
 rustls-native-certs = { version = "0.8", optional = true }

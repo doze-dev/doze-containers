@@ -27,6 +27,33 @@ pub fn random_hex(bytes: usize) -> std::io::Result<String> {
     Ok(hex(&raw))
 }
 
+/// Bytes as standard base64 with padding (what Docker's `X-Docker-Container-Path-Stat` header is).
+#[must_use]
+pub fn base64(raw: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(raw.len().div_ceil(3) * 4);
+    for chunk in raw.chunks(3) {
+        let bytes = [
+            chunk.first().copied().unwrap_or(0),
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = u32::from(bytes[0]) << 16 | u32::from(bytes[1]) << 8 | u32::from(bytes[2]);
+        for (i, shift) in [18u32, 12, 6, 0].into_iter().enumerate() {
+            let symbol = ALPHABET
+                .get(((n >> shift) & 63) as usize)
+                .copied()
+                .unwrap_or(b'=');
+            out.push(if i <= chunk.len() {
+                char::from(symbol)
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
 /// Bytes as lowercase hex.
 #[must_use]
 pub fn hex(raw: &[u8]) -> String {
@@ -115,6 +142,15 @@ mod tests {
     #[test]
     fn hex_and_names() {
         assert_eq!(hex(&[0, 255, 16]), "00ff10");
+        assert_eq!(
+            (base64(b"f"), base64(b"fo"), base64(b"foo"), base64(b"foob")),
+            (
+                "Zg==".into(),
+                "Zm8=".into(),
+                "Zm9v".into(),
+                "Zm9vYg==".into()
+            )
+        );
         assert_eq!(made_up_name("0000", 0), "calm_otter");
         assert_ne!(made_up_name("0000", 1), made_up_name("0000", 0));
     }

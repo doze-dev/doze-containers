@@ -43,7 +43,7 @@ def wake_tests():
     print("   docker ps while asleep:", end=" ", flush=True); time.sleep(8); print(sh("docker", "ps", "--filter", f"name={N}", "--format", "{{.State}} {{.Status}} {{.Label \"dev.doze.state\"}}").stdout.strip(), flush=True)
     cold = []
     for _ in range(10):
-        time.sleep(8); assert state() == "asleep", state()
+        time.sleep(10); assert state() == "asleep", state()  # at most one VM start per 10 s (the Mac's network)
         sh(env["DZC"], "engine", "stop"); assert '"asleep"' in sh(env["DZC"], "engine", "status").stdout
         cold.append(first_byte())
     show("asleep and the VM asleep", cold)
@@ -63,13 +63,13 @@ try:
     vm = [l for l in lines if "eth0: " in l][-1].split("eth0: ")[1].split("/")[0]
 except Exception as e: print("   no VM address:", e)
 def download(host, port):
-    t = time.perf_counter(); c = http.client.HTTPConnection(host, port, timeout=120); c.request("GET", "/big"); r = c.getresponse(); n = 0
+    t = time.perf_counter(); c = http.client.HTTPConnection(host, port, timeout=30); c.request("GET", "/big"); r = c.getresponse(); n = 0
     while chunk := r.read(1 << 20): n += len(chunk)
     return n / (time.perf_counter() - t) / 1e6, n
 def rate(host, port, count=2000):
     t = time.perf_counter()
     for _ in range(count):
-        s = socket.create_connection((host, port)); s.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        s = socket.create_connection((host, port), timeout=10); s.sendall(b"GET / HTTP/1.0\r\n\r\n")
         while s.recv(65536): pass
         s.close()
     return count / (time.perf_counter() - t)

@@ -129,7 +129,11 @@ proptest! {
         }
         // Whatever happened, everything can still be stopped and removed, and then nothing is left anywhere.
         for record in engine.list() {
-            engine.remove(&record.id, true, true).unwrap();
+            // A `--rm` container may finish removing itself between the list and this.
+            match engine.remove(&record.id, true, true) {
+                Ok(()) => {}
+                Err(f) => prop_assert_eq!(f.code, doze_containers_proto::ErrorCode::NotFound),
+            }
         }
         eventually("the guest holds nothing", || world.running().is_empty());
         prop_assert!(engine.list().is_empty());

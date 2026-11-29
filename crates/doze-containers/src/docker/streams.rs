@@ -81,6 +81,13 @@ fn wait<F: Fs>(
     Ok(())
 }
 
+/// The detach sequence a client named, or Docker's default.
+fn detach_keys(named: Option<&str>) -> Result<Vec<u8>, ApiError> {
+    doze_dockerapi::parse::parse_detach_keys(
+        named.filter(|k| !k.is_empty()).unwrap_or("ctrl-p,ctrl-q"),
+    )
+}
+
 fn exec_create<F: Fs>(x: &mut Exchange<'_, F>, id: &str) -> Result<(), ApiError> {
     let body: ExecCreateRequest = x.parse()?;
     let spec = Exec {
@@ -91,7 +98,13 @@ fn exec_create<F: Fs>(x: &mut Exchange<'_, F>, id: &str) -> Result<(), ApiError>
         working_dir: Some(body.working_dir).filter(|w| !w.is_empty()),
         tty: body.tty,
     };
+    let keys = if body.tty {
+        detach_keys(Some(body.detach_keys.as_str()))?
+    } else {
+        Vec::new()
+    };
     let exec = x.engine.exec_create(spec).map_err(api_error)?;
+    x.engine.set_exec_detach_keys(&exec, keys);
     x.json(201, &json!({ "Id": exec }))
 }
 
@@ -120,9 +133,11 @@ fn exec_start<F: Fs>(x: &mut Exchange<'_, F>, exec: &str) -> Result<(), ApiError
         x.empty(200);
         return Ok(());
     }
-    if let Some((to_client, from_client)) = x.hijack(if view.spec.tty { RAW } else { MULTIPLEXED })
+    if let Some((to_client, from_client, close)) =
+        x.hijack(if view.spec.tty { RAW } else { MULTIPLEXED })
     {
-        bridge(stream, to_client, from_client);
+        let keys = x.engine.exec_detach_keys(exec);
+        bridge(stream, to_client, from_client, keys, close);
     }
     Ok(())
 }
@@ -148,7 +163,7 @@ fn attach_to<F: Fs>(
     }
     let hub = x.engine.hub_of(&record.id);
     let engine = x.engine;
-    let Some((mut to_client, from_client)) =
+    let Some((mut to_client, from_client, close)) =
         x.hijack(if record.request.tty { RAW } else { MULTIPLEXED })
     else {
         return Ok(());
@@ -163,11 +178,18 @@ fn attach_to<F: Fs>(
         let _ = send_logs(engine, &record.id, &options, &mut to_client, &|| false);
     }
     if params.stream {
+        // Detach keys work with a terminal, as under Docker; the client's own, or `ctrl-p,ctrl-q`.
+        let keys = if record.request.tty {
+            detach_keys(params.detach_keys.as_deref())?
+        } else {
+            Vec::new()
+        };
         let options = AttachOptions {
             stdin: params.stdin && record.request.open_stdin,
             output: params.stdout || params.stderr,
+            detach_keys: keys,
         };
-        attach(&hub, options, to_client, from_client);
+        attach(&hub, options, to_client, from_client, close);
     }
     Ok(())
 }

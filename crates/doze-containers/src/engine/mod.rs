@@ -5,24 +5,32 @@
 //! `start`s, a `stop` during a `start`). Everything that waits (a `wait`, a `stop`'s grace) waits on one
 //! condition variable that every change of a container signals.
 
+pub(crate) mod binds;
 mod convert;
 mod exec;
 mod exits;
+mod files;
 mod health;
 pub mod hub;
 mod images;
 pub mod life;
+mod listen;
 pub mod net;
 mod net_ops;
 mod ports;
+mod push;
+mod reclaim;
 mod reconcile;
 mod remove;
+mod saveload;
 mod sleep;
 mod start;
 mod timers;
+mod udp;
 mod views;
 mod vm;
 mod volumes;
+mod watch;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
@@ -48,7 +56,27 @@ use crate::vmm::Vmm;
 pub use exec::ExecView;
 pub use hub::Hub;
 pub use images::PullEvent;
+pub use push::PushEvent;
 pub use timers::Timers;
+
+/// What this machine's wakes cost, measured on it (UX section 8, point 5): kept in `calibration.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Calibration {
+    /// The last wakes, in milliseconds, oldest first; at most twenty.
+    pub wake_ms: Vec<u64>,
+    /// The warm VM's footprint with nothing running, as last sampled.
+    pub warm_bytes: Option<u64>,
+}
+
+impl Calibration {
+    /// The median of the kept wakes.
+    #[must_use]
+    pub fn wakes_in_ms(&self) -> Option<u64> {
+        let mut sorted = self.wake_ms.clone();
+        sorted.sort_unstable();
+        sorted.get(sorted.len() / 2).copied()
+    }
+}
 
 /// What `container.create` needs, in the engine's own terms: the control protocol's `Create` and what only a
 /// Docker client says.
@@ -68,6 +96,8 @@ pub struct CreateSpec {
     pub auto_remove: bool,
     /// The Docker client's create body, kept for `inspect`.
     pub docker: Option<serde_json::Value>,
+    /// Bind sources that must exist (`--mount`); a missing `-v` source is made instead.
+    pub bind_must_exist: std::collections::BTreeSet<String>,
 }
 
 /// What the engine keeps about a container while the daemon lives and does not write down.
@@ -112,6 +142,7 @@ pub(crate) struct ExecState {
     pub running: bool,
     pub pid: u32,
     pub exit_code: Option<i32>,
+    pub detach_keys: Vec<u8>,
 }
 
 /// What a control-protocol stream ticket opens.
@@ -165,6 +196,26 @@ pub(crate) struct Inner<F: Fs> {
     pub volume_sizes: HashMap<String, u64>,
     /// When each reference was last resolved at its registry.
     pub asked: HashMap<String, Instant>,
+    /// Why the next wake happens, said by whoever is about to ask for the VM.
+    pub wake_cause: Option<String>,
+    /// The last real wakes' milliseconds and the warm VM's footprint: what `status` quotes for this machine.
+    pub calibration: Calibration,
+    /// The balloon is inflated right now (a reclaim is under way): a start lets it go first.
+    pub reclaiming: bool,
+    /// The balloon inflated now is a reclaim under load (it keeps headroom, and starts do not let it go).
+    pub reclaim_under_load: bool,
+    /// The heartbeat runs ([`Engine::heartbeat`]).
+    pub heartbeating: bool,
+    /// The directories of the Mac the VM's bind device shows, by host path.
+    pub shares: binds::Shares,
+    /// Starts in flight: no reclaim while one is.
+    pub starting: u32,
+    /// When the last reclaim began.
+    pub last_reclaim_at: Option<Instant>,
+    /// What the last reclaim gave back.
+    pub last_reclaim: Option<doze_containers_proto::control::ReclaimView>,
+    /// A container has run since the guest's freed memory was last asked back.
+    pub touched: bool,
     /// Networks whose bridge the agent has.
     pub guest_nets: HashSet<String>,
     /// The firewall policy the agent was last sent.
@@ -172,7 +223,49 @@ pub(crate) struct Inner<F: Fs> {
     /// What the VM's own interface got from the Mac.
     pub uplink: Option<doze_containers_proto::guest::UplinkInfo>,
     /// The listeners on the Mac of each container's published ports.
-    pub listeners: HashMap<String, Vec<ports::Bound>>,
+    pub listeners: HashMap<String, Vec<listen::Bound>>,
+}
+
+impl<F: Fs> Inner<F> {
+    fn new(store: Store<F>, vm: Vm, calibration: Calibration) -> Self {
+        Self {
+            store,
+            vm,
+            agent: None,
+            step: None,
+            problem: None,
+            runtime: HashMap::new(),
+            hubs: HashMap::new(),
+            locks: HashMap::new(),
+            execs: BTreeMap::new(),
+            tickets: HashMap::new(),
+            held: HashSet::new(),
+            subscribers: Vec::new(),
+            configs: HashMap::new(),
+            busy: 0,
+            last_use_ms: crate::util::now_ms(),
+            clock_set: None,
+            volumes_bytes: 0,
+            containers_bytes: 0,
+            departed: HashMap::new(),
+            volume_sizes: HashMap::new(),
+            asked: HashMap::new(),
+            wake_cause: None,
+            calibration,
+            reclaiming: false,
+            reclaim_under_load: false,
+            heartbeating: false,
+            touched: false,
+            starting: 0,
+            shares: binds::Shares::new(),
+            last_reclaim_at: None,
+            last_reclaim: None,
+            guest_nets: HashSet::new(),
+            policy_sent: None,
+            uplink: None,
+            listeners: HashMap::new(),
+        }
+    }
 }
 
 /// See the module documentation.
@@ -180,10 +273,13 @@ pub struct Engine<F: Fs> {
     /// The settings it was opened with.
     pub config: Config,
     pub(crate) fs: F,
-    pub(crate) blobs: BlobStore<F>,
+    /// The registry over the engine's own blob store: one store, two ways in.
+    pub(crate) registry: doze_registry::Registry<F>,
     pub(crate) logs: Logs<F>,
     pub(crate) vmm: Arc<dyn Vmm>,
     pub(crate) transport: Box<dyn Transport + Send + Sync>,
+    /// What pushes go out through, when the daemon gave one.
+    pub(crate) upload: std::sync::OnceLock<Box<dyn crate::transport::Upload + Send + Sync>>,
     pub(crate) timers: Arc<Timers>,
     pub(crate) inner: Mutex<Inner<F>>,
     pub(crate) changed: Condvar,
@@ -192,6 +288,8 @@ pub struct Engine<F: Fs> {
     /// caused it, so that where a cold start's time goes is known.
     pub(crate) stages: Mutex<Vec<(&'static str, Instant)>>,
     pub(crate) pulling: Mutex<()>,
+    /// FSEvents on the shared directories, told to the agent.
+    pub(crate) watch: Mutex<watch::Watch>,
 }
 
 impl<F: Fs> std::fmt::Debug for Engine<F> {
@@ -223,10 +321,17 @@ impl<F: Fs> Engine<F> {
         transport: Box<dyn Transport + Send + Sync>,
     ) -> io::Result<Arc<Self>> {
         let mut store = Store::open(fs.clone(), &config.state())?;
-        let blobs = BlobStore::open(fs.clone(), &config.store()).map_err(io::Error::other)?;
+        let registry = doze_registry::Registry::open(
+            fs.clone(),
+            &config.store(),
+            doze_registry::Config::default(),
+            doze_registry::SystemClock,
+        )
+        .map_err(io::Error::other)?;
+        let blobs = registry.blobs();
         doze_fs::fs::create_dirs_durably(&fs, &config.layers())?;
         clear_staging(&fs, &config.layers())?;
-        settle(&mut store, &blobs, &config.layers(), false)?;
+        settle(&mut store, blobs, &config.layers(), None)?;
         volumes::default_networks(&mut store)?;
         let bridge_id = store
             .networks
@@ -244,44 +349,23 @@ impl<F: Fs> Engine<F> {
             store.save_net(true)?;
         }
         let logs = Logs::open(fs.clone(), &config.logs(), config.log_bytes)?;
+        let calibration = doze_fs::fs::read_file(&fs, &config.state().join("calibration.json"))?
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         let vm = Vm::new(WarmWindow::For(config.warm_ms));
         let engine = Arc::new(Self {
             fs,
-            blobs,
+            registry,
             logs,
             vmm,
             transport,
+            upload: std::sync::OnceLock::new(),
             timers: Timers::start(),
-            inner: Mutex::new(Inner {
-                store,
-                vm,
-                agent: None,
-                step: None,
-                problem: None,
-                runtime: HashMap::new(),
-                hubs: HashMap::new(),
-                locks: HashMap::new(),
-                execs: BTreeMap::new(),
-                tickets: HashMap::new(),
-                held: HashSet::new(),
-                subscribers: Vec::new(),
-                configs: HashMap::new(),
-                busy: 0,
-                last_use_ms: crate::util::now_ms(),
-                clock_set: None,
-                volumes_bytes: 0,
-                containers_bytes: 0,
-                departed: HashMap::new(),
-                volume_sizes: HashMap::new(),
-                asked: HashMap::new(),
-                guest_nets: HashSet::new(),
-                policy_sent: None,
-                uplink: None,
-                listeners: HashMap::new(),
-            }),
+            inner: Mutex::new(Inner::new(store, vm, calibration)),
             changed: Condvar::new(),
             waking: Mutex::new(()),
             stages: Mutex::new(Vec::new()),
+            watch: Mutex::new(watch::Watch::default()),
             pulling: Mutex::new(()),
             config,
         });
@@ -294,6 +378,11 @@ impl<F: Fs> Engine<F> {
         if !stages.is_empty() {
             stages.push((name, Instant::now()));
         }
+    }
+
+    /// The blob store: the engine's and the registry's, one instance.
+    pub(crate) fn blobs(&self) -> &BlobStore<F> {
+        self.registry.blobs()
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, Inner<F>> {
@@ -367,6 +456,30 @@ impl<F: Fs> Engine<F> {
     /// `not-found`, or `invalid` for a prefix that fits several, in Docker's words.
     pub fn resolve(&self, name: &str) -> Result<String, Fault> {
         resolve(&self.lock(), name)
+    }
+
+    /// Says why the VM is about to be needed, for the wake's event. The last to say so before a wake is the cause.
+    pub fn because(&self, cause: impl Into<String>) {
+        let mut inner = self.lock();
+        if inner.agent.is_none() {
+            inner.wake_cause = Some(cause.into());
+        }
+    }
+
+    /// Starts the wake now, on a thread of its own, for a request that is very likely to need the VM in a moment
+    /// (UX section 8, point 3). Does nothing if the VM is up or already waking.
+    pub fn wake_early(self: &Arc<Self>, cause: &str) {
+        if self.lock().vm.state() != doze_containers_policy::VmState::Stopped {
+            return;
+        }
+        self.because(format!("early, for {cause}"));
+        let engine = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("early-wake".into())
+            .stack_size(512 * 1024)
+            .spawn(move || {
+                let _ = engine.agent();
+            });
     }
 
     /// A client connected, or something began that must keep the daemon alive. Pair with [`Engine::idle`].

@@ -9,6 +9,7 @@ pub mod control;
 pub mod docker;
 pub mod engine;
 pub mod logs;
+pub mod registry;
 pub mod serve;
 pub mod state;
 pub mod streams;

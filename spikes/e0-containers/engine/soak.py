@@ -15,8 +15,12 @@ env = dict(os.environ)
 for line in subprocess.run(["bash", "-c", f"source {here}/env.sh && env"], capture_output=True, text=True).stdout.splitlines():
     k, _, v = line.partition("=")
     if k.startswith("DOZE_") or k == "DZC": env[k] = v
-env["DOCKER_HOST"] = env["DOZE_DOCKER_HOST"]; env["DOZE_CONTAINERS_DAEMON_ARGS"] = "--idle-exit-secs never"
+env["DOCKER_HOST"] = env["DOZE_DOCKER_HOST"]
 MINUTES = float(sys.argv[1]) if len(sys.argv) > 1 else 10
+# The machine is shared: at most this many runs at once (the coordinators' rule is 1x the cores in all), and
+# KILLS=0 for a soak that only measures.
+AT_ONCE = int(os.environ.get("AT_ONCE", "12")); KILLS = int(os.environ.get("KILLS", "30"))
+env_daemon = os.environ.get("SOAK_DAEMON_ARGS", "--idle-exit-secs never")
 A = "public.ecr.aws/docker/library/alpine:3.20"; PORT = 18090; N = "doze-engine-soak"
 def sh(*a, timeout=120):
     try: return subprocess.run(a, capture_output=True, text=True, env=env, timeout=timeout)
@@ -40,6 +44,8 @@ def hit():
     try:
         s = socket.create_connection(("127.0.0.1", PORT), timeout=5); s.sendall(b"GET / HTTP/1.0\r\n\r\n"); ok = s.recv(1) == b"H"; s.close(); return ok
     except Exception: return False
+env["DOZE_CONTAINERS_DAEMON_ARGS"] = env_daemon
+subprocess.run(["pkill", "-f", "doze-containers[d]"]); time.sleep(1)
 daemon_up(); sh("docker", "rm", "-f", N)
 for c in sh("docker", "ps", "-aq", "--filter", "label=doze.soak=1").stdout.split(): sh("docker", "rm", "-f", c)
 print("start:", watch(), flush=True)
@@ -50,12 +56,13 @@ print(f"1. 500 runs in a row: {failed} failed, {time.time() - t:.0f} s ({(time.t
 assert sh("docker", "run", "-d", "--name", N, "--restart", "always", "-p", f"127.0.0.1:{PORT}:80", "public.ecr.aws/docker/library/nginx:alpine").returncode == 0
 time.sleep(2)
 stop = time.time() + MINUTES * 60; counts = {"runs": 0, "run_failed": 0, "hits": 0, "hit_failed": 0, "kills": 0, "recover_failed": 0}
-lock = threading.Lock(); killing = threading.Event()
+lock = threading.Lock(); killing = threading.Event(); durations = []
 def runner():
     while time.time() < stop:
-        r = sh("docker", "run", "--rm", "--label", "doze.soak=1", A, "sh", "-c", "echo x; sleep 0.2")
+        t0 = time.perf_counter(); r = sh("docker", "run", "--rm", "--label", "doze.soak=1", A, "sh", "-c", "echo x; sleep 0.2"); took = time.perf_counter() - t0
         with lock:
             counts["runs"] += 1
+            durations.append(took)
             if r.returncode != 0 and not killing.is_set(): counts["run_failed"] += 1
 def hitter():
     while time.time() < stop:
@@ -64,9 +71,17 @@ def hitter():
             counts["hits"] += 1
             if not ok and not killing.is_set(): counts["hit_failed"] += 1
         time.sleep(0.05)
-threads = [threading.Thread(target=runner) for _ in range(20)] + [threading.Thread(target=hitter)]
+threads = [threading.Thread(target=runner) for _ in range(AT_ONCE)] + [threading.Thread(target=hitter)]
+timeline = []
+def sampler():
+    while time.time() < stop:
+        time.sleep(15)
+        try:
+            s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(env["DOZE_CONTAINERS_RUN"] + "/vmm.sock"); s.sendall(b'{"op":"status"}\n'); timeline.append(json.loads(s.makefile().readline())["footprint_bytes"] >> 20)
+        except Exception: timeline.append(-1)
+threads.append(threading.Thread(target=sampler))
 for th in threads: th.start()
-kills = sorted(random.uniform(5, MINUTES * 60 - 15) for _ in range(30))
+kills = sorted(random.uniform(5, MINUTES * 60 - 15) for _ in range(KILLS))
 for at in kills:
     time.sleep(max(0, stop - MINUTES * 60 + at - time.time()))
     killing.set(); p = pid()
@@ -84,6 +99,9 @@ for at in kills:
     if counts["kills"] % 10 == 0: print(f"   after {counts['kills']} kills:", watch(), counts, flush=True)
 for th in threads: th.join()
 print("2.", counts, "|", watch(), flush=True)
+ds = sorted(durations); print(f"   docker run --rm (sleep 0.2): {len(ds) / (MINUTES * 60):.1f} per second; median {ds[len(ds)//2]*1000:.0f} ms, 95th {ds[int(len(ds)*0.95)]*1000:.0f} ms" if ds else "   no runs")
+print("   VM footprint every 15 s (MB):", " ".join(str(v) for v in timeline), flush=True)
+with lock: pass
 # what is left
 time.sleep(3); sh("docker", "rm", "-f", N)
 left = sh("docker", "ps", "-aq", "--filter", "label=doze.soak=1").stdout.split()
@@ -95,3 +113,4 @@ print(f"3. containers left by cut-short runs: {len(left)} (removed: {len(left) -
 print("end:", watch())
 ok = failed == 0 and counts["recover_failed"] == 0 and not after and status["running"] == 0 and not listening
 print("SOAK:", "ok" if ok else "PROBLEMS")
+subprocess.run(["pkill", "-f", "doze-containers[d]"])

@@ -165,14 +165,25 @@ impl<F: Fs> Engine<F> {
     pub fn net_of(&self, id: &str) -> (Vec<Endpoint>, Vec<doze_runspec::net::Published>) {
         let inner = self.lock();
         let state = &inner.store.net.state;
+        let mut published: Vec<_> = state
+            .published
+            .iter()
+            .filter(|p| p.container == id)
+            .cloned()
+            .collect();
+        if published.is_empty() {
+            // A sleeping container shows exactly what a running one shows (D11): the ports its listeners hold.
+            published = inner
+                .store
+                .containers
+                .get(id)
+                .filter(|c| c.asleep)
+                .map(|c| c.bound.clone())
+                .unwrap_or_default();
+        }
         (
             state.endpoints_of(id).into_iter().cloned().collect(),
-            state
-                .published
-                .iter()
-                .filter(|p| p.container == id)
-                .cloned()
-                .collect(),
+            published,
         )
     }
 

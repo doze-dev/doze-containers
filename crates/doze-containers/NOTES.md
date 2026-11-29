@@ -2,8 +2,8 @@
 
 The engine of Doze Containers: a standalone daemon (`doze-containersd`), its VM helper (`vmm/vmm.swift`, built as
 `doze-vmm`) and a test client (`dzc`). It is not wired into the rest of Doze: nothing outside the containers crates
-depends on it, and it touches no file of the doze CLI, the doze daemon, the app or doze-aws. Written 2026-11-29; the section "Pass 2" at the end is the newest and where it disagrees with an older
-section (networking, the data disk, the battery and differential counts, the gates), it is the one that holds.
+depends on it, and it touches no file of the doze CLI, the doze daemon, the app or doze-aws. Written 2026-11-29; the sections "Pass 2" and then "Pass 3" at the end are newer, and where one disagrees with an
+older section (networking, the data disk, the battery and differential counts, the gates), the newest holds.
 
 The real Docker CLI on this Mac runs `docker pull`, `run`, `ps`, `logs`, `exec`, `stop`, `rm` and more against it,
 on our kernel and the agent, with no Docker engine involved. What does not work is listed, with the reason, in
@@ -411,3 +411,335 @@ and given back, a port held by another process, a connection that wakes a sleepi
 - The soak's leftovers on the agent's side were checked by the engine's own count (0 running), not by asking the
   agent for its list.
 - The differential's new cases were run once or twice each.
+
+## Pass 3 (2026-11-29, later still): the registry, D20's wake, memory, the checkpointed agent
+
+**The agent.** `build-agent.sh` now builds the agent from the last commit, unpatched: the layers share and
+`directio` are in the agent proper as of the checkpoint 33bb48112 (the patch file is kept for the record and the
+script says "already in the agent"). On that agent `docker exec -it` works. **One thing that worked broke**: the
+checkpointed agent refuses a plan with a volume mount that has no name ("the engine names an anonymous volume"),
+so `postgres:16` (an image `VOLUME`) could not start. Fixed in the engine: every `-v /path` and every image
+`VOLUME` nothing is mounted over gets a volume under a name the engine draws (64 hex digits, `anonymous: true`
+in `volume-create`), listed by `docker volume ls`, kept in the container's record, and removed with `rm -v` and
+`--rm` (`release` with `volumes`). `docker run -d postgres:16`, `psql` and `rm -v` proven with the CLI.
+
+### 1. The registry inside the engine: built
+
+- **Streamed request bodies** in `docker/http.rs`: `Conn::head()` and `Conn::body()` give a handler the head and
+  then the body as a reader (Content-Length of any size or chunked, `100 Continue` first, nothing read ahead of
+  the reader). The JSON routes keep `Conn::request()` and its 16 MiB bound.
+- **`doze-registry` served on `127.0.0.1:5050`** by the daemon (`--registry-port N|off`; `registry.rs`), over the
+  engine's own blob store: the engine now holds one `doze_registry::Registry` and uses its `BlobStore` for
+  everything, so there is one instance and one directory.
+- **A push of what the engine has copies no layer.** `docker push` is done by the engine (`engine/push.rs`:
+  `HEAD` each blob, upload only what is missing, `PUT` the manifest; no credentials, so registries on this
+  machine). The registry's listener gives a repository the link to a blob of the engine's just before it is asked
+  about it. With the CLI: `docker tag alpine localhost:5050/doze-engine/alpine:1 && docker push ...` printed
+  `Layer already exists` for both blobs; the store had 49 blobs before and after and no upload session.
+- **A pushed image runs without a pull**: on an accepted manifest the engine reads it from the store, converts
+  its layers and records it (`Engine::adopt_image`). `rmi`, `pull` and `run` from `localhost:5050` with the CLI;
+  and after the original image was removed too, the image still ran, from blobs only the registry linked.
+- **One rule for garbage** (`state::images::settle`): a blob stays while an image of the engine's names it OR a
+  repository of the registry links it; the registry's own collection is never run. Tested on the simulated disk
+  with a power cut after every third disk operation of pull, push, remove
+  (`one_rule_keeps_what_the_engine_or_its_registry_refers_to_across_a_power_cut`).
+- Decided for now: port 5050 (5000 is macOS's AirPlay); the link is written by the engine in the registry's own
+  layout (`repos/<sha256 of name>/blobs/<alg>.<hex>`), because `doze-registry` has no public "link this blob"
+  (asked of its author below); the registry listens only while the daemon runs.
+- **Not built**: `images/load` and `images/get` (`docker save | docker load`), `docker import`. The streamed
+  bodies they need exist; the image-archive reader does not.
+
+### D20: the wake as an experience
+
+- **(a) A wake event.** Control protocol: `EventKind::Wake { cause, took_ms, stages }` (additive; the wire line
+  is held by `a_wake_is_an_event_with_its_cause_and_the_wire_line_is_held`:
+  `{"seq":7,"at_ms":1000,"event":"wake","cause":"docker: POST /containers/create","took_ms":612,"stages":[["kernel booted, agent ready",258]]}`).
+  Docker: `Type: daemon`, `Action: wake`, attributes `cause`, `tookMs`, `stages`, `name`. Seen with the CLI:
+  `daemon wake a connection to published port 80 of 8097bb91ce1e | 251 ms | helper started, sockets bound: 31 ms;
+  kernel booted, agent ready: 218 ms; ...`. Causes: a published port (which), a Docker API call (which), a
+  control op, "early, for ...".
+- **(b) Starting the wake early.** Measured on the S2 capture (130 commands, each beginning with `HEAD /_ping`):
+  only 47 (36%) go on to a call that needs the VM, so a wake on `_ping` would boot a VM for nothing two times in
+  three. `POST /containers/create` is followed by a start in 13 of 13. So the wake begins at `create` (Docker and
+  control), on its own thread, and at `engine.wake`. When it guesses wrong (`docker create` and no start) a VM is
+  up for nothing until the warm window ends. Decided for now.
+- **(c) The waking page.** A connection that must wake a container has its first bytes read while the wake runs.
+  If the wake passes `Config::waking_page_ms` (1000; `--waking-page-ms`) and the bytes are a whole `GET` head with
+  `Accept: text/html`, the answer is a 503 page with `Refresh: 1`; anything else is held and carried untouched
+  when the service is there. With the threshold at 100 ms and the VM asleep: the browser-shaped curl got the
+  page; a plain curl got nginx's own `200` in 305 ms.
+- **(d) Calibration.** Every real wake's milliseconds go into `state/calibration.json` (the last twenty), the warm
+  footprint is sampled three seconds after a wake with nothing running, and `engine.status` carries
+  `wakes_in_ms` (the median) and `warm_bytes` (additive fields). `dzc engine calibrate` does three cold wakes and
+  prints "wakes in about X ms on this Mac; holds about Y MB while warm".
+- **DHCP.** A start no longer waits for the lease when a lease was seen before: the last one is kept
+  (`state/uplink.json`), used at once, and the real one is looked at when it comes (the firewall is sent again
+  only if the VM's address differs). Only the first boot of a data directory waits. Decided for now: the router
+  and resolvers are assumed the same from boot to boot, which is so under Virtualization.framework's NAT.
+- The cold-wake gate is a measurement now; `gates.py` gates on "not more than 20% over the previous run"
+  (`out/gates-previous.json`).
+
+### Memory
+
+`spikes/e0-containers/engine/memory/REPORT.md` has the measurements. In short: the guest frees its memory and the
+host keeps it; dropping caches does nothing; Virtualization.framework's balloon does not offer free page
+reporting; inflating the balloon to the floor for three seconds and letting go returns it. The policy
+(`engine/vm.rs`, `schedule_reclaim`; `Config::reclaim_idle_ms`, 10 s): after the VM has had nothing running for
+ten seconds, one such cycle. With the real engine: 252 to 279 MB after a postgres became 133 to 150 MB sixteen
+seconds later; the next `docker run` took 94 to 278 ms under a load average of 25. It needs
+`CONFIG_VIRTIO_BALLOON` in the guest kernel: the engine's test assets now boot a kernel built from
+`memory/memory.config`, and the helper has a balloon device and a `balloon` admin op.
+
+### Also
+
+- A sleeping container shows its ports in `docker ps` and `docker port` exactly as a running one (the ports its
+  listeners hold are kept in its record; `-P` wakes on the same port).
+- Not done in this pass: `docker build` by either road (the Mac has no `docker buildx` plugin; fetching it was
+  not permitted to this session, so road (a) could not be tried; BuildKit's image, `moby/buildkit:buildx-stable-1`,
+  did pull from Docker Hub); UDP and IPv6 relays; ports under 1024; detach keys; `save`/`load`; replacing the
+  3 ms readiness redial (it is kept: nothing in the checkpointed protocol says "this port now listens").
+
+### More for the authors
+
+- Agent: a `dial` that waits for the port (or an event when a container's port is bound); `id` still prints
+  group 0 twice on the checkpoint.
+- `doze-registry`: a public way to link a blob the store already has into a repository (the engine writes the
+  link file itself today), and a collection that can be given extra roots, so that the registry's own mark and
+  sweep of links could run without endangering the engine's blobs.
+- Kernel: `CONFIG_VIRTIO_BALLOON=y`, `CONFIG_MEMORY_BALLOON=y` for the reclaim.
+
+### After the agent's new ops (169b69546)
+
+- **The agent** is built from the last commit with no patch (`agent-virtiofs.patch` is gone: the layers share and
+  `directio` are the agent's own). The agent source is the checkpoint's (33bb48112); nothing it did before broke,
+  except unnamed volumes, which the engine now names.
+- **`docker cp` both ways, `docker diff`, `docker export`, `docker top`, `docker update`** through `archive-stat`,
+  `archive-get`, `archive-put`, `changes`, `export`, `top`, `update` (`engine/files.rs`, `docker/files.rs`). An
+  archive put into a container is read from the client as a stream (the server reads the head first; only a `PUT
+  .../archive` body is streamed, every other body stays JSON within 16 MiB). With the CLI: a directory with a
+  3 MB random file copied in and back out with the same sha256, a file out, `cp ... -` as a tar, a missing path
+  in Docker's words, `cp` out of a STOPPED container, `diff` (`C /tmp`, `A /tmp/in`, ...), `top` (Docker's
+  columns: UID PID PPID C STIME TTY TIME CMD), `update --memory 64m` (the cgroup's `memory.max` 67108864 at once),
+  `export` (518 entries). The stat header's mode is converted to Go's `os.FileMode` bits, as the CLI expects.
+  `top` with `ps` options other than none or `-ef` still runs the image's own `ps`. `commit` is still a 501: a
+  layer made from the writable layer is the engine's to build.
+- Found on the way, fixed: three self-deadlocks of one shape (a guard of the engine's lock alive in an expression
+  that takes the lock again: `lock().x.filter(|_| self.pid_of(..))`, and `lock().held.contains(..) &&
+  self.inspect(..)`). `docker top` hung the whole daemon until this was found.
+- **Bind mounts from the Mac** (`engine/binds.rs`, `vmm.swift` op `binds`): a second virtio-fs device
+  `doze-binds` that shows the directories containers bind and starts with none; the helper replaces its share at
+  run time; the agent is told `share-add`. Sources are resolved as the Mac sees them (`/tmp` is `/private/tmp`);
+  a missing `-v` source is made as a directory, a missing `--mount` source is refused in Docker's words. A share is
+  the directory bound (a file's parent for a file), or an existing share that holds it, and is taken away when no
+  container record binds from it. With the CLI: a directory read and written both ways, `:ro` refused writes
+  ("Read-only file system"), a missing `-v` source made, a missing `--mount` source refused, a single file, a
+  path under `/tmp`. Decided for now (the agent author's model): shares per bind, not the home directory.
+- **Testcontainers with Ryuk** (`TESTCONTAINERS_RYUK_DISABLED` unset): the engine tells the agent
+  `engine-sockets` (its own two sockets and `/var/run/docker.sock`) after every wake, and serves each
+  `socket-connection` as a client of its own API. `tc_test.py` passed with Ryuk running (`testcontainers/ryuk:0.8.1`).
+- Not wired yet: `file-events` (FSEvents on the shared directories), `--platform linux/amd64` through Rosetta,
+  the `disk` event, UDP `dial`.
+
+### The published-port relay (owner's rule: never below Kiri)
+
+Before: every connection went Mac client -> the daemon (a copy, 64 KiB buffers) -> the helper's Unix-socket bridge
+(a second copy) -> vsock -> the agent's `dial` -> the container. Measured 202 MB/s for 1 GiB and 679 small
+requests/s against 1,283 direct (load 15 to 30).
+
+Now: the daemon connects over TCP to the VM's own address at the published port, where the agent's DNAT already
+publishes it, and copies between the two sockets with 256 KiB buffers, one thread per direction, Nagle off. The
+`dial` road stays for a VM whose address is not known or does not answer within 200 ms. A port the client bound
+to the Mac's loopback only (`-p 127.0.0.1:...`) is published on every address INSIDE the guest so that the relay
+can reach it (decided for now: the VM's address is reachable from this Mac alone; the Mac's listener keeps the
+binding the client asked for). The per-connection path takes the engine's lock once and copies nothing.
+
+| (ports.py, `throughput`) | 1 GiB download | small requests, a connection each |
+|---|---|---|
+| before, relay (load 15 to 30) | 202 MB/s | 679 /s |
+| after, relay (load 7 to 10) | 3,576, 3,894, 4,318 MB/s | 2,400 /s |
+| after, the same run straight to the VM's address | 6,626, 6,931, 6,616 MB/s | 3,302 /s |
+| an earlier run of the same build, relay / direct (load 10) | 4,032, 4,188, 3,197 / 7,531, 7,611, 10,912 MB/s | 1,885 / 5,533 /s |
+
+So the download target (1.5 GB/s) is met with room. Small requests per second are 34 to 73 percent of the direct
+path's, and not equal: each connection through the relay is one more TCP connect (to the VM) in series with the
+client's, which a relay cannot avoid without keeping connections to the service open in advance (not done: a
+server would see idle connections it did not ask for). The two runs above differ by 50 to 100 percent with the
+same build: the direct path is that sensitive to the machine's load.
+
+### Pass 3 continued (21:00 to 22:00): reclaim under load, save/load, UDP, IPv6, low ports, legacy build
+
+- **Reclaim under load** (`engine/reclaim.rs`): looked at every 30 s while containers run; fires when the
+  footprint is more than (what the containers use + a fresh VM's footprint + 128 MB); waits for a moment with no
+  start in flight (at most 10 s), keeps 256 MB of headroom, at most once a minute, and is not let go by a start
+  (an idle reclaim is). It takes back 30 to 55 MB each time; churn takes it again within a minute. No cost seen in
+  run rate or latency. The daemon logs each look (`load check: ...`) and each reclaim. Five soaks with and without
+  it: `memory/REPORT.md`, "Reclaim under load".
+- **`docker save` and `docker load`** (`engine/saveload.rs`): save writes the OCI layout Docker 25+ writes (and its
+  `manifest.json`), streamed from the store; load reads the OCI layout or the older one (`manifest.json` with
+  `<id>/layer.tar`; that one is untested against a real archive), plain, gzip or zstd, with the body streamed.
+  With Colima (Moby 29.5.2) both ways: ours -> Colima (`alpine`, ran), Colima -> ours (`redis:7-alpine`, plain and
+  gzip, ran `redis-server --version`), two images in one archive ours -> Colima. A unit test saves, removes,
+  loads back and creates.
+- **UDP published ports** (`engine/udp.rs`): one socket per binding; per client address a `dial` with
+  `"protocol":"udp"` and a stream of length-framed datagrams; a session ends after 60 s without traffic; the
+  container does not sleep under one. With a Python echo server: IPv4 and IPv6, 1,000 round trips of 1,000 bytes
+  in 281 and 312 ms, a 9,000-byte datagram back whole (macOS's loopback refuses bigger ones from the client),
+  the port taken again after a restart. A new client's wake runs on the socket's thread (others queue meanwhile).
+- **IPv6**: `docker port` said `[::]:port` and nothing listened there (curl to `[::1]` was refused). Now each
+  `::` binding is its own IPv6-only socket (socket2), as Docker has them. `curl http://[::1]:port` 200.
+- **Ports under 1024 without root**: macOS allows them on the wildcard address only. `-p 81:80 -p 444:80` work
+  as they are; `-p 127.0.0.1:81:80` was refused ("Permission denied"); it is now bound on the wildcard and a
+  connection to any other address is closed at once (127.0.0.1:81 200, the LAN address refused). Decided for now:
+  the port is then held on every address. Not tested on 80/443 themselves: Doze's own app holds them on this Mac
+  (and our message for that is Docker's "address already in use").
+- **Legacy `/build`** answers 501 naming buildx ("build with buildx (`docker buildx create --name doze --driver
+  docker-container --use`, ...)"); `/grpc` and `/session` say the same road. The buildx plugin is still not on
+  this Mac (fetching it was refused to this session), so no build ran.
+- **A pull that hung for ever**: a CDN connection over IPv6 stopped sending (no bytes for minutes) and the pull,
+  and every later pull of the same image, waited on it. ureq has no per-read timeout; the transport now bounds the
+  head to 60 s and a body to 30 min (`transport.rs`). For the authors of doze-oci: a per-read stall timeout and a
+  retry of the blob would be better than either.
+- **Wake stages**: a wake no start waits on (`dzc engine wake`, `docker images`) no longer runs its stage timing
+  into the next start (that read as "uplink lease known (DHCP) 11,259 ms"; it was the time between). A start now
+  counts itself before it wakes the VM.
+- Tests: two flaky ones fixed. A container with "sleep after 0 s" could be put to sleep under a connection being
+  carried (`sleep.rs`: in use now means skip the tick and look again in 0.5 s); the orderings property test now
+  accepts a `--rm` container that removed itself between the list and the remove. 38 tests.
+
+## Overnight: the head-to-head's findings (h2h dry run), in the coordinator's order
+
+The h2h dry run used `target-h2h`, built at 18:58, before the fast relay and everything in "Pass 3 continued":
+its port numbers (96 MB/s, 951 req/s) are the old relay's.
+
+### 1. DONE: the soak's "unexpected EOF" (the warm-window deadline fired under a live daemon)
+
+Cause: a daemon that exits leaves the helper a deadline (`hand_over`). The deadline was "now" whenever the policy
+had none (a VM holding a running container, a VM not up yet, a window of "never") or one already past; the helper
+then began a shutdown at once, which nothing cancels. The next daemon took the VM over, but cleared the deadline only
+after agent-ready, `set-clock` and `engine-sockets`, too late, and connected to a guest already powering off: runs
+in flight ended with "unexpected EOF", and the VM read "waking" when it should have been up.
+
+Fixed three ways:
+- `Helper::ensure` (`vmm.rs`): a daemon that finds a helper running takes its deadline away FIRST (admin
+  `deadline null`, now synchronous on the helper's main queue and answering `stopping`); if a deadline had fired
+  already, it waits for that VM to end (at most 20 s) and starts a new one, instead of connecting to a dying one.
+- `hand_over` (`engine/vm.rs`): never "now". A VM that holds a running container, or whose window is "never", gets no
+  deadline (the next daemon takes it over); one with no policy deadline gets a whole window; a deadline already past
+  is moved to now + 10 s.
+- `vmm.swift`: `deadline` answers `{"ok":true,"stopping":B}` once the change is made (it used to answer before).
+- Test (`tests/life.rs`, `starts_across_a_warm_vm_deadline_left_by_the_last_daemon_all_work`): the fake VMM now acts
+  as the helper (a passed deadline starts a shutdown that powers the guest off 100 ms later, whoever is connected;
+  `ensure` claims). A daemon hands over, then two successive daemons run starts for 400 ms across a deadline 150 ms
+  ahead and one 50 ms past. Without the claim in `ensure` it fails exactly as h2h did ("start 36 of round 1:
+  unexpected EOF: the guest powered off"); with it, it passes. 39 tests.
+- Real: 8 rounds of run / SIGTERM the daemon 1.5-3.5 s later (warm window 2 s, so some deadlines passed) / new
+  daemon / 4 runs, and 3 more rounds by hand: no failure. One `docker run --rm alpine true` hung once (120 s, its
+  exit never recorded: the engine kept it "running") in the first round after rebuilding the helper; not seen again
+  in 9 rounds and 3 cold runs. Open: if it recurs, the agent's `exited` event for a process that ends in the first
+  milliseconds after a fresh boot is where to look.
+- Also: an idle reclaim no longer runs on a VM at about a fresh one's footprint (it was 99 MB -> 99 MB, 2 s of VM CPU,
+  after every run on a just-booted VM).
+
+### 23:37: stopped at the owner's request (the Mac's gateway drops); my VMs today
+
+Stopped at 23:37: `daemon_beat.sh`, `heartbeat.py`, `which_side.py`, `split.py`; our daemon (SIGTERM) and our one NAT VM
+(admin `stop`; it powered off at 23:37:46). Nothing of mine runs now. From here on, VMs only with `--no-net`.
+
+What the logs show of my NAT VMs today (`/tmp/dze-501`; the engine's event log keeps wakes from 21:11 on, earlier
+times are from the outputs of the runs):
+- Through the day (before 21:11): `gates.py` (about 20 VM starts a run, spaced to one per 10 s since this
+  afternoon), `ports.py` (10, spaced 10 s), `memory/tune.py` (3) and `measure.py` (several), the battery and the
+  differential (a few each), in their own run directories (`/tmp/dzm-*`, `/private/tmp/claude-501/dzb*`) for the
+  memory runs. Soaks kept ONE VM up throughout: 19:03-19:10, 20:28-20:34, 20:46-20:52, 21:01-21:07 (no VM restarts:
+  KILLS=0 kills only the daemon, and the VM is taken over).
+- From the event log, fresh VM boots: 21:18:35; 21:39:50; 22:09:45, 22:09:58, 22:10:01, 22:10:12, 22:10:16, 22:10:26,
+  22:10:39, 22:10:42, 22:10:53 (the deadline-race test with a 6 s, then 2 s warm window: nine starts in 70 s, more
+  than one per 10 s, my fault); 22:20:51, 22:20:55, 22:21:05, 22:21:10 (cold runs, `engine stop` between); 22:23:26,
+  then that one VM stayed up until 23:37:46 (the heartbeat sweeps restarted the daemon, never the VM).
+- On a 12-17 minute cycle: nothing of mine. The default warm window is 30 min (a VM idle that long stops). The
+  heartbeat runs since 22:23 passed `--warm-secs 900` (15 min) but used the VM every few seconds, so it never
+  expired. `/tmp/dzh-501` (19:02-21:54) is the head-to-head harness's, not mine.
+
+### 2. Heartbeat: what removes the start penalty after 10-20 s of idle (not done; findings so far)
+
+`docker run --rm alpine true`, median of 8 after 12 s with no run; load 6 to 12 throughout, so read loosely;
+`--reclaim-idle-secs never` (files in `spikes/e0-containers/engine/heartbeat/`):
+
+| Steady activity, once a second unless said | warm | after 12 s |
+|---|---|---|
+| none (five runs) | 31-53 | 95, 102, 111, 126, 126, 135, 143, 153 |
+| helper: a stream-port round trip to the agent, every 0.5 / 1 / 2 s | 66 / 32 / 35 | 106 / 119 / 121 |
+| daemon: an agent `stats` every 1 s (Kiri's balloon thread does this) | 31-34 | 117, 132 |
+| daemon only (`curl /_ping` on the socket) | 59 | 144 |
+| daemon and agent, no CLI (`curl` of `top`, of `stats`) | 34-37 | 105, 94 |
+| daemon and helper (`dzc engine status`) | 29 | 98 |
+| the docker CLI alone, its server elsewhere (`docker -H nowhere version`) | 40 | 100 |
+| the docker CLI and the daemon (`docker version`) | 29 | **45** |
+| the CLI, daemon and agent (`docker stats --no-stream`, `docker top`) | 29-58 | **54**, 74 |
+
+What this says: a request from the host into the VM, by the helper or by the daemon, does not remove the penalty
+(the coordinator's `docker stats` result is reproduced, but it is the `docker` CLI launched every second that does
+most of it, with the daemon answering it). A Mac-side process woken each second keeps the penalty away; the VM side
+alone does not. So the penalty looks like the Mac's (CPU idle states and process launch after idle), not the
+guest's, and a heartbeat inside our helper or daemon does not buy it back at 1 Hz. Not yet known: why Kiri's after-idle
+start is 37 ms with the same CLI (its daemon's own 1 Hz work is on the Mac side: worth testing a daemon-side busy
+tick that does real work on the Mac, and Kiri's CPU and process layout, on a quiet machine). Built, off by default:
+the helper's heartbeat (`DOZE_VMM_HEARTBEAT_MS`/`_OP`, admin op `heartbeat`; stream port only, never the control
+port, whose single connection a new one would take from the daemon) and the daemon's (`--heartbeat-ms`). Both are off by default (a 2 s stream probe costs 0.02 % helper CPU, 0.15 % VM CPU, top's power 0.1, for nothing
+measurable). Needs, in the morning, with one NAT VM or `--no-net`: the 60 s and 5 min rows, and a quiet run.
+- 23:44: the coordinator's firmer instruction (leave pid 62436 running, stop no NAT VM) arrived after I had stopped
+  it at 23:37:46 under the earlier one ("Stop ... anything else of yours that starts or stops VMs"). It stays
+  stopped; I start no NAT VM. From now on every daemon of mine runs with `--no-net`.
+- 23:58: read the freeze (no VM and no daemon started, stopped or restarted until 01:15; code, macOS tests and
+  writing only). I stopped `pullbench.py` at once, because it restarts the daemon for each worker count; the daemon
+  it had started (pid 72650, `--no-net --pull-workers 1`, no VM) is left running as it is. The pull benchmark
+  resumes after 01:15.
+
+### 3. Parallel pull (built; measured only serially so far)
+
+`doze-oci`: `Puller::pull_parallel(reference, platform, workers, progress)` (`src/pull/parallel.rs`), additive:
+the manifest is resolved as before; then the config and the missing layers, largest first, are fetched by `workers`
+threads from one queue; the registry's token is shared between them (`get_shared`; `get` now uses it too); the
+first error stops the queue (what was fetched whole stays). Progress is reported on the caller's thread and a layer
+is reported fetched (or cached) only once every layer below it is, so the engine's converter, unchanged, converts
+layer N while the layers above it still download. Test: `a_parallel_pull_fetches_largest_first_and_reports_layers_in_order`
+(one worker shows the queue's order: config, then the larger layer; three workers; one token per pull; a second
+pull reports both layers cached). The engine pulls with `Config::pull_workers` (4; `--pull-workers N`).
+
+Serial baseline on this Mac at 23:57 (load 7, ECR, `pullbench.py`): postgres:16 23.8 s, node:22-slim 21.5 s.
+Workers 3, 4 and 6: after 01:15.
+
+### file-events (FSEvents on the bound directories): DONE in the engine, proven with the fake agent only
+
+`engine/watch.rs`: one `notify` watcher (FSEvents) over the directories shared for bind mounts, made the set of shares
+after each `share_binds` (also when every share was there already: a daemon before this one made it) and each
+`unshare_unused`; paths gathered for 50 ms, sent as one `file-events` (more than 512 become their directories); never
+wakes the VM. The earlier "no event seen" with a real container was the watch never being made when the share
+already existed (fixed). Test `a_change_on_the_mac_under_a_bound_directory_is_told_to_the_agent` (a real temp
+directory, the fake agent): passes; FSEvents' first report comes 1 to 6 s after the watch is made (a change in that
+time can be missed; the test writes every 0.5 s until one is heard). With a real container (inotifyd in it): not yet
+seen working; for after 01:15, `--no-net` (bind mounts need no network).
+
+### Also tonight
+
+- `engine/listen.rs`: the listeners moved out of `ports.rs` (500 lines -> 307 + 206).
+- `--platform linux/amd64` through Rosetta: DONE. The helper shares Rosetta (tag `rosetta`) when macOS has it; a
+  create with `--platform` and a local image of another architecture answers Moby's 404 ("image with reference ...
+  was found but does not match the specified platform ..."), on which the CLI pulls that platform; the pull's
+  one-minute shortcut no longer answers with an image of another architecture. With the CLI: `docker run --rm
+  --platform linux/amd64 alpine uname -m` -> x86_64 and `apk` "compiled for x86_64"; then without `--platform`
+  after an arm64 pull -> aarch64; flipped both ways four times. One failure seen in the first flip after the
+  rebuild, not reproduced.
+
+### For the morning (needs a VM; NAT ones only when the owner allows)
+
+- With `--no-net` (allowed after 01:15): the pull benchmark (workers 3, 4, 6; `pullbench.py 1 3 4 6`); layers on
+  the data disk vs the share (`layers/firstrun.py`, postgres:16 and node:22-slim after drop_caches); small-file
+  writes with and without the data disk's `discard` (the agent mounts it `discard`: every delete sends a TRIM; a
+  likely cause of the 2x; the agent author's change); file-events with a real container; the lost-exit hang
+  (cold runs on a fresh VM).
+- With one NAT VM: the published-port rows with h2h's own functions on this build (`h2hports.py`: first byte,
+  req/s 8 at once, 64 MiB download; the h2h numbers were the old relay's), UDP and IPv6 again, the heartbeat's 60 s
+  and 5 min rows on a quiet machine, the full final rerun (tests, battery, differential, replay, soak, ports, gates).
+- Not started: Kiri-style continuous balloon (used + 256 MB, gradual shrink); `docker commit`; `docker build`
+  (no buildx plugin on this Mac; its download was refused to this session).

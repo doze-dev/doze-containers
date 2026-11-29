@@ -35,7 +35,7 @@ end() {
 }
 cleanup() {
   for c in $(docker ps -aq --filter label=dev.doze.s2=1) $N-web $N-a $N-a2 $N-reg; do docker rm -f -v "$c" > /dev/null 2>&1; done
-  docker volume rm $N-vol $N-vol2 > /dev/null 2>&1; docker network rm $N-net > /dev/null 2>&1; docker rmi $N/tagged:2 localhost:15000/$N/alpine:1 > /dev/null 2>&1
+  docker volume rm $N-vol $N-vol2 > /dev/null 2>&1; docker network rm $N-net > /dev/null 2>&1; docker rmi $N/tagged:2 localhost:15000/$N/alpine:1 localhost:5050/$N/alpine:2 > /dev/null 2>&1
 }
 cleanup
 NET="container networking in the engine (the agent's bridge, DNS and published ports are being built)"
@@ -63,7 +63,7 @@ step build-legacy "BuildKit run as a container (needs container networking); the
 step build-buildkit-docker-driver "BuildKit run as a container (needs container networking)"; run docker buildx build --load -t $N/bk:1 "$S/api"; end
 step build-output-local "BuildKit run as a container (needs container networking)"; run docker buildx build --output type=local,dest="$W/out-local" "$S/api"; end
 step buildx-container-driver "container networking (the builder container must reach registries) and docker cp"; run docker buildx create --name $N-builder --driver docker-container --bootstrap; docker buildx rm $N-builder > /dev/null 2>&1; end
-step registry-push "image push (the engine's image store only pulls; its own registry is not served yet)"; run docker run -d --name $N-reg $L -p 15000:5000 $REGISTRY; run docker tag $ALPINE localhost:15000/$N/alpine:1; run docker push localhost:15000/$N/alpine:1; end
+step registry-push; run docker run -d --name $N-reg $L -p 15000:5000 $REGISTRY; sleep 2; run docker tag $ALPINE localhost:15000/$N/alpine:1; run docker push localhost:15000/$N/alpine:1; run docker rmi localhost:15000/$N/alpine:1; run docker pull localhost:15000/$N/alpine:1; expect pushed-and-pulled docker run --rm localhost:15000/$N/alpine:1 echo pushed-and-pulled; run docker tag $ALPINE localhost:5050/$N/alpine:2; expect "Layer already exists" docker push localhost:5050/$N/alpine:2; run docker rmi localhost:5050/$N/alpine:2; expect from-our-own docker run --rm localhost:5050/$N/alpine:2 echo from-our-own; end
 step compose-up; cd "$here/compose"; run docker compose up -d --wait; run docker compose ps; run docker compose logs --no-color --tail 3; run docker compose exec -T web nginx -v; run docker compose top; run docker compose images; expect 200 curl -s -m 5 -o /dev/null -w "%{http_code}" http://127.0.0.1:18089/; end
 step compose-run-profile; expect "tool ran" docker compose --profile tools run --rm tool; to 4 docker compose events > "$W/out.last" 2>&1; run docker compose stop; run docker compose start; run docker compose restart api; end
 step compose-down; run docker compose --profile tools down -v --remove-orphans; cd "$here"; end

@@ -42,6 +42,7 @@ impl<F: Fs> Engine<F> {
             inner.problem = None;
             self.emit(&mut inner, What::Engine, None);
         }
+        let began = Instant::now();
         let booted = self.boot();
         let mut inner = self.lock();
         inner.step = None;
@@ -49,6 +50,13 @@ impl<F: Fs> Engine<F> {
             Ok(agent) => {
                 let _ = inner.vm.started(now_ms());
                 inner.agent = Some(Arc::clone(agent));
+                self.woke(&mut inner, began);
+                if self.config.reclaim_idle_ms.is_some() {
+                    self.load_check();
+                }
+                if let Some(every) = self.config.heartbeat_ms {
+                    self.heartbeat(every, &mut inner);
+                }
             }
             Err(why) => {
                 inner.vm.start_failed();
@@ -59,6 +67,92 @@ impl<F: Fs> Engine<F> {
         drop(inner);
         self.schedule_vm_tick();
         booted
+    }
+
+    /// A wake has ended well: it is announced with its cause, its length and its stages, and it joins the
+    /// machine's own record of what a wake costs here.
+    fn woke(self: &Arc<Self>, inner: &mut super::Inner<F>, began: Instant) {
+        let took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let marks = {
+            let mut stages = self
+                .stages
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let marks = stages.clone();
+            // A wake no start waits on (`dzc engine wake`, a `docker images`) ends here: a start that comes later
+            // is not a stage of it, and the time between would read as a wait on DHCP.
+            if inner.starting == 0 {
+                stages.clear();
+            }
+            marks
+        };
+        let stages: Vec<(String, u64)> = marks
+            .windows(2)
+            .filter_map(|pair| match pair {
+                [(_, before), (name, at)] => Some((
+                    (*name).to_owned(),
+                    u64::try_from(at.duration_since(*before).as_millis()).unwrap_or(0),
+                )),
+                _ => None,
+            })
+            .collect();
+        let cause = inner
+            .wake_cause
+            .take()
+            .unwrap_or_else(|| "a request".to_owned());
+        inner.calibration.wake_ms.push(took_ms);
+        let extra = inner.calibration.wake_ms.len().saturating_sub(20);
+        inner.calibration.wake_ms.drain(..extra);
+        self.save_calibration(inner);
+        let mut attributes: std::collections::BTreeMap<String, String> = [
+            ("cause".to_owned(), cause.clone()),
+            ("tookMs".to_owned(), took_ms.to_string()),
+            ("name".to_owned(), "doze-containers".to_owned()),
+        ]
+        .into();
+        attributes.insert(
+            "stages".to_owned(),
+            stages
+                .iter()
+                .map(|(n, ms)| format!("{n}: {ms} ms"))
+                .collect::<Vec<_>>()
+                .join("; "),
+        );
+        let docker = crate::state::DockerEvent {
+            kind: "daemon".into(),
+            action: "wake".into(),
+            id: "doze-containers".into(),
+            attributes,
+        };
+        self.emit(
+            inner,
+            What::Wake {
+                cause,
+                took_ms,
+                stages,
+            },
+            Some(docker),
+        );
+        // The warm footprint is sampled a little later, when the boot's own allocations have settled.
+        let engine = Arc::clone(self);
+        self.timers.after(Duration::from_secs(3), move || {
+            let idle = engine.lock().vm.holds() == 0;
+            if let (true, Some(status)) = (idle, engine.vmm.status()) {
+                let mut inner = engine.lock();
+                inner.calibration.warm_bytes = Some(status.footprint_bytes);
+                engine.save_calibration(&inner);
+            }
+        });
+    }
+
+    pub(crate) fn save_calibration(&self, inner: &super::Inner<F>) {
+        if let Ok(bytes) = serde_json::to_vec(&inner.calibration) {
+            let _ = doze_fs::fs::write_durably(
+                &self.fs,
+                &self.config.state().join("calibration.json"),
+                &bytes,
+            );
+        }
     }
 
     fn boot(self: &Arc<Self>) -> Result<Arc<dyn Agent>, Fault> {
@@ -83,6 +177,14 @@ impl<F: Fs> Engine<F> {
             .map_err(|e| fault(ErrorCode::Host, e.to_string()))?;
         self.stage("kernel booted, agent ready");
         self.set_clock(&agent)?;
+        // The paths at which this engine's API is found on the Mac, and Docker's own: a container that binds one
+        // of them gets a socket of the agent's whose connections come here.
+        let sockets = [self.config.docker_socket(), self.config.control_socket()]
+            .iter()
+            .map(|p| p.display().to_string())
+            .chain(["/var/run/docker.sock".to_owned()])
+            .collect();
+        let _ = agent.call(Op::EngineSockets { paths: sockets });
         if existed {
             self.vmm.set_deadline(None);
         }
@@ -93,6 +195,8 @@ impl<F: Fs> Engine<F> {
         } else {
             let mut inner = self.lock();
             self.net_reset(&mut inner);
+            // A new VM's bind device shows nothing.
+            inner.shares.clear();
         }
         self.reconcile(&agent, existed)?;
         if existed {
@@ -139,12 +243,23 @@ impl<F: Fs> Engine<F> {
                     .spawn(move || engine.exited(&container, Some(&stdio), exit_code, oom));
             }
             AgentEvent::Guest(Event::Pressure { level }) => {
+                self.end_reclaim();
                 let mut inner = self.lock();
                 inner.problem = Some(fault(
                     ErrorCode::Host,
                     format!("the VM is short of memory ({level})"),
                 ));
                 self.emit(&mut inner, What::Engine, None);
+            }
+            AgentEvent::Guest(Event::SocketConnection { stdio, .. }) => {
+                // A program in a container connected to the engine's own socket (Testcontainers' Ryuk binds it):
+                // the stream is served as any client of the engine is.
+                let Some(agent) = self.lock().agent.clone() else {
+                    return;
+                };
+                if let Some(stream) = agent.open_stream(&stdio).ok().and_then(|s| s.unix()) {
+                    crate::serve::connection(self, stream);
+                }
             }
             AgentEvent::Gone => self.agent_gone(),
             // Events of protocol additions this engine does nothing with yet (a container's connection to the
@@ -183,7 +298,35 @@ impl<F: Fs> Engine<F> {
         self.emit(&mut inner, What::Engine, None);
     }
 
+    /// The idle reclaim: when the VM has had nothing running for a while and something ran since the last one.
+    fn schedule_reclaim(self: &Arc<Self>) {
+        let Some(idle) = self.config.reclaim_idle_ms else {
+            return;
+        };
+        let engine = Arc::clone(self);
+        self.timers.after(Duration::from_millis(idle), move || {
+            let quiet = {
+                let mut inner = engine.lock();
+                let quiet = inner.vm.holds() == 0 && inner.agent.is_some() && inner.touched;
+                if quiet {
+                    inner.touched = false;
+                }
+                quiet
+            };
+            // Nothing to take back from a VM at about a fresh one's footprint (seen: 99 MB -> 99 MB, 2 s of the
+            // VM's CPU, again and again after every `docker run --rm` on a VM that had just booted).
+            let fresh = u64::from(engine.config.memory_mb) / 20;
+            let held = engine.vmm.status().map_or(0, |s| s.footprint_bytes >> 20);
+            if quiet && held > fresh + 48 {
+                engine.reclaim(super::reclaim::FLOOR_MB, false);
+            }
+        });
+    }
+
     pub(crate) fn schedule_vm_tick(self: &Arc<Self>) {
+        if self.lock().vm.holds() == 0 {
+            self.schedule_reclaim();
+        }
         let Some(at) = self.lock().vm.deadline() else {
             return;
         };
@@ -236,6 +379,7 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// `wake-failed`.
     pub fn wake(self: &Arc<Self>) -> Result<EngineView, Fault> {
+        self.because("control: engine.wake");
         self.agent()?;
         Ok(self.engine_view())
     }
@@ -310,6 +454,10 @@ impl<F: Fs> Engine<F> {
                 inner.agent.is_some(),
             )
         };
+        let (calibration, last_reclaim) = {
+            let inner = self.lock();
+            (inner.calibration.clone(), inner.last_reclaim)
+        };
         let footprint_bytes = if awake {
             self.vmm.status().map_or(0, |s| s.footprint_bytes)
         } else {
@@ -323,6 +471,9 @@ impl<F: Fs> Engine<F> {
             running: u32::try_from(running).unwrap_or(u32::MAX),
             sleeps_at_ms,
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            wakes_in_ms: calibration.wakes_in_ms(),
+            warm_bytes: calibration.warm_bytes,
+            last_reclaim,
         }
     }
 
@@ -385,10 +536,29 @@ impl<F: Fs> Engine<F> {
     }
 
     /// Before the daemon exits with a warm VM: the VM is told when to stop by itself.
+    ///
+    /// A VM that holds something (a running container), or whose warm window is "never", is left with no
+    /// deadline: the next daemon takes it over. One not up yet gets a whole window from now. Never "now": a
+    /// deadline is not a way to stop a VM (stopping is done by a daemon that is connected).
     pub fn hand_over(&self) {
-        let deadline = self.lock().vm.deadline();
-        if self.lock().agent.is_some() {
-            self.vmm.set_deadline(Some(deadline.unwrap_or_else(now_ms)));
+        let (deadline, window, holds, connected) = {
+            let inner = self.lock();
+            (
+                inner.vm.deadline(),
+                inner.vm.window(),
+                inner.vm.holds(),
+                inner.agent.is_some(),
+            )
+        };
+        if !connected || holds > 0 {
+            return;
+        }
+        let at = deadline.or_else(|| window.map(|w| now_ms().saturating_add(w)));
+        if let Some(at) = at {
+            // A deadline already past (the policy would have stopped the VM at its next tick) is moved ten
+            // seconds on: never "now", which would start a shutdown that a daemon starting this instant meets.
+            self.vmm
+                .set_deadline(Some(at.max(now_ms().saturating_add(10_000))));
         }
     }
 

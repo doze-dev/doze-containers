@@ -9,7 +9,7 @@ use doze_fs::fs::Fs;
 use doze_oci::ImageConfig;
 use doze_runspec::{ContainerRequest, Facts, Host, Mount, RunPlan};
 
-use super::{CreateSpec, Engine, fault, host, hub};
+use super::{CreateSpec, Engine, binds, fault, host, hub};
 use crate::agent::Agent;
 use crate::state::{ContainerRecord, ImageRecord, Phase, images};
 use crate::util::{made_up_name, now_ms, random_hex};
@@ -77,7 +77,7 @@ impl<F: Fs> Engine<F> {
             return Ok(Arc::clone(config));
         }
         let bytes = self
-            .blobs
+            .blobs()
             .read(&image.config, doze_oci::MAX_CONFIG_BYTES)
             .map_err(host)?;
         let config = Arc::new(ImageConfig::parse(&bytes).map_err(host)?);
@@ -104,6 +104,46 @@ impl<F: Fs> Engine<F> {
         RunPlan::new(&config, request, &host, facts).map_err(|e| refused(&e))
     }
 
+    /// Anonymous volumes, as Docker has them: every volume mount without a name (`-v /path`) and every `VOLUME`
+    /// of the image that nothing is mounted over gets a volume of its own under a name the engine draws (64 hex
+    /// digits). The names are put in the request, so the plan and the agent see named volumes only; the list
+    /// comes back for the container's record (`rm -v` removes them).
+    fn name_anonymous(
+        &self,
+        image: &ImageRecord,
+        request: &mut ContainerRequest,
+    ) -> Result<Vec<String>, Fault> {
+        let config = self.image_config(image)?;
+        let mut named = Vec::new();
+        for target in config.config.volumes.keys() {
+            let covered = request
+                .mounts
+                .iter()
+                .any(|m| m.target().trim_end_matches('/') == target.trim_end_matches('/'))
+                || request.tmpfs.contains_key(target);
+            if !covered {
+                request.mounts.push(Mount::Volume {
+                    name: None,
+                    target: target.clone(),
+                    read_only: false,
+                    nocopy: false,
+                    subpath: None,
+                });
+            }
+        }
+        for mount in &mut request.mounts {
+            if let Mount::Volume {
+                name: name @ None, ..
+            } = mount
+            {
+                let drawn = random_hex(32).map_err(host)?;
+                *name = Some(drawn.clone());
+                named.push(drawn);
+            }
+        }
+        Ok(named)
+    }
+
     /// `container.create`: checked as far as it can be without the VM, and stored.
     ///
     /// # Errors
@@ -121,6 +161,9 @@ impl<F: Fs> Engine<F> {
                 format!("No such image: {}", spec.image),
             )
         })?;
+        let mut spec = spec;
+        let anonymous = self.name_anonymous(&image, &mut spec.request)?;
+        binds::resolve(&mut spec.request, &spec.bind_must_exist)?;
         self.plan_for(&id, &image, &spec.request)?;
         let mut inner = self.lock();
         let name = pick_name(&inner, &id, spec.name)?;
@@ -145,13 +188,19 @@ impl<F: Fs> Engine<F> {
             user_stopped: false,
             ticket: None,
             bound: Vec::new(),
-            anonymous_volumes: Vec::new(),
+            anonymous_volumes: anonymous.clone(),
             docker: spec.docker,
         };
         inner
             .store
             .put_container(record.clone(), true)
             .map_err(host)?;
+        for name in &anonymous {
+            super::volumes::remember(&mut inner, name).map_err(host)?;
+            if let Some(volume) = inner.store.volumes.get_mut(name) {
+                volume.anonymous = true;
+            }
+        }
         for mount in &record.request.mounts {
             if let Mount::Volume {
                 name: Some(name), ..
@@ -211,9 +260,23 @@ impl<F: Fs> Engine<F> {
         })?;
         let plan = self.plan_for(id, &image, &record.request)?;
         let health = plan.process.health.clone();
-        let agent = self.agent()?;
+        // Counted before the wake, so the wake knows a start waits on it (its stages run on into the start's).
+        self.lock().starting += 1;
+        let agent = match self.agent() {
+            Ok(agent) => agent,
+            Err(fault) => {
+                let mut inner = self.lock();
+                inner.starting = inner.starting.saturating_sub(1);
+                return Err(fault);
+            }
+        };
         self.refresh_clock(&agent);
+        self.before_start();
         let started = self.networked(&agent, &record, &image, plan);
+        {
+            let mut inner = self.lock();
+            inner.starting = inner.starting.saturating_sub(1);
+        }
         match started {
             Ok((ticket, pid, embedded_dns)) => {
                 let (record, generation) = self.record_started(id, &ticket, pid, by_policy)?;
@@ -308,6 +371,7 @@ impl<F: Fs> Engine<F> {
         image: &ImageRecord,
         plan: RunPlan,
     ) -> Result<(StreamTicket, u32, bool), Fault> {
+        self.share_binds(agent, &record.request)?;
         let net = self.net_join(agent, record, &self.ports_of(record, image))?;
         let embedded_dns = net.dns.is_some();
         let opened = self.open_ports(&record.id, &record.name, &net.published);
@@ -355,6 +419,7 @@ impl<F: Fs> Engine<F> {
         runtime.started = Some(Instant::now());
         let generation = runtime.generation;
         let _ = inner.vm.hold(now_ms());
+        inner.touched = true;
         inner
             .store
             .put_container(record.clone(), false)

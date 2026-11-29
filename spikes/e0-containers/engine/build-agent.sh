@@ -1,7 +1,6 @@
 #!/bin/sh
-# Builds out/doze-guest and out/initramfs.cpio: a COPY of the agent (crates/doze-guest and the crates it needs, as
-# they are in the working tree right now) with agent-virtiofs.patch applied, for the engine's VM runs until the
-# two changes of LAYERS.md are in the agent proper. The copy is in out/agent-ws, a workspace of its own, so a
+# Builds out/doze-guest and out/initramfs.cpio: the agent as of the last commit (crates/doze-guest and the crates it
+# needs), unpatched: the two changes LAYERS.md asked for are in the agent proper since 33bb48112. The copy is in out/agent-ws, a workspace of its own, so a
 # half-edited agent in the real tree does not break a later engine run: build once, keep the binary.
 # Nothing in crates/doze-containers' tests uses this.
 set -eu
@@ -26,27 +25,6 @@ open(sys.argv[2], "w").write('[workspace]\nresolver = "3"\nmembers = ["crates/*"
 PY
 (cd "$repo" && git show "$rev:Cargo.lock") > "$ws/Cargo.lock"
 cp "$repo/clippy.toml" "$ws/" 2>/dev/null || true
-python3 - "$here/agent-virtiofs.patch" "$ws" <<'PY'
-# The patch is applied by text (each hunk: the lines with ' ' and '-' are found, and replaced by ' ' and '+'),
-# so it survives line numbers moving while the agent's author works.
-import sys
-patch, ws = open(sys.argv[1]).read().split("\n"), sys.argv[2]
-path, hunks, cur = None, {}, None
-for line in patch:
-    if line.startswith("+++ b/"): path = line[6:]; hunks[path] = []
-    elif line.startswith("--- "): pass
-    elif line.startswith("@@"): cur = []; hunks[path].append(cur)
-    elif cur is not None and line and line[0] in " +-": cur.append(line)
-for path, hs in hunks.items():
-    text = open(f"{ws}/{path}").read()
-    for h in hs:
-        old = "\n".join(l[1:] for l in h if l[0] in " -")
-        new = "\n".join(l[1:] for l in h if l[0] in " +")
-        if old not in text: sys.exit(f"{path}: a hunk no longer applies:\n{old}")
-        text = text.replace(old, new, 1)
-    open(f"{ws}/{path}", "w").write(text)
-    print("patched", path)
-PY
 export CARGO_TARGET_DIR="$here/out/agent-target"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/host: //p')/bin/rust-lld"
 (cd "$ws" && cargo build -q -p doze-guest --release --target aarch64-unknown-linux-musl --offline)

@@ -318,6 +318,31 @@ fn simple(client: &mut Client, op: Op, quiet: bool) -> Result<u8, String> {
     Ok(0)
 }
 
+/// What a wake costs on this machine: three cold wakes and the warm footprint, which the engine keeps (and goes
+/// on refreshing from real wakes) for `engine status` to quote.
+fn calibrate(client: &mut Client) -> Result<u8, String> {
+    for _ in 0..3 {
+        client.call(Op::EngineStop).map_err(|f| said(&f))?;
+        let began = std::time::Instant::now();
+        client.call(Op::EngineWake).map_err(|f| said(&f))?;
+        println!("woke in {} ms", began.elapsed().as_millis());
+    }
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    match client.call(Op::EngineStatus).map_err(|f| said(&f))? {
+        Answer::Engine(view) => {
+            let wake = view
+                .wakes_in_ms
+                .map_or("unknown".to_owned(), |ms| format!("about {ms} ms"));
+            let warm = view
+                .warm_bytes
+                .map_or("unknown".to_owned(), |b| format!("about {} MB", b >> 20));
+            println!("wakes in {wake} on this Mac; holds {warm} while warm");
+            Ok(0)
+        }
+        other => Err(format!("unexpected answer {other:?}")),
+    }
+}
+
 fn first(f: &Flags) -> Result<String, String> {
     f.rest
         .first()
@@ -428,6 +453,7 @@ fn more(client: &mut Client, name: &str, f: &Flags) -> Result<u8, String> {
             Some("status") => simple(client, Op::EngineStatus, false),
             Some("wake") => simple(client, Op::EngineWake, false),
             Some("stop") => simple(client, Op::EngineStop, false),
+            Some("calibrate") => calibrate(client),
             Some("data-dir") => {
                 println!(
                     "{}",

@@ -23,6 +23,7 @@ ALPINE = "public.ecr.aws/docker/library/alpine:3.20"
 PG = "public.ecr.aws/docker/library/postgres:16"
 LONG = "--long" in sys.argv
 results = []
+print("uptime at the start:", subprocess.run(["uptime"], capture_output=True, text=True).stdout.strip(), flush=True)
 
 def dzc(*args, check=True, daemon_args="--idle-exit-secs never"):
     e = dict(env, DOZE_CONTAINERS_DAEMON_ARGS=daemon_args)
@@ -30,6 +31,14 @@ def dzc(*args, check=True, daemon_args="--idle-exit-secs never"):
     if check and p.returncode != 0:
         raise SystemExit(f"dzc {' '.join(args)}: {p.stderr}")
     return p
+
+# Each cold run starts and stops a VM, which creates and removes a network interface on the Mac (the VM's NAT
+# device): at most one VM start per 10 s, so that the Mac's network configuration is not churned.
+last_start = [0.0]
+def spaced():
+    wait = 10 - (time.time() - last_start[0])
+    if wait > 0: time.sleep(wait)
+    last_start[0] = time.time()
 
 def timed(*args, **kw):
     t = time.perf_counter()
@@ -92,16 +101,25 @@ gate("zero processes when idle", not ours, f"{len(ours)} processes of ours with 
 # ---- cold, with no daemon either (the daemon is started by dzc, as launchd would start it)
 cold_all = []
 for _ in range(10):
-    dzc("engine", "stop"); kill_daemon()
+    dzc("engine", "stop"); kill_daemon(); spaced()
     cold_all.append(timed("run", "--rm", ALPINE, "echo", "hi"))
 print("      cold, no daemon and no VM -> output:", stats(cold_all), flush=True)
 
 # ---- cold wake: daemon running, VM stopped
 cold = []
 for _ in range(10):
-    dzc("engine", "stop")
+    dzc("engine", "stop"); spaced()
     cold.append(timed("run", "--rm", ALPINE, "echo", "hi"))
-gate("cold wake at most 400 ms", statistics.median(cold) <= 400, "VM stopped -> `echo hi` printed and exited: " + stats(cold))
+# D20 (UX section 8): the cold wake is the platform's cost and is not gated as a number. The gate is "not slower
+# than the previous build": the last run's median is kept in out/, and this run may not be more than 20% over it
+# (the spread between two runs of the same build on this shared machine is that large).
+previous_path = here + "/out/gates-previous.json"
+previous = json.load(open(previous_path)) if os.path.exists(previous_path) else {}
+median = statistics.median(cold)
+print("      cold wake (a measurement): VM stopped -> `echo hi` printed and exited: " + stats(cold), flush=True)
+was = previous.get("cold_median_ms")
+gate("cold wake not slower than the previous build", was is None or median <= was * 1.2, f"median {median:.0f} ms now, {was if was is None else round(was)} ms in the previous run")
+json.dump({"cold_median_ms": median, "at": time.strftime("%Y-%m-%d %H:%M")}, open(previous_path, "w"))
 # where a cold start's time goes: the daemon logs the stages of each wake (the last ten are these runs')
 stages = {}
 for line in open(RUN + "/daemon.log").read().splitlines()[-200:]:
@@ -134,13 +152,16 @@ tool, own = vm_footprint()
 gate("warm VM footprint at most 300 MB", tool <= 300, f"`footprint` of the helper and the VM's process: {tool:.0f} MB (the helper's own report: {own:.0f} MB), nothing running, 3 s after boot")
 rss = daemon_rss_mb()
 gate("daemon resident at most 20 MB", rss <= 20, f"ps RSS {rss:.1f} MB with the VM awake")
-dzc("run", "-d", "--name", "doze-engine-gate-pg", "-e", "POSTGRES_PASSWORD=x", PG); time.sleep(6)
+dzc("run", "-d", "--name", "doze-engine-gate-pg", "-e", "POSTGRES_PASSWORD=x", PG); time.sleep(8)
 tool, _ = vm_footprint()
-print(f"      with postgres:16 running (6 s after start): VM footprint {tool:.0f} MB, daemon RSS {daemon_rss_mb():.1f} MB", flush=True)
+gate("one postgres under 300 MB", tool <= 300, f"VM footprint {tool:.0f} MB with postgres:16 running (8 s after start); daemon RSS {daemon_rss_mb():.1f} MB")
 dzc("rm", "-f", "doze-engine-gate-pg")
+removed, _ = vm_footprint()
+time.sleep(25)  # the engine's idle reclaim: 10 s of nothing running, then the balloon until the footprint settles
 tool, _ = vm_footprint()
-print(f"      after postgres was removed: VM footprint {tool:.0f} MB (the guest gives nothing back)", flush=True)
-
+status = json.loads(dzc("engine", "status").stdout)["engine"]
+last = status.get("last_reclaim") or {}
+gate("idle-warm under 150 MB after the reclaim", tool <= 150, f"{removed:.0f} MB when postgres was removed, {tool:.0f} MB 25 s later; the engine's last reclaim: {last.get('before_bytes', 0) >> 20} -> {last.get('after_bytes', 0) >> 20} MB in {last.get('took_ms', 0)} ms")
 # ---- the macOS idle penalty
 for secs in [30] + ([300] if LONG else []):
     dzc("engine", "stop"); dzc("engine", "wake"); time.sleep(secs)
@@ -148,5 +169,6 @@ for secs in [30] + ([300] if LONG else []):
     print(f"      after the VM sat idle for {secs} s: first run {first:.0f} ms, the next {second:.0f} ms", flush=True)
 
 dzc("engine", "stop"); kill_daemon()
+print("uptime at the end:", subprocess.run(["uptime"], capture_output=True, text=True).stdout.strip(), flush=True)
 failed = [n for n, ok, _ in results if not ok]
 print("\nGATES:", "all pass" if not failed else "FAILED: " + "; ".join(failed))

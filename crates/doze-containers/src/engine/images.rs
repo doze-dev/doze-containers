@@ -96,23 +96,20 @@ impl<F: Fs> Engine<F> {
             .pulling
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(held) = self.held_without_asking(&parsed) {
+        // Only an image of the platform asked for is a reason not to ask (`--platform` moves the name).
+        if let Some(held) = self
+            .held_without_asking(&parsed)
+            .filter(|h| h.platform.arch == platform.arch)
+        {
             return Ok(held);
         }
-        let known = read_file(&self.fs, &self.config.state().join("diffids.json")).map_err(host)?;
-        let mut converter = Converter {
-            engine: self,
-            layers_dir: self.config.layers(),
-            diff_ids: known
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default(),
-            done: Vec::new(),
-            dirs: None,
-            failed: None,
-        };
+        let mut converter = self.converter()?;
         let via = Via(&*self.transport);
-        let pulled =
-            Puller::new(&via, &self.blobs).pull(&parsed, &platform, &mut |step| match step {
+        let pulled = Puller::new(&via, self.blobs()).pull_parallel(
+            &parsed,
+            &platform,
+            self.config.pull_workers,
+            &mut |step| match step {
                 Progress::Resolved { layers, bytes } => {
                     progress(PullEvent::Resolved { layers, bytes })
                 }
@@ -137,12 +134,154 @@ impl<F: Fs> Engine<F> {
                     });
                     converter.layer(&digest, progress);
                 }
-            });
+            },
+        );
         let pulled = pulled.map_err(|e| pull_fault(&e))?;
         if let Some(why) = converter.failed {
             return Err(why);
         }
         self.pulled(reference, &parsed, pulled, converter.done)
+    }
+
+    /// A converter that knows which layers were converted before.
+    fn converter(&self) -> Result<Converter<'_, F>, Fault> {
+        let known = read_file(&self.fs, &self.config.state().join("diffids.json")).map_err(host)?;
+        Ok(Converter {
+            engine: self,
+            layers_dir: self.config.layers(),
+            diff_ids: known
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default(),
+            done: Vec::new(),
+            dirs: None,
+            failed: None,
+        })
+    }
+
+    /// An image whose documents and layers are all in the store already (it was pushed to the engine's registry,
+    /// or loaded) is made runnable: its layers are converted and it is recorded under `reference`. Nothing is
+    /// fetched.
+    ///
+    /// # Errors
+    /// `not-found` if something of it is not in the store; `registry` if it is not an image for this platform.
+    pub fn adopt_image(&self, reference: &str, top: &Digest) -> Result<ImageRecord, Fault> {
+        use doze_oci::{ImageConfig, Manifest};
+        let parsed: Reference = reference
+            .parse()
+            .map_err(|_| fault(ErrorCode::Invalid, "invalid reference format"))?;
+        let _one = self
+            .pulling
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let read = |digest: &Digest| {
+            self.blobs()
+                .read(digest, doze_oci::MAX_MANIFEST_BYTES)
+                .map_err(|e| fault(ErrorCode::NotFound, e.to_string()))
+        };
+        let registry = |e: doze_oci::Error| fault(ErrorCode::Registry, e.to_string());
+        let (manifest_digest, manifest) =
+            match Manifest::parse(&read(top)?, None).map_err(registry)? {
+                Manifest::Image(manifest) => (top.clone(), manifest),
+                Manifest::Index(index) => {
+                    let chosen = index.select(&Platform::host_linux()).ok_or_else(|| {
+                        fault(
+                            ErrorCode::Registry,
+                            "no image for this platform in the index",
+                        )
+                    })?;
+                    match Manifest::parse(&read(&chosen.digest)?, None).map_err(registry)? {
+                        Manifest::Image(manifest) => (chosen.digest.clone(), manifest),
+                        Manifest::Index(_) => {
+                            return Err(fault(ErrorCode::Registry, "an index inside an index"));
+                        }
+                    }
+                }
+            };
+        let config = ImageConfig::parse(&read(&manifest.config.digest)?).map_err(registry)?;
+        let mut converter = self.converter()?;
+        for layer in &manifest.layers {
+            converter.layer(&layer.digest, &mut |_| {});
+        }
+        if let Some(why) = converter.failed {
+            return Err(why);
+        }
+        let pulled = doze_oci::Pulled {
+            top: top.clone(),
+            manifest_digest,
+            manifest,
+            config,
+        };
+        self.pulled(reference, &parsed, pulled, converter.done)
+    }
+
+    /// A manifest was pushed to the engine's registry: the image is made runnable under the name it was pushed
+    /// as. A manifest that is not a runnable image here (another platform, an artifact) stays in the registry.
+    pub fn pushed(&self, host: &str, name: &str, reference: &str, digest: &str) {
+        let Ok(top) = digest.parse::<Digest>() else {
+            return;
+        };
+        let full = if reference.contains(':') {
+            format!("{host}/{name}@{reference}")
+        } else {
+            format!("{host}/{name}:{reference}")
+        };
+        let _ = self.adopt_image(&full, &top);
+    }
+
+    /// The registry is about to be asked whether a repository has a blob: if it is a blob of one of the engine's
+    /// images, the repository is given it, so that a push of an image the engine has sends no layer.
+    pub fn offer_blob(&self, name: &str, digest: &str) {
+        let Ok(digest) = digest.parse::<Digest>() else {
+            return;
+        };
+        let held = self
+            .lock()
+            .store
+            .images
+            .iter()
+            .any(|i| i.config == digest || i.layers.iter().any(|l| l.blob == digest));
+        if !held
+            || !matches!(self.blobs().size(&digest), Ok(Some(_)))
+            || self.registry.create_repository(name).is_err()
+        {
+            return;
+        }
+        // The registry's own link file (`doze-registry`'s layout notes): `repos/<sha256 of the name>/blobs/<algorithm>.<hex>`.
+        let repo = Digest::of(name.as_bytes());
+        let link = self
+            .config
+            .store()
+            .join("repos")
+            .join(repo.hex())
+            .join("blobs")
+            .join(format!("{}.{}", digest.algorithm().name(), digest.hex()));
+        if self.fs.stat(&link).is_err() {
+            let text = format!("{{\"linkedMs\":{}}}", now_ms());
+            let _ = doze_fs::fs::write_durably(&self.fs, &link, text.as_bytes());
+        }
+    }
+
+    /// The digests the registry's repositories link, as blobs or as manifests: what garbage collection must keep
+    /// beside what the engine's own images name.
+    pub(crate) fn registry_links(
+        fs: &F,
+        store: &std::path::Path,
+    ) -> std::collections::BTreeSet<String> {
+        let mut linked = std::collections::BTreeSet::new();
+        let repos = store.join("repos");
+        for repo in fs.list_dir(&repos).unwrap_or_default() {
+            for kind in ["blobs", "manifests"] {
+                for link in fs
+                    .list_dir(&repos.join(&repo.name).join(kind))
+                    .unwrap_or_default()
+                {
+                    if !link.name.ends_with(".tmp") {
+                        linked.insert(link.name.replacen('.', ":", 1));
+                    }
+                }
+            }
+        }
+        linked
     }
 
     /// A pull has everything: the layers converted are checked against the config, and the image is recorded.
@@ -314,7 +453,13 @@ impl<F: Fs> Engine<F> {
         inner.store.save_images().map_err(host)?;
         if last {
             inner.configs.remove(&image.config.to_string());
-            settle(&mut inner.store, &self.blobs, &self.config.layers(), true).map_err(host)?;
+            settle(
+                &mut inner.store,
+                self.blobs(),
+                &self.config.layers(),
+                Some(&Self::registry_links(&self.fs, &self.config.store())),
+            )
+            .map_err(host)?;
         }
         for (deleted, what) in &happened {
             let action = if *deleted { "delete" } else { "untag" };

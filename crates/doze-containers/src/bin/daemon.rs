@@ -1,7 +1,7 @@
 //! `doze-containersd`: the Doze Containers engine daemon.
 //!
 //! ```text
-//! doze-containersd --data DIR --run DIR --assets DIR [--memory MB] [--cpus N] [--warm-secs N]
+//! doze-containersd --data DIR --run DIR --assets DIR [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--heartbeat-ms N]
 //!                  [--idle-exit-secs N|never] [--no-net] [--inherit]
 //! ```
 //!
@@ -56,6 +56,12 @@ fn config(args: &[String]) -> Result<Config, String> {
     if let Some(cpus) = number("--cpus")? {
         config.cpus = u32::try_from(cpus).unwrap_or(config.cpus);
     }
+    if let Some(ms) = number("--heartbeat-ms")? {
+        config.heartbeat_ms = Some(ms).filter(|ms| *ms > 0);
+    }
+    if let Some(n) = number("--pull-workers")? {
+        config.pull_workers = usize::try_from(n).unwrap_or(4).max(1);
+    }
     if let Some(secs) = number("--warm-secs")? {
         config.warm_ms = secs * 1000;
     }
@@ -65,6 +71,21 @@ fn config(args: &[String]) -> Result<Config, String> {
         None => {}
     }
     config.net = !args.iter().any(|a| a == "--no-net");
+    match option(args, "--reclaim-idle-secs").as_deref() {
+        Some("never") => config.reclaim_idle_ms = None,
+        Some(_) => config.reclaim_idle_ms = number("--reclaim-idle-secs")?.map(|s| s * 1000),
+        None => {}
+    }
+    if let Some(ms) = number("--waking-page-ms")? {
+        config.waking_page_ms = ms;
+    }
+    match option(args, "--registry-port").as_deref() {
+        Some("off") => config.registry_port = None,
+        Some(_) => {
+            config.registry_port = number("--registry-port")?.and_then(|p| u16::try_from(p).ok())
+        }
+        None => {}
+    }
     Ok(config)
 }
 
@@ -80,6 +101,27 @@ fn listeners(config: &Config, inherit: bool) -> std::io::Result<Vec<UnixListener
         all.push(UnixListener::bind(&path)?);
     }
     Ok(all)
+}
+
+/// The engine's own registry, on loopback only. A port that is taken is said and is not fatal.
+fn serve_registry(config: &Config, engine: &Arc<Engine<RealFs>>) -> Result<(), String> {
+    if let Some(port) = config.registry_port {
+        // The engine's own registry, on loopback only. A port that is taken is said and is not fatal.
+        match std::net::TcpListener::bind(("127.0.0.1", port)) {
+            Ok(listener) => {
+                let engine = Arc::clone(engine);
+                std::thread::Builder::new()
+                    .name("registry".into())
+                    .stack_size(128 * 1024)
+                    .spawn(move || doze_containers::registry::serve(&engine, &listener))
+                    .map_err(|e| e.to_string())?;
+            }
+            Err(e) => {
+                eprintln!("doze-containersd: the registry is not served: 127.0.0.1:{port}: {e}")
+            }
+        }
+    }
+    Ok(())
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -101,6 +143,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let transport = Box::new(doze_containers::transport::Https::new());
     let engine = Engine::open(config.clone(), RealFs, vmm, transport)
         .map_err(|e| format!("cannot open the state: {e}"))?;
+    engine.set_upload(Box::new(doze_containers::transport::Https::new()));
     let listeners = listeners(&config, inherit).map_err(|e| format!("cannot listen: {e}"))?;
     for listener in listeners {
         let engine = Arc::clone(&engine);
@@ -110,6 +153,7 @@ fn run(args: &[String]) -> Result<(), String> {
             .spawn(move || doze_containers::serve::accept(&engine, &listener))
             .map_err(|e| e.to_string())?;
     }
+    serve_registry(&config, &engine)?;
     let resuming = Arc::clone(&engine);
     std::thread::Builder::new()
         .name("resume".into())

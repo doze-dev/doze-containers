@@ -304,3 +304,137 @@ fn the_event_log_is_bounded_and_answers_since() {
     assert!(reopened.since(0).len() <= crate::state::KEPT);
     let _ = Store::open(SimFs::new(), dir).unwrap();
 }
+
+/// Pushes the engine's image to its own registry as `app:1` without a wire: the repository is offered each blob
+/// (as the registry's listener does before a `HEAD`), then the manifest is put.
+fn push_to_own_registry(engine: &crate::engine::Engine<SimFs>) -> Option<doze_oci::Digest> {
+    let image = engine.image(IMAGE).ok()?;
+    for blob in image.layers.iter().map(|l| &l.blob).chain([&image.config]) {
+        engine.offer_blob("app", &blob.to_string());
+    }
+    let manifest = engine.blob(&image.digest).ok()?;
+    let request = doze_registry::Request::new(doze_registry::Method::Put, "/v2/app/manifests/1")
+        .header("Content-Type", doze_oci::OCI_MANIFEST)
+        .body(&manifest[..]);
+    (engine.registry.handle(request).status == 201).then_some(image.digest)
+}
+
+/// Everything the registry's tag `app:1` needs is in the store, if the tag is there at all.
+fn registry_is_whole(engine: &crate::engine::Engine<SimFs>) -> bool {
+    use std::io::Read;
+    let got = engine.registry.handle(doze_registry::Request::new(
+        doze_registry::Method::Get,
+        "/v2/app/manifests/1",
+    ));
+    if got.status != 200 {
+        return true;
+    }
+    let mut bytes = Vec::new();
+    got.body.into_reader().read_to_end(&mut bytes).unwrap();
+    let doze_oci::Manifest::Image(manifest) = doze_oci::Manifest::parse(&bytes, None).unwrap()
+    else {
+        return false;
+    };
+    manifest
+        .layers
+        .iter()
+        .map(|l| &l.digest)
+        .chain([&manifest.config.digest])
+        .all(|d| engine.blob_size(d).is_some())
+}
+
+#[test]
+fn one_rule_keeps_what_the_engine_or_its_registry_refers_to_across_a_power_cut() {
+    // Without a cut: the image is pushed (no blob is written again), removed from the engine, and still whole in
+    // the registry, from which it becomes runnable again with nothing fetched.
+    let fs = SimFs::new();
+    let world = Arc::new(World::default());
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let blobs = fs.names(&config().store().join("blobs/sha256")).len();
+    let digest = push_to_own_registry(&engine).expect("the push is accepted");
+    assert_eq!(
+        fs.names(&config().store().join("blobs/sha256")).len(),
+        blobs,
+        "a push of what the engine has writes no blob"
+    );
+    engine.remove_image(IMAGE, false).unwrap();
+    assert!(
+        engine.images().is_empty() && registry_is_whole(&engine),
+        "the registry's image outlives the engine's name for it"
+    );
+    assert_eq!(
+        engine
+            .adopt_image("localhost:5050/app:1", &digest)
+            .unwrap()
+            .layers
+            .len(),
+        1,
+        "and runs again without a pull"
+    );
+    engine.remove_image("localhost:5050/app:1", false).unwrap();
+    assert!(registry_is_whole(&engine));
+    // With a cut after every disk operation of push-then-remove: whatever the registry still names is whole.
+    let script = |fs: &SimFs| {
+        let world = Arc::new(World::default());
+        let Ok(engine) = crate::engine::Engine::open(
+            config(),
+            fs.clone(),
+            Arc::new(crate::testkit::FakeVmm(world)),
+            Box::new(crate::testkit::Registry::new("no")),
+        ) else {
+            return;
+        };
+        if engine.pull(IMAGE, None, &mut |_| {}).is_ok() && push_to_own_registry(&engine).is_some()
+        {
+            let _ = engine.remove_image(IMAGE, false);
+        }
+    };
+    let total = {
+        let fs = SimFs::new();
+        script(&fs);
+        fs.ops()
+    };
+    for stop in (0..=total).step_by(3) {
+        let fs = SimFs::new();
+        fs.halt_after(stop);
+        script(&fs);
+        let (data, names) = CUTS[(stop % 6) as usize];
+        let after = fs.power_cut(Cut {
+            data,
+            names,
+            seed: stop,
+        });
+        let engine = crate::testkit::engine(&after, &Arc::new(World::default()), config());
+        assert!(
+            registry_is_whole(&engine),
+            "stop {stop}: the registry names a blob that is gone"
+        );
+        sound(&after);
+    }
+}
+
+#[test]
+fn a_saved_image_loads_back_runnable_after_it_was_removed() {
+    let fs = SimFs::new();
+    let world = Arc::new(World::default());
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let before = engine.image(IMAGE).unwrap();
+    let mut archive = Vec::new();
+    engine.save(&[IMAGE.to_owned()], &mut archive).unwrap();
+    assert_eq!(archive.len() % 512, 0, "a whole tar");
+    engine.remove_image(IMAGE, false).unwrap();
+    assert!(engine.images().is_empty());
+    let loaded = engine.load(&mut archive.as_slice()).unwrap();
+    assert_eq!(loaded.len(), 1);
+    let after = engine.image(IMAGE).unwrap();
+    assert_eq!(after.digest, before.digest, "the same manifest");
+    engine
+        .create(CreateSpec {
+            image: IMAGE.into(),
+            ..CreateSpec::default()
+        })
+        .unwrap();
+    assert!(engine.load(&mut &b"not a tar at all"[..]).is_err());
+}

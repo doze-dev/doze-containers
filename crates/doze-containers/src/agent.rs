@@ -36,6 +36,11 @@ pub trait Duplex: Read + Write + Send {
     fn close_write(&self);
     /// Ends both directions, waking a thread blocked on a read.
     fn close(&self);
+    /// The connection as a Unix socket, when it is one: what a stream must be to be served as a client of the
+    /// engine's own API (a container that bound the engine's socket).
+    fn unix(&self) -> Option<UnixStream> {
+        None
+    }
 }
 
 impl Duplex for UnixStream {
@@ -47,6 +52,9 @@ impl Duplex for UnixStream {
     }
     fn close(&self) {
         let _ = self.shutdown(Shutdown::Both);
+    }
+    fn unix(&self) -> Option<UnixStream> {
+        self.try_clone().ok()
     }
 }
 

@@ -108,24 +108,65 @@ impl<F: Fs> Engine<F> {
     /// What the VM's own interface got from the Mac: its address, the router (which is the Mac) and the
     /// resolvers. The lease arrives some 100 to 500 ms after the VM starts, on the Mac's schedule; a start that
     /// comes before it waits for it here, once, for at most two seconds, and goes on without if there is none.
-    fn uplink(&self, agent: &Arc<dyn Agent>) -> UplinkInfo {
+    fn uplink(self: &Arc<Self>, agent: &Arc<dyn Agent>) -> UplinkInfo {
         if let Some(known) = self.lock().uplink.clone() {
             return known;
         }
+        // The lease of the last boot, if there was one: the Mac gives the same router and resolvers every time,
+        // so a container is started with those at once and the real lease is looked at when it comes. Only the
+        // very first boot of a data directory waits (D20: nothing waits on DHCP that need not).
+        let path = self.config.state().join("uplink.json");
+        let cached: Option<UplinkInfo> = doze_fs::fs::read_file(&self.fs, &path)
+            .ok()
+            .flatten()
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        if let Some(cached) = cached.filter(|c| c.address.is_some() && self.config.net) {
+            self.lock().uplink = Some(cached.clone());
+            let (engine, agent) = (Arc::clone(self), Arc::clone(agent));
+            let _ = std::thread::Builder::new()
+                .name("lease".into())
+                .stack_size(128 * 1024)
+                .spawn(move || {
+                    let real = engine.await_lease(&agent);
+                    if real.address.is_some() {
+                        engine.lock().uplink = Some(real);
+                        // The VM's own address is in the rules: sent again only if it is not what was assumed.
+                        let _ = engine.firewall(&agent);
+                    }
+                });
+            return cached;
+        }
+        self.await_lease(agent)
+    }
+
+    /// Asks the agent for the lease until it has one (or has given up, or the VM has no network device), for at
+    /// most two seconds, and keeps it for the next boot.
+    fn await_lease(&self, agent: &Arc<dyn Agent>) -> UplinkInfo {
         let until = Instant::now() + Duration::from_secs(2);
         let mut last = UplinkInfo::default();
-        while !self.config.net || Instant::now() < until {
+        while Instant::now() < until {
             match agent.call(Op::Uplink) {
                 Ok(Answer::Uplink(info)) => last = info,
                 _ => break,
             }
-            if last.address.is_some() || last.failed.is_some() || last.interface.is_empty() {
+            if last.address.is_some()
+                || last.failed.is_some()
+                || last.interface.is_empty()
+                || !self.config.net
+            {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         if last.address.is_some() {
             self.lock().uplink = Some(last.clone());
+            if let Ok(bytes) = serde_json::to_vec(&last) {
+                let _ = doze_fs::fs::write_durably(
+                    &self.fs,
+                    &self.config.state().join("uplink.json"),
+                    &bytes,
+                );
+            }
         }
         last
     }
@@ -139,7 +180,20 @@ impl<F: Fs> Engine<F> {
                 .iter()
                 .filter_map(|u| u.address.map(|a| a.address()))
                 .collect();
-            let wanted = policy(&inner.store.net.state, &own);
+            // A port the Mac publishes on its loopback only is reached by the engine's relay over the VM's address:
+            // in the guest it is published on every address. The VM's address is reachable from this Mac alone
+            // (Virtualization.framework's NAT), and the Mac's listener keeps the binding the client asked for.
+            let mut state = inner.store.net.state.clone();
+            for published in &mut state.published {
+                if published.host_ip.is_loopback() {
+                    published.host_ip = if published.host_ip.is_ipv4() {
+                        std::net::Ipv4Addr::UNSPECIFIED.into()
+                    } else {
+                        std::net::Ipv6Addr::UNSPECIFIED.into()
+                    };
+                }
+            }
+            let wanted = policy(&state, &own);
             if inner.policy_sent.as_ref() == Some(&wanted) {
                 return Ok(());
             }
@@ -218,7 +272,7 @@ impl<F: Fs> Engine<F> {
     /// are in the order asked for), its published ports are bound in the state, and its plan is made. The agent
     /// has the bridges, the firewall and everyone else's names before the container exists.
     pub(crate) fn net_join(
-        &self,
+        self: &Arc<Self>,
         agent: &Arc<dyn Agent>,
         record: &ContainerRecord,
         ports: &[PortMapping],

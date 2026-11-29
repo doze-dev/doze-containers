@@ -94,18 +94,40 @@ fn update<F: Fs>(x: &mut Exchange<'_, F>, id: &str) -> Result<(), ApiError> {
         pids_limit: body.pids_limit.or(old.pids_limit),
         ..old.clone()
     };
-    let warnings = x
+    let mut warnings = x
         .engine
         .update(id, restart, Some(resources))
         .map_err(api_error)?;
+    // A running container is changed now: the agent writes the cgroup files that differ.
+    if x.engine.pid_of(&record.id) != 0 {
+        warnings.clear();
+        x.engine.update_running(&record.id).map_err(api_error)?;
+    }
     x.json(200, &json!({ "Warnings": warnings }))
 }
 
-fn create<F: Fs>(x: &mut Exchange<'_, F>, name: Option<String>) -> Result<(), ApiError> {
+fn create<F: Fs>(
+    x: &mut Exchange<'_, F>,
+    name: Option<String>,
+    platform: Option<&str>,
+) -> Result<(), ApiError> {
     let body: ContainerCreateRequest = x.parse()?;
     let raw = serde_json::from_slice(&x.body).unwrap_or_else(|_| json!({}));
     if body.config.image.is_empty() {
         return Err(ApiError::BadRequest("no image specified".to_owned()));
+    }
+    // `--platform` and an image here of another one: Moby's 404, on which the CLI pulls that platform (which
+    // takes the name) and asks again.
+    let wanted = platform
+        .filter(|p| !p.is_empty())
+        .and_then(|p| p.parse::<doze_oci::Platform>().ok());
+    if let (Some(wanted), Ok(image)) = (wanted, x.engine.image(&body.config.image))
+        && wanted.arch != image.platform.arch
+    {
+        return Err(ApiError::NotFound(format!(
+            "image with reference {} was found but does not match the specified platform: wanted {}/{}, actual: {}/{}",
+            body.config.image, wanted.os, wanted.arch, image.platform.os, image.platform.arch
+        )));
     }
     let spec = spec(name, &body, raw)?;
     let warnings: Vec<String> = Vec::new();
@@ -152,25 +174,18 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
 /// The 501 of each call the engine has nothing behind, saying what it waits for.
 fn absent(route: &Route) -> ApiError {
     match route {
-        Route::Build(_) | Route::Grpc | Route::Session => not_yet(
-            "builds",
-            "BuildKit run as a container, which needs container networking",
+        Route::Build(_) => ApiError::NotImplemented(
+            "Doze Containers does not run the legacy builder: build with buildx \
+             (`docker buildx create --name doze --driver docker-container --use`, then `docker buildx build`)"
+                .to_owned(),
         ),
-        Route::ContainerArchiveGet { .. }
-        | Route::ContainerArchiveHead { .. }
-        | Route::ContainerArchivePut { .. } => not_yet(
-            "`docker cp`",
-            "an agent request that reads and writes a container's files",
+        Route::Grpc | Route::Session => not_yet(
+            "BuildKit sessions on the engine's own socket",
+            "use buildx's docker-container driver, which runs BuildKit as a container here",
         ),
-        Route::ContainerExport { .. } | Route::ContainerChanges { .. } | Route::Commit(_) => {
-            not_yet(
-                "export, diff and commit",
-                "an agent request that reads a container's writable layer",
-            )
-        }
-        Route::ImageGet(_) | Route::ImageLoad(_) | Route::ImagePush { .. } => not_yet(
-            "image save, load and push",
-            "the engine's image store only pulls",
+        Route::Commit(_) => not_yet(
+            "commit",
+            "an image layer made from a container's writable layer: the agent reads it (`changes`, `export`); the engine does not make layers yet",
         ),
         _ => not_yet("this call", "nothing in the engine is behind it"),
     }
@@ -186,7 +201,7 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
                 .collect();
             x.json(200, &all)
         }
-        Route::ContainerCreate(params) => create(x, params.name),
+        Route::ContainerCreate(params) => create(x, params.name, params.platform.as_deref()),
         Route::ContainerInspect { id, .. } => {
             let record = engine.inspect(&id).map_err(api_error)?;
             x.json(200, &inspect::container(engine, &record))

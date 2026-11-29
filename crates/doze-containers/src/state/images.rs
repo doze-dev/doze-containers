@@ -154,7 +154,7 @@ pub fn settle<F: Fs>(
     state: &mut Store<F>,
     blobs: &BlobStore<F>,
     layers: &Path,
-    collect: bool,
+    collect: Option<&BTreeSet<String>>,
 ) -> io::Result<Settled> {
     let fs = state.fs().clone();
     let mut done = Settled::default();
@@ -177,9 +177,9 @@ pub fn settle<F: Fs>(
     if state.images.len() != before {
         state.save_images()?;
     }
-    if !collect {
+    let Some(linked) = collect else {
         return Ok(done);
-    }
+    };
     let used: BTreeSet<String> = state
         .images
         .iter()
@@ -197,7 +197,7 @@ pub fn settle<F: Fs>(
     }
     let used: BTreeSet<&Digest> = state.images.iter().flat_map(blobs_of).collect();
     for (digest, bytes) in blobs.list().map_err(io::Error::other)? {
-        if !used.contains(&digest) {
+        if !used.contains(&digest) && !linked.contains(&digest.to_string()) {
             blobs.remove(&digest).map_err(io::Error::other)?;
             done.bytes += bytes;
             done.blobs_removed.push(digest);

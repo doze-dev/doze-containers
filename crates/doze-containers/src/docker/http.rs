@@ -109,6 +109,8 @@ pub enum Body {
     Length(usize),
     /// Chunked transfer encoding.
     Chunked(Box<ChunkedDecoder>),
+    /// A streamed body of this many bytes still to come (no bound: it is never held in memory).
+    Long(u64),
 }
 
 impl Body {
@@ -138,8 +140,8 @@ impl Body {
     #[must_use]
     pub fn done(&self) -> bool {
         match self {
-            Self::None | Self::Length(0) => true,
-            Self::Length(_) => false,
+            Self::None | Self::Length(0) | Self::Long(0) => true,
+            Self::Length(_) | Self::Long(_) => false,
             Self::Chunked(decoder) => decoder.is_done(),
         }
     }
@@ -160,6 +162,14 @@ impl Body {
             Self::Chunked(decoder) => decoder
                 .push(input, out)
                 .map_err(|_| HttpError::Malformed("chunked body"))?,
+            Self::Long(left) => {
+                let take = usize::try_from(*left)
+                    .unwrap_or(usize::MAX)
+                    .min(input.len());
+                out.extend_from_slice(input.get(..take).unwrap_or_default());
+                *left -= take as u64;
+                take
+            }
         };
         if out.len() > MAX_BODY {
             Err(HttpError::TooLarge("request body"))
@@ -191,7 +201,11 @@ fn reason(status: u16) -> &'static str {
         101 => "UPGRADED",
         200 => "OK",
         201 => "Created",
+        202 => "Accepted",
         204 => "No Content",
+        206 => "Partial Content",
+        405 => "Method Not Allowed",
+        416 => "Range Not Satisfiable",
         304 => "Not Modified",
         400 => "Bad Request",
         404 => "Not Found",
@@ -235,20 +249,20 @@ impl<S: Read + Write> Conn<S> {
     /// # Errors
     /// The connection fails, ends inside a request, or carries something that is not one.
     pub fn request(&mut self) -> io::Result<Option<Request>> {
-        let bad = |e: HttpError| io::Error::new(io::ErrorKind::InvalidData, e);
-        let (head, used) = loop {
-            if let Some(found) = parse_head(&self.pending).map_err(bad)? {
-                break found;
-            }
-            if self.fill()? == 0 {
-                return if self.pending.is_empty() {
-                    Ok(None)
-                } else {
-                    Err(io::ErrorKind::UnexpectedEof.into())
-                };
-            }
+        let Some(head) = self.head()? else {
+            return Ok(None);
         };
-        self.pending.drain(..used);
+        let body = self.read_body(&head)?;
+        Ok(Some(Request { head, body }))
+    }
+
+    /// The body of the request whose head was just read, whole, within [`MAX_BODY`].
+    ///
+    /// # Errors
+    /// A body over the bound, chunks that are not chunks, or the connection failing.
+    pub fn read_body(&mut self, head: &Head) -> io::Result<Vec<u8>> {
+        let bad = |e: HttpError| io::Error::new(io::ErrorKind::InvalidData, e);
+        let head = head.clone();
         let mut body = Body::of(&head).map_err(bad)?;
         if !body.done()
             && head
@@ -265,7 +279,82 @@ impl<S: Read + Write> Conn<S> {
             let used = body.push(&self.pending, &mut bytes).map_err(bad)?;
             self.pending.drain(..used);
         }
-        Ok(Some(Request { head, body: bytes }))
+        Ok(bytes)
+    }
+
+    /// The next request's head alone; `None` when the client has closed the connection between requests. The body
+    /// is then read with [`Conn::body`], as a stream: for the routes that take more than JSON (a layer pushed
+    /// to the registry, an image archive).
+    ///
+    /// # Errors
+    /// The connection fails, ends inside the head, or carries something that is not one.
+    pub fn head(&mut self) -> io::Result<Option<Head>> {
+        let bad = |e: HttpError| io::Error::new(io::ErrorKind::InvalidData, e);
+        loop {
+            if let Some((head, used)) = parse_head(&self.pending).map_err(bad)? {
+                self.pending.drain(..used);
+                return Ok(Some(head));
+            }
+            if self.fill()? == 0 {
+                return if self.pending.is_empty() {
+                    Ok(None)
+                } else {
+                    Err(io::ErrorKind::UnexpectedEof.into())
+                };
+            }
+        }
+    }
+
+    /// The body of the request whose head was just read, as a stream. The client that expects it is told to go
+    /// on first. Nothing is read ahead of the reader: a slow handler holds the client back through the socket.
+    ///
+    /// # Errors
+    /// A `Content-Length` that is not a number, or the connection failing.
+    pub fn body(&mut self, head: &Head) -> io::Result<BodyStream<'_, S>> {
+        let framing = match head.header("content-length").map(str::parse::<u64>) {
+            _ if head
+                .header("transfer-encoding")
+                .is_some_and(|v| v.to_ascii_lowercase().contains("chunked")) =>
+            {
+                Body::Chunked(Box::default())
+            }
+            Some(Ok(n)) => Body::Long(n),
+            Some(Err(_)) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    HttpError::Malformed("Content-Length"),
+                ));
+            }
+            None => Body::None,
+        };
+        if !framing.done()
+            && head
+                .header("expect")
+                .is_some_and(|v| v.eq_ignore_ascii_case("100-continue"))
+        {
+            self.stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+        }
+        Ok(BodyStream {
+            conn: self,
+            framing,
+            ready: Vec::new(),
+            at: 0,
+        })
+    }
+
+    /// Sends an answer's head as given, and then `body` to its end (a blob served from the store).
+    ///
+    /// # Errors
+    /// The connection or the body's reader fails.
+    pub fn send_stream(
+        &mut self,
+        status: u16,
+        headers: &[(&str, String)],
+        body: &mut dyn Read,
+    ) -> io::Result<()> {
+        self.stream.write_all(&head_bytes(status, headers))?;
+        io::copy(body, &mut self.stream)?;
+        self.stream.flush()
     }
 
     /// Sends an answer with a body of known length (`body` is not sent for a `HEAD`, its length is).
@@ -330,6 +419,56 @@ impl<S: Read + Write> Conn<S> {
     /// The connection underneath.
     pub fn stream(&self) -> &S {
         &self.stream
+    }
+}
+
+/// A request's body, read as it arrives.
+#[derive(Debug)]
+pub struct BodyStream<'a, S: Read + Write> {
+    conn: &'a mut Conn<S>,
+    framing: Body,
+    ready: Vec<u8>,
+    at: usize,
+}
+
+impl<S: Read + Write> BodyStream<'_, S> {
+    /// Reads and throws away what is left of the body, up to `most` bytes; says whether the body ended (the
+    /// connection can then take another request).
+    pub fn drain(&mut self, most: u64) -> bool {
+        io::copy(&mut self.by_ref().take(most), &mut io::sink()).is_ok()
+            && self.framing.done()
+            && self.at >= self.ready.len()
+    }
+}
+
+impl<S: Read + Write> Read for BodyStream<'_, S> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        while self.at >= self.ready.len() {
+            if self.framing.done() {
+                return Ok(0);
+            }
+            if self.conn.pending.is_empty() && self.conn.fill()? == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            self.ready.clear();
+            self.at = 0;
+            let window = self.conn.pending.len().min(64 * 1024);
+            let used = self
+                .framing
+                .push(
+                    self.conn.pending.get(..window).unwrap_or_default(),
+                    &mut self.ready,
+                )
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            self.conn.pending.drain(..used);
+        }
+        let from = self.ready.get(self.at..).unwrap_or_default();
+        let n = from.len().min(buf.len());
+        if let (Some(to), Some(from)) = (buf.get_mut(..n), from.get(..n)) {
+            to.copy_from_slice(from);
+        }
+        self.at += n;
+        Ok(n)
     }
 }
 

@@ -12,9 +12,13 @@
 //                             {"op":"stop","grace_ms":N} -> {"ok":true}  asks the agent to shut down (its own
 //                                                           connection to the control port), stops the VM hard
 //                                                           after the grace, then exits
-//                             {"op":"deadline","at_ms":N|null} -> {"ok":true}  stop as above at that time unless
-//                                                           told otherwise: how a daemon that exits leaves a warm
-//                                                           VM to sleep on time with nobody watching
+//                             {"op":"balloon","target_mb":N} -> {"ok":true}  asks the guest's balloon for all memory
+//                                                           above N MB back (a kernel with the driver obeys)
+//                             {"op":"binds","dirs":{name:path}} -> {"ok":true}  what the bind device shows
+//                             {"op":"deadline","at_ms":N|null} -> {"ok":true,"stopping":B}  stop as above at that
+//                                                           time unless told otherwise: how a daemon that exits
+//                                                           leaves a warm VM to sleep on time with nobody watching;
+//                                                           `stopping` says a deadline had fired already
 //   DIR/agent-control.sock  the guest agent's vsock port 10240 (the guest protocol)
 //   DIR/agent-streams.sock  port 10241 (one connection per process's streams)
 //   DIR/console.log         the kernel's messages and the agent's log
@@ -88,6 +92,9 @@ console.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil,
 cfg.serialPorts = [console]
 cfg.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 cfg.socketDevices = [VZVirtioSocketDeviceConfiguration()]
+// A balloon: the one way to give back to macOS the pages a guest has touched and then freed (admin op `balloon`).
+// A guest kernel without the driver ignores the device.
+cfg.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
 if !flags.contains("--no-net") {
     let network = VZVirtioNetworkDeviceConfiguration()
     network.attachment = VZNATNetworkDeviceAttachment()
@@ -95,7 +102,20 @@ if !flags.contains("--no-net") {
 }
 let share = VZVirtioFileSystemDeviceConfiguration(tag: "doze-layers")
 share.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileURLWithPath: layers), readOnly: true))
-cfg.directorySharingDevices = [share]
+// Bind mounts from the Mac: one device that shows the directories containers bind, and starts with none. Its share
+// is replaced while the VM runs (admin op `binds`); the framework has no call to add a device to a running VM.
+let binds = VZVirtioFileSystemDeviceConfiguration(tag: "doze-binds")
+binds.share = VZMultipleDirectoryShare(directories: [:])
+var devices: [VZDirectorySharingDeviceConfiguration] = [share, binds]
+// x86-64 images through Rosetta, when macOS has it installed: the agent mounts the tag `rosetta` and registers it
+// with binfmt_misc, and says `amd64` among its architectures. Without it (not installed, an Intel Mac) there is no
+// device and the agent does not offer amd64.
+if VZLinuxRosettaDirectoryShare.availability == .installed, let rosetta = try? VZLinuxRosettaDirectoryShare() {
+    let device = VZVirtioFileSystemDeviceConfiguration(tag: "rosetta")
+    device.share = rosetta
+    devices.append(device)
+}
+cfg.directorySharingDevices = devices
 do {
     // The data disk: its writes are on the host's disk when the guest is told so (fsync); the host's cache may
     // hold the rest (crates/doze-guest/NOTES.md, "The transport", point 5).
@@ -258,17 +278,72 @@ func stop(graceMs: Int) {
     }
 }
 var deadlineGeneration = 0
-func setDeadline(_ at: UInt64?) {
+/// Sets or takes away the deadline, on the main queue, and answers once that is done: whether the VM is stopping
+/// already (a deadline that fired before this call). A daemon that takes a warm VM over calls this with `nil`
+/// before anything else; "stopping" tells it to wait for this process to end and start a VM of its own.
+func setDeadline(_ at: UInt64?) -> Bool {
+    let done = DispatchSemaphore(value: 0)
+    var wasStopping = false
     DispatchQueue.main.async {
+        wasStopping = stopping
         deadlineMs = at
         deadlineGeneration += 1
         let generation = deadlineGeneration
+        done.signal()
         guard let at = at else { return }
         let now = nowMs()
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(at > now ? at - now : 0))) {
             if generation == deadlineGeneration { log("the warm window ended with nobody watching"); stop(graceMs: 3000) }
         }
     }
+    _ = done.wait(timeout: .now() + 5)
+    return wasStopping
+}
+
+// ---- the heartbeat --------------------------------------------------------------------------------------------
+
+// macOS lets a VM that the host has not touched for 10 to 20 s fall into a deeper idle, and the next start pays
+// for it (about 100 ms). A round trip from the host to the agent every few seconds keeps it out of that idle; it
+// runs while the VM runs (the warm window: a sleeping VM is stopped, and has no heartbeat), owned here so that it
+// works with no daemon. It uses the agent's STREAM port, never the control port: the agent has one control
+// connection, and a new one would take the daemon's place. The beat is a stream hello with a ticket nobody issued,
+// which the agent refuses and closes: no state anywhere. `heartbeatOp` "stream" (the default), "connect" (open and
+// close the vsock connection, no bytes) or "none", for the measurements (spikes/e0-containers/engine/heartbeat).
+var heartbeatMs = Int(ProcessInfo.processInfo.environment["DOZE_VMM_HEARTBEAT_MS"] ?? "") ?? 0
+var heartbeatOp = ProcessInfo.processInfo.environment["DOZE_VMM_HEARTBEAT_OP"] ?? "stream"
+var heartbeatGeneration = 0
+
+/// One beat. The answer is read on a thread of its own with a receive timeout: nothing blocks unbounded.
+func beat() {
+    if stopping || heartbeatOp == "none" || heartbeatMs <= 0 { return }
+    let probe = heartbeatOp == "stream"
+    dial(10241, until: Date().addingTimeInterval(1)) { connection in
+        guard let connection = connection else { return }
+        if !probe { connection.close(); return }
+        let fd = connection.fileDescriptor
+        Thread.detachNewThread {
+            var timeout = timeval(tv_sec: 1, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            let hello = "{\"proto\":1,\"peer\":\"engine\",\"stream\":\"heartbeat\"}\n"
+            _ = hello.withCString { write(fd, $0, strlen($0)) }
+            var buffer = [UInt8](repeating: 0, count: 512)
+            _ = read(fd, &buffer, buffer.count)
+            DispatchQueue.main.async { connection.close() }
+        }
+    }
+}
+func scheduleHeartbeat() {
+    heartbeatGeneration += 1
+    let generation = heartbeatGeneration
+    func next() {
+        guard generation == heartbeatGeneration, heartbeatMs > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(heartbeatMs)) {
+            guard generation == heartbeatGeneration else { return }
+            beat()
+            next()
+        }
+    }
+    next()
 }
 
 // ---- the admin channel ---------------------------------------------------------------------------------------
@@ -286,9 +361,47 @@ func admin(_ line: Data) -> [String: Any] {
     case "stop":
         stop(graceMs: (request["grace_ms"] as? Int) ?? 3000)
         return ["ok": true]
-    case "deadline":
-        setDeadline((request["at_ms"] as? NSNumber)?.uint64Value)
+    case "balloon":
+        // {"op":"balloon","target_mb":N}: the memory the guest may keep; the rest is asked back from it. The whole
+        // of it (the configured size) lets it all go back to the guest.
+        let target = ((request["target_mb"] as? NSNumber)?.uint64Value ?? (cfg.memorySize >> 20)) << 20
+        DispatchQueue.main.async {
+            if let balloon = vm.memoryBalloonDevices.first as? VZVirtioTraditionalMemoryBalloonDevice {
+                balloon.targetVirtualMachineMemorySize = min(max(target, 128 << 20), cfg.memorySize)
+            }
+        }
         return ["ok": true]
+    case "binds":
+        // {"op":"binds","dirs":{"name":"/path",...}}: the directories the bind device shows from now on, all
+        // writable (a `:ro` bind is made read-only in the guest).
+        let dirs = (request["dirs"] as? [String: String]) ?? [:]
+        let wanted = dirs.mapValues { VZSharedDirectory(url: URL(fileURLWithPath: $0), readOnly: false) }
+        let done = DispatchSemaphore(value: 0)
+        var found = false
+        DispatchQueue.main.async {
+            for device in vm.directorySharingDevices {
+                if let fs = device as? VZVirtioFileSystemDevice, fs.tag == "doze-binds" {
+                    fs.share = VZMultipleDirectoryShare(directories: wanted)
+                    found = true
+                }
+            }
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 5)
+        return ["ok": found]
+    case "heartbeat":
+        // {"op":"heartbeat","every_ms":N,"request":"stream"|"connect"|"none"}: for the measurements.
+        let every = (request["every_ms"] as? Int) ?? heartbeatMs
+        let what = (request["request"] as? String) ?? heartbeatOp
+        DispatchQueue.main.async {
+            heartbeatMs = every
+            heartbeatOp = what
+            scheduleHeartbeat()
+        }
+        return ["ok": true]
+    case "deadline":
+        let wasStopping = setDeadline((request["at_ms"] as? NSNumber)?.uint64Value)
+        return ["ok": true, "stopping": wasStopping]
     default:
         return ["ok": false, "error": "unknown op \(op)"]
     }
@@ -330,6 +443,7 @@ vm.start { result in
     case .failure(let error): fail("start failed: \(error)", 1)
     case .success:
         state = "running"
+        scheduleHeartbeat()
         // The admin socket appears only now: a daemon that finds it knows the framework accepted the VM.
         serveAdmin(sockets[0])
     }

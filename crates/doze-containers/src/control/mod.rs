@@ -190,12 +190,35 @@ pub(crate) fn event_of<F: Fs>(engine: &Engine<F>, happening: &Happening) -> Opti
             exit_code: *exit_code,
         },
         What::Pull(progress) => EventKind::Pull(progress.clone()),
+        What::Wake {
+            cause,
+            took_ms,
+            stages,
+        } => EventKind::Wake {
+            cause: cause.clone(),
+            took_ms: *took_ms,
+            stages: stages.clone(),
+        },
         What::Other => return None,
     };
     Some(Event {
         seq: happening.seq,
         at_ms: happening.at_nanos / 1_000_000,
         kind,
+    })
+}
+
+/// What ends the client's connection from the reading side (a detach).
+fn closer(out: &Out) -> crate::streams::Closer {
+    let closing = out
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .try_clone();
+    Box::new(move || {
+        if let Ok(stream) = &closing {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
     })
 }
 
@@ -235,18 +258,30 @@ fn byte_stream<F: Fs>(
         Ticket::Attach { container } => {
             let _ = engine.rouse(&container);
             let hub = engine.hub_of(&container);
+            let tty = engine.inspect(&container).is_ok_and(|c| c.request.tty);
+            // ctrl-p, ctrl-q with a terminal, as Docker's default.
+            let keys = if tty { vec![0x10, 0x11] } else { Vec::new() };
+            let options = AttachOptions {
+                stdin: true,
+                output: true,
+                detach_keys: keys,
+            };
             attach(
                 &hub,
-                AttachOptions {
-                    stdin: true,
-                    output: true,
-                },
+                options,
                 Box::new(to_client),
                 Box::new(reader),
+                closer(out),
             );
         }
         Ticket::Exec { exec } => match engine.exec_start(&exec) {
-            Ok(stream) => bridge(stream, Box::new(to_client), Box::new(reader)),
+            Ok(stream) => bridge(
+                stream,
+                Box::new(to_client),
+                Box::new(reader),
+                Vec::new(),
+                closer(out),
+            ),
             Err(fault) => {
                 let _ = writeln!(to_client, "{}", fault.message);
             }

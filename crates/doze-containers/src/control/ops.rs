@@ -39,6 +39,7 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
                 .collect(),
         ),
         Op::ContainerCreate(create) => {
+            engine.wake_early("control: container.create");
             let spec = CreateSpec {
                 name: create.name,
                 image: create.image,
