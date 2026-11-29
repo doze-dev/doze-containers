@@ -7,7 +7,7 @@ runtime: there is no runc, containerd or dockerd under it. Last updated 2026-11-
 
 | Request | What the agent does |
 |---|---|
-| boot (process 1) | mounts a tmpfs and moves it over `/` (so `pivot_root` works later: the kernel's `rootfs` cannot be pivoted away from), `/proc`, `/sys`, `/dev` (devtmpfs), `/dev/pts`, cgroup2, `/run`; copies itself to `/doze-guest`; makes `/` read-only; brings loopback up; finds the data disk by its virtio serial, checks its superblock and mounts it at `/data`; listens on two vsock ports (control 10240, streams 10241); greets every control connection with hello and `ready` (or `not-ready` and why). The console carries the kernel's messages and the agent's log, nothing else |
+| boot (process 1) | mounts a tmpfs and moves it over `/` (so `pivot_root` works later: the kernel's `rootfs` cannot be pivoted away from), `/proc`, `/sys`, `/dev` (devtmpfs), `/dev/pts`, cgroup2, `/run`; copies itself to `/doze-guest`; makes `/` read-only; brings loopback up; finds the data disk by its virtio serial, checks its superblock and mounts it at `/data`; mounts the engine's layer share at `/layers` when there is one, and Rosetta's at `/run/rosetta` with its binfmt_misc entry; starts the DHCP client of the VM's own interface; listens on two vsock ports (control 10240, streams 10241); greets every control connection with hello and `ready` (or `not-ready` and why). The console carries the kernel's messages and the agent's log, nothing else |
 | `prepare` | finds each layer (a `/dev/...` node or a virtio serial number; on a Linux host a directory or an EROFS file), mounts it read-only as EROFS, makes the writable layer (`containers/<id>/{upper,work}` on the data disk; a tmpfs when there is no data disk or the container is `read_only`), stacks them with `fsopen("overlay")` and one `lowerdir+` per layer. Any failure undoes everything |
 | `start` | writes the plan's cgroup files into a new cgroup and attaches the plan's device rules to it as an eBPF program; `clone3` with `CLONE_INTO_CGROUP` and new mount, pid, ipc, uts, net and cgroup namespaces; the child executes the agent's binary again (`--child`) and walks `steps::steps`: private tree, take the bind sources, loopback, names, oom score, `pivot_root`, every mount of the plan by descriptor, device nodes and links, terminal, working directory, sysctls, masks, read-only paths, read-only root; then user, rlimits, no_new_privs, the five capability sets, Docker's default seccomp filter, chdir, `execve` |
 | `exec` | the same child, joining the namespaces of the container's first process (`setns`, then a fork so the pid namespace applies) in the container's cgroup |
@@ -18,6 +18,10 @@ runtime: there is no runc, containerd or dockerd under it. Last updated 2026-11-
 | `volume-create`, `-remove`, `-prune`, `-list` | directories on the data disk; see "The data disk and volumes" |
 | `uplink`, `network-*`, `dns-replace`, `firewall`, `dial` | see "Networking" |
 | `stats` | `memory.current`, `usage_usec` of `cpu.stat`, `pids.current` |
+| `top`, `signal-process`, `update` | the processes of a container (both pid views, uid, CPU time, argv, ticket); a signal to one process by its ticket; changed cgroup files of a running container; see "What the engine asks of a running container" |
+| `archive-stat`, `-get`, `-put`, `export`, `changes` | `docker cp`, `export` and `diff` as tar streams on a ticket, every path resolved inside the container's root; same section |
+| `share-add`, `-remove`, `-list`, `engine-sockets`, `file-events` | directories of the Mac shared by virtio-fs and bound into containers, the engine's socket as a socket in a container, file events passed on from the Mac; see "Bind mounts from the host" |
+| events `disk`, `socket-connection` | the data disk full and with room again; a connection to the engine's socket in a container, to be taken as a stream |
 | `resize`, `set-clock`, `shutdown`, `release` | `TIOCSWINSZ`; `clock_settime`; kill everything, wait for the cgroups to empty, unmount every container's root and then the data disk (so it is marked clean), power off; unmount and remove exactly what `prepare` made |
 | exits | one thread waits for every child; a tracked one is reported after its output has been sent, with `oom` from `oom_kill` in `memory.events`; any other is an orphan and is only reaped |
 
@@ -67,11 +71,14 @@ Where the agent does something other than the first brief said:
 
 ## Not built, or built in part
 
-- **Networking**: see "Networking". Not built there: ports published on a loopback
-  address or reached at 127.0.0.1 from inside the VM; a port published across address families; SCTP;
+- **Networking**: see "Networking". Not built there: a port published across address families; SCTP;
   per-port filtering against a container using a neighbour's address on its own network (ARP spoofing), as
   under Docker's bridge; a lease kept across boots (INIT-REBOOT), which would not help while the host's first
   answer is the slow part.
+- **Ports published on a loopback address**, and a published port reached at 127.0.0.1: not the guest's; the
+  engine serves the Mac's loopback itself with `dial` (see "Loose ends closed").
+- **Bind mounts, file copy, Rosetta**: what each does not do is at the end of its own section; what was not
+  tried is in "Not verified".
 - **Custom seccomp profiles.** The default profile (Moby's) or none; `doze-runspec` already refuses a custom one.
 - **An x86-64 guest.** The seccomp compiler makes and tests an x86-64 filter, and nothing else of the agent has run on
   an x86-64 kernel. x86-64 IMAGES on the arm64 guest run: see "Other architectures: Rosetta".
@@ -490,7 +497,7 @@ routes and resolvers.
 
 All 22 are in `src/sys/` (18 in `mod.rs`, 4 in `filters.rs`), in 16 functions. `unsafe_code` is `deny` for the
 crate; each function allows it locally, and clippy's `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block`
-are `deny`. Three came with the transport (two in `vsock_bind`, one in `default_sigpipe`) and one with networking (`bind_to_device`).
+are `deny`. Three came with the transport (two in `vsock_bind`, one in `default_sigpipe`) and one with networking (`bind_to_device`). Networking, bind mounts, file copy, Rosetta and the volume work added none.
 
 | Function | Unsafe operation | Why it is sound |
 |---|---|---|
@@ -528,27 +535,37 @@ connections use the standard library's sockets.
 
 ## What was tested, in which ring
 
-| Ring | What | Count | Command |
+The counts are from ONE clean run of every ring with all of this round's work in (2026-11-29, after
+ea22b2482), nothing else of ours running. The machine was shared with other builds; the load average is given
+at the start and end of each ring. What each set covers is in the section of the part it tests.
+
+| Ring | Command | Result | Load average (start, end) |
 |---|---|---|---|
-| a. Pure, on macOS | the protocol's rules over a fake runtime (now with `list`, the volume requests, a volume in use not removable, exits kept for an engine that is away) and a 400-case property test; the child's step order; mount options; cgroup files; the failure pipe; capability masks; the probe; netlink; ids and volume names; **Docker's stream framing** (encode, decode across any split); **the backlog** (bound, whole frames, counts, put back); **the outbox**; **the ext4 superblock check** (a real superblock's bytes; blank, not ext4, each refused feature by name, block and inode size); the client against a scripted agent on Unix sockets; the device program and the seccomp compiler as before; **networking**: the DHCP packets built and read back, a server's packets parsed, 2 fuzz properties; every route-netlink request decoded by readers written apart from the builders (11); the agent's network rules (4); **the firewall**: rule descriptions walked by a pure evaluator and compared with `doze_runspec::net::allowed` on 22,038 packets over 4 policies (0 differ, 666 left out by `nft::LEFT`), and the netlink batch decoded by an independent reader (8) | 104 tests | `cargo test -p doze-guest` |
-| | `doze-containers-proto` with the golden lines for `list`, `listed`, `dropped_bytes`, the four volume requests and their answers, and (`tests/wire_net.rs`) the nine network requests and their answers | 12 + 5 tests | `cargo test -p doze-containers-proto` |
-| b. Linux 6.8, root, privileged container on Colima, data on an ext4 loop device made with the line above | the 76 again on Linux, then 38 tests against a real `doze-guest --listen DIR --data DIR` over Unix sockets: the 23 of before (all that ran on `--stdio`), plus 8 of the transport (stdin half-close; engine away and back with one container running, one exited meanwhile and one idle; the 1 MiB bound and the count; ticket twice, unknown, after release, garbage hello; 50 streams of 1 MiB each way; 1 GiB of output; 200 open/close cycles with the agent's descriptors counted before and after) and 7 of volumes (copy-up of a tree with hard links, a sparse file, xattrs, odd owners and modes, symlinks, a fifo; never again once non-empty; `nocopy`; read-only; shared between two containers; remove while mounted refused; subpath through an escaping symlink; names; the writable layer across stop and start and a killed agent; 100 create/mount/remove cycles leaving nothing; a 96 MiB disk filled: the container gets ENOSPC, the agent answers and names it, the others run) | 104 + 40 tests | `spikes/e0-containers/guest-boot/test-linux.sh` |
-| | **the firewall against real packets** (`firewall`): a namespace as the VM, one as the outside, 9 containers on 5 bridges (two plain, one with IPv6, internal, masquerade off, inter-container off); 982 paths (ICMP, TCP, UDP; published ports by every road; the hairpin) decided as `allowed` says, before and after 200 replacements of the rules under traffic (no allowed connection failed, no forbidden packet arrived) | 1 of the 40 | `test-linux.sh firewall` |
-| | **the recorded Docker scenarios through the real agent** (`the_recorded_network`): all 102 of `doze-runspec/tests/oracle/net-golden` replayed (80 with containers looked into, none skipped), the agent in a namespace of its own with an uplink: 12,402 fields compared from inside the containers (interfaces and their order, addresses, Ethernet addresses, MTU, routes, `/etc/hosts`, `resolv.conf`, settings), among them 3,408 lookups against the real server at 127.0.0.11 (the shuffled shared alias, PTR, the empty AAAA, NXDOMAIN against passed-on) and 1,172 recorded reachability verdicts with real pings and TCP connections, plus 341 UDP paths against `allowed`; after every scenario no interface is left and the agent's descriptors are as before. **LEFT: 20 differences**: 18 verdicts for a published port reached at 127.0.0.1 from the engine host itself (Docker's userland proxy; `nft::LEFT`), and 2 in `subnet-overlaps-host-route` (the same two the pure oracle test leaves) | 1 of the 40 | `test-linux.sh "the_recorded_network --nocapture"` |
-| c. Our kernel 6.18.58 under Virtualization.framework, the agent as `/init`, over vsock | **networking** (`-- net`): the VM's lease, the Mac reaching it and it reaching the Mac and the internet; a network, addresses, Ethernet address, MTU, routes, settings; names (name, alias, name.network, reverse, a container started later and one stopped, a name outside passed on), a page fetched by name through an nc server; `connect` and `disconnect` of a running container; `dial` (half-close, a closed port, a ticket in use, 200 connections to node); ten reachability paths over two networks and an internal one; alpine fetching example.com by name (skipped without internet); a published port from the Mac at the VM's address, from containers by three roads, the hairpin, and by `dial`; two postgres:16 containers, one asking the other by name with psql; 10,000 DNS questions; forged answers and spoofed sources; a default container's four refused changes; 200 containers and 50 networks leaving no interface, socket or route | 60 checks | `-- net` |
-| c. Our kernel 6.18.58 under Virtualization.framework, the agent as `/init`, over vsock, with a 64 GiB data disk | everything that passed on the console: the 38 lifecycle checks on three real images, the boundary table (58), and now the transport's 21 (as ring b's, on vsock, plus reconnect) and the data disk left clean after it all | 117 checks | `guest-boot/build-kernel.sh && guest-boot/build.sh && cargo run --release -p doze-guest --example vmtest -- all` |
-| | the transport alone; the boundary alone; memory pressure in a 256 MB guest | 23; 62; 3 | `-- transport`, `-- boundary`, `-- pressure` |
-| | **volumes**: postgres:16 on a named volume (initdb, table, row, stop, release, a NEW container finds the row); listing with sizes and users; remove while mounted refused; **copy-up compared entry by entry with what Docker 29.5.2 recorded** for postgres `/var/lib/postgresql/data` (1 entry), node:22-slim `/usr/local/lib/node_modules` (4,542) and alpine `/etc` (131): path, type, mode, owner, size, link count, times, link targets, content hashes; not filled twice; shared; read-only; subpath escape; name escape; the writable layer across stop/start; **discard measured on the host**; **the VM's process killed** with 1,100 rows committed, a transaction open and a file being written, then a new VM: journal replayed, every committed row there, the open one not, layers and volumes there; then `e2fsck -fn` on the host: clean | 21 checks | `-- volumes` |
-| | **power cuts at random moments** (40 to 940 ms in) while volumes are created and filled back to back, five times on one disk; on each next boot every volume present is mounted again and compared with Docker's manifest; then `e2fsck -fn` | 8 to 12 checks (as many as volumes survived) | `-- cuts` |
-| | a clean stop with one container running and one prepared, `e2fsck -fn`, and the data there on the next boot | 2 assertions | `-- clean-stop` |
+| a. Pure, on macOS | `cargo test -p doze-guest -p doze-containers-proto` | doze-guest 185; proto 12 (`wire`), 3 (`wire_disk`), 3 (`wire_host`), 5 (`wire_net`), 5 (`wire_ops`): **213 passed, 0 failed** | 20, 26 |
+| b. Linux 6.8, root, a privileged container on Colima | `spikes/e0-containers/guest-boot/test-linux.sh --nocapture` | the unit tests on Linux **183 passed**; against the real agent **52 passed, 0 failed** (transport, volumes, copy-up, disk-full, anonymous volumes, the firewall against real packets, the recorded network scenarios, tty exec, archives, engine ops, the boundary). The network matrix: 102 scenarios replayed (80 looked into), 12,402 fields, 3,408 lookups, 1,172 recorded verdicts, 341 UDP paths; 18 verdicts not the guest's to give, **2 left on purpose, 0 unaccounted** | 27, 12 |
+| c. Our kernel 6.18.58 under Virtualization.framework | `target-guest/final/ring-c.sh` (every set below, one after another) | `all` **117**; `transport` **23**; `boundary` **62**; `pressure` 3 checks ok; `net` **74**; `volumes` **27**; `cuts` **10**; `clean-stop` clean `e2fsck`; `disk-full` **12**; `tty` **5**; `engine-ops` **16**; `rosetta` **71**; `rosetta-runtimes` **3**; `binds` **62**; `order` (6 of 100 in the written order, 94 `o1 o2 e1`, none with stderr first); `spoof-probe` (all three heard without rules, as it should); `all` with layers from the share **117**; `rosetta-without` **2**. Every set passed | 18, 24 (39 at the most, during `binds`) |
+
+Not in that run, run earlier and listed with their results in their sections: `dial-soak` (hours), the
+benchmarks (`bench`, `net-bench`, `disk-bench`, `rosetta-bench`, `binds-bench`), `net-udp` alone (its 13
+checks are in `net`).
+
+The ring b fix of this round: the network-matrix test installed packages from the network in the middle of the
+run, and one transient DNS failure of Alpine's mirror failed the whole test (the panic at its `sh` helper).
+The packages are now installed when the container starts, with retries, and the test only makes sure of them.
 
 `mkdata.sh` keeps one local image on the Docker engine, `doze-guest-e2fsprogs:local` (Alpine with e2fsprogs), so
 that making and checking a disk needs no network.
 
 Lints: `cargo clippy --all-targets` is clean for `doze-guest` and `doze-containers-proto` on macOS and for
 `doze-guest` with `--target aarch64-unknown-linux-musl`. The test crate `tests/linux` and the example allow
-`too_many_lines` and `cognitive_complexity` (each test is one scripted session), and six scripted tests allow
-`too_many_lines`, each with a WHY. `examples/vmtest/volumes.rs` (458 lines) is over the 400-line guide.
+`too_many_lines` and `cognitive_complexity` (each test is one scripted session), and some scripted tests allow
+`too_many_lines`, each with a WHY. Files over the 400-line guide, left as they are because a split would cut
+one subject in two: `linux/net/dns.rs` 452 (the server: UDP loop, forwards, TCP), `linux/runtime.rs` 448 (the
+`Runtime` implementation), `client.rs` 445 (the test client's core), `src/tar/read.rs` 435, `agent.rs` 425
+(the rules' dispatch), `src/tar/tests.rs` 421, `archive/put.rs` 418, `archive/mod.rs` 415, `linux/net/mod.rs`
+411, `serve.rs` 409, `seccomp/mod.rs` 408; and in the tests and examples `tests/linux/archive/hostile.rs` 481,
+`vmtest/volumes.rs` 460, `scenarios.rs` 432 (the dispatch of every set), `rosetta.rs` 411, `engineops.rs`
+407, `diskfull.rs` 402.
 
 ## Measurements
 
@@ -847,10 +864,6 @@ builds on it; an allocator of several GiB on top was not risked).
   reachability) on Colima's kernel; ring c ran IPv4 only, and the Mac's NAT gives the VM no IPv6.
 - **The firewall's atomic replacement on our kernel.** The 200 replacements under traffic ran on Colima's 6.8;
   on 6.18 the rules were replaced a few hundred times in the scenarios with nothing seen wrong.
-- **Which of two things stops a spoofed source in the VM**: the check passed before the firewall was in as
-  well as after, so something else (not found out; reverse-path filtering is off by default) also stops that
-  particular packet. The guard chain's part is shown by the evaluator against `allowed` and by ring b's
-  packets, not by the VM scenario.
 - **A lease that is renewed, refused or runs out.** The lease is an hour; no test waited. The renewal code
   ran in no ring. A VM that sleeps past its lease, or whose host network changes under it, was not tried.
 - **Upstream resolvers that fail**: the 4 s per resolver, the second resolver, SERVFAIL after the last; DNS
@@ -873,8 +886,8 @@ builds on it; an allocator of several GiB on top was not risked).
 - **The engine using the vsock descriptor directly**, without the harness's Unix-socket bridge.
 - **Discard and `fsync` on another macOS version, on an external or network disk, or on a non-APFS volume.**
 - **A power cut of the Mac itself.** The VM's process was killed; the host's own cache survived that.
-- **`doze-ext4`'s output.** Every disk here was made by mke2fs 1.47.4. The accepted features beyond its line
-  (`fast_commit`, `orphan_file`, `inline_data`, `ea_inode`, `large_dir`, `meta_bg`, ...) were never mounted.
+- **Features of ext4 beyond the ones `doze-ext4` and the mke2fs line make** (`fast_commit`, `orphan_file`,
+  `inline_data`, `ea_inode`, `large_dir`, `meta_bg`, ...): accepted by the superblock check, never mounted.
 - **A data disk grown or shrunk**, one from a newer agent, a second data disk, and a disk with errors recorded
   in its superblock (the kernel's `errors=` behaviour is the default, continue).
 - **Volume sizes on a volume past the cap**, and the walk's cost on a million files (estimated above, not run).
@@ -897,7 +910,8 @@ builds on it; an allocator of several GiB on top was not risked).
 - The eBPF device program under a kernel older than 6.8, and the freezer's `POLLPRI` there.
 - The agent as a child of an engine on a real Linux host with systemd (ring b is a privileged container with its own
   cgroup namespace), and rootless.
-- File-backed EROFS (`LayerSource::File` with an image file): Colima's kernel is 6.8, so only the refusal path ran.
+- File-backed EROFS on a Linux host: Colima's kernel is 6.8, so in ring b only the refusal path ran. In the VM
+  every image ran from files of the layer share (`DOZE_SHARE_LAYERS=1 vmtest all`).
 - EROFS layers with extended attributes, device nodes or whiteouts of directories (`doze-oci` lists these too).
 - Process 1's reaping of orphans in the VM. The same loop is exercised in ring b (no zombie children after 200
   cycles with failed starts), but an orphan reparented to the VM's process 1 was not produced on purpose.
@@ -910,6 +924,20 @@ builds on it; an allocator of several GiB on top was not risked).
   in the one scenario built to cause it, and was not tuned.
 - The 127/126 wording when the failure is in `execve` itself (ENOEXEC, a missing interpreter) and not in the lookup.
 - Time from `start` to output on a VM that has been idle for seconds or minutes (PLAN 4.2's wake penalty).
+- **Under Rosetta**: Chromium; larger JVM, .NET and node workloads than one CPU loop each; memory use under
+  Rosetta; behaviour after a macOS update or on another macOS version; Rosetta's ahead-of-time cache
+  (`VZLinuxRosettaCachingOptions`), which is not set up; QEMU as the fallback; a Mac where Rosetta is really
+  absent (the absent case was run with `DOZE_NO_ROSETTA=1`, and `rosetta-status` printed only `installed`
+  here); the measurements on a quiet machine; arm64 postgres timed beside the amd64 one.
+- **Bind mounts**: FSEvents as the watcher; ring b (no test of shares there: Colima's kernel has no device to
+  mount; the engine's socket would work there and has no test); binds on another macOS version or a
+  case-sensitive or external volume; a share of a network or iCloud directory; more than a few dozen shares
+  (the framework's limit, if any, was not looked for); what a suspended and resumed VM does to open files of
+  a share; the quiet-machine numbers.
+- **File copy and diff**: a `changes` list over the one-answer bound on a real container (the stream form was run on 26);
+  an archive over 8 GiB end to end (the PAX size is unit-tested only); a copy while the data disk is full;
+  bind mounts from a virtio-fs share in a copy (the mount is seen by rule; no test has one); an x86-64 guest;
+  `top` of a container that made a pid namespace of its own (unit-tested on text only).
 
 ## Other architectures: Rosetta
 
@@ -1012,12 +1040,6 @@ gave right answers on this macOS (27.0), and AVX and AVX2 are offered. What can 
 - A debugger or `strace` inside the container would trace Rosetta, not the program. Not tried.
 - The system-call filter of an x86-64 container cannot tell x86-64 calls apart: a custom profile written with
   x86-64 names would have to be compiled with arm64's numbers (custom profiles are not built at all).
-
-**Not verified.** Chromium; larger JVM, .NET and node workloads than one CPU loop each; memory use under
-Rosetta; behaviour after a macOS update or on another macOS version; Rosetta's ahead-of-time cache
-(`VZLinuxRosettaCachingOptions`), which is not set up; QEMU as the fallback; a Mac where Rosetta is really
-absent (the absent case was run with `DOZE_NO_ROSETTA=1`, and `rosetta-status` printed only `installed`
-here); the measurements on a quiet machine; arm64 postgres timed beside the amd64 one.
 
 **Tests.** Ring a: 7 (`translate` 5, `probe` 1, `seccomp::witness` 1). Ring c: `-- rosetta` 71 checks (two
 VMs: the framework refuses a configuration with all 25 layer disks at once); `-- rosetta-runtimes` 3;
@@ -1322,16 +1344,10 @@ the mount matrix) and has the volume's speed. PLAN 4's "warn, prefer volumes" st
 - Left open: the allow-list of what may be shared is the engine's and is not built; names differing only in
   case or unicode form are one file on the Mac, so a container can be surprised but not let out.
 
-### What changed in the tests of others, and what is left
+### What changed in the tests of others
 
 - `vmtest boundary` bound the guest's `/dev/vda` into a container to have an existing device node. That is a
   bind of a guest path, which the VM now refuses, so the probe makes the node itself (`mknod /disk b 254 0`).
-- Not verified: FSEvents as the watcher; ring b (no test of shares there: Colima's kernel has no device to
-  mount; the engine's socket would work there and has no test); binds on another macOS version or a
-  case-sensitive or external volume; a share of a network or iCloud directory; more than a few dozen shares
-  (the framework's limit, if any, was not looked for); what a suspended and resumed VM does to open files of
-  a share; the quiet-machine numbers.
-
 
 ## What the engine asks of a running container
 
@@ -1507,7 +1523,7 @@ ticket to its `exited` 1.0 to 1.2 ms; `update` of three files 0.35 ms; `/usr/loc
 entries, 140.6 MB) out in 1.20 s (119 MB/s) and unpacked in 0.66 s (217 MB/s), over the harness's Unix-socket
 bridge; `changes` of 26 in 0.5 ms; an export of alpine (523 entries, 9.1 MB) in 89 ms. One run each.
 
-### Not built, not verified
+### Not built
 
 - A stopped container's volumes in a copy (above). `docker commit` needs nothing new of the agent beyond
   `export` or `changes` plus `archive-get`; no "the writable layer as an OCI layer tar with whiteouts" request
@@ -1517,8 +1533,4 @@ bridge; `changes` of 26 in 0.5 ms; an export of alpine (523 entries, 9.1 MB) in 
   renamed directory or a metadata-only copy-up under those options would be read wrongly.
 - A mount point the agent makes for a volume or bind in the writable layer shows as `A` in `changes`, as it
   does in Docker; `/sbin/docker-init`'s was not compared with Docker.
-- Not run: a `changes` list over the one-answer bound on a real container (the stream form was run on 26);
-  an archive over 8 GiB end to end (the PAX size is unit-tested only); a copy while the data disk is full;
-  bind mounts from a virtio-fs share in a copy (the mount is seen by rule; no test has one); an x86-64 guest;
-  `top` of a container that made a pid namespace of its own (unit-tested on text only).
 - The transfer client in `client/archive.rs` holds a whole archive in memory; the agent does not.

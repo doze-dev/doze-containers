@@ -46,7 +46,8 @@ rm -f "$root/etc/hosts" "$root/etc/hostname" "$root/etc/resolv.conf"
 # A data disk for the agents: an ext4 file system as the host would make it (the same mke2fs line as mkdata.sh),
 # on a loop device, mounted as the agent mounts the real one. Every agent of a test gets a directory of it. A second,
 # small one is for filling up.
-apk add -q e2fsprogs attr nftables iproute2 socat >/dev/null
+for try in 1 2 3 4 5 6; do apk add -q e2fsprogs attr nftables iproute2 socat dnsmasq >/dev/null 2>&1 && break; sleep 5; done
+apk add -q e2fsprogs attr nftables iproute2 socat dnsmasq >/dev/null
 features=none,has_journal,ext_attr,dir_index,filetype,extent,64bit,flex_bg,sparse_super,large_file,huge_file,dir_nlink,extra_isize,metadata_csum
 for disk in data:6G data-small:96M; do
   name=${disk%%:*}; size=${disk##*:}

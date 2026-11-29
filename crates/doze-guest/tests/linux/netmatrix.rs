@@ -139,7 +139,10 @@ fn set_up(engine: &Value) -> bool {
     let gateway = strings(&engine["host_gateway"]).first().cloned().unwrap();
     // The recorded host's routes have metric 200; a bridge's own have none, and so win where they overlap.
     let host_net = "192.168.5.0/24";
-    sh("apk add -q iproute2 nftables dnsmasq >/dev/null 2>&1 || apk add iproute2 nftables dnsmasq");
+    // The package index is fetched from the network, which fails now and then ("DNS: transient error"):
+    // test-linux.sh installs these when the container starts, and here they are only made sure of, trying
+    // again a few times.
+    sh("for try in 1 2 3 4 5 6; do apk add -q iproute2 nftables dnsmasq >/dev/null 2>&1 && exit 0; sleep 5; done; apk add iproute2 nftables dnsmasq");
     sh(&format!(
         "ip netns del {NAMESPACE} 2>/dev/null; ip link del dzg-nm0 2>/dev/null; set -e; ip netns add {NAMESPACE}
          ip link add dzg-nm0 type veth peer name eth0 netns {NAMESPACE}
