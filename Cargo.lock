@@ -2980,6 +2980,7 @@ dependencies = [
  "doze-module-proto",
  "doze-names",
  "doze-os",
+ "doze-projects",
  "p256",
  "rcgen",
  "rustls",
