@@ -56,7 +56,7 @@ def case(name, script, compare=("rc", "out", "err"), note="", timeout=120, clean
 
 sh("ours", "docker pull -q public.ecr.aws/docker/library/alpine:3.20 && docker tag public.ecr.aws/docker/library/alpine:3.20 alpine:3")
 for engine in HOSTS:
-    sh(engine, 'docker rm -f $(docker ps -aq --filter name=$N-) 2>/dev/null; docker volume rm $N-vol 2>/dev/null')
+    sh(engine, 'docker rm -f $(docker ps -aq --filter name=$N-) 2>/dev/null; docker volume rm $N-vol $N-v $N-m 2>/dev/null; docker network rm $(docker network ls -q --filter name=$N-) 2>/dev/null')
 
 A = "alpine:3"
 case("run --rm echo", f"docker run --rm {A} echo hi")
@@ -96,6 +96,50 @@ case("inspect of what is not there", "docker inspect $N-none; docker logs $N-non
 case("100 MB through attach", f"docker run --rm {A} sh -c 'yes 0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz | head -c 104857600' | shasum -a 256", timeout=300)
 case("100 MB through logs", f"docker run --name $N-big {A} sh -c 'yes 0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz | head -c 104857600' > /dev/null; docker logs $N-big | shasum -a 256", timeout=600, cleanup="docker rm -f $N-big")
 case("50 containers in parallel", f"for i in $(seq 1 50); do docker run -d --name $N-p$i {A} sleep 120 >/dev/null 2>&1 & done; wait; docker ps -q --filter name=$N-p | wc -l | tr -d ' '; docker rm -f $(docker ps -aq --filter name=$N-p) | wc -l | tr -d ' '", timeout=300)
+
+# ---- networking, ports, volumes, compose
+case("two containers by name on a network", f"docker network create $N-net >/dev/null; docker run -d --name $N-srv --network $N-net {A} sleep 60 >/dev/null; docker run --rm --network $N-net {A} sh -c 'ping -c1 -W2 '$N'-srv >/dev/null && echo reached; cat /etc/resolv.conf | grep nameserver'; docker run --rm {A} sh -c 'ping -c1 -W1 '$N'-srv 2>&1 | tail -1'; docker network rm $N-net 2>&1 | sed 's/[0-9a-f]\\{{64\\}}/ID/'", cleanup="docker rm -f $N-srv; docker network rm $N-net")
+case("isolation across networks", f"docker network create $N-na >/dev/null; docker network create $N-nb >/dev/null; docker run -d --name $N-ia --network $N-na {A} sleep 60 >/dev/null; ip=$(docker inspect --format '{{{{range .NetworkSettings.Networks}}}}{{{{.IPAddress}}}}{{{{end}}}}' $N-ia); docker run --rm --network $N-nb {A} sh -c \"ping -c1 -W1 $ip >/dev/null 2>&1 && echo REACHED || echo isolated\"; docker run --rm --network $N-na {A} sh -c \"ping -c1 -W1 $ip >/dev/null 2>&1 && echo reached-on-its-own\"", cleanup="docker rm -f $N-ia; docker network rm $N-na $N-nb")
+case("network connect and disconnect", f"docker network create $N-nc >/dev/null; docker run -d --name $N-c1 {A} sleep 60 >/dev/null; docker network connect $N-nc $N-c1; docker exec $N-c1 sh -c 'ip -o -4 addr | grep -c eth'; docker network disconnect $N-nc $N-c1; docker exec $N-c1 sh -c 'ip -o -4 addr | grep -c eth'; docker network disconnect $N-nc $N-c1; echo rc=$?", cleanup="docker rm -f $N-c1; docker network rm $N-nc")
+case("-p reachable from the Mac", f"docker run -d --name $N-pub -p 18095:80 {A} sh -c 'mkdir /w; echo hello-from-container > /w/index.html; httpd -f -p 80 -h /w' >/dev/null; sleep 1; curl -s -m 5 http://127.0.0.1:18095/; docker port $N-pub; docker ps --filter name=$N-pub --format '{{{{.Ports}}}}'; docker run -d --name $N-pub2 -p 18095:80 {A} sleep 5 2>&1 | grep -o 'port is already allocated'", cleanup="docker rm -f $N-pub $N-pub2")
+case("-p 127.0.0.1 and -P", f"docker run -d --name $N-lo -p 127.0.0.1:18096:80 --expose 81 -P {A} sh -c 'mkdir /w; echo lo > /w/index.html; httpd -f -p 80 -h /w' >/dev/null; sleep 1; curl -s -m 5 http://127.0.0.1:18096/; docker port $N-lo 80; docker port $N-lo | grep -c '^81/tcp'", cleanup="docker rm -f $N-lo")
+case("a port held by a process on the Mac", f"(python3 -m http.server 18097 --bind 0.0.0.0 >/dev/null 2>&1 &) ; sleep 1; docker run -d --name $N-held -p 18097:80 {A} sleep 5 2>&1 | grep -o 'address already in use' | head -1; pkill -f 'http.server 18097'", cleanup="docker rm -f $N-held", note="")
+case("--network host and none", f"docker run --rm --network none {A} sh -c 'ip -o link | wc -l'; docker run --rm --network host {A} sh -c 'ip link show docker0 >/dev/null 2>&1 && echo sees-the-vm-bridge'")
+case("--network container:", f"docker run -d --name $N-ns {A} sh -c 'mkdir /w; echo shared > /w/index.html; httpd -f -p 80 -h /w' >/dev/null; sleep 1; docker run --rm --network container:$N-ns {A} wget -qO- -T3 http://127.0.0.1/", cleanup="docker rm -f $N-ns")
+case("--dns and --add-host", f"docker run --rm --dns 1.1.1.1 --dns-search example.test --add-host foo:10.9.8.7 {A} sh -c 'grep -v \"^#\" /etc/resolv.conf | grep .; grep foo /etc/hosts'")
+case("the outside by name", f"docker run --rm {A} sh -c 'nslookup -type=a example.com >/dev/null 2>&1 && echo resolves; wget -q -T5 -O /dev/null http://example.com && echo fetched'")
+case("volumes", f"docker volume create --label a=b $N-v >/dev/null; docker volume inspect --format '{{{{.Driver}}}} {{{{.Scope}}}} {{{{.Labels}}}}' $N-v; docker volume ls -q --filter label=a=b; docker run -d --name $N-vu -v $N-v:/d {A} sleep 30 >/dev/null; docker volume rm $N-v 2>&1 | sed 's/\\[[0-9a-f]*\\]/[ID]/'; docker rm -f $N-vu >/dev/null; docker volume rm $N-v; docker volume rm $N-v 2>&1", cleanup="docker rm -f $N-vu; docker volume rm $N-v")
+case("--mount and rm -v", f"docker run --name $N-mv --mount type=volume,source=$N-m,target=/m --mount type=tmpfs,target=/t {A} sh -c 'echo x > /m/f; grep -c \" /t tmpfs\" /proc/mounts'; docker rm -v $N-mv >/dev/null; docker volume ls -q --filter name=$N-m", cleanup="docker rm -f $N-mv; docker volume rm $N-m")
+C = f"docker compose -f {here}/compose/diff.yaml"
+case("compose up, ps, logs", f"{C} up -d --wait 2>&1 | sed 's/ *[0-9.]*s *$//' | sort; sleep 1; {C} ps --format '{{{{.Name}}}}|{{{{.Service}}}}|{{{{.State}}}}|{{{{.Image}}}}' | sort; {C} logs --no-color --no-log-prefix | sort", timeout=180)
+case("compose events of down", f"({C} events > /tmp/$N-ce.$$ 2>/dev/null &) ; sleep 1; {C} down -v 2>&1 | sed 's/ *[0-9.]*s *$//' | sort; sleep 1; pkill -f 'compose -f .*diff.yaml events'; awk '{{print $3, $4}}' /tmp/$N-ce.$$ | grep container | sort | uniq -c | sed 's/^ *//'; rm -f /tmp/$N-ce.$$", timeout=180)
+
+# ---- network inspect, field by field
+def net_inspected(engine):
+    sh(engine, "docker network create --label x=y $N-ni >/dev/null; docker run -d --name $N-nic --network $N-ni alpine:3 sleep 30")
+    rc, out, _ = sh(engine, "docker network inspect $N-ni")
+    sh(engine, "docker rm -f $N-nic; docker network rm $N-ni")
+    return json.loads(out)[0] if rc == 0 else {}
+if len(sys.argv) == 1 or "netinspect" in sys.argv[1:]:
+    m, o = net_inspected("moby"), net_inspected("ours")
+    skip = {"Id", "Created"}
+    def shape(v, path=""):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if path == "Containers": k = "<id>"
+                if not path and k in skip: continue
+                yield from shape(x, f"{path}.{k}" if path else k)
+        elif isinstance(v, list):
+            for x in v: yield from shape(x, path + "[]")
+        else:
+            volatile = any(w in path for w in ("EndpointID", "MacAddress", "IPv4Address", "Subnet", "Gateway"))
+            yield path, "<varies>" if volatile else json.dumps(v)
+    fm, fo = dict(shape(m)), dict(shape(o))
+    differ = sorted(k for k in fm if k in fo and fm[k] != fo[k]); missing = sorted(k for k in fm if k not in fo); extra = sorted(k for k in fo if k not in fm)
+    note = f"{len(fm)} fields in Moby's: {len(fm) - len(differ) - len(missing)} equal, {len(differ)} differ, {len(missing)} missing from ours, {len(extra)} only in ours"
+    detail = " differ: " + "; ".join(f"{k}: moby={fm[k]} ours={fo[k]}" for k in differ[:10]) + " | missing: " + ", ".join(missing[:10]) + " | extra: " + ", ".join(extra[:10])
+    rows.append(("network inspect field by field", 0, 0, "same" if not differ and not missing and not extra else "DIFF", note, detail))
+    print(f"{'network inspect field by field':34} {note}\n   {detail}", flush=True)
 
 # ---- the raw bytes of logs over the API (Docker's stdcopy framing), for a container that interleaves its streams
 def raw_logs(engine):

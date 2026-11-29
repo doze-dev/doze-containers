@@ -59,6 +59,12 @@ impl<F: Fs> Engine<F> {
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let (action, agent) = {
             let mut inner = self.lock();
+            // In use right now (a connection being carried, an exec running): that is activity, whatever the clock says.
+            let exec = inner.execs.values().any(|e| e.container == id && e.running);
+            let used = inner.runtime.get_mut(id).filter(|r| r.carrying > 0 || exec);
+            if let Some(service) = used.and_then(|r| r.service.as_mut()) {
+                let _ = service.activity(now_ms());
+            }
             let action = inner
                 .runtime
                 .get_mut(id)
@@ -101,6 +107,11 @@ impl<F: Fs> Engine<F> {
         record.asleep = true;
         {
             let mut inner = self.lock();
+            record.bound = inner
+                .runtime
+                .get(id)
+                .map(|r| r.bound.clone())
+                .unwrap_or_default();
             inner
                 .store
                 .put_container(record.clone(), true)
@@ -129,6 +140,19 @@ impl<F: Fs> Engine<F> {
             let _ = self.wait_for(Duration::from_secs(10), gone);
         }
         Ok(())
+    }
+
+    /// A use of a running container has ended: its idle clock starts from now.
+    pub(crate) fn touch_service(self: &Arc<Self>, id: &str) {
+        if let Some(service) = self
+            .lock()
+            .runtime
+            .get_mut(id)
+            .and_then(|r| r.service.as_mut())
+        {
+            let _ = service.activity(now_ms());
+        }
+        self.schedule_service(id);
     }
 
     /// Waits on the engine's condition for at most `patience`; says whether `done` came true.
@@ -201,6 +225,7 @@ impl<F: Fs> Engine<F> {
         &self,
         mut record: ContainerRecord,
     ) -> Result<ContainerRecord, Fault> {
+        self.close_ports(&record.id);
         record.asleep = false;
         record.phase = Phase::Exited;
         record.user_stopped = true;
@@ -232,6 +257,7 @@ impl<F: Fs> Engine<F> {
         inner.busy == 0
             && inner.vm.holds() == 0
             && !sleepers
+            && inner.listeners.is_empty()
             && now_ms().saturating_sub(inner.last_use_ms) >= idle
     }
 

@@ -16,6 +16,9 @@ use doze_containers_proto::{ErrorCode, Fault};
 use crate::agent::{Agent, AgentEvent, AgentLink};
 use crate::config::Config;
 
+/// The data disk's size: sparse, so this is a ceiling and not a cost.
+const DATA_DISK_BYTES: u64 = 64 << 30;
+
 /// What the helper says about its VM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VmStatus {
@@ -107,25 +110,37 @@ impl Helper {
         serde_json::from_str(&line).map_err(io::Error::other)
     }
 
-    /// The data disk: a clone of the empty formatted template, the first time.
+    /// The data disk: made the first time, a sparse file formatted as ext4 by `doze-ext4` (64 GiB, a 64 MiB
+    /// journal, the real time, a random UUID). Nothing is run and nothing is copied. It is formatted under another
+    /// name and renamed, so a crash in the middle leaves no half disk under the real one.
     fn data_disk(&self) -> Result<PathBuf, Fault> {
+        use doze_fs::fs::{Fs, FsFile, RealFs};
         let disk = self.config.data_disk();
         if disk.exists() {
             return Ok(disk);
         }
-        let template = self.config.assets.join("data-template.img");
         let parent = disk.parent().unwrap_or(&self.config.data);
         std::fs::create_dir_all(parent).map_err(wake)?;
-        // A copy on APFS is a clone: the 64 GiB sparse image costs nothing until it is written to. Staged under
-        // another name so that a crash mid-copy leaves no half disk under the real one.
         let staged = disk.with_extension("img.tmp");
-        std::fs::copy(&template, &staged).map_err(|e| {
-            wake(format!(
-                "no data disk, and the empty one to copy ({}) cannot be read: {e}",
-                template.display()
-            ))
-        })?;
-        std::fs::rename(&staged, &disk).map_err(wake)?;
+        let _ = std::fs::remove_file(&staged);
+        let (file, _) = RealFs.open_or_create(&staged).map_err(wake)?;
+        let random = crate::util::random_hex(16).map_err(wake)?;
+        let mut uuid = [0u8; 16];
+        for (byte, pair) in uuid.iter_mut().zip(random.as_bytes().chunks(2)) {
+            *byte = std::str::from_utf8(pair)
+                .ok()
+                .and_then(|p| u8::from_str_radix(p, 16).ok())
+                .unwrap_or(0);
+        }
+        let mut options =
+            doze_ext4::Options::new(DATA_DISK_BYTES, uuid, crate::util::now_ms() / 1000);
+        options.label = b"doze-data".to_vec();
+        options.journal_blocks = Some(16_384);
+        doze_ext4::format(&file, &options)
+            .map_err(|e| wake(format!("the data disk could not be formatted: {e}")))?;
+        file.sync_data().map_err(wake)?;
+        RealFs.rename(&staged, &disk).map_err(wake)?;
+        RealFs.sync_dir(parent).map_err(wake)?;
         Ok(disk)
     }
 

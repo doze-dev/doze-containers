@@ -155,6 +155,7 @@ fn create(client: &mut Client, f: &Flags) -> Result<ContainerView, String> {
             request: request.clone(),
             sleep: f.sleep.map_or(Sleep::Default, Sleep::After),
             stack: None,
+            auto_remove: f.rm,
         }))
     };
     let made = match client.call(make(image)) {
@@ -427,6 +428,13 @@ fn more(client: &mut Client, name: &str, f: &Flags) -> Result<u8, String> {
             Some("status") => simple(client, Op::EngineStatus, false),
             Some("wake") => simple(client, Op::EngineWake, false),
             Some("stop") => simple(client, Op::EngineStop, false),
+            Some("data-dir") => {
+                println!(
+                    "{}",
+                    std::env::var("DOZE_CONTAINERS_DATA").unwrap_or_default()
+                );
+                Ok(0)
+            }
             _ => Err("engine status|wake|stop".into()),
         },
         other => Err(format!("unknown command {other}")),

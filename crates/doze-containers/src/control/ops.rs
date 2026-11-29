@@ -45,6 +45,7 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
                 request: create.request,
                 sleep: create.sleep,
                 stack: create.stack,
+                auto_remove: create.auto_remove,
                 ..CreateSpec::default()
             };
             Answer::Container(Box::new(engine.view(&engine.create(spec)?)))

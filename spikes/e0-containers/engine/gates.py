@@ -102,6 +102,18 @@ for _ in range(10):
     dzc("engine", "stop")
     cold.append(timed("run", "--rm", ALPINE, "echo", "hi"))
 gate("cold wake at most 400 ms", statistics.median(cold) <= 400, "VM stopped -> `echo hi` printed and exited: " + stats(cold))
+# where a cold start's time goes: the daemon logs the stages of each wake (the last ten are these runs')
+stages = {}
+for line in open(RUN + "/daemon.log").read().splitlines()[-200:]:
+    if line.startswith("cold start stages:"):
+        for part in line.split(":", 1)[1].split(";"):
+            name, _, ms = part.strip().rpartition(" ms")[0].rpartition(" ")
+            if name: stages.setdefault(name, []).append(float(ms))
+known = 0.0
+for name, values in stages.items():
+    values = values[-10:]; known += statistics.median(values)
+    print(f"        {name:36} median {statistics.median(values):6.1f} ms  worst {max(values):6.1f} ms", flush=True)
+print(f"        {'the rest (dzc, create, attach, first output, exit, removal)':36} about {statistics.median(cold) - known:.0f} ms of the median", flush=True)
 
 # ---- warm
 warm = [timed("run", "--rm", ALPINE, "echo", "hi") for _ in range(10)]

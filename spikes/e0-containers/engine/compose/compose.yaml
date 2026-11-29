@@ -1,0 +1,35 @@
+# The S2 compose project (../../s2/compose/compose.yaml) for our engine: images from public.ecr.aws in place of
+# Docker Hub, and `api` an image in place of a build. Left out, each for one missing piece: `build:` (BuildKit as
+# a container), `configs:` with content and `secrets:` from the environment (the plugin writes both into the
+# container with `docker cp`, which needs the agent's tar-in request).
+name: doze-engine-s2c
+services:
+  cache:
+    image: public.ecr.aws/docker/library/redis:7-alpine
+    labels: { dev.doze.s2: "1" }
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, timeout: 2s, retries: 10 }
+    volumes: ["cachedata:/data"]
+    networks: [back]
+  api:
+    image: public.ecr.aws/docker/library/alpine:3.20
+    command: ["sh", "-c", "echo api up; while true; do nc -z cache 6379 && echo cache-reachable; sleep 5; done"]
+    labels: { dev.doze.s2: "1" }
+    depends_on: { cache: { condition: service_healthy } }
+    environment: { CACHE_URL: "redis://cache:6379" }
+    deploy: { resources: { limits: { memory: 64M } } }
+    restart: unless-stopped
+    stop_grace_period: 1s
+    networks: [back, front]
+  web:
+    image: public.ecr.aws/docker/library/nginx:alpine
+    labels: { dev.doze.s2: "1" }
+    ports: ["18089:80"]
+    depends_on: [api]
+    networks: [front]
+  tool:
+    image: public.ecr.aws/docker/library/alpine:3.20
+    profiles: [tools]
+    command: ["echo", "tool ran"]
+    labels: { dev.doze.s2: "1" }
+volumes: { cachedata: { labels: { dev.doze.s2: "1" } } }
+networks: { back: { labels: { dev.doze.s2: "1" } }, front: { labels: { dev.doze.s2: "1" } } }

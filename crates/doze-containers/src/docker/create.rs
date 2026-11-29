@@ -179,20 +179,13 @@ pub(crate) fn spec(
     request.resources = resources(host);
     request.mounts = mounts;
     request.tmpfs.clone_from(&host.tmpfs);
-    request.devices = host
-        .devices
-        .iter()
-        .map(|d| Device {
-            host_path: d.path_on_host.clone(),
-            container_path: d.path_in_container.clone(),
-            permissions: d.cgroup_permissions.clone(),
-        })
-        .collect();
+    request.devices = devices(host);
     request.extra_hosts.clone_from(&host.extra_hosts);
     request.dns.clone_from(&host.dns);
     request.dns_search.clone_from(&host.dns_search);
     request.dns_options.clone_from(&host.dns_options);
     request.network_mode = NetworkMode::parse(&host.network_mode);
+    networking(&mut request, body);
     request.ports = ports(host)?;
     request.restart = restart(host)?;
     request.links.clone_from(&host.links);
@@ -206,6 +199,42 @@ pub(crate) fn spec(
         auto_remove: host.auto_remove,
         docker: Some(raw),
     })
+}
+
+fn devices(host: &HostConfig) -> Vec<Device> {
+    let one = |d: &doze_dockerapi::body::DeviceMapping| Device {
+        host_path: d.path_on_host.clone(),
+        container_path: d.path_in_container.clone(),
+        permissions: d.cgroup_permissions.clone(),
+    };
+    host.devices.iter().map(one).collect()
+}
+
+/// The networks named at create (Compose names every one, with the service's name as an alias on each): the one
+/// the mode names is the first, the others follow in name order, as Docker connects them.
+fn networking(request: &mut ContainerRequest, body: &ContainerCreateRequest) {
+    let host = &body.host_config;
+    let endpoints = &body.networking_config.endpoints_config;
+    if let Some(first) = endpoints.get(&host.network_mode) {
+        request.network_aliases.clone_from(&first.aliases);
+        request.mac_address = some(&first.mac_address);
+        if let Some(ipam) = &first.ipam_config {
+            request.ipv4_address = some(&ipam.ipv4_address);
+            request.ipv6_address = some(&ipam.ipv6_address);
+        }
+    }
+    if matches!(
+        request.network_mode,
+        NetworkMode::Named(_) | NetworkMode::Bridge
+    ) {
+        request.extra_networks = endpoints
+            .keys()
+            .filter(|name| {
+                **name != host.network_mode && !(host.network_mode.is_empty() && *name == "bridge")
+            })
+            .cloned()
+            .collect();
+    }
 }
 
 /// The half of a request that Docker's `Config` holds: the process and its names.

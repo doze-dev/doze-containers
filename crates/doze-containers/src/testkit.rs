@@ -49,6 +49,8 @@ pub struct State {
     /// Every request the agent got, by name.
     pub calls: Vec<String>,
     pub volumes: Vec<String>,
+    /// The bridges the agent was told to make.
+    pub networks: Vec<String>,
     events: Option<Sender<AgentEvent>>,
     missed: Vec<Event>,
     held: BTreeMap<String, Held>,
@@ -283,6 +285,27 @@ impl Agent for FakeAgent {
                 state.volumes.retain(|v| *v != name);
                 done()
             }
+            Op::Uplink => Ok(Answer::Uplink(doze_containers_proto::guest::UplinkInfo {
+                interface: "eth0".into(),
+                address: "192.168.64.2/24".parse().ok(),
+                router: "192.168.64.1".parse().ok(),
+                resolvers: vec!["192.168.64.1".parse().unwrap()],
+                ..Default::default()
+            })),
+            Op::NetworkCreate(spec) => {
+                state.networks.push(spec.name);
+                done()
+            }
+            Op::NetworkRemove { name } => {
+                state.networks.retain(|n| *n != name);
+                done()
+            }
+            Op::Dial { container, .. } => {
+                match state.held.get(&container).and_then(|h| h.ticket.as_ref()) {
+                    Some(_) => done(),
+                    None => Err(Fault::new(ErrorCode::Host, "connection refused")),
+                }
+            }
             Op::Stats => Ok(Answer::Stats(Vec::new())),
             _ => done(),
         }
@@ -291,6 +314,16 @@ impl Agent for FakeAgent {
     fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
         let (ours, theirs) =
             UnixStream::pair().map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
+        if ticket.0.starts_with("d-") {
+            // A dialled connection: the "server" in the container answers once and closes.
+            let mut server = ours;
+            std::thread::spawn(move || {
+                let mut request = [0u8; 4];
+                let _ = std::io::Read::read(&mut server, &mut request);
+                let _ = server.write_all(b"pong");
+            });
+            return Ok(Box::new(theirs));
+        }
         self.0
             .state
             .lock()

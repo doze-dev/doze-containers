@@ -7,11 +7,12 @@
 here=$(cd "$(dirname "$0")" && pwd); source "$here/env.sh"
 # The daemon exits when idle and the Docker CLI cannot start it (in the product launchd holds the socket): for the
 # length of this script it is told to stay.
-pkill -f doze-containersd; export DOZE_CONTAINERS_DAEMON_ARGS="--idle-exit-secs never"
+pkill -f "doze-containers[d]"; while pgrep -f "doze-containers[d]" > /dev/null; do sleep 0.05; done   # SIGTERM is a clean exit: wait for it
+export DOZE_CONTAINERS_DAEMON_ARGS="--idle-exit-secs never"
 "$DZC" engine status > /dev/null || exit 1
 PTY="python3 $here/withpty.py"   # script(1) needs a terminal on its standard input, which a harness does not have
-export DOCKER_HOST=$DOZE_DOCKER_HOST DOCKER_CONFIG=$here/out/dockercfg
-S=$here/../s2; W=$here/out/battery-work; mkdir -p "$W" "$DOCKER_CONFIG"; echo hello > "$W/hello.txt"
+export DOCKER_HOST=$DOZE_DOCKER_HOST
+S=$here/../s2; W=$here/out/battery-work; mkdir -p "$W"; echo hello > "$W/hello.txt"
 R=public.ecr.aws/docker/library
 ALPINE=$R/alpine:3.20 NGINX=$R/nginx:alpine REDIS=$R/redis:7-alpine REGISTRY=$R/registry:2
 L="--label dev.doze.s2=1"; N=doze-engine-s2
@@ -34,7 +35,7 @@ end() {
 }
 cleanup() {
   for c in $(docker ps -aq --filter label=dev.doze.s2=1) $N-web $N-a $N-a2 $N-reg; do docker rm -f -v "$c" > /dev/null 2>&1; done
-  docker volume rm $N-vol $N-vol2 > /dev/null 2>&1; docker rmi $N/tagged:2 localhost:15000/$N/alpine:1 > /dev/null 2>&1
+  docker volume rm $N-vol $N-vol2 > /dev/null 2>&1; docker network rm $N-net > /dev/null 2>&1; docker rmi $N/tagged:2 localhost:15000/$N/alpine:1 > /dev/null 2>&1
 }
 cleanup
 NET="container networking in the engine (the agent's bridge, DNS and published ports are being built)"
@@ -47,12 +48,11 @@ step run-stdin; ran=1; echo x | docker run --rm $L -i $ALPINE cat > "$W/out.last
 step run-pty-interactive; ran=1; $PTY docker run --rm $L -it $ALPINE sh -c 'echo pty-ok' > "$W/out.last" 2>&1; grep -q pty-ok "$W/out.last" || fails=" | docker run -it through a pty -> $(head -1 "$W/out.last")"; end
 step run-hardened; expect 'uid=1000' docker run --rm $L --init --read-only --tmpfs /tmp --cap-drop ALL --user 1000 --security-opt no-new-privileges $ALPINE id; end
 step run-privileged; run docker run --rm $L --privileged $ALPINE sh -c 'ls /dev | head -3'; end
-step networks "$NET"; run docker network create $L $N-net; run docker run -d --name $N-a $L --network $N-net $ALPINE sleep 120; run docker run --rm $L --network $N-net $ALPINE ping -c1 $N-a; run docker network inspect $N-net; end
-docker rm -f $N-a > /dev/null 2>&1; docker run -d --name $N-a $L $ALPINE sleep 300 > /dev/null 2>&1   # the later steps use it, on the default network
+step networks; run docker network create $L $N-net; run docker run -d --name $N-a $L --network $N-net $ALPINE sleep 120; run docker run --rm $L --network $N-net $ALPINE ping -c1 $N-a; run docker network inspect $N-net; end
 step exec; run docker exec $N-web nginx -v; ran=$((ran+2)); $PTY docker exec -it $N-web sh -c 'echo exec-pty' > "$W/out.last" 2>&1; grep -q exec-pty "$W/out.last" || fails="$fails | docker exec -it -> $(head -1 "$W/out.last") [the AGENT refuses an exec with a terminal: see NOTES.md]"; echo hi | docker exec -i $N-web cat > "$W/out.last" 2>&1; grep -qx hi "$W/out.last" || fails="$fails | echo hi | docker exec -i cat -> $(head -1 "$W/out.last")"; expect 'X=1' docker exec -e X=1 -w /tmp -u root $N-web env; end
 step logs; run docker logs $N-web; run docker logs --timestamps --since 1m --tail 5 $N-web; to 3 docker logs -f $N-web > "$W/out.last" 2>&1; end
 step attach; to 3 docker attach --no-stdin --sig-proxy=false $N-a > "$W/out.last" 2>&1; ran=1; end
-step inspect-and-stats; run docker inspect $N-web; run docker top $N-web; run docker stats --no-stream $N-web; run docker container ls -a --filter label=dev.doze.s2=1 --format '{{.Names}} {{.Status}}'; ran=$((ran+2)); docker diff $N-web > "$W/diff.out" 2>&1 || fails="$fails | docker diff -> $(head -1 "$W/diff.out" | cut -c1-160)"; docker port $N-web > "$W/port.out" 2>&1; grep -q 18088 "$W/port.out" || fails="$fails | docker port -> shows no published port ($NET)"; end
+step inspect-and-stats; run docker inspect $N-web; run docker top $N-web; run docker stats --no-stream $N-web; run docker container ls -a --filter label=dev.doze.s2=1 --format '{{.Names}} {{.Status}}'; ran=$((ran+2)); docker diff $N-web > "$W/diff.out" 2>&1 || fails="$fails | docker diff -> $(head -1 "$W/diff.out" | cut -c1-160)"; docker port $N-web > "$W/port.out" 2>&1; grep -q 18088 "$W/port.out" || fails="$fails | docker port -> shows no published port"; end
 step lifecycle; run docker pause $N-web; run docker unpause $N-web; run docker update --memory 256m --memory-swap 256m $N-web; run docker rename $N-a $N-a2; run docker restart -t 2 $N-web; run docker stop -t 1 $N-a2; run docker start $N-a2; run docker kill $N-a2; run docker wait $N-a2; end
 step cp "an agent request that reads and writes a container's files"; run docker cp $N-web:/etc/nginx/nginx.conf "$W/nginx.conf.copy"; run docker cp "$W/hello.txt" $N-web:/tmp/; end
 step image-ops "export and commit need an agent request that reads a container's writable layer; save and load need an image store that does more than pull"; run docker export -o "$W/web.tar" $N-web; run docker commit $N-web $N/committed:1; end
@@ -63,10 +63,10 @@ step build-legacy "BuildKit run as a container (needs container networking); the
 step build-buildkit-docker-driver "BuildKit run as a container (needs container networking)"; run docker buildx build --load -t $N/bk:1 "$S/api"; end
 step build-output-local "BuildKit run as a container (needs container networking)"; run docker buildx build --output type=local,dest="$W/out-local" "$S/api"; end
 step buildx-container-driver "container networking (the builder container must reach registries) and docker cp"; run docker buildx create --name $N-builder --driver docker-container --bootstrap; docker buildx rm $N-builder > /dev/null 2>&1; end
-step registry-push "published ports (container networking) and image push"; run docker run -d --name $N-reg $L -p 15000:5000 $REGISTRY; run docker tag $ALPINE localhost:15000/$N/alpine:1; run docker push localhost:15000/$N/alpine:1; end
-step compose-up "user-defined networks (compose makes one per project) and builds"; (cd "$S/compose" && run docker compose -p $N up -d --wait); end
-step compose-run-profile "user-defined networks"; (cd "$S/compose" && run docker compose -p $N --profile tools run --rm tool); end
-step compose-down "user-defined networks"; (cd "$S/compose" && run docker compose -p $N down -v --remove-orphans); end
-step testcontainers "published ports (Testcontainers connects to its containers and to Ryuk over them)"; if [ -x "$S/venv/bin/python" ]; then run "$S/venv/bin/python" "$S/tc_test.py"; else fails=" | no venv"; fi; end
+step registry-push "image push (the engine's image store only pulls; its own registry is not served yet)"; run docker run -d --name $N-reg $L -p 15000:5000 $REGISTRY; run docker tag $ALPINE localhost:15000/$N/alpine:1; run docker push localhost:15000/$N/alpine:1; end
+step compose-up; cd "$here/compose"; run docker compose up -d --wait; run docker compose ps; run docker compose logs --no-color --tail 3; run docker compose exec -T web nginx -v; run docker compose top; run docker compose images; expect 200 curl -s -m 5 -o /dev/null -w "%{http_code}" http://127.0.0.1:18089/; end
+step compose-run-profile; expect "tool ran" docker compose --profile tools run --rm tool; to 4 docker compose events > "$W/out.last" 2>&1; run docker compose stop; run docker compose start; run docker compose restart api; end
+step compose-down; run docker compose --profile tools down -v --remove-orphans; cd "$here"; end
+step testcontainers; if [ -x "$here/out/tcvenv/bin/python" ]; then ran=1; TESTCONTAINERS_RYUK_DISABLED=true "$here/out/tcvenv/bin/python" "$here/tc_test.py" > "$W/out.last" 2>&1; grep -q "mapped .* 200" "$W/out.last" && grep -qx done "$W/out.last" || fails=" | testcontainers (Ryuk disabled) -> $(tail -1 "$W/out.last" | cut -c1-200)"; else fails=" | no venv (python3 -m venv out/tcvenv && out/tcvenv/bin/pip install testcontainers)"; fi; end
 cleanup
 echo; awk -F'\t' '{n[$2]++} END {for (k in n) printf "%s %d  ", k, n[k]; print ""}' "$out"

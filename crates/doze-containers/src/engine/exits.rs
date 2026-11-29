@@ -70,10 +70,15 @@ impl<F: Fs> Engine<F> {
         }
         let _ = inner.store.put_container(record.clone(), false);
         if !slept {
-            self.emit_container(&mut inner, &record, "die");
+            self.announce_exit(&mut inner, &record);
         }
         self.changed.notify_all();
         drop(inner);
+        // Its addresses are free again. Its listeners on the Mac stay while it only sleeps: a connection wakes it.
+        if !slept {
+            self.close_ports(id);
+        }
+        self.net_leave(id);
         self.schedule_vm_tick();
         if slept {
             return;
@@ -87,6 +92,19 @@ impl<F: Fs> Engine<F> {
                 engine.restart_by_policy(&id, generation, restarts)
             });
         }
+    }
+
+    /// Moby's order, which clients such as Compose wait on: a container that was asked to stop says `stop` and
+    /// then `die`.
+    fn announce_exit(&self, inner: &mut super::Inner<F>, record: &crate::state::ContainerRecord) {
+        let stopping = inner
+            .runtime
+            .get_mut(&record.id)
+            .is_some_and(|r| std::mem::take(&mut r.stopping));
+        if stopping {
+            self.emit_container(inner, record, "stop");
+        }
+        self.emit_container(inner, record, "die");
     }
 
     /// Whether `ticket` is the container's running first process; if so, what to wait on for its last output.

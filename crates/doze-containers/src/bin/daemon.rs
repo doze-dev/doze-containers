@@ -116,8 +116,22 @@ fn run(args: &[String]) -> Result<(), String> {
         .stack_size(512 * 1024)
         .spawn(move || resuming.resume())
         .map_err(|e| e.to_string())?;
+    // SIGTERM and SIGINT: stop taking clients, leave a warm VM its deadline, exit cleanly.
+    let asked_to_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        signal_hook::flag::register(signal, Arc::clone(&asked_to_stop))
+            .map_err(|e| e.to_string())?;
+    }
     loop {
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(100));
+        if asked_to_stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if !inherit {
+                let _ = std::fs::remove_file(config.control_socket());
+                let _ = std::fs::remove_file(config.docker_socket());
+            }
+            engine.hand_over();
+            return Ok(());
+        }
         if engine.may_exit() {
             // The names go first, so that whoever comes next finds nothing and starts a daemon of its own; then
             // anyone who connected in that instant is served to the end.

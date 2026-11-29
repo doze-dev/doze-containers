@@ -110,10 +110,16 @@ impl<F: Fs> Engine<F> {
             ));
         }
         record.user_stopped = true;
-        self.lock()
-            .store
-            .put_container(record.clone(), false)
-            .map_err(host)?;
+        {
+            let mut inner = self.lock();
+            inner
+                .store
+                .put_container(record.clone(), false)
+                .map_err(host)?;
+            if let Some(runtime) = inner.runtime.get_mut(&id) {
+                runtime.stopping = true;
+            }
+        }
         let Some(agent) = self.lock().agent.clone() else {
             self.exited(&id, None, 255, false);
             return self.inspect(&id);
@@ -146,10 +152,7 @@ impl<F: Fs> Engine<F> {
                 ));
             }
         }
-        let record = self.inspect(&id)?;
-        let mut inner = self.lock();
-        self.emit_container(&mut inner, &record, "stop");
-        Ok(record)
+        self.inspect(&id)
     }
 
     /// The signal that asks this container to stop and the seconds it then gets: the request's, the image's,

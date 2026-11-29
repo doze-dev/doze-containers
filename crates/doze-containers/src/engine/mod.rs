@@ -12,6 +12,9 @@ mod health;
 pub mod hub;
 mod images;
 pub mod life;
+pub mod net;
+mod net_ops;
+mod ports;
 mod reconcile;
 mod remove;
 mod sleep;
@@ -86,6 +89,14 @@ pub(crate) struct Runtime {
     pub service: Option<Service>,
     /// Frozen by the sleep policy (not by the user's `pause`).
     pub frozen: bool,
+    /// Connections being carried to its published ports right now: it does not sleep under them.
+    pub carrying: u32,
+    /// `stop` was asked and its exit has not been seen yet.
+    pub stopping: bool,
+    /// Whether it has a DNS server of its own (it is on a user-defined network).
+    pub embedded_dns: bool,
+    /// The host ports its listeners hold, kept while it sleeps so that a wake binds the same ones.
+    pub bound: Vec<doze_runspec::net::Published>,
     /// The hub's run number of the current process: what an exit waits for.
     pub run: u64,
     /// How many times it has exited while this daemon watched.
@@ -150,6 +161,18 @@ pub(crate) struct Inner<F: Fs> {
     pub containers_bytes: u64,
     /// The exit codes of containers removed a moment ago, for a `wait` that outlives its container.
     pub departed: HashMap<String, i32>,
+    /// Each volume's size as the agent last measured it.
+    pub volume_sizes: HashMap<String, u64>,
+    /// When each reference was last resolved at its registry.
+    pub asked: HashMap<String, Instant>,
+    /// Networks whose bridge the agent has.
+    pub guest_nets: HashSet<String>,
+    /// The firewall policy the agent was last sent.
+    pub policy_sent: Option<doze_runspec::net::Policy>,
+    /// What the VM's own interface got from the Mac.
+    pub uplink: Option<doze_containers_proto::guest::UplinkInfo>,
+    /// The listeners on the Mac of each container's published ports.
+    pub listeners: HashMap<String, Vec<ports::Bound>>,
 }
 
 /// See the module documentation.
@@ -165,6 +188,9 @@ pub struct Engine<F: Fs> {
     pub(crate) inner: Mutex<Inner<F>>,
     pub(crate) changed: Condvar,
     pub(crate) waking: Mutex<()>,
+    /// The stages of the wake in progress and when each ended: written to the daemon's log by the start that
+    /// caused it, so that where a cold start's time goes is known.
+    pub(crate) stages: Mutex<Vec<(&'static str, Instant)>>,
     pub(crate) pulling: Mutex<()>,
 }
 
@@ -202,6 +228,21 @@ impl<F: Fs> Engine<F> {
         clear_staging(&fs, &config.layers())?;
         settle(&mut store, &blobs, &config.layers(), false)?;
         volumes::default_networks(&mut store)?;
+        let bridge_id = store
+            .networks
+            .get("bridge")
+            .map(|n| n.id.clone())
+            .unwrap_or_default();
+        if let Some(bridge) = store
+            .net
+            .state
+            .networks
+            .iter_mut()
+            .find(|n| n.is_default_bridge() && n.id.len() != 64)
+        {
+            bridge.id = bridge_id;
+            store.save_net(true)?;
+        }
         let logs = Logs::open(fs.clone(), &config.logs(), config.log_bytes)?;
         let vm = Vm::new(WarmWindow::For(config.warm_ms));
         let engine = Arc::new(Self {
@@ -231,13 +272,28 @@ impl<F: Fs> Engine<F> {
                 volumes_bytes: 0,
                 containers_bytes: 0,
                 departed: HashMap::new(),
+                volume_sizes: HashMap::new(),
+                asked: HashMap::new(),
+                guest_nets: HashSet::new(),
+                policy_sent: None,
+                uplink: None,
+                listeners: HashMap::new(),
             }),
             changed: Condvar::new(),
             waking: Mutex::new(()),
+            stages: Mutex::new(Vec::new()),
             pulling: Mutex::new(()),
             config,
         });
         Ok(engine)
+    }
+
+    /// Notes the end of a stage of a wake, if one is being timed.
+    pub(crate) fn stage(&self, name: &'static str) {
+        let mut stages = self.stages.lock().unwrap_or_else(PoisonError::into_inner);
+        if !stages.is_empty() {
+            stages.push((name, Instant::now()));
+        }
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, Inner<F>> {

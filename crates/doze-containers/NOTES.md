@@ -2,7 +2,8 @@
 
 The engine of Doze Containers: a standalone daemon (`doze-containersd`), its VM helper (`vmm/vmm.swift`, built as
 `doze-vmm`) and a test client (`dzc`). It is not wired into the rest of Doze: nothing outside the containers crates
-depends on it, and it touches no file of the doze CLI, the doze daemon, the app or doze-aws. Written 2026-11-29.
+depends on it, and it touches no file of the doze CLI, the doze daemon, the app or doze-aws. Written 2026-11-29; the section "Pass 2" at the end is the newest and where it disagrees with an older
+section (networking, the data disk, the battery and differential counts, the gates), it is the one that holds.
 
 The real Docker CLI on this Mac runs `docker pull`, `run`, `ps`, `logs`, `exec`, `stop`, `rm` and more against it,
 on our kernel and the agent, with no Docker engine involved. What does not work is listed, with the reason, in
@@ -268,3 +269,145 @@ Facts for a later task; none of it is done.
   Adding the field is an additive change when a native client wants it.
 - **Settings** to surface: the warm window (`--warm-secs`), the guest's memory and CPUs, the log bound per
   container, the idle exit.
+
+## Pass 2 (2026-11-29, later): networking, published ports, the data disk, Compose
+
+What changed since the sections above were written. Scripts are in `spikes/e0-containers/engine/` (`ports.py`,
+`soak.py`, `activation.py`, `compose/`, `tc_test.py` are new).
+
+**The dev data directory.** The engine under test keeps its state in `~/.doze-engine-dev/data` (about 1 GB: pulled
+images, converted layers, logs, the VM's data disk) and its sockets in `/tmp/dze-$UID`; both come from
+`spikes/e0-containers/engine/env.sh`. `dzc engine data-dir` prints the data directory. To wipe it: `dzc engine stop`,
+stop the daemon (`pkill -TERM -f doze-containersd`), then `rm -rf "$(dzc engine data-dir)"`. Nothing else on the
+machine refers to it.
+
+### What was built
+
+| Step | State | Evidence with real clients |
+|---|---|---|
+| 1. Networking | built | `doze_runspec::net::NetState` is the engine's network state (`net.json` flushed for networks, `net.run` unflushed for endpoints). The default bridge and `docker network create/ls/inspect/rm/connect/disconnect/prune`; `RunPlan::with_net`; `bridge`, user networks, `host`, `none`, `container:<id>`; `network-create` when a container first needs the network, `firewall` only when the policy differs from the one last sent, `dns-replace` to every running container with a DNS server when names change; all of it rebuilt after a VM restart and compared with `network-list` when a daemon comes back. From the docker CLI: a container gets 172.17.0.2, resolves and fetches `example.com`; two containers reach each other by name on a user network and not across networks; connect and disconnect on a running container |
+| `host.docker.internal` | decided for now | The Mac as a container sees it is the VM's router (192.168.64.1 under Virtualization.framework's NAT). Every container not on `none` gets `host.docker.internal` for it in `/etc/hosts`, and `host-gateway` means the same address. Proven: `python3 -m http.server` on the Mac fetched from a container by that name |
+| 2. Published ports | built for TCP on IPv4 | A listener on the Mac per binding; each connection is carried through the agent's `dial`. `-p 8080:80`, `-p 127.0.0.1:8080:80`, `-P`, ranges, `docker port`, `ps` PORTS. Two refusals as Docker words them: `Bind for 0.0.0.0:P failed: port is already allocated` (another container) and `failed to bind host port ... address already in use` (a process on the Mac). Listeners stay while a container sleeps and are opened again by a daemon that comes back (found by the soak); a connection wakes the container and the VM |
+| UDP and IPv6 bindings | not built | recorded, shown by `docker port`, reachable at the VM's address through the agent's DNAT; the agent this was run with has no UDP `dial` (the tree's protocol now has one) |
+| The VM's address as a second road | decided for now: not used by the engine | The agent's DNAT makes every published port reachable at the VM's address too (192.168.64.x), and it is 16 times faster for bulk (see the numbers). The engine does not hand that address out: it changes at every VM start and nothing answers there while the VM sleeps. A `.doze` name could point at it while the VM is awake |
+| Ports under 1024 | not tried | macOS lets an unprivileged process bind them on `0.0.0.0` since 10.14 and not on a specific address; no run here |
+| 3. The data disk | built | Formatted by `doze-ext4` on first use (64 GiB sparse, 64 MiB journal, the real time, a random UUID): 1.7 MB on the host, the agent mounts it, the cold `docker run -v` that formatted it took 406 ms. `mke2fs` and `data-template.img` are gone from the engine and `mkassets.sh` |
+| Volumes | as before, plus `--mount`, sizes in `system df` | named volumes, `docker volume create/ls/inspect/rm/prune`, `-v name:/path`, `--mount type=volume`, `rm -v`. Anonymous volumes are still the agent's own (`_anon.*`); the new `anonymous` and `volumes` fields of the guest protocol are passed as false and empty until the agent that has them is the one run |
+| `docker system df` | built | Moby 29's shape (`ImageUsage`, `ContainerUsage`, `VolumeUsage`, `BuildCacheUsage`) beside the old one; volume sizes from the agent's bounded walk when the VM is awake, the last known ones when it sleeps |
+| 4. Compose, the real plugin | works | `docker compose up -d --wait`, `ps`, `logs`, `exec`, `top`, `images`, `stop`, `start`, `restart`, `run --rm` with a profile, `events`, `down -v` on `compose/compose.yaml` (the S2 project with images from public.ecr.aws; `build:`, inline `configs:` and `secrets:` left out, each waiting for one thing: BuildKit, and `docker cp`). `depends_on: service_healthy`, per-network aliases from the create body, labels and filters, a published port |
+| Pulls and registries | built | a pull by digest of an image that is here, and a pull of a tag resolved less than a minute ago, do not ask the registry; `docker run` of a present image never did |
+| 5. The registry inside the engine | **not built** | `doze-registry` needs request bodies streamed (a layer upload), and this server reads bodies into memory with a 16 MiB bound; then a push must convert layers and record the image. Not started |
+| 6. Smaller things | | SIGTERM and SIGINT: the names go, a warm VM is left its deadline, clean exit (`signal-hook`, the one new dependency). `auto_remove` on the control protocol's `Create` (additive). `stop` before `die`, as Moby. Socket activation simulated (`activation.py`): a bare `docker version` and `docker run` through a socket this script holds, the daemon started with it on standard input, 504 ms to the output, the daemon gone when idle and the socket still held. `dzc launch` runs a command with `DOCKER_HOST` set |
+| not done of 6 | | detach keys; `dzc launch --docker-socket` as a flag of its own |
+
+### Decisions taken alone ("decided for now")
+
+- `host.docker.internal` and `host-gateway` are the VM's router, added for every container.
+- A connection that wakes a container dials its port again every 3 ms until the program listens, for at most 30 s
+  or until the container ends. Nothing else says when a server is ready; a container that was awake is dialled
+  once. This is the one loop on the wake path, and it waits for the service, not for the engine.
+- A container does not sleep under a carried connection or a running exec.
+- A daemon stays while any published port is listened on, sleeping containers included: zero processes while idle
+  holds only when nothing is published. launchd holding those sockets too is the product's answer.
+- The engine does not hand out the VM's address.
+- `--rm` containers found exited by a daemon that comes back are removed.
+
+### Published ports, measured (`ports.py`; nginx:alpine, 10 runs each, connect to first byte of `GET /`)
+
+| State | median | worst |
+|---|---|---|
+| hot | 3.1 ms | 4.6 ms |
+| frozen (4 s idle) | 6.3 ms | 23.1 ms |
+| asleep: the container stopped, the VM up | 38.8 ms | 48.5 ms |
+| asleep and the VM asleep | 327.7 ms | 628.4 ms |
+
+While asleep `docker ps` shows `running`, `Up 8 seconds`, and the label `dev.doze.state=sleeping`.
+
+| | through the relay (127.0.0.1) | straight to the VM's address |
+|---|---|---|
+| 1 GiB download | 202 MB/s | 3,194 MB/s |
+| small requests, a connection each | 679 per second | 1,283 per second |
+
+### The battery now (28 rows): 18 pass, 3 fail, 7 n/a-yet
+
+Newly passing: networks, compose-up, compose-run-profile, compose-down, testcontainers (with
+`TESTCONTAINERS_RYUK_DISABLED=true`: Ryuk mounts the engine's socket into a container, which needs the agent's
+socket forwarding). Failing: `exec` (only `-it`, the agent), `inspect-and-stats` (only `docker diff`, the agent's
+new ops), and in the last run `pull` (public.ecr.aws answered 429 to a `docker pull` of a present tag, before the
+one-minute rule above was in the build). n/a-yet, each for one piece: cp and image-ops (the agent's tar requests),
+the four build steps (BuildKit as a container), registry-push (step 5).
+
+### The differential now (54 rows): 50 the same
+
+Added and the same: two containers by name on a network and the refusal to remove a network in use (same
+sentence), isolation across networks, connect and disconnect, `-p` reached with curl and `docker port`,
+`-p 127.0.0.1` and `-P`, `--network host` and `none`, `--dns` and `--add-host`, the outside by name, volumes with
+labels and the in-use refusal, `--mount` and `rm -v`, Compose `up`/`ps`/`logs` shape and the events of `down`, and
+the event order of run/stop/rm.
+
+Left: `exec -it` (the agent); a port held by a process on the Mac (ours refuses with Docker's sentence; Colima's
+Moby runs in its own VM and cannot see the Mac's ports, so it starts the container: ours is right); `--network
+container:` of a container that is not running (both refuse with 125; Moby says "cannot join network namespace
+of a non running container", `doze-runspec` says "cannot join network of a non running container"); `docker
+network inspect` lacks `Status.IPAM` (two counters Moby 29 added).
+
+### The soak (`soak.py 10`)
+
+500 `docker run --rm` in a row: 0 failed, 70 ms each. Then ten minutes of 20 runs at a time (29,384 runs) with a
+published nginx hit throughout (7,394 hits) and the daemon killed with SIGKILL 30 times: after every kill the next
+client call started a daemon that found the VM, `docker ps -a` answered and the port served again; no run and no
+hit failed outside the seconds around a kill. Daemon RSS 10 MB at the start, 21.1 MB at its highest under the
+load (over the 20 MB gate, which is stated for an idle daemon), 15.7 MB at the end; descriptors 11 at the start,
+136 at the highest, 13 at the end; `events.log` stayed between 450 and 750 kB; the state directory under 1.5 MB.
+139 containers were left by runs whose client was cut off by a kill (created or exited, never removed by their
+client): all removable, and removed. At the end the engine counted 0 running and nothing listened on the port.
+The first soak run failed every recovery: listeners were not opened again by a daemon that came back. Fixed, and
+the run above is after the fix. The VM's footprint went from 161 MB to 405 MB over the soak and stays there.
+
+### The gates again (`gates.py`), with networking in the path
+
+All pass. Cold wake (daemon running, VM stopped, to the exit of `dzc run --rm alpine echo hi`): median 371 ms,
+worst 1,195 ms over 10 (277 ms before networking; the machine was busier too). Where the median goes:
+
+| Stage | median | worst |
+|---|---|---|
+| helper started, sockets bound | 30.5 ms | 67.4 ms |
+| kernel booted, agent ready | 258.4 ms | 536.9 ms |
+| clock set, agent's list reconciled | 1.1 ms | 5.2 ms |
+| waiting for the uplink's lease (DHCP) | 7.0 ms | 363.2 ms |
+| bridge made, firewall sent | 2.4 ms | 3.7 ms |
+| root prepared | 1.7 ms | 7.6 ms |
+| process started | 7.3 ms | 40.4 ms |
+| the rest (dzc, create, attach, first output, exit, removal) | about 63 ms | |
+
+With no daemon either: median 399 ms, worst 3,193 ms. Warm: median 44 ms. Lists and pings with the VM asleep:
+0.08 to 0.13 ms. Warm footprint 97 MB; 240 MB with postgres and after it. Daemon 11.7 MB. After 30 s idle the
+first run took 131 ms.
+
+### More for the agent's author
+
+9. `id` in a container prints `groups=0(root),0(root),1(bin),...`; Docker prints `0(root),1(bin),...`. The
+   engine passes no groups (`group_add` empty, `Facts::passwd_group` none), so the duplicate is made where the
+   user is resolved in the guest.
+10. A way to know that a container's port is being listened on (or a `dial` that waits in the guest), so that the
+    engine's 3 ms loop after a wake can go.
+11. `docker exec -i` with standard input ended at once hung once in the battery (the client never saw the end
+    of the stream) and not in seven tries by hand; where the end was lost was not found.
+
+### Tests
+
+34 in the crate (5 new: what the agent is told and when, networks across a power cut, a published port carried
+and given back, a port held by another process, a connection that wakes a sleeping container), 12 in
+`doze-containers-proto`. `cargo clippy -p doze-containers --all-targets` is clean.
+
+### Not verified, added
+
+- Networking on a quiet machine, IPv6 networks, `--ip`, `--mac-address`, `--link`, internal networks, more than
+  two networks on a container, and networks after a host sleep.
+- A sleeping container's listeners across a daemon restart on the real VM (tested against the fake agent only
+  through the record's `bound` ports being read back; the soak's container did not sleep).
+- Compose beyond the one project; `docker compose build`, `watch`, `cp`.
+- Testcontainers with Ryuk.
+- The soak's leftovers on the agent's side were checked by the engine's own count (0 running), not by asking the
+  agent for its list.
+- The differential's new cases were run once or twice each.

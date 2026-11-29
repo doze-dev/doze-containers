@@ -62,7 +62,12 @@ impl<F: Fs> Engine<F> {
     }
 
     fn boot(self: &Arc<Self>) -> Result<Arc<dyn Agent>, Fault> {
+        *self
+            .stages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = vec![("begin", Instant::now())];
         let existed = self.vmm.ensure()?;
+        self.stage("helper started, sockets bound");
         self.lock().step = Some("agent".into());
         let (tx, rx) = channel();
         let agent = self.vmm.connect(tx)?;
@@ -76,12 +81,24 @@ impl<F: Fs> Engine<F> {
                 }
             })
             .map_err(|e| fault(ErrorCode::Host, e.to_string()))?;
+        self.stage("kernel booted, agent ready");
         self.set_clock(&agent)?;
         if existed {
             self.vmm.set_deadline(None);
         }
         self.lock().step = Some("mounts".into());
+        if existed {
+            // Before the reconcile, which may end containers and so change names and rules.
+            self.net_adopt_networks(&agent);
+        } else {
+            let mut inner = self.lock();
+            self.net_reset(&mut inner);
+        }
         self.reconcile(&agent, existed)?;
+        if existed {
+            self.net_adopt(&agent);
+        }
+        self.stage("clock set, agent's list reconciled");
         Ok(agent)
     }
 
@@ -145,6 +162,7 @@ impl<F: Fs> Engine<F> {
             }
             inner.held.clear();
             inner.clock_set = None;
+            self.net_reset(&mut inner);
             inner.problem = Some(fault(ErrorCode::WakeFailed, "the VM stopped unexpectedly"));
             let _ = inner.vm.stopped(now_ms());
             let running = |c: &&crate::state::ContainerRecord| {
@@ -192,6 +210,7 @@ impl<F: Fs> Engine<F> {
             let mut inner = self.lock();
             inner.held.clear();
             inner.clock_set = None;
+            self.net_reset(&mut inner);
             self.emit(&mut inner, What::Engine, None);
             inner.agent.take()
         };
@@ -310,9 +329,42 @@ impl<F: Fs> Engine<F> {
     /// At daemon start: if a VM is still running from a daemon before, take it up (which reconciles); if none
     /// is, nothing that the state says runs does, and restart policies say what starts with the engine.
     pub fn resume(self: &Arc<Self>) {
+        // Sleeping containers are running to their clients: their published ports are listened on again, and a
+        // connection wakes them. A `--rm` container whose daemon died before it could be removed is removed.
+        let (sleepers, finished): (Vec<_>, Vec<_>) = {
+            let inner = self.lock();
+            let all = inner.store.containers.values();
+            let sleepers = all
+                .clone()
+                .filter(|c| c.asleep && !c.bound.is_empty())
+                .cloned()
+                .collect();
+            (
+                sleepers,
+                all.filter(|c| c.auto_remove && c.phase == Phase::Exited)
+                    .map(|c| c.id.clone())
+                    .collect(),
+            )
+        };
+        for record in sleepers {
+            self.lock()
+                .runtime
+                .entry(record.id.clone())
+                .or_default()
+                .bound
+                .clone_from(&record.bound);
+            let _ = self.open_ports(&record.id, &record.name, &record.bound);
+        }
+        for id in finished {
+            let _ = self.remove(&id, true, true);
+        }
         if self.vmm.running() {
             let _ = self.agent();
             return;
+        }
+        {
+            let mut inner = self.lock();
+            self.net_reset(&mut inner);
         }
         let stale: Vec<String> = {
             let inner = self.lock();

@@ -111,17 +111,64 @@ fn network_name(record: &ContainerRecord) -> String {
 }
 
 fn networks<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Value {
-    let name = network_name(record);
-    let id = engine
-        .networks()
-        .into_iter()
-        .find(|n| n.name == name)
-        .map(|n| n.id)
-        .unwrap_or_default();
-    // Loopback only until the guest's networking is wired to the engine: no address is claimed.
-    json!({ name: { "IPAMConfig": null, "Links": null, "Aliases": null, "MacAddress": "", "DriverOpts": null, "GwPriority": 0,
-        "NetworkID": id, "EndpointID": "", "Gateway": "", "IPAddress": "", "IPPrefixLen": 0, "IPv6Gateway": "",
-        "GlobalIPv6Address": "", "GlobalIPv6PrefixLen": 0, "DNSNames": null } })
+    let (endpoints, _) = engine.net_of(&record.id);
+    let all = engine.network_list();
+    if endpoints.is_empty() {
+        // Not running, or in the host's, another container's or no network: the name it was asked for, no address.
+        let name = network_name(record);
+        let id = all
+            .iter()
+            .find(|(n, ..)| n.name == name)
+            .map(|(n, ..)| n.id.clone())
+            .unwrap_or_default();
+        return json!({ name: { "IPAMConfig": null, "Links": null, "Aliases": null, "MacAddress": "", "DriverOpts": null, "GwPriority": 0,
+            "NetworkID": id, "EndpointID": "", "Gateway": "", "IPAddress": "", "IPPrefixLen": 0, "IPv6Gateway": "",
+            "GlobalIPv6Address": "", "GlobalIPv6PrefixLen": 0, "DNSNames": null } });
+    }
+    let mut out = serde_json::Map::new();
+    for endpoint in &endpoints {
+        let network = all
+            .iter()
+            .find(|(n, ..)| n.name == endpoint.network)
+            .map(|(n, ..)| n);
+        let v4 = network.and_then(|n| n.ipv4.as_ref());
+        let user_defined = network.is_some_and(|n| !n.is_default_bridge());
+        let mut names = vec![record.name.clone()];
+        names.extend(endpoint.aliases.iter().cloned());
+        names.push(record.id.chars().take(12).collect());
+        out.insert(endpoint.network.clone(), json!({
+            "IPAMConfig": null, "Links": null, "Aliases": if endpoint.aliases.is_empty() { Value::Null } else { json!(endpoint.aliases) },
+            "MacAddress": endpoint.mac.to_string(), "DriverOpts": null, "GwPriority": endpoint.gw_priority,
+            "NetworkID": network.map(|n| n.id.clone()).unwrap_or_default(), "EndpointID": super::misc::endpoint_id(endpoint),
+            "Gateway": v4.map(|s| s.gateway.to_string()).unwrap_or_default(), "IPAddress": endpoint.ipv4.map(|a| a.to_string()).unwrap_or_default(),
+            "IPPrefixLen": v4.map_or(0, |s| s.subnet.prefix()), "IPv6Gateway": "", "GlobalIPv6Address": endpoint.ipv6.map(|a| a.to_string()).unwrap_or_default(),
+            "GlobalIPv6PrefixLen": 0, "DNSNames": if user_defined { json!(names) } else { Value::Null },
+        }));
+    }
+    Value::Object(out)
+}
+
+/// `NetworkSettings.Ports`: where on the Mac each port is published.
+fn ports_json<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Value {
+    let (_, published) = engine.net_of(&record.id);
+    let mut out = serde_json::Map::new();
+    for binding in &published {
+        let key = format!("{}/{}", binding.container_port, binding.protocol.as_str());
+        let entry = json!({ "HostIp": binding.host_ip.to_string(), "HostPort": binding.host_port.to_string() });
+        if let Value::Array(list) = out.entry(key).or_insert_with(|| json!([])) {
+            list.push(entry);
+        }
+    }
+    Value::Object(out)
+}
+
+/// `Ports` of a `docker ps` row.
+fn port_rows<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Vec<Value> {
+    let (_, published) = engine.net_of(&record.id);
+    published
+        .iter()
+        .map(|p| json!({ "IP": p.host_ip.to_string(), "PrivatePort": p.container_port, "PublicPort": p.host_port, "Type": p.protocol.as_str() }))
+        .collect()
 }
 
 /// `GET /containers/json`'s entry for one container.
@@ -148,7 +195,7 @@ pub(crate) fn summary<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Va
         .unwrap_or_default();
     json!({
         "Id": record.id, "Names": [format!("/{}", record.name)], "Image": record.image, "ImageID": image_id,
-        "Command": command, "Created": record.created_ms / 1000, "Ports": [], "Labels": labels(record),
+        "Command": command, "Created": record.created_ms / 1000, "Ports": port_rows(engine, record), "Labels": labels(record),
         "State": state_word(record), "Status": status_line(engine, record),
         "HostConfig": { "NetworkMode": network_name(record) },
         "NetworkSettings": { "Networks": networks(engine, record) }, "Mounts": mounts(record),
@@ -210,7 +257,7 @@ pub(crate) fn container<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> 
         "RestartCount": record.restart_count, "Driver": "erofs", "Platform": "linux", "MountLabel": "", "ProcessLabel": "",
         "AppArmorProfile": "", "ExecIDs": null, "HostConfig": host_config,
         "GraphDriver": { "Data": null, "Name": "erofs" }, "Mounts": mounts(record), "Config": config,
-        "NetworkSettings": { "SandboxID": "", "SandboxKey": "", "Ports": {}, "Networks": networks(engine, record) },
+        "NetworkSettings": { "SandboxID": "", "SandboxKey": "", "Ports": ports_json(engine, record), "Networks": networks(engine, record) },
     })
 }
 

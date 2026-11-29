@@ -85,6 +85,8 @@ impl<F: Fs> Engine<F> {
             }
             None => {}
         }
+        self.close_ports(id);
+        self.net_leave(id);
         let _ = self.logs.remove(id);
         let mut inner = self.lock();
         inner.held.remove(id);

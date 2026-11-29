@@ -10,5 +10,6 @@
 mod http;
 mod life;
 mod logs;
+mod net;
 mod orderings;
 mod state;

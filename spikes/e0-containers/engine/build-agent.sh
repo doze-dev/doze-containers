@@ -9,10 +9,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 ws="$here/out/agent-ws"
 rm -rf "$ws/crates"; mkdir -p "$ws/crates"
-for c in doze-guest doze-containers-proto doze-runspec doze-oci doze-fs; do
-  rsync -a --exclude target "$repo/crates/$c" "$ws/crates/"
-done
-python3 - "$repo/Cargo.toml" "$ws/Cargo.toml" <<'PY'
+# From the last commit (DOZE_AGENT_REV, default HEAD), not the working tree: the agent's author works in the tree.
+rev=${DOZE_AGENT_REV:-HEAD}
+(cd "$repo" && git archive "$rev" crates/doze-guest crates/doze-containers-proto crates/doze-runspec crates/doze-oci crates/doze-fs) | tar -x -C "$ws"
+(cd "$repo" && git rev-parse "$rev") > "$here/out/agent.rev"
+(cd "$repo" && git show "$rev:Cargo.toml") > "$ws/Cargo.root.toml"
+python3 - "$ws/Cargo.root.toml" "$ws/Cargo.toml" <<'PY'
 import sys, re
 src = open(sys.argv[1]).read()
 keep = []
@@ -22,7 +24,7 @@ for name in ["workspace.package", "workspace.lints.rust", "workspace.lints.clipp
 open(sys.argv[2], "w").write('[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n\n' + "\n".join(keep) +
     '\n[profile.release]\nlto = "fat"\ncodegen-units = 1\nstrip = true\npanic = "abort"\nopt-level = "z"\n')
 PY
-cp "$repo/Cargo.lock" "$ws/Cargo.lock"
+(cd "$repo" && git show "$rev:Cargo.lock") > "$ws/Cargo.lock"
 cp "$repo/clippy.toml" "$ws/" 2>/dev/null || true
 python3 - "$here/agent-virtiofs.patch" "$ws" <<'PY'
 # The patch is applied by text (each hunk: the lines with ' ' and '-' are found, and replaced by ' ' and '+'),

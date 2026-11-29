@@ -1,0 +1,258 @@
+//! Networking and published ports against the fake guest: what the agent is told and when, and a connection to a
+//! published port carried to a container, awake or asleep.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+
+use doze_containers_proto::ErrorCode;
+use doze_containers_proto::control::Sleep;
+use doze_fs::sim::SimFs;
+use doze_runspec::net::NetworkRequest;
+use doze_runspec::{ContainerRequest, NetworkMode, parse_port_spec};
+
+use crate::engine::{CreateSpec, Engine};
+use crate::testkit::{IMAGE, World, config, engine, eventually};
+
+fn up() -> (SimFs, Arc<World>, Arc<Engine<SimFs>>) {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    (fs, world, engine)
+}
+
+fn calls(world: &World, name: &str) -> usize {
+    world
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .filter(|c| *c == name)
+        .count()
+}
+
+fn on(
+    engine: &Arc<Engine<SimFs>>,
+    name: &str,
+    network: NetworkMode,
+    ports: &str,
+    sleep: Sleep,
+) -> String {
+    let ports = if ports.is_empty() {
+        Vec::new()
+    } else {
+        parse_port_spec(ports).unwrap()
+    };
+    let request = ContainerRequest {
+        network_mode: network,
+        ports,
+        ..ContainerRequest::default()
+    };
+    let spec = CreateSpec {
+        name: Some(name.into()),
+        image: IMAGE.into(),
+        request,
+        sleep,
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    engine.start(&id).unwrap();
+    id
+}
+
+#[test]
+fn a_container_gets_an_address_and_the_agent_is_told_only_what_changed() {
+    let (_, world, engine) = up();
+    let network = engine
+        .network_create(NetworkRequest {
+            name: "app".into(),
+            ..NetworkRequest::default()
+        })
+        .unwrap();
+    assert_eq!(network.id.len(), 64);
+    assert_eq!(
+        world.state.lock().unwrap().boots,
+        0,
+        "making a network does not wake the VM"
+    );
+    let a = on(
+        &engine,
+        "aa",
+        NetworkMode::Named("app".into()),
+        "",
+        Sleep::Default,
+    );
+    assert_eq!(
+        world.state.lock().unwrap().networks,
+        vec!["app".to_owned()],
+        "the bridge is made when a container needs it"
+    );
+    let firewalls = calls(&world, "firewall");
+    assert_eq!(firewalls, 1, "the first policy is sent");
+    let b = on(
+        &engine,
+        "bb",
+        NetworkMode::Named("app".into()),
+        "",
+        Sleep::Default,
+    );
+    assert_eq!(calls(&world, "network-create"), 1, "and made once");
+    assert_eq!(
+        calls(&world, "firewall"),
+        firewalls,
+        "a second container without ports changes no rule"
+    );
+    assert!(
+        calls(&world, "dns-replace") >= 1,
+        "the first container is told the second's name"
+    );
+    assert_ne!(engine.net_of(&a).0[0].ipv4, engine.net_of(&b).0[0].ipv4);
+    assert_eq!(
+        engine.network_remove("app").unwrap_err().code,
+        ErrorCode::Conflict,
+        "a network in use stays"
+    );
+    world.exit(&a, 0);
+    world.exit(&b, 0);
+    eventually("the addresses are given back", || {
+        engine.net_of(&a).0.is_empty() && engine.net_of(&b).0.is_empty()
+    });
+    engine.network_remove("app").unwrap();
+    assert!(
+        world.state.lock().unwrap().networks.is_empty(),
+        "and its bridge goes with it"
+    );
+    assert_eq!(
+        engine.network_remove("bridge").unwrap_err().code,
+        ErrorCode::Invalid
+    );
+}
+
+#[test]
+fn networks_survive_a_power_cut_and_endpoints_do_not_outlive_the_vm() {
+    let (fs, _world, engine) = up();
+    engine
+        .network_create(NetworkRequest {
+            name: "kept".into(),
+            ..NetworkRequest::default()
+        })
+        .unwrap();
+    let id = on(
+        &engine,
+        "cc",
+        NetworkMode::Named("kept".into()),
+        "",
+        Sleep::Default,
+    );
+    assert_eq!(engine.net_of(&id).0.len(), 1);
+    let cut = doze_fs::sim::Cut {
+        data: doze_fs::sim::DataCut::Zero,
+        names: doze_fs::sim::NameCut::Random,
+        seed: 7,
+    };
+    let again = crate::testkit::engine(&fs.power_cut(cut), &Arc::new(World::default()), config());
+    again.resume();
+    assert!(
+        again.network_list().iter().any(|(n, ..)| n.name == "kept"),
+        "a network that was acknowledged is there"
+    );
+    assert!(
+        again.net_of(&id).0.is_empty(),
+        "nothing has an address when no VM runs"
+    );
+}
+
+fn ask(port: u16) -> std::io::Result<Vec<u8>> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+    stream.write_all(b"ping")?;
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer)?;
+    Ok(answer)
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+#[test]
+fn a_published_port_is_carried_to_the_container_and_given_back_when_it_exits() {
+    let (_, world, engine) = up();
+    let port = free_port();
+    let id = on(
+        &engine,
+        "web",
+        NetworkMode::Bridge,
+        &format!("127.0.0.1:{port}:80"),
+        Sleep::Default,
+    );
+    assert_eq!(engine.net_of(&id).1[0].host_port, port);
+    assert_eq!(ask(port).unwrap(), b"pong");
+    assert_eq!(calls(&world, "dial"), 1);
+    world.exit(&id, 0);
+    eventually("the listener is closed", || ask(port).is_err());
+    assert!(engine.may_exit());
+}
+
+#[test]
+fn a_port_held_by_another_process_refuses_the_start_and_leaves_nothing() {
+    let (_, world, engine) = up();
+    let holder = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = holder.local_addr().unwrap().port();
+    let ports = parse_port_spec(&format!("127.0.0.1:{port}:80")).unwrap();
+    let request = ContainerRequest {
+        ports,
+        ..ContainerRequest::default()
+    };
+    let spec = CreateSpec {
+        name: Some("late".into()),
+        image: IMAGE.into(),
+        request,
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    let refused = engine.start(&id).unwrap_err();
+    assert!(
+        refused.message.contains("address already in use"),
+        "{}",
+        refused.message
+    );
+    assert!(
+        world.running().is_empty()
+            && engine.net_of(&id).0.is_empty()
+            && engine.net_of(&id).1.is_empty()
+    );
+}
+
+#[test]
+fn a_connection_to_a_sleeping_container_wakes_it_on_the_same_port() {
+    let (_, world, engine) = up();
+    let port = free_port();
+    let id = on(
+        &engine,
+        "svc",
+        NetworkMode::Bridge,
+        &format!("127.0.0.1:{port}:80"),
+        Sleep::After(0),
+    );
+    eventually("it is put to sleep", || {
+        engine.inspect(&id).unwrap().asleep && world.running().is_empty()
+    });
+    assert!(
+        !engine.may_exit(),
+        "a listener for a sleeping container keeps the daemon"
+    );
+    assert_eq!(
+        ask(port).unwrap(),
+        b"pong",
+        "the connection woke it and was carried"
+    );
+    engine.remove(&id, true, true).unwrap();
+    eventually("the listener goes with the container", || {
+        ask(port).is_err()
+    });
+}

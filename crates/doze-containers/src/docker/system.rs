@@ -16,7 +16,7 @@ use crate::util::{now_nanos, rfc3339_nanos};
 
 const SERVER_VERSION: &str = concat!("29.0.0-doze.", env!("CARGO_PKG_VERSION"));
 /// What is true of this engine and a Docker client should be told once, in `info`.
-const NETWORK_NOTE: &str = "Doze Containers: container networking is not wired to the engine yet. Containers have loopback only; the networks listed exist in name; published ports are recorded and not opened.";
+const NETWORK_NOTE: &str = "Doze Containers: published ports are TCP over IPv4 on the Mac; UDP and IPv6 bindings are recorded and reachable at the VM's address only.";
 
 pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
     match route {
@@ -109,26 +109,56 @@ fn info<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
 }
 
 fn df<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
+    // Volumes are measured by the agent when the VM is awake (a bounded walk); asleep, the last sizes are kept.
+    x.engine.refresh_disk();
     let disk = x.engine.disk();
+    let records = x.engine.list();
     let images: Vec<_> = x
         .engine
         .images()
         .iter()
         .map(|i| inspect::image_summary(x.engine, i))
         .collect();
-    let containers: Vec<_> = x
-        .engine
-        .list()
+    let containers: Vec<_> = records
         .iter()
         .map(|c| inspect::summary(x.engine, c))
         .collect();
-    let volumes: Vec<_> = x
-        .engine
-        .volumes()
+    let sizes = x.engine.volume_sizes();
+    let all_volumes = x.engine.volumes();
+    let volumes: Vec<_> = all_volumes
         .iter()
-        .map(|(v, users)| super::misc::volume_json(v, Some(users.len())))
+        .map(|(v, users)| {
+            super::misc::volume_json(v, Some((users.len(), sizes.get(&v.name).copied())))
+        })
         .collect();
-    x.json(200, &json!({ "LayersSize": disk.images_bytes, "Images": images, "Containers": containers, "Volumes": volumes, "BuildCache": [] }))
+    let up = records
+        .iter()
+        .filter(|c| matches!(inspect::state_word(c), "running" | "paused"))
+        .count();
+    let used: Vec<_> = records.iter().map(|c| &c.image_digest).collect();
+    let active_images = x
+        .engine
+        .images()
+        .iter()
+        .filter(|i| used.contains(&&i.digest))
+        .count();
+    let active_volumes = all_volumes
+        .iter()
+        .filter(|(_, users)| !users.is_empty())
+        .count();
+    let idle_volumes: u64 = all_volumes
+        .iter()
+        .filter(|(_, users)| users.is_empty())
+        .filter_map(|(v, _)| sizes.get(&v.name))
+        .sum();
+    let usage = |active: usize, items: &[serde_json::Value], total: u64, reclaimable: u64| json!({ "ActiveCount": active, "TotalCount": items.len(), "TotalSize": total, "Reclaimable": reclaimable, "Items": items });
+    x.json(200, &json!({
+        "LayersSize": disk.images_bytes, "Images": images, "Containers": containers, "Volumes": volumes, "BuildCache": [],
+        "ImageUsage": usage(active_images, &images, disk.images_bytes, disk.reclaimable_bytes),
+        "ContainerUsage": usage(up, &containers, disk.containers_bytes, 0),
+        "VolumeUsage": usage(active_volumes, &volumes, disk.volumes_bytes, idle_volumes),
+        "BuildCacheUsage": usage(0, &[], 0, 0),
+    }))
 }
 
 /// A logged happening as Docker's event, when Docker has one for it.

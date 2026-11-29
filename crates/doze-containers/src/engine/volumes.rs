@@ -261,8 +261,19 @@ impl<F: Fs> Engine<F> {
             return;
         };
         if let Ok(Answer::Volumes { volumes, .. }) = agent.call(Op::VolumeList { sizes: true }) {
-            self.lock().volumes_bytes = volumes.iter().filter_map(|v| v.bytes).sum();
+            let mut inner = self.lock();
+            inner.volumes_bytes = volumes.iter().filter_map(|v| v.bytes).sum();
+            inner.volume_sizes = volumes
+                .iter()
+                .filter_map(|v| Some((v.name.clone(), v.bytes?)))
+                .collect();
         }
+    }
+
+    /// Each volume's size as the agent last measured it.
+    #[must_use]
+    pub fn volume_sizes(&self) -> std::collections::HashMap<String, u64> {
+        self.lock().volume_sizes.clone()
     }
 
     /// Every network, in name.

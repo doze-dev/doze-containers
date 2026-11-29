@@ -108,10 +108,7 @@ fn create<F: Fs>(x: &mut Exchange<'_, F>, name: Option<String>) -> Result<(), Ap
         return Err(ApiError::BadRequest("no image specified".to_owned()));
     }
     let spec = spec(name, &body, raw)?;
-    let mut warnings = Vec::new();
-    if !spec.request.ports.is_empty() {
-        warnings.push("Doze Containers records published ports and does not open them yet: container networking is not wired to the engine".to_owned());
-    }
+    let warnings: Vec<String> = Vec::new();
     let record = x.engine.create(spec).map_err(api_error)?;
     x.json(201, &json!({ "Id": record.id, "Warnings": warnings }))
 }

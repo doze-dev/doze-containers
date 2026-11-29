@@ -48,11 +48,26 @@ pub struct Store<F: Fs> {
     pub volumes: BTreeMap<String, VolumeRecord>,
     /// Networks by name.
     pub networks: BTreeMap<String, NetworkRecord>,
+    /// Networks, addresses in use and published ports: `doze-runspec`'s own state, kept as it is.
+    pub net: NetBook,
     /// Containers removed while the VM slept, whose writable layers are still on its data disk: released at
     /// the next wake.
     pub garbage: Vec<Garbage>,
     /// The event log.
     pub events: EventLog<F>,
+}
+
+/// The network state as it is written down.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct NetBook {
+    /// Networks, endpoints of running containers, published ports.
+    pub state: doze_runspec::net::NetState,
+    /// Where the next unnamed host port of each protocol comes from.
+    #[serde(default)]
+    pub cursor: doze_runspec::net::PortCursor,
+    /// When each network was made: milliseconds since the Unix epoch, by name.
+    #[serde(default)]
+    pub created: BTreeMap<String, u64>,
 }
 
 /// A removed container's leftovers in the guest.
@@ -127,6 +142,7 @@ impl<F: Fs> Store<F> {
             volumes: load(&fs, &root.join("volumes.json"))?,
             networks: load(&fs, &root.join("networks.json"))?,
             garbage: load(&fs, &root.join("garbage.json"))?,
+            net: Self::load_net(&fs, root)?,
             events: EventLog::open(fs.clone(), root)?,
             containers,
             fs,
@@ -156,6 +172,42 @@ impl<F: Fs> Store<F> {
     /// The disk refuses.
     pub fn save_networks(&self) -> io::Result<()> {
         save(&self.fs, &self.root.join("networks.json"), &self.networks)
+    }
+
+    /// The network state: what was written last if it survived whole (`net.run`, not flushed: endpoints come
+    /// and go with every container), else what was last flushed (`net.json`), else a fresh one.
+    fn load_net(fs: &F, root: &Path) -> io::Result<NetBook> {
+        let soft = read_file(fs, &root.join("net.run"))?
+            .and_then(|b| serde_json::from_slice::<NetBook>(&b).ok());
+        if let Some(book) = soft {
+            return Ok(book);
+        }
+        match read_file(fs, &root.join("net.json"))? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+            None => Ok(NetBook {
+                state: doze_runspec::net::NetState::new(),
+                ..NetBook::default()
+            }),
+        }
+    }
+
+    /// Writes the network state. `durable` for what must survive a power cut (a network made or removed);
+    /// without, for the endpoints of containers, which a power cut ends anyway.
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn save_net(&self, durable: bool) -> io::Result<()> {
+        let bytes = serde_json::to_vec(&self.net).map_err(io::Error::other)?;
+        if durable {
+            write_durably(&self.fs, &self.root.join("net.json"), &bytes)?;
+            self.fs.remove_file(&self.root.join("net.run"))?;
+            return Ok(());
+        }
+        let tmp = self.root.join("net.run.part");
+        let (file, _) = self.fs.open_or_create(&tmp)?;
+        file.set_len(0)?;
+        file.write_all_at(&bytes, 0)?;
+        self.fs.rename(&tmp, &self.root.join("net.run"))
     }
 
     /// Writes the list of leftovers.

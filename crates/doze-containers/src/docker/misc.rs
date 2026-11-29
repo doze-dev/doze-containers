@@ -1,73 +1,259 @@
 //! Volumes, and networks in name.
 
-use doze_dockerapi::body::VolumeCreateRequest;
+use std::collections::BTreeMap;
+
+use doze_dockerapi::body::{
+    NetworkConnectRequest, NetworkCreateRequest, NetworkDisconnectRequest, VolumeCreateRequest,
+};
 use doze_dockerapi::{ApiError, Route};
 use doze_fs::fs::Fs;
+use doze_runspec::net::{Endpoint, Network, NetworkRequest};
 use serde_json::{Value, json};
 
 use super::{Exchange, api_error, not_yet};
 use crate::state::{NetworkRecord, VolumeRecord};
 use crate::util::rfc3339_ms;
 
-pub(super) fn volume_json(volume: &VolumeRecord, users: Option<usize>) -> Value {
+pub(super) fn volume_json(volume: &VolumeRecord, usage: Option<(usize, Option<u64>)>) -> Value {
     let mut out = json!({
         "CreatedAt": rfc3339_ms(volume.created_ms), "Driver": "local", "Labels": volume.labels,
         "Mountpoint": format!("/var/lib/docker/volumes/{}/_data", volume.name), "Name": volume.name,
         "Options": volume.options, "Scope": "local",
     });
-    if let (Some(users), Some(object)) = (users, out.as_object_mut()) {
-        object.insert("UsageData".into(), json!({ "Size": -1, "RefCount": users }));
+    if let (Some((users, bytes)), Some(object)) = (usage, out.as_object_mut()) {
+        let size = bytes.and_then(|b| i64::try_from(b).ok()).unwrap_or(-1);
+        object.insert(
+            "UsageData".into(),
+            json!({ "Size": size, "RefCount": users }),
+        );
     }
     out
 }
 
-fn network_json(network: &NetworkRecord) -> Value {
+/// The networks every Docker engine has besides `bridge`: there in name, with nothing to make for them.
+fn fixed_json(network: &NetworkRecord) -> Value {
     json!({
         "Name": network.name, "Id": network.id, "Created": rfc3339_ms(network.created_ms), "Scope": "local", "Driver": network.driver,
-        "EnableIPv4": network.driver == "bridge", "EnableIPv6": false, "IPAM": { "Driver": "default", "Options": null, "Config": [] },
+        "EnableIPv4": false, "EnableIPv6": false, "IPAM": { "Driver": "default", "Options": null, "Config": [] },
         "Internal": false, "Attachable": false, "Ingress": false, "ConfigFrom": { "Network": "" }, "ConfigOnly": false,
         "Containers": {}, "Options": {}, "Labels": {},
     })
 }
 
-const NETWORKS_WAIT: &str = "the guest's networking is being built and is not wired to the engine; the default networks exist in name and containers have loopback only";
+fn network_json(network: &Network, created_ms: u64, on: &[Endpoint]) -> Value {
+    let prefix =
+        |subnet: Option<&doze_runspec::net::Subnet>| subnet.map_or(0, |s| s.subnet.prefix());
+    let config: Vec<Value> = network
+        .subnets()
+        .map(|s| json!({ "Subnet": s.subnet.to_string(), "Gateway": s.gateway.to_string() }))
+        .collect();
+    let containers: serde_json::Map<String, Value> = on
+        .iter()
+        .map(|e| {
+            let v4 = e.ipv4.map(|a| format!("{a}/{}", prefix(network.ipv4.as_ref()))).unwrap_or_default();
+            let v6 = e.ipv6.map(|a| format!("{a}/{}", prefix(network.ipv6.as_ref()))).unwrap_or_default();
+            let entry = json!({ "Name": e.container_name, "EndpointID": endpoint_id(e), "MacAddress": e.mac.to_string(), "IPv4Address": v4, "IPv6Address": v6 });
+            (e.container.clone(), entry)
+        })
+        .collect();
+    json!({
+        "Name": network.name, "Id": network.id, "Created": rfc3339_ms(created_ms), "Scope": "local", "Driver": "bridge",
+        "EnableIPv4": network.ipv4.is_some(), "EnableIPv6": network.enable_ipv6, "IPAM": { "Driver": "default", "Config": config },
+        "Internal": network.internal, "Attachable": network.attachable, "Ingress": false, "ConfigFrom": { "Network": "" }, "ConfigOnly": false,
+        "Containers": containers, "Options": network.options, "Labels": network.labels,
+    })
+}
+
+/// An endpoint has no id of its own in the engine's state: Docker's clients want one, so it is made of what
+/// names it.
+pub(super) fn endpoint_id(endpoint: &Endpoint) -> String {
+    doze_oci::Digest::of(format!("{} {}", endpoint.container, endpoint.network).as_bytes())
+        .hex()
+        .to_owned()
+}
+
+/// A network as the list and inspect calls need it: name, id, driver, labels, and its JSON.
+type Listed = (String, String, String, BTreeMap<String, String>, Value);
+
+fn all_networks<F: Fs>(x: &Exchange<'_, F>) -> Vec<Listed> {
+    let mut all: Vec<_> = x
+        .engine
+        .network_list()
+        .iter()
+        .map(|(n, created, on)| {
+            (
+                n.name.clone(),
+                n.id.clone(),
+                "bridge".to_owned(),
+                n.labels.clone(),
+                network_json(n, *created, on),
+            )
+        })
+        .collect();
+    let fixed = x
+        .engine
+        .networks()
+        .into_iter()
+        .filter(|n| n.name != "bridge");
+    all.extend(fixed.map(|n| {
+        (
+            n.name.clone(),
+            n.id.clone(),
+            n.driver.clone(),
+            BTreeMap::new(),
+            fixed_json(&n),
+        )
+    }));
+    all
+}
+
+fn network_create<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
+    let body: NetworkCreateRequest = x.parse()?;
+    if !matches!(body.driver.as_str(), "" | "bridge") {
+        return Err(not_yet(
+            &format!("the network driver {}", body.driver),
+            "only bridge networks are built",
+        ));
+    }
+    let ipam = body.ipam.unwrap_or_default();
+    let pick = |f: fn(&doze_dockerapi::body::IpamConfig) -> &String| {
+        ipam.config
+            .iter()
+            .map(f)
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let request = NetworkRequest {
+        name: body.name,
+        subnets: pick(|c| &c.subnet),
+        gateways: pick(|c| &c.gateway),
+        ip_ranges: pick(|c| &c.ip_range),
+        aux_addresses: ipam
+            .config
+            .iter()
+            .flat_map(|c| c.auxiliary_addresses.clone())
+            .collect(),
+        internal: body.internal,
+        attachable: body.attachable,
+        labels: body.labels,
+        options: body.options,
+        ..NetworkRequest::default()
+    };
+    let network = x.engine.network_create(request).map_err(api_error)?;
+    x.json(201, &json!({ "Id": network.id, "Warning": "" }))
+}
+
+fn network_prune<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
+    let unused: Vec<String> = x
+        .engine
+        .network_list()
+        .iter()
+        .filter(|(n, _, on)| on.is_empty() && !n.is_default_bridge())
+        .map(|(n, _, _)| n.name.clone())
+        .collect();
+    let stopped_users: Vec<String> = x
+        .engine
+        .list()
+        .iter()
+        .flat_map(|c| {
+            let first = match &c.request.network_mode {
+                doze_runspec::NetworkMode::Named(n) => Some(n.clone()),
+                _ => None,
+            };
+            first.into_iter().chain(c.request.extra_networks.clone())
+        })
+        .collect();
+    let mut deleted = Vec::new();
+    for name in unused.into_iter().filter(|n| !stopped_users.contains(n)) {
+        x.engine.network_remove(&name).map_err(api_error)?;
+        deleted.push(name);
+    }
+    x.json(200, &json!({ "NetworksDeleted": deleted }))
+}
 
 fn networks<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
     let engine = x.engine;
     match route {
         Route::NetworkList(filters) => {
-            let by_id = |n: &NetworkRecord| {
+            let by_id = |id: &str| {
                 filters.get("id").is_empty()
+                    || filters.get("id").iter().any(|p| id.starts_with(p.as_str()))
+            };
+            let by_name = |name: &str| {
+                filters.get("name").is_empty()
                     || filters
-                        .get("id")
+                        .get("name")
                         .iter()
-                        .any(|p| n.id.starts_with(p.as_str()))
+                        .any(|p| name.contains(p.as_str()))
             };
-            let wanted = |n: &&NetworkRecord| {
-                filters.fuzzy_match("name", &n.name)
-                    && filters.exact_match("driver", &n.driver)
-                    && by_id(n)
-            };
-            let networks: Vec<Value> = engine
-                .networks()
-                .iter()
-                .filter(wanted)
-                .map(network_json)
+            let listed: Vec<Value> = all_networks(x)
+                .into_iter()
+                .filter(|(name, id, driver, labels, _)| {
+                    by_name(name)
+                        && by_id(id)
+                        && filters.exact_match("driver", driver)
+                        && filters.match_kv_list("label", labels)
+                })
+                .map(|(.., json)| json)
                 .collect();
-            x.json(200, &networks)
+            x.json(200, &listed)
         }
         Route::NetworkInspect { id, .. } => {
-            let networks = engine.networks();
-            let found = networks
+            let all = all_networks(x);
+            let found = all
                 .iter()
-                .find(|n| n.name == id || n.id == id || (id.len() >= 4 && n.id.starts_with(&id)));
-            let network =
+                .find(|(name, full, ..)| *name == id || *full == id)
+                .or_else(|| {
+                    all.iter()
+                        .find(|(_, full, ..)| id.len() >= 4 && full.starts_with(&id))
+                });
+            let (.., json) =
                 found.ok_or_else(|| ApiError::NotFound(format!("network {id} not found")))?;
-            x.json(200, &network_json(network))
+            x.json(200, json)
         }
-        Route::NetworkPrune(_) => x.json(200, &json!({ "NetworksDeleted": [] })),
-        _ => Err(not_yet("user-defined networks", NETWORKS_WAIT)),
+        Route::NetworkCreate => network_create(x),
+        Route::NetworkRemove { id } => {
+            let name = network_name(x, &id)?;
+            engine.network_remove(&name).map_err(api_error)?;
+            x.empty(204);
+            Ok(())
+        }
+        Route::NetworkConnect { id } => {
+            let body: NetworkConnectRequest = x.parse()?;
+            let aliases = body.endpoint_config.map(|e| e.aliases).unwrap_or_default();
+            engine
+                .network_attach(&network_name(x, &id)?, &body.container, true, &aliases)
+                .map_err(api_error)?;
+            x.empty(200);
+            Ok(())
+        }
+        Route::NetworkDisconnect { id } => {
+            let body: NetworkDisconnectRequest = x.parse()?;
+            engine
+                .network_attach(&network_name(x, &id)?, &body.container, false, &[])
+                .map_err(api_error)?;
+            x.empty(200);
+            Ok(())
+        }
+        Route::NetworkPrune(_) => network_prune(x),
+        _ => Err(not_yet("this call", "nothing in the engine is behind it")),
     }
+}
+
+/// The name of the network a client names by name, id or id prefix.
+fn network_name<F: Fs>(x: &Exchange<'_, F>, wanted: &str) -> Result<String, ApiError> {
+    let all = all_networks(x);
+    let found = all
+        .iter()
+        .find(|(name, id, ..)| name == wanted || id == wanted)
+        .or_else(|| {
+            all.iter()
+                .find(|(_, id, ..)| wanted.len() >= 4 && id.starts_with(wanted))
+        });
+    found
+        .map(|(name, ..)| name.clone())
+        .ok_or_else(|| ApiError::NotFound(format!("network {wanted} not found")))
 }
 
 pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {

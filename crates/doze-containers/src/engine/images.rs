@@ -16,6 +16,9 @@ use crate::state::images::{find, settle};
 use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
 
+/// How long a tag resolved at its registry is taken as still resolved.
+const MANIFEST_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// A step of a pull.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullEvent {
@@ -93,6 +96,9 @@ impl<F: Fs> Engine<F> {
             .pulling
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(held) = self.held_without_asking(&parsed) {
+            return Ok(held);
+        }
         let known = read_file(&self.fs, &self.config.state().join("diffids.json")).map_err(host)?;
         let mut converter = Converter {
             engine: self,
@@ -136,7 +142,18 @@ impl<F: Fs> Engine<F> {
         if let Some(why) = converter.failed {
             return Err(why);
         }
-        let converted: Vec<&Digest> = converter.done.iter().map(|l| &l.diff_id).collect();
+        self.pulled(reference, &parsed, pulled, converter.done)
+    }
+
+    /// A pull has everything: the layers converted are checked against the config, and the image is recorded.
+    fn pulled(
+        &self,
+        reference: &str,
+        parsed: &Reference,
+        pulled: doze_oci::Pulled,
+        layers: Vec<crate::state::LayerRecord>,
+    ) -> Result<ImageRecord, Fault> {
+        let converted: Vec<&Digest> = layers.iter().map(|l| &l.diff_id).collect();
         if converted != pulled.config.rootfs.diff_ids.iter().collect::<Vec<_>>() {
             return Err(fault(
                 ErrorCode::Registry,
@@ -149,10 +166,29 @@ impl<F: Fs> Engine<F> {
             config: pulled.manifest.config.digest.clone(),
             platform: pulled.config.platform(),
             references: vec![parsed.to_string()],
-            layers: converter.done,
+            layers,
             pulled_ms: now_ms(),
         };
+        self.lock()
+            .asked
+            .insert(parsed.to_string(), std::time::Instant::now());
         self.keep_image(record, &parsed.to_string(), "pull")
+    }
+
+    /// A pull that needs no registry: the reference pins a digest and that image is here (content cannot have
+    /// changed), or the same reference was resolved at its registry less than a minute ago (a script that pulls
+    /// in a loop is not a reason to be rate-limited).
+    fn held_without_asking(&self, reference: &Reference) -> Option<ImageRecord> {
+        let inner = self.lock();
+        let held = find(&inner.store.images, &reference.to_string())?.clone();
+        let pinned = reference
+            .digest()
+            .is_some_and(|d| *d == held.digest || *d == held.top);
+        let fresh = inner
+            .asked
+            .get(&reference.to_string())
+            .is_some_and(|at| at.elapsed() < MANIFEST_FRESH);
+        (pinned || fresh).then_some(held)
     }
 
     /// Records an image under a name: the name moves to it from whatever held it.

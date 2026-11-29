@@ -144,6 +144,7 @@ impl<F: Fs> Engine<F> {
             restart_count: 0,
             user_stopped: false,
             ticket: None,
+            bound: Vec::new(),
             anonymous_volumes: Vec::new(),
             docker: spec.docker,
         };
@@ -212,9 +213,13 @@ impl<F: Fs> Engine<F> {
         let health = plan.process.health.clone();
         let agent = self.agent()?;
         self.refresh_clock(&agent);
-        match self.launch(&agent, &record, &image, plan) {
-            Ok((ticket, pid)) => {
+        let started = self.networked(&agent, &record, &image, plan);
+        match started {
+            Ok((ticket, pid, embedded_dns)) => {
                 let (record, generation) = self.record_started(id, &ticket, pid, by_policy)?;
+                if let Some(runtime) = self.lock().runtime.get_mut(id) {
+                    runtime.embedded_dns = embedded_dns;
+                }
                 self.spawn_pump(&agent, id, &ticket, record.request.tty);
                 self.begin_health(id, generation, health);
                 self.begin_service(id);
@@ -235,6 +240,83 @@ impl<F: Fs> Engine<F> {
                     let _ = self.forget(&record);
                 }
                 self.schedule_vm_tick();
+                Err(why)
+            }
+        }
+    }
+
+    /// The ports to publish at this start: what was asked, every exposed port for `-P`, or, for a container
+    /// that wakes from sleep, exactly the host ports its listeners already hold.
+    fn ports_of(
+        &self,
+        record: &ContainerRecord,
+        image: &ImageRecord,
+    ) -> Vec<doze_runspec::PortMapping> {
+        use doze_runspec::{HostPort, PortMapping};
+        let kept: Vec<_> = self
+            .lock()
+            .runtime
+            .get(&record.id)
+            .map(|r| r.bound.clone())
+            .unwrap_or_default();
+        if !kept.is_empty() {
+            return kept
+                .iter()
+                .filter(|p| p.host_ip.is_ipv4())
+                .map(|p| PortMapping {
+                    host_ip: Some(p.host_ip).filter(|ip| !ip.is_unspecified()),
+                    host_port: HostPort::Fixed(p.host_port),
+                    container_port: p.container_port,
+                    protocol: p.protocol,
+                })
+                .collect();
+        }
+        let mut ports = record.request.ports.clone();
+        let all = record
+            .docker
+            .as_ref()
+            .and_then(|d| d.pointer("/HostConfig/PublishAllPorts"))
+            .and_then(serde_json::Value::as_bool);
+        if all == Some(true) {
+            let exposed = self
+                .image_config(image)
+                .map(|c| c.config.exposed_ports.keys().cloned().collect::<Vec<_>>())
+                .unwrap_or_default();
+            for key in exposed.iter().chain(&record.request.expose) {
+                if let Ok(more) = doze_runspec::parse_port_spec(key) {
+                    ports.extend(
+                        more.into_iter()
+                            .filter(|m| {
+                                !ports.iter().any(|p| {
+                                    p.container_port == m.container_port && p.protocol == m.protocol
+                                })
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                }
+            }
+        }
+        ports
+    }
+
+    /// The network first (addresses, published ports bound on the Mac), then the process; whatever fails, the
+    /// network is as it was.
+    fn networked(
+        self: &Arc<Self>,
+        agent: &Arc<dyn Agent>,
+        record: &ContainerRecord,
+        image: &ImageRecord,
+        plan: RunPlan,
+    ) -> Result<(StreamTicket, u32, bool), Fault> {
+        let net = self.net_join(agent, record, &self.ports_of(record, image))?;
+        let embedded_dns = net.dns.is_some();
+        let opened = self.open_ports(&record.id, &record.name, &net.published);
+        let launched = opened.and_then(|()| self.launch(agent, record, image, plan.with_net(net)));
+        match launched {
+            Ok((ticket, pid)) => Ok((ticket, pid, embedded_dns)),
+            Err(why) => {
+                self.close_ports(&record.id);
+                self.net_leave(&record.id);
                 Err(why)
             }
         }
@@ -305,6 +387,7 @@ impl<F: Fs> Engine<F> {
             })?;
             self.lock().held.insert(id.clone());
         }
+        self.stage("root prepared (layers mounted)");
         self.guest_volumes(agent, &record.request)?;
         let generation = self.lock().runtime.get(id).map_or(0, |r| r.generation) + 1;
         let ticket = Self::ticket_for(id, generation);
@@ -314,11 +397,38 @@ impl<F: Fs> Engine<F> {
             stdio: ticket.clone(),
         };
         match agent.call(op)? {
-            Answer::Started { pid } => Ok((ticket, pid)),
+            Answer::Started { pid } => {
+                self.stage("process started");
+                self.log_stages();
+                Ok((ticket, pid))
+            }
             other => Err(fault(
                 ErrorCode::Protocol,
                 format!("`start` answered {other:?}"),
             )),
+        }
+    }
+
+    /// Writes the timed wake's stages to the daemon's log, each with the milliseconds it took, and ends the timing.
+    #[allow(clippy::print_stderr)] // WHY: the daemon's log is its standard error
+    fn log_stages(&self) {
+        let stages = std::mem::take(
+            &mut *self
+                .stages
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let mut line = String::new();
+        for pair in stages.windows(2) {
+            if let [(_, before), (name, at)] = pair {
+                line.push_str(&format!(
+                    "{name} {:.1} ms; ",
+                    at.duration_since(*before).as_secs_f64() * 1000.0
+                ));
+            }
+        }
+        if !line.is_empty() {
+            eprintln!("cold start stages: {line}");
         }
     }
 

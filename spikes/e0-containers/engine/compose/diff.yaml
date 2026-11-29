@@ -1,0 +1,17 @@
+# For the differential harness: a project that needs only `alpine:3`, which both engines have under that name.
+name: doze-engine-dc
+services:
+  one:
+    image: alpine:3
+    command: ["sh", "-c", "echo one up; sleep 300"]
+    stop_grace_period: 1s
+    networks: [net]
+  two:
+    image: alpine:3
+    command: ["sh", "-c", "ping -c1 -W2 one >/dev/null && echo two reached one; sleep 300"]
+    depends_on: [one]
+    stop_grace_period: 1s
+    networks: [net]
+    volumes: ["data:/data"]
+volumes: { data: {} }
+networks: { net: {} }

@@ -120,6 +120,9 @@ pub struct ContainerRecord {
     /// The agent's ticket of its last first process: how a daemon that comes back finds the process's stream.
     #[serde(default)]
     pub ticket: Option<String>,
+    /// The host ports its listeners hold while it sleeps, so that a daemon that comes back opens the same ones.
+    #[serde(default)]
+    pub bound: Vec<doze_runspec::net::Published>,
     /// The anonymous volumes made for it, removed with it when asked.
     #[serde(default)]
     pub anonymous_volumes: Vec<String>,
