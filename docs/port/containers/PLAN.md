@@ -162,7 +162,7 @@ The gates every engine build must pass, per platform (Linux numbers apply to the
 | Gate | Limit |
 |---|---|
 | Real image (Valkey, nginx, Postgres, Node) started after 25 s, 5 min, 30 min idle | within 50 ms of the same process run natively on Linux; on macOS and Windows, within the measured platform floor and not worse than the previous build |
-| Cold wake from a stopped VM | at most 400 ms |
+| Cold wake from a stopped VM | **reported, not a pass/fail limit** (D20, UX section 8): measured on the reference machine and never slower than the previous build; 400 ms is the line between the "noticeable" and "needs feedback" handling, not a promise. About 0.3 to 0.7 s on an M5 Pro, most of it the platform |
 | Warm VM footprint | at most 300 MB |
 | Engine daemon resident | at most 20 MB (zero while idle, via socket activation) |
 | Anything on the wake path with a timeout and a retry | none |

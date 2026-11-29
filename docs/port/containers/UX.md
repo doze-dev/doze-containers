@@ -232,6 +232,54 @@ knowledge of Docker Desktop, not checked against its current release.
 | D17 | Launch timing | **Decided 2026-11-27: containers are in Doze 1.0, with all of it:** the engine on macOS, Linux and Windows, and the AWS services that run containers. 1.0 waits for it, as a complete product under T1 to T8. The work is arranged in tracks (PLAN 11.1), with Windows started the coming week |
 | D18 | Data export | `doze export` for volumes and projects, before uninstall and before any reclaim that touches a named volume |
 | D19 | Privacy | no account, no telemetry by default, no in-product upsell (G25) |
+| D20 | The cold wake | **Decided 2026-11-29: experience over optimisation.** A wake from a fully stopped VM costs what the platform costs (about 0.3 to 0.7 s measured on an M5 Pro, the fastest Mac Doze will meet). It is not hidden behind a number we cannot keep; it is made predictable, visible where a person is waiting, started early where we can tell it is coming, and a choice in Settings. Section 8 |
+
+## 8. The cold wake: what a person sees
+
+Decision D20. The VM is stopped after the warm window so that an idle Doze costs nothing; the first use after that boots it.
+Measured on an M5 Pro (2026-11-29, `spikes/e0-containers/engine`): about 0.3 to 0.7 s from a request to the first answer, most
+of it the kernel's boot under Virtualization.framework and the Mac's DHCP answer, neither of which is ours to remove. Slower Macs
+will be slower. So the wake is treated as a fact of the product, and the work goes into how it feels.
+
+**1. Never look broken.** Nothing a client can see fails or changes during a wake. `docker ps`, `inspect`, `images`, `version`
+and the app's lists answer from stored state in a fraction of a millisecond without waking anything (measured). A sleeping
+container shows exactly what a running one shows (D11). A connection to a published port is accepted at once and held until the
+service answers: the client sees a slow first response, never a refused connection or a reset. No timeout and retry sits on
+that path.
+
+**2. Say it where a person is waiting, and only there.**
+- The `doze` CLI and the app: a wake over the "noticeable" tier (PLAN 4.2) prints or shows one line, "Waking containers (usually
+  under a second on this Mac)", replaced by the result. Under that tier nothing is shown: a message that flashes is worse than
+  a short wait.
+- The Docker CLI and other tools cannot be told anything without breaking their output, so they are told nothing. The wait is
+  visible in `docker events` and in the app's activity as an event: "Doze woke the engine in 612 ms for a connection to :8080".
+- A browser hitting a published HTTP port during a wake that passes the "needs feedback" tier (over 1 s) gets the waking page,
+  which refreshes itself into the real page. Only for a request that is plainly a browser's (`GET` with `Accept: text/html`) on
+  a port known or seen to speak HTTP; everything else is held, never answered on the service's behalf.
+- The menu bar shows the engine's state as words: Asleep, Waking, Awake, with how long it will stay awake.
+
+**3. Start the wake before it is needed, when we can tell it is coming.** Each is cheap and none holds memory for long:
+a `.doze` name looked up; `doze up`; the Containers page or the menu bar opened; the first request of a Docker CLI connection
+(every command sends `_ping` first, so the boot can begin while that is answered from state); a Compose project's `up`; the Mac
+unlocked with containers that were running before it slept (behind a setting, since it spends memory on a guess).
+
+**4. Make it a choice, priced on this Mac.** Settings › Engine offers the warm window (Off, 5 min, 30 min default, 60 min,
+Always) and per container "keep warm". Each option states its real cost, measured on this machine at first run and refreshed
+from use: "wakes in about 0.4 s", "holds about 100 MB while warm". The default favours the idle cost; the person who minds the
+wait turns it up and sees what it costs.
+
+**5. Measure it on every Mac, not only ours.** The numbers in the words above come from the machine they are shown on (a short
+calibration at install, and the real wakes after). The product never quotes the M5 Pro's figure to a person on an older Mac.
+The build gate becomes "not slower than the previous build on the reference machine", and the absolute limit in PLAN 4.2 is
+kept only as the line between the tiers.
+
+**What still deserves engineering:** the cheap things on the cold path (nothing waits on DHCP before the first container
+starts unless it needs the outside; the kernel without probes it does not need), and memory, which is the other half of the
+warm-window trade: the less a warm VM holds, the longer it can stay warm for the same cost. Not chased: tricks to make a cold
+boot faster at the price of complexity.
+
+**Not verified:** any of this on a Mac other than an M5 Pro; how long a wake takes on an Intel Mac or an 8 GB base model; whether
+browsers' preconnect and retry behaviour interacts well with a held connection; the calibration's accuracy.
 
 ## 7. Not verified
 
