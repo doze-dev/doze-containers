@@ -185,3 +185,33 @@ pub(crate) fn attach(mount: impl AsFd, at: impl AsFd) -> Result<(), Errno> {
     let flags = MoveMountFlags::MOVE_MOUNT_F_EMPTY_PATH | MoveMountFlags::MOVE_MOUNT_T_EMPTY_PATH;
     move_mount(mount.as_fd(), "", at.as_fd(), "", flags)
 }
+
+/// A path of the host in a directory the host shares with the VM, as a detached mount. It is opened beneath
+/// the share's directory: a symlink on the way that leads out of the share (an absolute one, or one that
+/// climbs past the share's top) is refused, since what it names on the host is not what it would name here.
+pub(crate) fn shared(
+    root: &str,
+    relative: &str,
+    host: &str,
+    recursive: bool,
+) -> Result<OwnedFd, ChildError> {
+    let what = "invalid mount config for type \"bind\"";
+    let top = std::fs::File::open(root)
+        .map_err(|e| failed(format!("bind source {host}: its share"), &e))?;
+    let path = if relative.is_empty() { "." } else { relative };
+    let flags = OFlags::PATH | OFlags::CLOEXEC;
+    let found = openat2(&top, path, flags, Mode::empty(), ResolveFlags::BENEATH);
+    let found = found.map_err(|errno| match errno {
+        Errno::NOENT | Errno::NOTDIR => {
+            ChildError::other(what, format!("bind source path does not exist: {host}"))
+        }
+        Errno::XDEV => ChildError::other(
+            what,
+            format!(
+                "bind source path {host} leads out of the shared directory through a symbolic link"
+            ),
+        ),
+        other => refused(format!("bind source {host}"), other),
+    })?;
+    grab_fd(found.as_fd(), recursive).map_err(|e| refused(format!("bind source {host}"), e))
+}

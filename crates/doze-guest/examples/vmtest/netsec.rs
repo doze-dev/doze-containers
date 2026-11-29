@@ -166,39 +166,31 @@ pub(crate) fn forgery(vm: &mut Vm, net: &mut Net, alpine: &Image, node: &Image, 
         (&asked, &said),
     );
     // 2. A privileged container (it may give itself any address) speaking from addresses that are not its
-    //    network's: another network's, and the VM's resolver's.
-    let vm_address = net
-        .uplink
-        .address
-        .map(|a| a.address().to_string())
-        .unwrap_or_default();
-    let router = net.uplink.router.map(|r| r.to_string()).unwrap_or_default();
-    let ear = net.start(vm, "ear", alpine, &ContainerRequest { network_mode: NetworkMode::Host, ..shell("(timeout 2 nc -u -l -p 40000; echo; timeout 3 nc -u -l -p 40001) 2>/dev/null; echo end") });
-    std::thread::sleep(Duration::from_millis(300));
-    let script = format!(
-        "echo honest | nc -u -w 1 {vm_address} 40000; ip addr add 172.31.99.99/32 dev eth0; ip addr add {router}/32 dev eth0; \
-         ping -c 1 -W 1 -I 172.31.99.99 {far_ip} >/dev/null 2>&1 && echo crossed || echo stopped; \
-         ping -c 1 -W 1 -I 172.31.99.99 {target_ip} >/dev/null 2>&1; sleep 2; echo forged | nc -u -w 1 -s {router} -p 53 {vm_address} 40001; echo done"
-    );
-    let (_, out, err) = net.run(vm, "spoofer", alpine, &named("red"), &script);
-    let _ = err;
-    let spoofer_out = out;
-    let exit = vm.client.wait_exit(&ear).unwrap();
-    let heard = vm.client.stdout(&ear);
-    net.nets.leave(&mut vm.client, "ear").unwrap();
-    vm.release("ear");
-    let _ = exit;
-    println!("    the VM's namespace heard: {heard:?}; the spoofer said: {spoofer_out:?}");
+    //    network's. `vmtest spoof-probe` runs the same with no rules, where all three arrive.
+    let heard = spoofed(vm, net, alpine, "red");
+    println!("    the VM heard (as the resolver, from no network, honestly): {heard:?}");
     t.check(
         "a packet from a container's own address reaches the VM (the control)",
-        heard.contains("honest"),
-        &heard,
+        heard.2,
+        heard,
     );
-    t.check("a packet claiming the resolver's address, sent from a container, never reaches a socket of the VM", !heard.contains("forged") && heard.contains("end"), &heard);
+    t.check("a packet claiming the resolver's address, or an address of no network, never reaches a socket of the VM", !heard.0 && !heard.1, heard);
+    let cross = format!(
+        "ip addr add 172.31.99.98/32 dev eth0; ping -c 1 -W 1 -I 172.31.99.98 {far_ip} >/dev/null 2>&1 && echo crossed || echo stopped"
+    );
+    let request = ContainerRequest {
+        privileged: true,
+        ..on("red", &cross)
+    };
+    let stdio = net.start(vm, "crosser", alpine, &request);
+    vm.client.wait_exit(&stdio).unwrap();
+    let said = vm.client.stdout(&stdio);
+    net.nets.leave(&mut vm.client, "crosser").unwrap();
+    vm.release("crosser");
     t.check(
         "a source address of no network does not get a container across networks",
-        spoofer_out.contains("stopped"),
-        &spoofer_out,
+        said.contains("stopped"),
+        &said,
     );
     // 3. A default container has no say over its own network.
     let script = "ip addr add 10.9.9.9/32 dev eth0 2>&1; ip route add 10.0.0.0/8 dev eth0 2>&1; ip link set eth0 down 2>&1; ip link add x type veth 2>&1; ip -4 -o addr show eth0 | wc -l; grep CapEff /proc/self/status";
@@ -217,4 +209,84 @@ pub(crate) fn forgery(vm: &mut Vm, net: &mut Net, alpine: &Image, node: &Image, 
     for network in ["red", "blue"] {
         net.nets.remove(&mut vm.client, network).unwrap();
     }
+}
+
+/// A privileged container on `network` (it may give itself any address) sends one datagram to the VM's own
+/// address from each of three sources: the VM's resolver's address, an address of no network, and its own.
+/// Gives which of them a socket in the VM's namespace heard.
+pub(crate) fn spoofed(
+    vm: &mut Vm,
+    net: &mut Net,
+    alpine: &Image,
+    network: &str,
+) -> (bool, bool, bool) {
+    let vm_address = net
+        .uplink
+        .address
+        .map(|a| a.address().to_string())
+        .unwrap_or_default();
+    let router = net.uplink.router.map(|r| r.to_string()).unwrap_or_default();
+    let listen = "for p in 40001 40002 40003; do (timeout 7 nc -u -l -p $p > /tmp/heard$p 2>/dev/null &) ; done; sleep 8; cat /tmp/heard4000*; echo end";
+    let ear = net.start(
+        vm,
+        "ear",
+        alpine,
+        &ContainerRequest {
+            network_mode: NetworkMode::Host,
+            ..shell(listen)
+        },
+    );
+    std::thread::sleep(Duration::from_millis(700));
+    let own = "ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1 | head -1";
+    let script = format!(
+        "me=$({own}); ip addr add {router}/32 dev eth0; ip addr add 172.31.99.99/32 dev eth0; \
+         echo forged-resolver | nc -u -w 1 -s {router} -p 53 {vm_address} 40001; \
+         echo forged-nowhere | nc -u -w 1 -s 172.31.99.99 -p 53 {vm_address} 40002; \
+         echo honest | nc -u -w 1 -s $me -p 53 {vm_address} 40003; echo sent"
+    );
+    let request = ContainerRequest {
+        privileged: true,
+        network_mode: NetworkMode::Named(network.to_owned()),
+        ..shell(&script)
+    };
+    let stdio = net.start(vm, "spoofer", alpine, &request);
+    vm.client.wait_exit(&stdio).unwrap();
+    assert!(
+        vm.client.stdout(&stdio).contains("sent"),
+        "{}",
+        vm.client.stderr(&stdio)
+    );
+    net.nets.leave(&mut vm.client, "spoofer").unwrap();
+    vm.release("spoofer");
+    vm.client.wait_exit(&ear).unwrap();
+    let heard = vm.client.stdout(&ear);
+    net.nets.leave(&mut vm.client, "ear").unwrap();
+    vm.release("ear");
+    assert!(heard.contains("end"), "{heard}");
+    (
+        heard.contains("forged-resolver"),
+        heard.contains("forged-nowhere"),
+        heard.contains("honest"),
+    )
+}
+
+/// `vmtest spoof-probe`: the same packets on a VM where the firewall was never sent. All three are heard:
+/// nothing but the rules stops a forged source (and of the rules only the `guard` chain looks at the source
+/// of a packet from a bridge to the VM itself: the input chain accepts it).
+pub(crate) fn spoof_probe(images: &[Image]) {
+    let [alpine, ..] = images else { panic!() };
+    let mut vm = Vm::boot(&[alpine], 1024);
+    let mut net = Net::new(&mut vm);
+    net.nets.without_firewall = true;
+    net.network(&mut vm, "red", |_| {});
+    let heard = spoofed(&mut vm, &mut net, alpine, "red");
+    println!(
+        "with no firewall, the VM heard (as the resolver, from no network, honestly): {heard:?}"
+    );
+    assert_eq!(
+        heard,
+        (true, true, true),
+        "without the rules every one of them arrives"
+    );
+    vm.shutdown();
 }

@@ -1,0 +1,8 @@
+status 200
+/fx/p15 dir 755 0:0 now
+/fx/p15/adir dir 755 0:0 981173106
+/fx/p15/adir/keep file 644 0:0 981173106 size=5 sum=704589907 links=1
+/fx/p15/afile file 644 0:0 981173106 size=4 sum=2371713802 links=1
+/fx/p15/alink link 777 0:0 981173106 -> afile
+/fx/p15/dlink link 777 0:0 981173106 -> adir
+/fx/p15/new file 640 1234:5678 1000000000 size=6 sum=2411673893 links=1

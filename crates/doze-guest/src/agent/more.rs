@@ -16,10 +16,11 @@ impl<R: Runtime> Agent<R> {
                 uid,
                 gid,
                 mode,
+                anonymous,
             } => {
                 check_volume_name(&name)?;
                 self.runtime
-                    .volume_create(&name, (uid, gid), mode)
+                    .volume_create(&name, (uid, gid), mode, anonymous)
                     .map(|()| DONE)
             }
             Op::VolumeRemove { name } => self.volume_remove(&name).map(|()| DONE),
@@ -63,6 +64,18 @@ impl<R: Runtime> Agent<R> {
             return Err(fault(ErrorCode::Conflict, message));
         }
         self.runtime.volume_remove(name)
+    }
+
+    /// What `release` does with the volumes it names (`docker rm -v`): each one that was made anonymous and
+    /// that no container still held mounts is removed. Anything else is left and is nobody's error, as under
+    /// Docker, which removes a container whose volume another one uses without a word: a volume with a name
+    /// is only ever removed by name.
+    pub(super) fn remove_anonymous(&mut self, volumes: &[String]) {
+        for name in volumes {
+            if self.runtime.volume_anonymous(name) && self.users_of(name).is_empty() {
+                let _ = self.runtime.volume_remove(name);
+            }
+        }
     }
 
     /// Everything held, for an engine that has been away: each container, how its first process last ended,

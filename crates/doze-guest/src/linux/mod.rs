@@ -8,7 +8,10 @@
 //! - `--child`: what the agent executes in the process it has just cloned ([`child`]). Not for anyone else.
 //! - `-- program args`: the small init of a container that asked for one, mounted at `/sbin/docker-init`
 //!   ([`init`]).
+//! - `--seccomp-witness KIND -- program args`: a test's tool ([`witness`]): the program under a filter that shows
+//!   which architecture the kernel takes its system calls to be.
 
+mod archive;
 mod boot;
 mod channel;
 mod child;
@@ -16,22 +19,29 @@ mod conn;
 mod copytree;
 mod creds;
 mod datadisk;
+mod diskwatch;
 mod enter;
 mod greet;
 mod hosted;
+mod hostsock;
 mod init;
 mod net;
 mod nftsend;
 mod nl;
 mod pressure;
+mod procs;
+mod reserve;
 mod rootfs;
+mod rosetta;
 mod runtime;
 mod serve;
+mod shares;
 mod stdio;
 mod stream;
 mod tree;
 mod uplink;
 mod volume;
+mod witness;
 
 use std::process::ExitCode;
 
@@ -59,6 +69,7 @@ pub(crate) fn main() -> ExitCode {
         Some("--child") => child::main(),
         Some("--") => init::main(rest),
         Some("--nft-apply") => nftsend::main(rest),
+        Some("--seccomp-witness") => witness::main(rest),
         Some("--stdio" | "--listen") => hosted::hosted(args.get(1..).unwrap_or_default()),
         None if std::process::id() == 1 => serve::pid1(),
         _ => {

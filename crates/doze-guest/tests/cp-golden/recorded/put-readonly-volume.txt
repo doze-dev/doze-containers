@@ -1,0 +1,3 @@
+status 400
+message mounted volume is marked read-only
+/rovol dir 755 0:0 now

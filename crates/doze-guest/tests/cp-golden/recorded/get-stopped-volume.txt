@@ -1,0 +1,5 @@
+status 200
+stat name=vol size=- mode=2147484141 mtime=981173106 linkTarget=
+entry dir vol/ 755 0:0 size=0 mtime=981173106
+entry file vol/seed 644 0:0 size=14 mtime=981173106
+entry dir vol/vdir/ 755 0:0 size=0 mtime=981173106

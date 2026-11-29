@@ -12,6 +12,7 @@ use doze_containers_proto::{Fault, GUEST_PROTO, Hello, StreamTicket};
 use doze_runspec::RunPlan;
 
 use super::{Attach, Client, Incoming, gone};
+use crate::datagram::Framed;
 use crate::stdcopy::{self, Channel};
 
 /// Reads one line, a byte at a time (it must not read past the newline: what follows is not ours to buffer).
@@ -34,8 +35,11 @@ fn read_line(from: &mut UnixStream) -> io::Result<Vec<u8>> {
 fn pump(mut from: UnixStream, ticket: String, how: Attach, to: &Sender<Incoming>) {
     let mut decoder = stdcopy::Decoder::new();
     let mut buffer = vec![0u8; 256 * 1024];
+    // Never asleep in a read for longer than this without looking again: see `super::LOOK_AGAIN`.
+    let _ = from.set_read_timeout(Some(super::LOOK_AGAIN));
     loop {
         let read = match from.read(&mut buffer) {
+            Err(e) if super::only_waiting(&e) => continue,
             Ok(0) | Err(_) => break,
             Ok(read) => read,
         };
@@ -110,11 +114,38 @@ impl Client {
         port: u16,
         ticket: &StreamTicket,
     ) -> Result<UnixStream, Fault> {
+        self.dialled(container, port, ticket, None)
+    }
+
+    /// `dial` with `"protocol":"udp"`, then the stream connection for it: a UDP socket in the guest connected
+    /// to `port` of `container`, as something that sends and receives whole datagrams (each travels with a
+    /// two-byte length before it; see [`crate::datagram`]).
+    ///
+    /// # Errors
+    /// The agent's fault (the container is not running), or the connection failed.
+    pub fn dial_udp(
+        &mut self,
+        container: &str,
+        port: u16,
+        ticket: &StreamTicket,
+    ) -> Result<Framed<UnixStream>, Fault> {
+        self.dialled(container, port, ticket, Some("udp"))
+            .map(Framed::new)
+    }
+
+    fn dialled(
+        &mut self,
+        container: &str,
+        port: u16,
+        ticket: &StreamTicket,
+        protocol: Option<&str>,
+    ) -> Result<UnixStream, Fault> {
         let op = Op::Dial {
             container: container.to_owned(),
             port,
             address: None,
             stdio: ticket.clone(),
+            protocol: protocol.map(str::to_owned),
         };
         self.call(op)?;
         let what = "opening the stream connection of a dial";
@@ -127,7 +158,10 @@ impl Client {
         };
         conn.write_all(&wire::encode(&hello)?)
             .map_err(|e| gone(what, e))?;
+        // The agent answers the hello at once; one that never does is reported, not waited on for ever.
+        let _ = conn.set_read_timeout(Some(self.patience));
         let answer = read_line(&mut conn).map_err(|e| gone(what, e))?;
+        let _ = conn.set_read_timeout(None);
         if let Ok(Frame::Err { fault, .. }) = wire::decode::<Frame>(&answer) {
             return Err(fault);
         }

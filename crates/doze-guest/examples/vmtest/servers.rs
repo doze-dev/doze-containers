@@ -17,15 +17,7 @@ pub(crate) fn node(vm: &mut Vm, image: &Image, t: &mut Tally) {
     );
     vm.call(Op::Prepare {
         container: "n-ro".into(),
-        layers: image
-            .layers
-            .iter()
-            .map(
-                |(serial, _)| doze_containers_proto::guest::LayerSource::Device {
-                    device: serial.clone(),
-                },
-            )
-            .collect(),
+        layers: crate::layers_of(image),
         read_only: true,
     })
     .unwrap();

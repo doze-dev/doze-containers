@@ -24,7 +24,7 @@ fn probe(path: &str) -> FileKind {
 }
 
 /// Executes the program; returns only with the exit code for a failure to.
-fn exec(args: &[String]) -> u8 {
+pub(crate) fn exec(args: &[String]) -> u8 {
     let name = args.first().map_or("", String::as_str);
     let cwd = std::env::current_dir()
         .map(|d| d.display().to_string())

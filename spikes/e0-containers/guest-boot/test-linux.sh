@@ -18,13 +18,18 @@ for line in sys.stdin:
     if m.get("reason") == "compiler-artifact" and m.get("profile", {}).get("test") and m.get("executable"):
         print(m["executable"])')
 [ -n "$tests" ] || { echo "no test binaries were built" >&2; exit 1; }
+# Our own formatter, built for the container: the data disks of the tests are made by it (DOZE_MKDATA=mke2fs
+# makes them with real mke2fs instead, as a cross-check).
+(cd "$repo" && cargo build -q --release -p doze-ext4 --example mkdisk --target aarch64-unknown-linux-musl)
+mkdisk="$CARGO_TARGET_DIR/aarch64-unknown-linux-musl/release/examples/mkdisk"
 name="doze-guest-test-$$"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT INT TERM
 # The network scenarios recorded from Docker (doze-runspec's oracle), for the test that replays them.
 golden="$repo/crates/doze-runspec/tests/oracle/net-golden"
 docker run --rm --privileged --name "$name" -v "$CARGO_TARGET_DIR:$CARGO_TARGET_DIR:ro" \
   -v "$golden:/net-golden:ro" -e DOZE_NET_GOLDEN=/net-golden -e DOZE_NET_ONLY="${DOZE_NET_ONLY:-}" \
-  -e TESTS="$tests" -e FILTER="${1:-}" alpine:3 sh -euc '
+  -v "$repo/crates/doze-guest/tests/cp-golden:/cp-golden:ro" -e DOZE_CP_GOLDEN=/cp-golden \
+  -e TESTS="$tests" -e FILTER="${1:-}" -e MKDISK="$mkdisk" -e DOZE_MKDATA="${DOZE_MKDATA:-}" alpine:3 sh -euc '
 # cgroup v2 lets a cgroup hand controllers to its children only if it holds no processes itself: move out of the way.
 mkdir -p /sys/fs/cgroup/init
 for pid in $(cat /sys/fs/cgroup/cgroup.procs); do echo "$pid" > /sys/fs/cgroup/init/cgroup.procs 2>/dev/null || true; done
@@ -46,7 +51,12 @@ features=none,has_journal,ext_attr,dir_index,filetype,extent,64bit,flex_bg,spars
 for disk in data:6G data-small:96M; do
   name=${disk%%:*}; size=${disk##*:}
   truncate -s "$size" "/var/tmp/$name.img"
-  mke2fs -q -t ext4 -L doze-data -b 4096 -I 256 -m 1 -J size=16 -O "$features" -E lazy_itable_init=1,lazy_journal_init=1,nodiscard "/var/tmp/$name.img"
+  if [ "$DOZE_MKDATA" = mke2fs ]; then
+    mke2fs -q -t ext4 -L doze-data -b 4096 -I 256 -m 1 -J size=16 -O "$features" -E lazy_itable_init=1,lazy_journal_init=1,nodiscard "/var/tmp/$name.img"
+  else
+    rm -f "/var/tmp/$name.img"
+    DOZE_EXT4_RESERVED=1 DOZE_EXT4_JOURNAL_BLOCKS=4096 "$MKDISK" "/var/tmp/$name.img" "$size" doze-data >/dev/null
+  fi
   mkdir -p "/run/doze-guest-$name"
   mount -o loop,discard,noinit_itable,resuid=65533,resgid=65533,nosuid,nodev "/var/tmp/$name.img" "/run/doze-guest-$name"
 done

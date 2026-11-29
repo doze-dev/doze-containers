@@ -22,18 +22,26 @@
 #![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 
 mod bench;
+mod binds;
 mod boundary;
 mod cuts;
+mod dialsoak;
+mod diskfull;
+mod engineops;
 mod lifecycle;
 mod net;
 mod netbench;
 mod netmore;
 mod netnames;
 mod netsec;
+mod netudp;
 mod pgvolume;
+mod rosetta;
+mod rosettabench;
 mod scenarios;
 mod servers;
 mod transport;
+mod ttyexec;
 mod volumes;
 
 use std::io::{BufRead, BufReader};
@@ -66,6 +74,27 @@ fn layers_dir() -> PathBuf {
     std::env::var_os("DOZE_LAYERS").map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from("/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/real")
     })
+}
+
+/// An image's layers as the agent is to find them: disks by serial number, or files of the layer share.
+pub fn layers_of(image: &Image) -> Vec<LayerSource> {
+    image
+        .layers
+        .iter()
+        .map(|(serial, file)| match file.strip_prefix(layers_dir()) {
+            Ok(below) if shared_layers() => LayerSource::File {
+                path: format!("/layers/{}", below.display()),
+            },
+            _ => LayerSource::Device {
+                device: serial.clone(),
+            },
+        })
+        .collect()
+}
+
+/// Whether layers reach the VM as files of one shared directory and not as a disk each.
+pub fn shared_layers() -> bool {
+    std::env::var_os("DOZE_SHARE_LAYERS").is_some()
 }
 
 pub fn image(name: &'static str, tag: &str) -> Image {
@@ -125,6 +154,10 @@ pub struct Vm {
     next_ticket: u32,
 }
 
+/// More environment for the harness of the boots that follow (`DOZE_SHARES`, which a scenario sets for its
+/// own VM).
+pub static HARNESS_ENV: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
 static BOOTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 impl Vm {
@@ -139,18 +172,29 @@ impl Vm {
         let n = BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let sockets = std::env::temp_dir().join(format!("doze-vm-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&sockets).unwrap();
-        let mut command = Command::new(dir.join("guest-boot/out/boot"));
+        // DOZE_OUT names another directory holding `boot`, `Image` and `initramfs.cpio` (a copy of
+        // guest-boot/out, so that a run is not disturbed by a build that replaces them).
+        let out =
+            std::env::var_os("DOZE_OUT").map_or_else(|| dir.join("guest-boot/out"), PathBuf::from);
+        let mut command = Command::new(out.join("boot"));
         command
-            .arg(dir.join("guest-boot/out/Image"))
-            .arg(dir.join("guest-boot/out/initramfs.cpio"))
+            .arg(out.join("Image"))
+            .arg(out.join("initramfs.cpio"))
             .arg(memory_mb.to_string())
             .arg("");
-        for image in images {
-            for (serial, file) in &image.layers {
-                command.arg(format!("{serial}={}", file.display()));
+        // DOZE_SHARE_LAYERS=1: no disk per layer; the directory of layers is one read-only virtio-fs share
+        // and each layer is mounted from its file there, as the engine does it.
+        if shared_layers() {
+            command.env("DOZE_LAYER_SHARE", layers_dir());
+        } else {
+            for image in images {
+                for (serial, file) in &image.layers {
+                    command.arg(format!("{serial}={}", file.display()));
+                }
             }
         }
         command.args(disks).env("DOZE_SOCKETS", &sockets);
+        command.envs(HARNESS_ENV.lock().unwrap().iter().cloned());
         let quiet = std::env::var_os("DOZE_VM_LOG").is_none();
         // The harness ends the VM when its standard input closes: when this process ends, however it ends.
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -237,13 +281,7 @@ impl Vm {
     }
 
     pub fn prepare(&mut self, container: &str, image: &Image) {
-        let layers = image
-            .layers
-            .iter()
-            .map(|(serial, _)| LayerSource::Device {
-                device: serial.clone(),
-            })
-            .collect();
+        let layers = layers_of(image);
         let op = Op::Prepare {
             container: container.to_owned(),
             layers,
@@ -307,9 +345,11 @@ stderr {}",
         out
     }
 
+    /// Releases a container and its anonymous volumes with it, as `docker rm -v` and `docker run --rm` do.
     pub fn release(&mut self, container: &str) {
         self.call(Op::Release {
             container: container.to_owned(),
+            volumes: self.client.anonymous_volumes(container),
         })
         .unwrap_or_else(|fault| panic!("release {container}: {}", fault.message));
     }

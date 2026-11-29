@@ -1,0 +1,8 @@
+status 500
+message invalid hardlink "/fx-outside/secret" -> "../../fx-outside/secret"
+/fx/p20 dir 755 0:0 981173106
+/fx/p20/adir dir 755 0:0 981173106
+/fx/p20/adir/keep file 644 0:0 981173106 size=5 sum=704589907 links=1
+/fx/p20/afile file 644 0:0 981173106 size=4 sum=2371713802 links=1
+/fx/p20/alink link 777 0:0 981173106 -> afile
+/fx/p20/dlink link 777 0:0 981173106 -> adir

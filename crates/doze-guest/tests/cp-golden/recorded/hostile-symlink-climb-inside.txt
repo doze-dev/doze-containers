@@ -1,0 +1,9 @@
+status 200
+/fx/p19 dir 755 0:0 now
+/fx/p19/adir dir 755 0:0 now
+/fx/p19/adir/keep file 644 0:0 981173106 size=5 sum=704589907 links=1
+/fx/p19/adir/through file 644 0:0 1000000000 size=2 sum=2192966820 links=1
+/fx/p19/afile file 644 0:0 981173106 size=4 sum=2371713802 links=1
+/fx/p19/alink link 777 0:0 981173106 -> afile
+/fx/p19/dlink link 777 0:0 981173106 -> adir
+/fx/p19/side link 777 0:0 1000000000 -> ../p19/adir

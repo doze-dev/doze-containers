@@ -90,7 +90,7 @@ pub const LEFT: &[(&str, &str)] = &[
     (
         "a port published on a loopback address, and any published port reached at 127.0.0.1 from the VM itself",
         "DNAT of loopback traffic needs route_localnet and a second masquerade (Docker uses its userland proxy \
-         here). Nobody is logged in to the VM; the Mac's localhost is served by the engine's `connect` relay",
+         here). This is not the guest's to do: the engine host is the Mac, whose loopback the engine serves itself, carrying each connection in with `dial`; in the VM nobody is on the loopback to ask",
     ),
     (
         "a port published on an IPv6 host address for a container that has only an IPv4 address (or the reverse)",

@@ -12,9 +12,12 @@
 //! - [`link`], [`stdcopy`] and [`backlog`]: the agent's connections (a control channel that may close and come
 //!   back, one connection per process's streams), Docker's framing for standard output and error on one
 //!   connection, and what is kept of a process's output while nobody is connected.
+//! - [`datagram`]: UDP datagrams on a stream connection (a UDP `dial`): a two-byte length before each.
 //! - [`plan`]: what the agent hands the child it clones: the engine's `doze_runspec::RunPlan` and where things
 //!   are on the agent's side.
 //! - [`steps`] and [`mountopts`]: the order of everything the child does, and mount options as kernel arguments.
+//! - [`mountpoints`]: which mount points a plan needs on the container's own root, for the agent to make out
+//!   of the disk's reserve when the data disk is full.
 //! - [`cgroupfs`]: a cgroup v2 directory as files under an injected path.
 //! - [`failure`]: how a failure before `execve` reaches the engine, in Docker's wording.
 //! - [`devfilter`] and [`seccomp`]: what makes a container a boundary. The device rules of the plan as an eBPF
@@ -22,8 +25,15 @@
 //!   generated here, pure, and tested against small interpreters.
 //! - [`capmask`], [`probe`], [`netlink`], [`ids`]: capability masks, the kernel-feature probe, the one netlink
 //!   message, and the names that become paths.
+//! - [`diskfull`]: when the data disk counts as full and as having room again, and how often to look.
+//! - [`binds`]: bind mounts from the host: the directories the host shares with the VM, and where a host path
+//!   is in them.
+//! - [`hostwatch`]: for the engine's side of `file-events`: which changes a host watcher reports are news and
+//!   which are the echo of the agent's own touch.
 //! - [`ext4sb`]: reading the data disk's superblock, to decide whether the agent will mount it. The agent never
 //!   formats: the host does, and a disk the agent does not recognise is refused by name and not written to.
+//! - [`translate`]: images for another architecture: the `binfmt_misc` line that makes Rosetta the interpreter
+//!   of x86-64 programs.
 //! - [`client`]: the engine's side of the channel, small and blocking, as the tests and the VM harness use it.
 //!
 //! **Linux only**: `sys` (every `unsafe` block of the crate, each a thin wrapper with its invariant written
@@ -32,25 +42,36 @@
 
 pub mod agent;
 pub mod backlog;
+pub mod binds;
 pub mod capmask;
 pub mod cgroupfs;
+pub mod changeset;
 #[cfg(unix)]
 pub mod client;
+pub mod cpath;
+pub mod datagram;
 pub mod devfilter;
 pub mod dhcp;
+pub mod diskfull;
 pub mod ext4sb;
 pub mod failure;
+pub mod hostwatch;
 pub mod ids;
+pub mod limits;
 pub mod link;
 pub mod mountopts;
+pub mod mountpoints;
 pub mod netlink;
 pub mod nft;
 pub mod plan;
 pub mod probe;
+pub mod procinfo;
 pub mod runtime;
 pub mod seccomp;
 pub mod stdcopy;
 pub mod steps;
+pub mod tar;
+pub mod translate;
 
 #[cfg(target_os = "linux")]
 mod linux;

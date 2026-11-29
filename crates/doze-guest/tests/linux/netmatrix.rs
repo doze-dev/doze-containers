@@ -47,18 +47,19 @@ use crate::Agent;
 const FIREWALL_IS_ON: bool = true;
 
 /// Differences from the recording that are left: scenario-name prefix, part of the path, and why.
-const LEFT: &[(&str, &str, &str)] = &[
-    (
-        "ports-",
-        "reach[published-on-loopback/",
-        "on purpose (`doze_guest::nft::LEFT`): a published port reached at 127.0.0.1 from the engine host itself. Docker's userland proxy listens there; a rewrite of loopback traffic needs route_localnet and a second masquerade. Nobody is logged in to the VM, and the Mac's localhost is served by `dial`",
-    ),
-    (
-        "subnet-overlaps-host-route",
-        "reach[",
-        "a network given the host's own subnet: under Docker neither the host nor the bridge then answers from inside it; here, where the stand-in host's own route has the recorded metric (200) and the bridge's has none, both do. The model allows what the rules allow (doze-runspec leaves the same two verdicts), and `route_collisions` is what warns of this",
-    ),
-];
+const LEFT: &[(&str, &str, &str)] = &[(
+    "subnet-overlaps-host-route",
+    "reach[",
+    "a network given the host's own subnet: under Docker neither the host nor the bridge then answers from inside it; here, where the stand-in host's own route has the recorded metric (200) and the bridge's has none, both do. The model allows what the rules allow (doze-runspec leaves the same two verdicts), and `route_collisions` is what warns of this",
+)];
+
+/// Recorded verdicts that are not the guest's to give: scenario-name prefix, part of the path, and whose they
+/// are. They are counted apart and are no difference of the agent's.
+const NOT_THE_GUESTS: &[(&str, &str, &str)] = &[(
+    "ports-",
+    "reach[published-on-loopback/",
+    "a published port reached at 127.0.0.1 ON THE ENGINE HOST (`-p 127.0.0.1:P:p`, or any published port asked for at the host's own loopback). With Doze on macOS the engine host is the Mac: the engine listens on the Mac's loopback itself and carries each connection into the container with `dial`. Inside the VM nobody is on the loopback to ask (the agent is the only process there), so the guest needs no rule and has none.",
+)];
 
 /// Scenarios that are not replayed, and why.
 const SKIPPED: &[(&str, &str)] = &[];
@@ -207,6 +208,7 @@ struct Totals {
     verdicts: usize,
     udp: usize,
     left: Vec<String>,
+    not_ours: usize,
     pending: Vec<String>,
     failed: Vec<String>,
 }
@@ -221,6 +223,13 @@ fn classify(report: Report, totals: &mut Totals, used: &mut [bool]) {
             "{}: {}\n    recorded: {}\n    ours:     {}",
             report.case, diff.path, diff.recorded, diff.ours
         );
+        if NOT_THE_GUESTS
+            .iter()
+            .any(|(case, at, _)| report.case.starts_with(case) && diff.path.contains(at))
+        {
+            totals.not_ours += 1;
+            continue;
+        }
         let left = LEFT
             .iter()
             .position(|(case, at, _)| report.case.starts_with(case) && diff.path.contains(at));
@@ -263,6 +272,12 @@ fn summary(totals: &Totals, outside: bool) {
         *by_case
             .entry(shown.split(':').next().unwrap_or(""))
             .or_default() += 1;
+    }
+    for (case, at, why) in NOT_THE_GUESTS {
+        println!(
+            "not the guest's to give: {} recorded verdicts ({case} {at}): {why}",
+            totals.not_ours
+        );
     }
     println!("LEFT on purpose: {} differences", totals.left.len());
     for (case, at, why) in LEFT {

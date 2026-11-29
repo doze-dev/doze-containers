@@ -222,3 +222,49 @@ fn a_plan_with_a_path_that_climbs_is_refused() {
     bad.mounts.masked_paths.push("/proc/../../etc".into());
     assert_eq!(steps(&bad).unwrap_err().code, ErrorCode::Invalid);
 }
+
+#[test]
+fn a_host_source_in_a_share_is_opened_beneath_it_and_the_engines_socket_is_a_file() {
+    use crate::binds::{HostBind, HostBinds};
+    let bind = |source: &str, target: &str| Mount::Bind {
+        source: source.to_owned(),
+        target: target.to_owned(),
+        read_only: false,
+        propagation: None,
+    };
+    let request = ContainerRequest {
+        mounts: vec![
+            bind("/Users/me/app", "/app"),
+            bind("/var/run/docker.sock", "/var/run/docker.sock"),
+            bind("/srv/plain", "/plain"),
+        ],
+        ..ContainerRequest::default()
+    };
+    let mut host = HostBinds::default();
+    let shared = HostBind::Shared {
+        root: "/run/doze/shares/binds/s1".into(),
+        relative: String::new(),
+        host: "/Users/me/app".into(),
+    };
+    host.binds.insert("/app".into(), shared);
+    let socket = HostBind::Socket {
+        path: "/run/doze/sockets/0.sock".into(),
+    };
+    host.binds.insert("/var/run/docker.sock".into(), socket);
+    let steps = steps_with(&plan(&request), &host).unwrap();
+    let grabbed: Vec<&BindSource> = steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Grab { source, .. } => Some(source),
+            _ => None,
+        })
+        .collect();
+    assert!(grabbed.iter().any(|s| matches!(s, BindSource::Shared { root, relative, .. } if root.ends_with("/s1") && relative.is_empty())));
+    assert!(grabbed.contains(&&BindSource::Path("/run/doze/sockets/0.sock".into())));
+    assert!(grabbed.contains(&&BindSource::Path("/srv/plain".into())));
+    // The socket's mount point is made as a file.
+    let file = steps.iter().any(
+        |step| matches!(step, Step::Place { at, file: true, .. } if at == "var/run/docker.sock"),
+    );
+    assert!(file);
+}

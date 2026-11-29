@@ -191,6 +191,7 @@ fn list_says_what_is_held_for_an_engine_that_was_away() {
         &mut agent,
         Op::Release {
             container: "job".into(),
+            volumes: Vec::new(),
         },
     )
     .unwrap();
@@ -204,4 +205,24 @@ fn list_says_what_is_held_for_an_engine_that_was_away() {
             .collect::<Vec<_>>(),
         [("idle", None), ("web", Some((3, false)))]
     );
+}
+
+#[test]
+fn releasing_what_is_not_held_clears_its_leftovers_and_is_still_not_found() {
+    let mut agent = Agent::new(Fake::default());
+    let release = |c: &str| Op::Release {
+        container: c.to_owned(),
+        volumes: Vec::new(),
+    };
+    assert_eq!(
+        code(ask(&mut agent, release("gone-while-asleep"))),
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        agent.runtime().calls,
+        vec!["forget gone-while-asleep".to_owned()]
+    );
+    // A name that is no container id is refused before anything is touched.
+    assert_eq!(code(ask(&mut agent, release("../x"))), ErrorCode::Invalid);
+    assert_eq!(agent.runtime().calls.len(), 1);
 }

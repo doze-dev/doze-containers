@@ -15,9 +15,12 @@
 // WHY: each test is one scripted session with a real kernel, read top to bottom.
 #![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 
+mod anonymous;
+mod archive;
 mod boundary;
 mod copyup;
 mod disk;
+mod engineops;
 mod firewall;
 mod hostile;
 mod inside;
@@ -27,6 +30,7 @@ mod many;
 mod netmatrix;
 mod streams;
 mod transport;
+mod ttyexec;
 mod volumes;
 mod wrappers;
 
@@ -225,11 +229,24 @@ impl Agent {
         (exit, self.client.stdout(stdio), self.client.stderr(stdio))
     }
 
+    /// Releases a container and its anonymous volumes with it, as `docker rm -v` and `docker run --rm` do.
     pub(crate) fn release(&mut self, container: &str) {
         self.call(Op::Release {
             container: container.to_owned(),
+            volumes: self.client.anonymous_volumes(container),
         })
         .unwrap_or_else(|fault| panic!("release: {}", fault.message));
+    }
+
+    /// Releases a container and leaves its anonymous volumes, as `docker rm` does. Gives their names.
+    pub(crate) fn release_keeping(&mut self, container: &str) -> Vec<String> {
+        let kept = self.client.anonymous_volumes(container);
+        self.call(Op::Release {
+            container: container.to_owned(),
+            volumes: Vec::new(),
+        })
+        .unwrap_or_else(|fault| panic!("release: {}", fault.message));
+        kept
     }
 
     /// Prepare, start, wait, release.

@@ -81,6 +81,19 @@ pub(crate) fn names(vm: &mut Vm, net: &mut Net, alpine: &Image, t: &mut Tally) {
         "nslookup nosuchcontainer 2>&1 | tail -3; nslookup -type=aaaa web 2>&1 | tail -2",
     );
     lines(&out);
+    // Port 53 is the container's own: a DNS server it runs itself can take it on every address, and the
+    // embedded server still answers at 127.0.0.11.
+    let (_, out, _) = net.exec(
+        vm,
+        "client",
+        alpine,
+        "(nc -u -l -p 53 >/dev/null 2>/tmp/u &) ; (nc -l -p 53 >/dev/null 2>/tmp/t &) ; sleep 0.3; cat /tmp/u /tmp/t; nslookup web 2>&1 | grep -c 'Address: 172'; pkill nc; echo checked",
+    );
+    t.check(
+        "a container can bind port 53 itself, UDP and TCP, and names still resolve",
+        out.trim() == "1\nchecked",
+        &out,
+    );
     // A container that starts later is known to the ones already running, and forgotten when it stops.
     let late = net.start(
         vm,
@@ -231,6 +244,7 @@ pub(crate) fn dialled(vm: &mut Vm, net: &mut Net, (alpine, node): (&Image, &Imag
         port: 80,
         address: None,
         stdio: ticket.clone(),
+        protocol: None,
     });
     t.check(
         "a ticket in use is refused",

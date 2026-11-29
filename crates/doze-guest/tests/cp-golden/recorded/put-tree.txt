@@ -1,0 +1,20 @@
+status 200
+/fx/p2 dir 755 0:0 now
+/fx/p2/adir dir 755 0:0 981173106
+/fx/p2/adir/keep file 644 0:0 981173106 size=5 sum=704589907 links=1
+/fx/p2/afile file 644 0:0 981173106 size=4 sum=2371713802 links=1
+/fx/p2/alink link 777 0:0 981173106 -> afile
+/fx/p2/dlink link 777 0:0 981173106 -> adir
+/fx/p2/t dir 2750 7:8 1000000000
+/fx/p2/t/deeper dir 2755 0:0 now
+/fx/p2/t/deeper/and dir 2755 0:0 now
+/fx/p2/t/deeper/and/deeper dir 700 0:0 1000000000
+/fx/p2/t/one file 755 1:2 1000000000 size=4 sum=815791956 links=2
+/fx/p2/t/pipe fifo 600 3:4 1000000000
+/fx/p2/t/suid file 4755 0:0 1000000000 size=2 sum=2384106773 links=1
+/fx/p2/t/three file 755 1:2 1000000000 size=4 sum=815791956 links=2
+/fx/p2/t/two link 777 9:10 1000000000 -> one
+/fx/p2/with-xattr file 755 0:0 1000000000 size=2 sum=2192966820 links=1
+status 200
+stat name=with-xattr size=2 mode=493 mtime=1000000000 linkTarget=
+entry file with-xattr 755 0:0 size=2 mtime=1000000000 xattr security.capability=0100000200200000000000000000000000000000

@@ -378,6 +378,7 @@ fn open_close(vm: &mut Vm, image: &Image, t: &mut Tally) {
     let gone = vm
         .call(Op::Release {
             container: "v-tick".into(),
+            volumes: Vec::new(),
         })
         .unwrap_err();
     assert_eq!(gone.code, ErrorCode::NotFound);

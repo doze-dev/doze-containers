@@ -26,8 +26,14 @@ struct Fake {
     oom: BTreeSet<String>,
     /// The volumes that exist.
     volumes: BTreeSet<String>,
+    /// Those of them that were made anonymous.
+    anonymous: BTreeSet<String>,
     /// What each stream holds and has dropped, by ticket.
     streams: BTreeMap<String, (u64, u64)>,
+    /// Whether the host's files are on the other side of a VM.
+    remote: bool,
+    /// The host binds told for each container's next start.
+    host_binds: BTreeMap<String, crate::binds::HostBinds>,
 }
 
 impl Fake {
@@ -75,6 +81,9 @@ impl Runtime for Fake {
             "released what was not prepared"
         );
         Ok(())
+    }
+    fn forget(&mut self, container: &str) {
+        self.calls.push(format!("forget {container}"));
     }
     fn start(
         &mut self,
@@ -164,8 +173,15 @@ impl Runtime for Fake {
             NetCall::Dns { container, .. } => ("net_dns", (*container).to_owned()),
             NetCall::Firewall(policy) => ("net_firewall", policy.networks.len().to_string()),
             NetCall::Dial {
-                container, port, ..
-            } => ("net_dial", format!("{container} {port}")),
+                container,
+                port,
+                carries,
+                ..
+            } => {
+                let udp = matches!(carries, crate::runtime::Carries::Udp);
+                let detail = format!("{container} {port}{}", if udp { " udp" } else { "" });
+                ("net_dial", detail)
+            }
         };
         self.call(what, detail)?;
         Ok(match call {
@@ -174,21 +190,35 @@ impl Runtime for Fake {
         })
     }
 
-    fn volume_create(&mut self, name: &str, owner: (u32, u32), mode: u32) -> Result<(), Fault> {
+    fn volume_create(
+        &mut self,
+        name: &str,
+        owner: (u32, u32),
+        mode: u32,
+        anonymous: bool,
+    ) -> Result<(), Fault> {
+        let mark = if anonymous { " anonymous" } else { "" };
         self.call(
             "volume_create",
-            format!("{name} {}:{} {mode:o}", owner.0, owner.1),
+            format!("{name} {}:{} {mode:o}{mark}", owner.0, owner.1),
         )?;
         if !self.volumes.insert(name.to_owned()) {
             return Err(Fault::new(ErrorCode::Unchanged, "exists"));
         }
+        if anonymous {
+            self.anonymous.insert(name.to_owned());
+        }
         Ok(())
+    }
+    fn volume_anonymous(&mut self, name: &str) -> bool {
+        self.anonymous.contains(name)
     }
     fn volume_remove(&mut self, name: &str) -> Result<(), Fault> {
         self.call("volume_remove", name.to_owned())?;
         if !self.volumes.remove(name) {
             return Err(Fault::new(ErrorCode::NotFound, "no such volume"));
         }
+        self.anonymous.remove(name);
         Ok(())
     }
     fn volume_list(&mut self, sizes: bool) -> Result<(Vec<VolumeListing>, u64, u64), Fault> {
@@ -198,11 +228,43 @@ impl Runtime for Fake {
             used_by: Vec::new(),
             bytes: sizes.then_some(4096),
             complete: true,
+            anonymous: self.anonymous.contains(name),
         };
         Ok((self.volumes.iter().map(one).collect(), 1000, 600))
     }
+    fn host_is_remote(&self) -> bool {
+        self.remote
+    }
+
+    fn host(&mut self, call: crate::runtime::HostCall<'_>) -> Result<Answer, Fault> {
+        use crate::runtime::HostCall;
+        let (what, detail) = match &call {
+            HostCall::ShareAdd(spec) => ("share_add", crate::binds::share_root(spec)),
+            HostCall::ShareRemove(spec) => ("share_remove", crate::binds::share_root(spec)),
+            HostCall::Binds { container, binds } => {
+                self.host_binds
+                    .insert((*container).to_owned(), (*binds).clone());
+                return Ok(Answer::Done {});
+            }
+            HostCall::Sockets(paths) => ("sockets", paths.join(",")),
+            HostCall::Touch(paths) => ("touch", format!("{paths:?}")),
+        };
+        self.call(what, detail)?;
+        Ok(match call {
+            HostCall::Touch(paths) => Answer::Raised(doze_containers_proto::guest::Raised {
+                files: u32::try_from(paths.iter().flatten().count()).unwrap_or(0),
+                directories: 0,
+                skipped: u32::try_from(paths.iter().filter(|p| p.is_none()).count()).unwrap_or(0),
+            }),
+            _ => Answer::Done {},
+        })
+    }
+
     fn oom(&mut self, container: &str) -> bool {
         self.oom.contains(container)
+    }
+    fn ops(&mut self, call: crate::runtime::OpsCall<'_>) -> Result<Answer, Fault> {
+        ops::fake(self, &call)
     }
     fn shutdown(&mut self) -> Result<(), Fault> {
         self.call("shutdown", String::new())
@@ -264,7 +326,11 @@ fn code(answer: Result<Answer, Fault>) -> ErrorCode {
     answer.unwrap_err().code
 }
 
+mod dial;
 mod edges;
+mod host;
 mod net;
+mod ops;
 mod props;
 mod rules;
+mod volumes;

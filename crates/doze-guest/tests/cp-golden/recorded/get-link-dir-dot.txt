@@ -1,0 +1,9 @@
+status 200
+stat name=. size=- mode=2147484141 mtime=981173106 linkTarget=
+entry dir ./ 755 0:0 size=0 mtime=981173106
+entry fifo ./fifo 600 0:0 size=0 mtime=981173106
+entry file ./hard 644 1234:5678 size=6 mtime=981173106
+entry hardlink ./inner 644 1234:5678 size=0 mtime=981173106 -> ./hard
+entry char ./null 644 0:0 size=0 mtime=981173106 dev=1,3
+entry dir ./sub/ 750 0:0 size=0 mtime=981173106
+entry file ./sub/deep 4755 0:0 size=5 mtime=981173106

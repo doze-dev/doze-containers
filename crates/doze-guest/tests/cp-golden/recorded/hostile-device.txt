@@ -1,0 +1,11 @@
+status 200
+/fx/p20 dir 755 0:0 now
+/fx/p20/adir dir 755 0:0 981173106
+/fx/p20/adir/keep file 644 0:0 981173106 size=5 sum=704589907 links=1
+/fx/p20/afile file 644 0:0 981173106 size=4 sum=2371713802 links=1
+/fx/p20/alink link 777 0:0 981173106 -> afile
+/fx/p20/devnode char 666 0:0 1000000000 dev=1,3
+/fx/p20/dlink link 777 0:0 981173106 -> adir
+/fx/p20/etc link 777 0:0 1000000000 -> /fx-outside
+/fx/p20/pipe fifo 644 0:0 1000000000
+/fx/p20/stolen3 file 644 0:0 981173106 size=8 sum=667109901 links=2

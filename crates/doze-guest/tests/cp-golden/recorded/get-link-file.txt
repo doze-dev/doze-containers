@@ -1,0 +1,3 @@
+status 200
+stat name=link-file size=4 mode=134218239 mtime=981173106 linkTarget=/fx/file
+entry symlink link-file 777 42:43 size=0 mtime=981173106 -> file

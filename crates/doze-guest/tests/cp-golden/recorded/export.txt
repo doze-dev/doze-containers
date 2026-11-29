@@ -1,0 +1,29 @@
+# the first three entries
+entry file .dockerenv 755 0:0 size=0 mtime=now
+entry dir bin/ 755 0:0 size=0 mtime=now
+entry symlink bin/arch 777 0:0 size=0 mtime=now -> /bin/busybox
+# the fixture and the mount points
+entry char fx/dir/null 644 0:0 size=0 mtime=981173106 dev=1,3
+entry dir dev/ 755 0:0 size=0 mtime=now
+entry dir dev/pts/ 755 0:0 size=0 mtime=now
+entry dir dev/shm/ 755 0:0 size=0 mtime=now
+entry dir fx/dir/ 755 0:0 size=0 mtime=now
+entry dir fx/dir/sub/ 750 0:0 size=0 mtime=981173106
+entry dir fx/empty/ 1777 0:0 size=0 mtime=981173106
+entry dir proc/ 755 0:0 size=0 mtime=now
+entry dir sys/ 755 0:0 size=0 mtime=now
+entry dir tmpfs/ 755 0:0 size=0 mtime=now
+entry dir vol/ 755 0:0 size=0 mtime=now
+entry fifo fx/dir/fifo 600 0:0 size=0 mtime=981173106
+entry file .dockerenv 755 0:0 size=0 mtime=now
+entry file dev/console 755 0:0 size=0 mtime=now
+entry file etc/hostname 755 0:0 size=0 mtime=now
+entry file etc/hosts 755 0:0 size=0 mtime=now
+entry file etc/resolv.conf 755 0:0 size=0 mtime=now
+entry file fx/dir/hard 644 1234:5678 size=6 mtime=981173106
+entry file fx/dir/sub/deep 4755 0:0 size=5 mtime=981173106
+entry file fx/dir/via-existing 644 0:0 size=2 mtime=1000000000
+entry file fx/file 644 0:0 size=6 mtime=981173106
+entry file tmpfs/new 644 1:1 size=6 mtime=1000000000
+entry hardlink fx/dir/inner 644 1234:5678 size=0 mtime=981173106 -> fx/dir/hard
+entry symlink etc/mtab 777 0:0 size=0 mtime=now -> /proc/mounts

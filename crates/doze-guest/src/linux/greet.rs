@@ -40,6 +40,11 @@ fn evidence(layout: &Layout) -> Evidence {
         device_filter: crate::sys::bpf_load_device_program(&deny_all).is_ok(),
         userns: PathBuf::from("/proc/self/ns/user").exists(),
         binfmt_misc: PathBuf::from("/proc/sys/fs/binfmt_misc").exists(),
+        rosetta: read(&format!(
+            "{}/{}",
+            crate::translate::BINFMT,
+            crate::translate::NAME
+        )),
     }
 }
 

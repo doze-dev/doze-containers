@@ -1,0 +1,9 @@
+status 200
+/fx/p17 dir 755 0:0 now
+/fx/p17/abs-name file 644 0:0 1000000000 size=2 sum=2192966820 links=1
+/fx/p17/adir dir 755 0:0 981173106
+/fx/p17/adir/keep file 644 0:0 981173106 size=5 sum=704589907 links=1
+/fx/p17/afile file 644 0:0 981173106 size=4 sum=2371713802 links=1
+/fx/p17/alink link 777 0:0 981173106 -> afile
+/fx/p17/dlink link 777 0:0 981173106 -> adir
+/abs-name absent

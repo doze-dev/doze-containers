@@ -1,0 +1,358 @@
+# The copy cases: what is asked of Docker's API (by guest-boot/record-cp.py, which writes recorded/NAME.txt) and
+# of the agent (by tests/linux/archive.rs, which compares). One block per case:
+#
+#   case NAME
+#   on CONTAINER     main (running; a volume at /vol, a tmpfs at /tmpfs), stopped (the same, exited),
+#                    ro (running, read-only root, /vol writable, /rovol read-only), user (running as 1000:1000)
+#   stat PATH        HEAD /containers/ID/archive?path=PATH
+#   get PATH         GET  /containers/ID/archive?path=PATH
+#   put PATH [no-overwrite] [copy-uidgid]     PUT, with the tar the `tar` lines describe
+#   tar file NAME MODE UID:GID CONTENT | dir NAME MODE UID:GID | symlink NAME TARGET [UID:GID]
+#       | hardlink NAME TARGET [MODE UID:GID] | char NAME MODE UID:GID MAJOR,MINOR | fifo NAME MODE UID:GID
+#       | xattr KEY VALUE (on the entry before; hex:... for bytes)
+#   Every tar entry has the time 1000000000. A file's content is CONTENT and a newline.
+#   show PATH...     the manifest (manifest.sh) of these paths afterwards
+#
+# fixture.sh has run in every container first; pN are its scratch directories, one per writing case.
+
+case stat-file
+stat /fx/file
+
+case stat-dir
+stat /fx/dir
+
+case stat-dir-slash
+stat /fx/dir/
+
+case stat-dir-dot
+stat /fx/dir/.
+
+case stat-root
+stat /
+
+case stat-link-file
+stat /fx/link-file
+
+case stat-link-dir
+stat /fx/link-dir
+
+case stat-link-dir-slash
+stat /fx/link-dir/
+
+case stat-link-dir-dot
+stat /fx/link-dir/.
+
+case stat-link-abs
+stat /fx/link-abs
+
+case stat-link-dangling
+stat /fx/link-dangling
+
+case stat-link-climb
+stat /fx/link-climb
+
+case stat-through-link
+stat /fx/link-dir/inner
+
+case stat-dotdot
+stat /fx/dir/../../../../fx/file
+
+case stat-relative
+stat fx/file
+
+case stat-missing
+stat /fx/nope
+
+case stat-missing-parent
+stat /fx/nope/deeper
+
+case stat-through-file
+stat /fx/file/x
+
+case stat-file-slash
+stat /fx/file/
+
+case stat-fifo
+stat /fx/dir/fifo
+
+case stat-device
+stat /fx/dir/null
+
+case stat-setuid
+stat /fx/dir/sub/deep
+
+case stat-sticky
+stat /fx/empty
+
+case stat-volume
+stat /vol/seed
+
+case stat-tmpfs
+stat /tmpfs/in-tmpfs
+
+case stat-proc
+stat /proc/version
+
+case stat-stopped
+on stopped
+stat /fx/file
+
+case stat-stopped-volume
+on stopped
+stat /vol/seed
+
+case get-file
+get /fx/file
+
+case get-dir
+get /fx/dir
+
+case get-dir-slash
+get /fx/dir/
+
+case get-dir-dot
+get /fx/dir/.
+
+case get-empty-dir
+get /fx/empty
+
+case get-link-file
+get /fx/link-file
+
+case get-link-dir
+get /fx/link-dir
+
+case get-link-dir-slash
+get /fx/link-dir/
+
+case get-link-dir-dot
+get /fx/link-dir/.
+
+case get-link-dangling
+get /fx/link-dangling
+
+case get-through-link
+get /fx/link-dir/sub
+
+case get-missing
+get /fx/nope
+
+case get-through-file
+get /fx/file/x
+
+case get-volume
+get /vol
+
+case get-tmpfs
+get /tmpfs
+
+case get-proc-file
+get /proc/version
+
+case get-stopped
+on stopped
+get /fx/dir/sub
+
+case get-stopped-volume
+on stopped
+get /vol
+
+case put-file
+put /fx/p1
+tar file new 640 1234:5678 fresh
+show /fx/p1
+
+case put-tree
+put /fx/p2
+tar dir t 2750 7:8
+tar file t/one 755 1:2 one
+tar symlink t/two one 9:10
+tar hardlink t/three t/one 755 1:2
+tar fifo t/pipe 600 3:4
+tar file t/suid 4755 0:0 s
+tar dir t/deeper/and/deeper 700 0:0
+tar file with-xattr 755 0:0 x
+tar xattr security.capability hex:0100000200200000000000000000000000000000
+tar xattr user.note hello
+show /fx/p2
+get /fx/p2/with-xattr
+
+case put-missing
+put /fx/nope
+tar file new 644 0:0 fresh
+show /fx/nope
+
+case put-onto-file
+put /fx/file
+tar file new 644 0:0 fresh
+show /fx/file
+
+case put-through-link-dir
+put /fx/p3/dlink
+tar file new 644 0:0 fresh
+show /fx/p3
+
+case put-through-link-dir-slash
+put /fx/p4/dlink/
+tar file new 644 0:0 fresh
+show /fx/p4
+
+case put-file-over-file
+put /fx/p5
+tar file afile 600 9:9 replaced
+show /fx/p5
+
+case put-file-over-link
+put /fx/p6
+tar file alink 600 9:9 replaced
+show /fx/p6
+
+case put-dir-over-file
+put /fx/p7
+tar dir afile 755 0:0
+tar file afile/in 644 0:0 x
+show /fx/p7
+
+case put-dir-over-file-refused
+put /fx/p8 no-overwrite
+tar dir afile 755 0:0
+show /fx/p8
+
+case put-file-over-dir
+put /fx/p9
+tar file adir 644 0:0 x
+show /fx/p9
+
+case put-file-over-dir-refused
+put /fx/p10 no-overwrite
+tar file adir 644 0:0 x
+show /fx/p10
+
+case put-dir-over-dir
+put /fx/p11
+tar dir adir 700 5:6
+tar file adir/more 644 0:0 more
+show /fx/p11
+
+case put-dir-over-link-dir
+put /fx/p12
+tar dir dlink 700 5:6
+tar file dlink/more 644 0:0 more
+show /fx/p12
+
+case put-missing-parents
+put /fx/p13
+tar file a/b/c/leaf 644 5:6 leaf
+show /fx/p13
+
+case put-dot-entry
+put /fx/p14
+tar dir . 700 5:6
+tar file ./in-dot 644 0:0 x
+show /fx/p14
+
+case put-copy-uidgid
+on user
+put /fx/p1 copy-uidgid
+tar file new 640 1234:5678 fresh
+tar dir newdir 755 77:88
+show /fx/p1
+
+case put-copy-uidgid-rootuser
+put /fx/p15 copy-uidgid
+tar file new 640 1234:5678 fresh
+show /fx/p15
+
+case put-volume
+put /vol/vdir
+tar file new 644 1:1 fresh
+show /vol
+
+case put-tmpfs
+put /tmpfs
+tar file new 644 1:1 fresh
+show /tmpfs
+
+case put-stopped
+on stopped
+put /fx/p1
+tar file new 644 1:1 fresh
+get /fx/p1
+
+case put-readonly-root
+on ro
+put /etc
+tar file new 644 0:0 fresh
+show /etc/new
+
+case put-readonly-root-volume
+on ro
+put /vol/fx/p1
+tar file new 644 0:0 fresh
+show /vol/fx/p1
+
+case put-readonly-volume
+on ro
+put /rovol
+tar file new 644 0:0 fresh
+show /rovol
+
+case hostile-dotdot
+put /fx/p16
+tar file ../escaped 644 0:0 x
+show /fx/p16 /fx/escaped
+
+case hostile-dotdot-inside
+put /fx/p16
+tar file sub/../../p16/back 644 0:0 x
+show /fx/p16
+
+case hostile-absolute
+put /fx/p17
+tar file /abs-name 644 0:0 x
+show /fx/p17 /abs-name
+
+case hostile-symlink-then-file
+put /fx/p18
+tar symlink out /fx-outside
+tar file out/planted 644 0:0 x
+show /fx/p18 /fx-outside
+
+case hostile-symlink-climb
+put /fx/p19
+tar symlink up ../../fx-outside
+tar file up/planted2 644 0:0 x
+show /fx/p19 /fx-outside/planted2
+
+case hostile-symlink-climb-inside
+put /fx/p19
+tar symlink side ../p19/adir
+tar file side/through 644 0:0 x
+show /fx/p19
+
+case hostile-hardlink-outside
+put /fx/p20
+tar hardlink stolen ../../fx-outside/secret 644 0:0
+show /fx/p20
+
+case hostile-hardlink-absolute
+put /fx/p20
+tar hardlink stolen2 /fx-outside/secret 644 0:0
+show /fx/p20
+
+case hostile-hardlink-through-link
+put /fx/p20
+tar symlink etc /fx-outside
+tar hardlink stolen3 etc/secret 644 0:0
+show /fx/p20
+
+case hostile-device
+put /fx/p20
+tar char devnode 666 0:0 1,3
+tar fifo pipe 644 0:0
+show /fx/p20
+
+case hostile-existing-link-out
+put /fx/link-dir
+tar file via-existing 644 0:0 x
+show /fx/dir/via-existing

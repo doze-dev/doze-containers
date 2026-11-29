@@ -46,13 +46,19 @@ pub(crate) struct LinuxRuntime {
     tickets: BTreeMap<u32, String>,
     /// Containers prepared read-only: their root is made read-only at every start, whatever the plan says.
     read_only: BTreeSet<String>,
+    /// What each prepared container's root is stacked from.
+    stacks: BTreeMap<String, rootfs::Stack>,
     /// The volumes on the data disk, if there is one.
     volumes: Option<Volumes>,
     /// Networks, interfaces, DNS servers, the firewall.
     net: Net,
+    /// The host's shared directories and the sockets that stand for the engine's.
+    host: crate::linux::shares::Host,
     /// The first process of each running container, both ways.
     first: BTreeMap<u32, String>,
     pids: BTreeMap<String, u32>,
+    /// Archives promised to the engine and under way, and what copy sees of each running container.
+    archive: crate::linux::archive::Archive,
 }
 
 impl std::fmt::Debug for LinuxRuntime {
@@ -101,6 +107,7 @@ impl LinuxRuntime {
         (wake, uplink): (Sender<()>, uplink::Shared),
         volumes: Option<Volumes>,
     ) -> Self {
+        let host = crate::linux::shares::Host::new(&layout);
         Self {
             layout,
             registry,
@@ -109,10 +116,13 @@ impl LinuxRuntime {
             streams: BTreeMap::new(),
             tickets: BTreeMap::new(),
             read_only: BTreeSet::new(),
+            stacks: BTreeMap::new(),
             volumes,
             net: Net::new(uplink),
+            host,
             first: BTreeMap::new(),
             pids: BTreeMap::new(),
+            archive: crate::linux::archive::Archive::default(),
         }
     }
 
@@ -120,6 +130,11 @@ impl LinuxRuntime {
     /// Where a stream connection finds a connection dialled into a container.
     pub(crate) fn dials(&self) -> Dials {
         self.net.dials.clone()
+    }
+
+    /// Where a stream connection finds a connection a container made to the engine's socket.
+    pub(crate) fn sockets(&self) -> crate::linux::hostsock::Sockets {
+        self.host.sockets.clone()
     }
 
     pub(crate) fn ended(&mut self, pid: u32) -> Vec<JoinHandle<()>> {
@@ -136,6 +151,7 @@ impl LinuxRuntime {
 }
 
 mod launch;
+mod ops;
 
 use launch::{changed, device_filter};
 
@@ -146,7 +162,8 @@ impl Runtime for LinuxRuntime {
         layers: &[LayerSource],
         read_only: bool,
     ) -> Result<(), Fault> {
-        rootfs::prepare(&self.layout, container, layers, read_only)?;
+        let stack = rootfs::prepare(&self.layout, container, layers, read_only)?;
+        self.stacks.insert(container.to_owned(), stack);
         if read_only {
             self.read_only.insert(container.to_owned());
         }
@@ -154,15 +171,11 @@ impl Runtime for LinuxRuntime {
     }
 
     fn release(&mut self, container: &str) -> Result<(), Fault> {
+        // An archive being read or written holds the root open: it ends first.
+        self.archive.released(container);
         rootfs::release(&self.layout, container)?;
         self.read_only.remove(container);
-        // Its anonymous volumes were its own, and go with it.
-        if let Some(volumes) = &self.volumes {
-            let own = format!("_anon.{container}.");
-            for name in volumes.names().iter().filter(|name| name.starts_with(&own)) {
-                let _ = volumes.remove(name);
-            }
-        }
+        self.stacks.remove(container);
         // Output nobody came for goes with the container.
         let held: Vec<Arc<Stream>> = self
             .registry
@@ -201,7 +214,8 @@ impl Runtime for LinuxRuntime {
         let agent = self.exe.to_string_lossy().into_owned();
         let mut plan = plan.clone();
         plan.mounts.rootfs_read_only |= self.read_only.contains(container);
-        self.volumes_of(container, &mut plan)?;
+        self.volumes_of(container, &plan)?;
+        self.archive.started(container, &plan);
         let volumes = self
             .layout
             .volumes()
@@ -237,16 +251,13 @@ impl Runtime for LinuxRuntime {
             _ => etc,
         };
         let net = plan.net.clone().filter(|_| space == Namespace::Private);
-        let config = ChildConfig {
-            target: Target::Root {
-                root,
-                etc,
-                agent,
-                volumes,
-            },
-            plan,
-            join_net,
+        let target = Target::Root {
+            root,
+            etc,
+            agent,
+            volumes,
         };
+        let config = self.host.config(container, target, plan, join_net);
         let pid = self
             .launch(
                 namespaces,
@@ -274,6 +285,7 @@ impl Runtime for LinuxRuntime {
             target: Target::Join { pid: init },
             plan: plan.clone(),
             join_net: None,
+            host: crate::binds::HostBinds::default(),
         };
         self.launch(
             0,
@@ -351,15 +363,43 @@ impl Runtime for LinuxRuntime {
         held
     }
 
+    fn forget(&mut self, container: &str) {
+        let _ = rootfs::release(&self.layout, container);
+    }
+
     fn net(&mut self, call: NetCall<'_>) -> Result<Answer, Fault> {
         self.net_call(call)
     }
 
-    fn volume_create(&mut self, name: &str, owner: (u32, u32), mode: u32) -> Result<(), Fault> {
+    /// Process 1 is the agent in a VM: the host's files are on the other side of it.
+    fn host_is_remote(&self) -> bool {
+        std::process::id() == 1
+    }
+
+    fn ops(&mut self, call: crate::runtime::OpsCall<'_>) -> Result<Answer, Fault> {
+        self.ops_call(call)
+    }
+
+    fn host(&mut self, call: crate::runtime::HostCall<'_>) -> Result<Answer, Fault> {
+        self.host.call(call)
+    }
+
+    fn volume_create(
+        &mut self,
+        name: &str,
+        owner: (u32, u32),
+        mode: u32,
+        anonymous: bool,
+    ) -> Result<(), Fault> {
         self.volumes
             .as_ref()
             .ok_or_else(no_data_disk)?
-            .create(name, owner, mode)
+            .create(name, owner, mode, anonymous)
+    }
+
+    fn volume_anonymous(&mut self, name: &str) -> bool {
+        let volumes = self.volumes.as_ref();
+        volumes.is_some_and(|volumes| volumes.is_anonymous(name))
     }
 
     fn volume_remove(&mut self, name: &str) -> Result<(), Fault> {
@@ -367,14 +407,7 @@ impl Runtime for LinuxRuntime {
     }
 
     fn volume_list(&mut self, sizes: bool) -> Result<(Vec<VolumeListing>, u64, u64), Fault> {
-        let mut listed = self
-            .volumes
-            .as_ref()
-            .ok_or_else(no_data_disk)?
-            .list(sizes)?;
-        // An anonymous volume is its container's and is not listed as a volume of its own.
-        listed.0.retain(|volume| !volume.name.starts_with('_'));
-        Ok(listed)
+        self.volumes.as_ref().ok_or_else(no_data_disk)?.list(sizes)
     }
 
     fn oom(&mut self, container: &str) -> bool {

@@ -1,0 +1,3 @@
+status 200
+stat name=tmpfs size=- mode=2147484141 mtime=now linkTarget=
+entry dir tmpfs/ 755 0:0 size=0 mtime=now

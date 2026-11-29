@@ -1,0 +1,2 @@
+status 200
+stat name=link-dangling size=15 mode=134218239 mtime=981173106 linkTarget=/nowhere/at/all

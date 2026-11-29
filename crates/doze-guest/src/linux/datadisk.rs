@@ -45,7 +45,7 @@ pub(crate) const SERIAL: &str = "doze-data";
 pub(crate) const MOUNT_POINT: &str = "/data";
 
 /// An id no process has: the reserve is for `CAP_SYS_RESOURCE` alone.
-const RESERVED_FOR: u32 = 65_533;
+pub(crate) const RESERVED_FOR: u32 = 65_533;
 
 fn device() -> Option<PathBuf> {
     for entry in fs::read_dir("/sys/block").ok()?.flatten() {

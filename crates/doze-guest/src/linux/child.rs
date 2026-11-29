@@ -84,6 +84,9 @@ fn become_container(
                 Some(child) => relay(child, report),
                 None => {
                     let root = creds::current_root()?;
+                    // A controlling terminal can be taken only by a session leader, and the session made
+                    // above is led by the process that forked this one.
+                    let _ = rustix::process::setsid();
                     if config.plan.process.tty {
                         terminal(root.as_fd(), handover, false)?;
                     }

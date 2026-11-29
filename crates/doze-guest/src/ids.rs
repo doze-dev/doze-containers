@@ -80,13 +80,6 @@ pub fn check_interface_name(name: &str) -> Result<(), Fault> {
     ))
 }
 
-/// The name the agent gives the anonymous volume at mount number `index` of a container's plan. It starts with
-/// an underscore, which no name of [`check_volume_name`] does, so it can never be a user's.
-#[must_use]
-pub fn anonymous_volume(container: &str, index: usize) -> String {
-    format!("_anon.{container}.{index}")
-}
-
 /// Where a layer's block device is to be found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceRef {
@@ -313,11 +306,8 @@ mod tests {
                     .contains("includes invalid characters for a local volume name")
             );
         }
-        assert_eq!(anonymous_volume("web-1", 3), "_anon.web-1.3");
-        assert!(
-            check_volume_name(&anonymous_volume("c", 0)).is_err(),
-            "never a user's name"
-        );
+        // What Docker draws for an anonymous volume is a name like any other.
+        assert!(check_volume_name(&"0123456789abcdef".repeat(4)).is_ok());
     }
 
     #[test]

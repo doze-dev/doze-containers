@@ -298,14 +298,50 @@ pub(crate) fn run(name: &str) {
     if name == "net-bench" {
         return crate::netbench::run(&all);
     }
+    if name == "dial-soak" {
+        return crate::dialsoak::run(&all);
+    }
+    if name == "net-udp" {
+        return crate::netudp::run(&all);
+    }
+    if name == "spoof-probe" {
+        return crate::netsec::spoof_probe(&all);
+    }
+    if name == "tty" {
+        return crate::ttyexec::run(&all);
+    }
+    if name == "order" {
+        return crate::lifecycle::order(&all);
+    }
     if name == "net" {
         return crate::net::run(&all);
+    }
+    if name.starts_with("binds") {
+        return crate::binds::run(name);
     }
     if name == "volumes" {
         return crate::volumes::run(&all);
     }
+    if name == "engine-ops" {
+        return crate::engineops::run(&all);
+    }
+    if name == "disk-full" {
+        return crate::diskfull::run(&all);
+    }
     if name == "pressure" {
         return pressure(node_image);
+    }
+    if name == "rosetta" {
+        return crate::rosetta::run(&all);
+    }
+    if name == "rosetta-without" {
+        return crate::rosetta::without();
+    }
+    if name == "rosetta-bench" {
+        return crate::rosettabench::bench(&all);
+    }
+    if name == "rosetta-runtimes" {
+        return crate::rosettabench::runtimes(&all);
     }
     // As the engine will run it: with a data disk, so writable layers are on ext4. DOZE_NO_DATA=1 leaves it
     // out, and the same scenarios run with writable layers in memory.
@@ -371,6 +407,7 @@ pub(crate) fn run(name: &str) {
     let fault = vm
         .call(Op::Release {
             container: "never".into(),
+            volumes: Vec::new(),
         })
         .unwrap_err();
     t.check(

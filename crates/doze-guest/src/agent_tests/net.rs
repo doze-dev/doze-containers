@@ -273,6 +273,7 @@ fn views_dials_and_the_firewall_go_to_the_runtime_for_running_containers_only() 
         port: 80,
         address: None,
         stdio: ticket(t),
+        protocol: None,
     };
     assert_eq!(code(ask(&mut agent, view())), ErrorCode::Conflict);
     assert_eq!(code(ask(&mut agent, dial("d1"))), ErrorCode::Conflict);

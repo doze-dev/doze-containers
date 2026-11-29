@@ -39,7 +39,10 @@ fn any_op() -> impl Strategy<Value = Op> {
         }),
         c.clone().prop_map(|container| Op::Freeze { container }),
         c.clone().prop_map(|container| Op::Thaw { container }),
-        c.prop_map(|container| Op::Release { container }),
+        c.prop_map(|container| Op::Release {
+            container,
+            volumes: Vec::new()
+        }),
         (t, any::<u16>(), any::<u16>()).prop_map(|(stdio, cols, rows)| Op::Resize {
             stdio,
             cols,
@@ -169,7 +172,7 @@ proptest! {
         }
         let ids: Vec<String> = agent.containers().map(|(id, _)| id.to_owned()).collect();
         for id in ids {
-            let released = matches!(agent.handle(Request { id: 0, op: Op::Release { container: id } }), Frame::Ok { .. });
+            let released = matches!(agent.handle(Request { id: 0, op: Op::Release { container: id, volumes: Vec::new() } }), Frame::Ok { .. });
             prop_assert!(released);
         }
         prop_assert!(agent.runtime().prepared.is_empty());

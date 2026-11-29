@@ -45,6 +45,7 @@ pub(crate) fn create(agent: &mut Agent, name: &str) {
             uid: 0,
             gid: 0,
             mode: 0o755,
+            anonymous: false,
         })
         .unwrap();
 }
@@ -60,6 +61,7 @@ fn volumes_are_made_listed_and_removed() {
             uid: 999,
             gid: 998,
             mode: 0o700,
+            anonymous: false,
         })
         .unwrap();
     let meta = std::fs::metadata(data.join("pgdata/_data")).unwrap();
@@ -73,6 +75,7 @@ fn volumes_are_made_listed_and_removed() {
             uid: 0,
             gid: 0,
             mode: 0o755,
+            anonymous: false,
         })
         .unwrap_err();
     assert_eq!(again.code, ErrorCode::Unchanged);
@@ -83,15 +86,7 @@ fn volumes_are_made_listed_and_removed() {
     );
     create(&mut agent, "other");
     for bad in [
-        "",
-        ".",
-        "..",
-        "../x",
-        "a/b",
-        "/abs",
-        ".hidden",
-        "_anon.c.0",
-        "sp ace",
+        "", ".", "..", "../x", "a/b", "/abs", ".hidden", "_made-up", "sp ace",
     ] {
         let fault = agent
             .call(Op::VolumeCreate {
@@ -99,6 +94,7 @@ fn volumes_are_made_listed_and_removed() {
                 uid: 0,
                 gid: 0,
                 mode: 0o755,
+                anonymous: false,
             })
             .unwrap_err();
         assert_eq!(fault.code, ErrorCode::Invalid, "{bad:?}");

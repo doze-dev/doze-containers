@@ -78,7 +78,8 @@ fn a_container_lives_and_dies_in_order() {
         ask(
             &mut agent,
             Op::Release {
-                container: "c1".into()
+                container: "c1".into(),
+                volumes: Vec::new(),
             }
         ),
         Ok(Answer::Done {})
@@ -113,7 +114,8 @@ fn each_thing_is_refused_in_the_wrong_state() {
         code(ask(
             &mut agent,
             Op::Release {
-                container: "nope".into()
+                container: "nope".into(),
+                volumes: Vec::new(),
             }
         )),
         ErrorCode::NotFound
@@ -196,7 +198,8 @@ fn a_running_container_refuses_what_only_a_stopped_one_allows() {
         code(ask(
             &mut agent,
             Op::Release {
-                container: "c".into()
+                container: "c".into(),
+                volumes: Vec::new(),
             }
         )),
         ErrorCode::Conflict
@@ -300,7 +303,8 @@ fn a_runtime_refusal_changes_nothing() {
         code(ask(
             &mut agent,
             Op::Release {
-                container: "c".into()
+                container: "c".into(),
+                volumes: Vec::new(),
             }
         )),
         ErrorCode::Conflict,
@@ -311,7 +315,8 @@ fn a_runtime_refusal_changes_nothing() {
         code(ask(
             &mut agent,
             Op::Release {
-                container: "c".into()
+                container: "c".into(),
+                volumes: Vec::new(),
             }
         )),
         ErrorCode::Host
@@ -326,6 +331,7 @@ fn a_runtime_refusal_changes_nothing() {
         &mut agent,
         Op::Release {
             container: "c".into(),
+            volumes: Vec::new(),
         },
     )
     .unwrap();

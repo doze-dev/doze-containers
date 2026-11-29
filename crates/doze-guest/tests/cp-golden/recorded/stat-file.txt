@@ -1,0 +1,2 @@
+status 200
+stat name=file size=6 mode=420 mtime=981173106 linkTarget=

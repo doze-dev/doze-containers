@@ -15,11 +15,11 @@ use crate::ids::{inside, split_last};
 use crate::linux::boot::loopback_up;
 use crate::linux::stdio::open_terminal;
 use crate::linux::tree::{
-    attach, ensure, failed, grab, grab_fd, is_dir, new_mount, refused, resolve, set_options,
+    attach, ensure, failed, grab, grab_fd, is_dir, new_mount, refused, resolve, set_options, shared,
 };
 use crate::mountopts::{ATTR_RDONLY, MountOptions};
 use crate::plan::ChildConfig;
-use crate::steps::{BindSource, Step, generated_name, steps};
+use crate::steps::{BindSource, Step, generated_name, steps_with};
 use crate::sys::{self, AttrChange};
 
 /// What the child holds while it walks the steps.
@@ -119,6 +119,11 @@ impl Walk<'_> {
             BindSource::Path(path) => {
                 grab(path, recursive).map_err(|e| refused(format!("bind source {path}"), e))
             }
+            BindSource::Shared {
+                root,
+                relative,
+                host,
+            } => shared(root, relative, host, recursive),
             BindSource::Generated(file) => {
                 let path = format!("{}/{}", self.etc_path, generated_name(*file));
                 grab(&path, recursive).map_err(|e| refused(format!("bind source {path}"), e))
@@ -307,7 +312,8 @@ pub(crate) fn new_container(
     paths: [&String; 4],
     handover: &OwnedFd,
 ) -> Result<OwnedFd, ChildError> {
-    let plan = steps(&config.plan).map_err(|fault| ChildError::other("plan", fault.message))?;
+    let plan = steps_with(&config.plan, &config.host)
+        .map_err(|fault| ChildError::other("plan", fault.message))?;
     let [root_path, etc_path, agent_path, volumes_path] = paths;
     let mut walk = Walk {
         config,

@@ -2,11 +2,14 @@
 # mkdata.sh IMAGE [SIZE]     makes a data disk image for the tests: a sparse file with an empty ext4 file system
 # mkdata.sh --fsck IMAGE     checks one (e2fsck -fn: reads only, changes nothing)
 #
-# The agent never formats; the host does. Until doze-ext4 (the formatter of our own) exists, this is real mke2fs,
-# from Alpine's e2fsprogs, in a container on the local Docker engine. The image must be somewhere the engine can
-# see (under the home directory, with Colima). The feature list is given in full (`none` first), so that what
-# comes out does not depend on the mke2fs.conf of whoever runs it; crates/doze-guest/NOTES.md, "What the data
-# disk must be", says why each choice is what it is.
+# The agent never formats; the host does, with our own formatter: crates/doze-ext4 (its `mkdisk` example), a
+# 64 MiB journal and 1% reserve, label doze-data. DOZE_MKDATA names another formatter to run in its place, as
+#   $DOZE_MKDATA IMAGE SIZE
+# and DOZE_MKDATA=mke2fs is the cross-check: real mke2fs from Alpine's e2fsprogs, in a container on the local
+# Docker engine, with the feature list given in full (`none` first) so that what comes out does not depend on
+# anyone's mke2fs.conf. The checker is always real e2fsck, in that container; the image must be somewhere the
+# engine can see (under the home directory, with Colima). crates/doze-guest/NOTES.md, "What the data disk must
+# be", says why each choice is what it is.
 set -eu
 features=none,has_journal,ext_attr,dir_index,filetype,extent,64bit,flex_bg,sparse_super,large_file,huge_file,dir_nlink,extra_isize,metadata_csum
 # Alpine with e2fsprogs, built once and kept as a local image, so that making a disk needs no network.
@@ -29,10 +32,26 @@ mkdir -p "$(dirname "$1")"
 image=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 size=${2:-64G}
 rm -f "$image"
+report() {
+  ls -l "$image" | awk '{print "apparent size: " $5 " bytes"}'
+  du -k "$image" | awk '{print "allocated on the host: " $1 " kB"}'
+}
+case "${DOZE_MKDATA:-}" in
+  "")
+    repo=$(cd "$(dirname "$0")/../../.." && pwd)
+    # A journal of 64 MiB, as on the real disk; an image too small to hold one gets the formatter's own choice.
+    blocks=16384
+    case "$size" in *M|*K) [ "${size%?}" -ge 512 ] 2>/dev/null && [ "${size#"${size%?}"}" = M ] || blocks= ;; esac
+    (cd "$repo" && env DOZE_EXT4_RESERVED=1 ${blocks:+DOZE_EXT4_JOURNAL_BLOCKS=$blocks} \
+      cargo run -q --release -p doze-ext4 --example mkdisk -- "$image" "$size" doze-data | grep -E '^(features|journal|blocks)' || true)
+    echo "doze-ext4 (crates/doze-ext4, example mkdisk)"
+    report; exit 0 ;;
+  mke2fs) ;;
+  *) $DOZE_MKDATA "$image" "$size"; report; exit 0 ;;
+esac
 docker run --rm --name "doze-guest-mkfs-$$" -v "$(dirname "$image"):/w" "$tools" sh -euc "
 truncate -s $size /w/$(basename "$image")
 mke2fs -q -t ext4 -L doze-data -b 4096 -I 256 -m 1 -J size=64 -O $features \
   -E lazy_itable_init=1,lazy_journal_init=1,nodiscard /w/$(basename "$image")
 mke2fs -V 2>&1 | head -1"
-ls -l "$image" | awk '{print "apparent size: " $5 " bytes"}'
-du -k "$image" | awk '{print "allocated on the host: " $1 " kB"}'
+report

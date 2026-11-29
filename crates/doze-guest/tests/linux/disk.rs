@@ -100,8 +100,18 @@ fn a_hundred_volumes_made_mounted_and_removed_leave_nothing() {
     agent.shutdown();
 }
 
+/// Waits for the next `disk` event and gives it.
+fn disk_event(agent: &mut Agent, seen: usize) -> (bool, u64) {
+    agent
+        .client
+        .until("a disk event", |client| client.disk.len() > seen)
+        .unwrap();
+    agent.client.disk[seen]
+}
+
 #[test]
 #[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+#[allow(clippy::too_many_lines)] // WHY: one scripted story of a disk that fills and is emptied, read top to bottom
 fn a_full_data_disk_is_the_containers_trouble_and_not_the_agents() {
     // A 96 MiB ext4 file system of its own, mounted as the data disk is: the blocks kept in reserve are for
     // CAP_SYS_RESOURCE only, which a container's root does not have.
@@ -110,15 +120,29 @@ fn a_full_data_disk_is_the_containers_trouble_and_not_the_agents() {
     let idle = agent
         .begin("idle", &request("while :; do sleep 0.05; done"))
         .unwrap();
-    let (_, _, free_before) = volumes(&mut agent, false);
+    let (_, disk, free_before) = volumes(&mut agent, false);
+    let (full_under, room_from) = doze_guest::diskfull::marks(disk);
+    assert!(agent.client.disk.is_empty(), "room is not news");
 
-    let (exit, out, _) = agent.run("hog", &with(vec![volume("fill", "/v")], "dd if=/dev/zero of=/v/big bs=1M 2>&1 | grep -c 'No space left'; echo x > /v/more 2>&1 || echo refused; echo y > /on-the-layer 2>&1 || echo layer-refused"));
+    // One container fills the disk and then goes on trying, as a program that logs does: whatever is freed
+    // it takes at once.
+    agent.prepare("hog");
+    let hog = agent
+        .begin("hog", &with(vec![volume("fill", "/v")], "dd if=/dev/zero of=/v/big bs=1M 2>&1 | grep -c 'No space left'; echo x > /v/more 2>&1 || echo refused; echo y > /on-the-layer 2>&1 || echo layer-refused; while :; do echo more >> /v/log 2>/dev/null; done"))
+        .unwrap();
+    agent
+        .client
+        .wait_output(&hog, |out| out.stdout.ends_with(b"layer-refused\n"))
+        .unwrap();
     assert_eq!(
-        (exit.code, out.as_str()),
-        (0, "1\nrefused\nlayer-refused\n"),
+        agent.client.stdout(&hog),
+        "1\nrefused\nlayer-refused\n",
         "the container gets ENOSPC, in a volume and in its writable layer"
     );
-    let (listed, disk, free) = volumes(&mut agent, true);
+    // The engine is told, once.
+    let (full, free_at_event) = disk_event(&mut agent, 0);
+    assert!(full && free_at_event < full_under, "{free_at_event}");
+    let (listed, _, free) = volumes(&mut agent, true);
     assert!(
         free < 64 * 1024 && free_before > 60 << 20 && disk > free_before,
         "free for containers: {free_before} before, {free} now, of {disk}"
@@ -126,36 +150,86 @@ fn a_full_data_disk_is_the_containers_trouble_and_not_the_agents() {
     assert!(listed[0].bytes.unwrap() > 60 << 20, "{listed:?}");
 
     // The agent is alive and can still do its own work, out of the reserve: answer, exec, prepare, make a volume.
-    assert!(matches!(agent.call(Op::Stats), Ok(Answer::Stats(stats)) if stats.len() == 1));
+    assert!(matches!(agent.call(Op::Stats), Ok(Answer::Stats(stats)) if stats.len() == 2));
     let alive = agent.exec("idle", &request("echo still running")).unwrap();
     assert_eq!(agent.wait(&alive).1, "still running\n");
     create(&mut agent, "made-while-full");
-    // A new container cannot be started while the disk is full if its mount points have to be made (this
-    // image has no /etc/resolv.conf): the agent says why, in words, and is none the worse.
-    agent.prepare("new");
-    // (Whether there is room for three empty files depends on what the file system had put aside when the
-    // disk filled; both outcomes are right, and a refusal must be this one.)
-    match agent.begin("new", &request("true")) {
-        Ok(started) => {
-            agent.wait(&started);
-        }
-        Err(fault) => {
-            assert!(
-                fault.message.ends_with("no space left on device"),
-                "{}",
-                fault.message
-            );
-            assert_eq!(fault.exit_code, Some(125));
-        }
+    // A new container starts, although its mount points have to be made (this image has no
+    // /etc/resolv.conf, nothing at /a/new/place and no /work/dir) and the hog is still writing: the agent
+    // makes them out of the reserve. It runs, and writes where there is room: a tmpfs, not the disk.
+    let new = ContainerRequest {
+        mounts: vec![volume("made-while-full", "/a/new/place")],
+        tmpfs: [("/scratch".to_owned(), String::new())].into(),
+        working_dir: Some("/work/dir".into()),
+        ..request(
+            "pwd; echo fits > /scratch/f; cat /scratch/f; ls -d /a/new/place /etc/resolv.conf; echo z > /on-the-layer 2>&1 || echo layer-refused; echo v > /a/new/place/f 2>&1 || echo volume-refused",
+        )
+    };
+    let reserve_before = std::fs::read_dir("/run/doze-guest-data-small/full/containers")
+        .unwrap()
+        .count();
+    let (exit, out, err) = agent.run("new", &new);
+    assert_eq!(
+        (exit.code, out.as_str()),
+        (
+            0,
+            "/work/dir\nfits\n/a/new/place\n/etc/resolv.conf\nlayer-refused\nvolume-refused\n"
+        ),
+        "{err}"
+    );
+    // And again, and a second new one: the reserve is not a thing that works once.
+    for n in 0..5 {
+        let (exit, out, err) = agent.run(&format!("new{n}"), &new);
+        assert_eq!(
+            (exit.code, out.lines().next()),
+            (0, Some("/work/dir")),
+            "{n}: {err}"
+        );
     }
-    agent.release("new");
+    assert_eq!(
+        std::fs::read_dir("/run/doze-guest-data-small/full/containers")
+            .unwrap()
+            .count(),
+        reserve_before,
+        "every released container gave back what it took"
+    );
+    assert_eq!(
+        agent.client.disk.len(),
+        1,
+        "full was said once: {:?}",
+        agent.client.disk
+    );
+    // What a start would copy into a new volume is the container's data, not the agent's: it gets no part of
+    // the reserve, the start says so in Docker's way, and the reserve is there for the next container.
+    agent.prepare("copies");
+    let fault = agent
+        .begin("copies", &with(vec![volume("copy-of-bin", "/bin")], "true"))
+        .unwrap_err();
+    assert!(
+        fault.message.contains("No space left on device") && fault.exit_code == Some(125),
+        "{fault:?}"
+    );
+    agent.release("copies");
+    agent
+        .call(Op::VolumeRemove {
+            name: "copy-of-bin".into(),
+        })
+        .unwrap();
+    let (exit, _, err) = agent.run("after-the-copy", &new);
+    assert_eq!(exit.code, 0, "{err}");
 
-    // Removing the volume gives the space back.
+    // Deleting data gives the space back, without a restart of anything: the hog's volume is removed once
+    // the hog is gone, the engine is told there is room, and a container can write to the disk again.
+    agent.signal("hog", 9, true);
+    agent.wait(&hog);
+    agent.release("hog");
     agent
         .call(Op::VolumeRemove {
             name: "fill".into(),
         })
         .unwrap();
+    let (full, free_at_event) = disk_event(&mut agent, 1);
+    assert!(!full && free_at_event >= room_from, "{free_at_event}");
     let (_, _, free_after) = volumes(&mut agent, false);
     assert!(free_after > 60 << 20, "{free_after}");
     assert_eq!(
@@ -174,5 +248,6 @@ fn a_full_data_disk_is_the_containers_trouble_and_not_the_agents() {
             name: "made-while-full".into(),
         })
         .unwrap();
+    assert_eq!(agent.client.disk.len(), 2, "{:?}", agent.client.disk);
     agent.shutdown();
 }

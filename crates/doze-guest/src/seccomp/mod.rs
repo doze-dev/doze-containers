@@ -19,6 +19,7 @@
 pub mod cbpf;
 pub mod sysnr_aarch64;
 pub mod sysnr_x86_64;
+pub mod witness;
 
 #[cfg(test)]
 mod tests;

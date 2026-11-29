@@ -124,7 +124,8 @@ fn answers_events_and_streams_are_sorted_out() {
     assert_eq!(
         client
             .call(Op::Release {
-                container: "x".into()
+                container: "x".into(),
+                volumes: Vec::new(),
             })
             .unwrap_err()
             .code,

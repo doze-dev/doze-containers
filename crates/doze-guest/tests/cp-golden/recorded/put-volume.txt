@@ -1,0 +1,5 @@
+status 200
+/vol dir 755 0:0 981173106
+/vol/seed file 644 0:0 981173106 size=14 sum=2650353113 links=1
+/vol/vdir dir 755 0:0 now
+/vol/vdir/new file 644 1:1 1000000000 size=6 sum=2411673893 links=1

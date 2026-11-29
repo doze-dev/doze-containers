@@ -116,11 +116,20 @@ pub trait Runtime {
     /// Whether the kernel has killed a process of the container for memory since it started.
     fn oom(&mut self, container: &str) -> bool;
 
-    /// Makes an empty volume whose root has this owner and mode.
+    /// Makes an empty volume whose root has this owner and mode, marked anonymous or not.
     ///
     /// # Errors
     /// `unchanged` if it exists; `unsupported` without a data disk; the disk's refusal.
-    fn volume_create(&mut self, name: &str, owner: (u32, u32), mode: u32) -> Result<(), Fault>;
+    fn volume_create(
+        &mut self,
+        name: &str,
+        owner: (u32, u32),
+        mode: u32,
+        anonymous: bool,
+    ) -> Result<(), Fault>;
+
+    /// Whether there is a volume of this name that was made anonymous.
+    fn volume_anonymous(&mut self, name: &str) -> bool;
 
     /// Removes a volume and everything in it.
     ///
@@ -135,12 +144,51 @@ pub trait Runtime {
     /// `unsupported` without a data disk.
     fn volume_list(&mut self, sizes: bool) -> Result<(Vec<VolumeListing>, u64, u64), Fault>;
 
+    /// Clears whatever is left of a container the agent does not hold: its writable layer on the data disk
+    /// (the container was removed while the VM was off or asleep). Nothing to report if there is nothing.
+    fn forget(&mut self, container: &str);
+
     /// Everything about networks. The agent has checked the request against what it holds; the runtime does
     /// it. Answers `done` unless the call's documentation says otherwise.
     ///
     /// # Errors
     /// The kernel's refusal; `unsupported` where there is no network to speak of.
     fn net(&mut self, call: NetCall<'_>) -> Result<Answer, Fault>;
+
+    /// Whether the host's files are on the other side of a VM: a bind mount's host source is then found in a
+    /// share or refused, never opened as a path of the agent's own. `false` for an agent on a Linux host.
+    fn host_is_remote(&self) -> bool {
+        false
+    }
+
+    /// Everything about the host's files. The agent has checked the request against what it holds; the
+    /// runtime does it. Answers `done` unless the call's documentation says otherwise.
+    ///
+    /// # Errors
+    /// The kernel's refusal; `unsupported` where the host is not on the other side of a VM.
+    fn host(&mut self, call: HostCall<'_>) -> Result<Answer, Fault> {
+        match call {
+            // With nothing to tell the child, a start goes on as before.
+            HostCall::Binds { binds, .. } if binds.binds.is_empty() => Ok(Answer::Done {}),
+            _ => Err(Fault::new(
+                doze_containers_proto::ErrorCode::Unsupported,
+                "this agent runs on the host itself: there are no shares and no engine socket to stand for",
+            )),
+        }
+    }
+
+    /// Everything about a container's processes, limits and files (`docker top`, `update`, `cp`, `diff`,
+    /// `export`). The agent has checked the request against what it holds; the runtime does it.
+    ///
+    /// # Errors
+    /// The kernel's refusal, or Docker's sentence for a path that is not there.
+    fn ops(&mut self, call: OpsCall<'_>) -> Result<Answer, Fault> {
+        let _ = call;
+        Err(Fault::new(
+            doze_containers_proto::ErrorCode::Unsupported,
+            "this runtime cannot look into a container",
+        ))
+    }
 
     /// Kills what still runs and flushes disks. The caller answers the request and then powers off.
     ///
@@ -205,5 +253,133 @@ pub enum NetCall<'a> {
         address: Option<std::net::IpAddr>,
         /// The stream's ticket.
         stdio: &'a StreamTicket,
+        /// What the connection carries.
+        carries: Carries,
+    },
+}
+
+/// What a dialled connection carries: the bytes of a TCP connection, or UDP datagrams (framed on the stream
+/// as [`crate::datagram`] says).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Carries {
+    /// A TCP connection.
+    #[default]
+    Tcp,
+    /// A connected UDP socket.
+    Udp,
+}
+
+impl Carries {
+    /// What `dial`'s `protocol` field asks for: TCP when it is absent, `tcp` or `udp` when it is there, in
+    /// lower case as written. Anything else is `None`, and the agent refuses the request.
+    #[must_use]
+    pub fn named(protocol: Option<&str>) -> Option<Self> {
+        match protocol {
+            None | Some("tcp") => Some(Self::Tcp),
+            Some("udp") => Some(Self::Udp),
+            Some(_) => None,
+        }
+    }
+}
+
+/// One thing to do about the host's files; see [`Runtime::host`].
+#[derive(Debug)]
+pub enum HostCall<'a> {
+    /// Mount the share's device if it is not mounted, and check that the share's directory is there.
+    ShareAdd(&'a doze_containers_proto::guest::ShareSpec),
+    /// A share is no longer held.
+    ShareRemove(&'a doze_containers_proto::guest::ShareSpec),
+    /// Where the host sources of the bind mounts of the container's next start are. Roots are relative to
+    /// where shares are mounted, and a socket is named by its host path.
+    Binds {
+        /// The container.
+        container: &'a str,
+        /// Its host binds, by destination.
+        binds: &'a crate::binds::HostBinds,
+    },
+    /// Listen for connections to the engine's socket, one listening socket for each host path.
+    Sockets(&'a [String]),
+    /// Raise a modify event on each path (a share's root, relative to where shares are mounted, and the
+    /// path beneath it); `None` is a path in no share. Answers `raised`.
+    Touch(&'a [Option<(String, String)>]),
+}
+
+/// One thing to do about a container's processes, limits or files; see [`Runtime::ops`]. `pid` is the
+/// container's first process when it runs: its files are then looked at as it sees them, mounts and all.
+#[derive(Debug)]
+pub enum OpsCall<'a> {
+    /// The processes of a running container. Answers `processes`, each without its `stdio`.
+    Top {
+        /// The container.
+        container: &'a str,
+    },
+    /// Send a signal to the one process a `start` or `exec` made.
+    SignalOne {
+        /// The container.
+        container: &'a str,
+        /// The process the agent tracks for it.
+        pid: u32,
+        /// Whether it is the container's first process. If not, the tracked process only waits for the
+        /// real one, which is its child: the signal is for the child.
+        first: bool,
+        /// The signal.
+        signal: i32,
+    },
+    /// Bring a running container's cgroup to a new plan's files. Answers `updated`.
+    Update {
+        /// The container.
+        container: &'a str,
+        /// The new plan's cgroup files.
+        files: &'a [(String, String)],
+    },
+    /// What is at a path. Answers `path`.
+    Stat {
+        /// The container.
+        container: &'a str,
+        /// Its first process, if it runs.
+        pid: Option<u32>,
+        /// The path asked for.
+        path: &'a str,
+    },
+    /// Hold a path ready to be read out as a tar on a stream. Answers `path`.
+    Get {
+        /// The container.
+        container: &'a str,
+        /// Its first process, if it runs.
+        pid: Option<u32>,
+        /// The path asked for.
+        path: &'a str,
+        /// The stream's ticket.
+        stdio: &'a StreamTicket,
+    },
+    /// Hold a directory ready for a tar to be unpacked into from a stream.
+    Put {
+        /// The container.
+        container: &'a str,
+        /// Its first process, if it runs.
+        pid: Option<u32>,
+        /// The directory asked for.
+        path: &'a str,
+        /// The stream's ticket.
+        stdio: &'a StreamTicket,
+        /// Docker's `noOverwriteDirNonDir`.
+        no_overwrite: bool,
+        /// The user everything unpacked is given to, if any.
+        chown: Option<&'a str>,
+    },
+    /// Hold the container's root ready to be read out as a tar on a stream.
+    Export {
+        /// The container.
+        container: &'a str,
+        /// The stream's ticket.
+        stdio: &'a StreamTicket,
+    },
+    /// How the writable layer differs from the image. Answers `changes`, or `done` when the list goes on a
+    /// stream.
+    Changes {
+        /// The container.
+        container: &'a str,
+        /// The ticket of a stream to send the list on.
+        stdio: Option<&'a StreamTicket>,
     },
 }

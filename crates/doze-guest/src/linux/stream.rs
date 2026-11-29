@@ -17,6 +17,8 @@ use std::thread::JoinHandle;
 
 use doze_containers_proto::{ErrorCode, Fault};
 
+use rustix::event::{PollFd, PollFlags, poll};
+
 use crate::backlog::Backlog;
 use crate::linux::conn::Conn;
 use crate::stdcopy::{CHUNK, Channel, frame};
@@ -93,45 +95,79 @@ impl Stream {
             registry: registry.clone(),
         });
         lock(registry).insert(ticket.to_owned(), stream.clone());
-        let pumps: Vec<JoinHandle<()>> = ends
-            .outputs
-            .into_iter()
-            .map(|(channel, fd)| {
-                let stream = stream.clone();
-                std::thread::spawn(move || stream.pump(channel, fd))
-            })
-            .collect();
+        // One thread reads every output of the process, so that what it wrote to one before the other is
+        // sent on in that order whenever the reader got there in between.
+        let pumps: Vec<JoinHandle<()>> = if ends.outputs.is_empty() {
+            Vec::new()
+        } else {
+            let (stream, outputs) = (stream.clone(), ends.outputs);
+            vec![std::thread::spawn(move || stream.pump(outputs))]
+        };
         lock(&stream.state).pumps = pumps;
         stream
     }
 
-    /// Reads one of the process's outputs to its end.
-    fn pump(&self, channel: Channel, from: OwnedFd) {
-        let mut from = File::from(from);
+    /// Reads the process's outputs to their ends, each as it has something. Standard output and standard error
+    /// are two pipes, and nothing says which was written first once both hold something: then standard output
+    /// is read first. (Docker has the same two pipes and two readers; the same three quick writes arrive in
+    /// the order written about 5 times in 100 there. See NOTES.md.)
+    fn pump(&self, outputs: Vec<(Channel, OwnedFd)>) {
+        let mut open: Vec<(Channel, File)> = outputs
+            .into_iter()
+            .map(|(channel, fd)| (channel, File::from(fd)))
+            .collect();
         let mut buffer = vec![0u8; CHUNK];
-        loop {
-            // A terminal whose far end is closed reads as an error (EIO), which is its end of file.
-            let read = match from.read(&mut buffer) {
-                Ok(0) | Err(_) => break,
-                Ok(read) => read,
+        while !open.is_empty() {
+            let ready: Vec<bool> = {
+                let mut fds: Vec<PollFd<'_>> = open
+                    .iter()
+                    .map(|(_, file)| PollFd::new(file, PollFlags::IN))
+                    .collect();
+                if poll(&mut fds, None).is_err() {
+                    continue;
+                }
+                fds.iter().map(|fd| !fd.revents().is_empty()).collect()
             };
-            let bytes = buffer.get(..read).unwrap_or_default();
-            let framed = if self.tty {
-                bytes.to_vec()
-            } else {
-                frame(channel, bytes)
-            };
-            let attached = {
-                let mut state = lock(&self.state);
-                state.backlog.push(framed, read);
-                state.attached
-            };
-            if attached {
-                self.drain();
+            let mut at = 0;
+            for is_ready in ready {
+                let Some((channel, file)) = open.get_mut(at) else {
+                    break;
+                };
+                if !is_ready {
+                    at += 1;
+                    continue;
+                }
+                // A terminal whose far end is closed reads as an error (EIO), which is its end of file.
+                match file.read(&mut buffer) {
+                    Ok(0) | Err(_) => {
+                        open.remove(at);
+                        lock(&self.state).open_outputs -= 1;
+                    }
+                    Ok(read) => {
+                        self.took(*channel, buffer.get(..read).unwrap_or_default());
+                        at += 1;
+                    }
+                }
             }
         }
-        lock(&self.state).open_outputs -= 1;
         self.drain();
+    }
+
+    /// Queues what was read, framed, and sends it on if a connection is attached.
+    fn took(&self, channel: Channel, bytes: &[u8]) {
+        let framed = if self.tty {
+            bytes.to_vec()
+        } else {
+            frame(channel, bytes)
+        };
+        let attached = {
+            let mut state = lock(&self.state);
+            state.backlog.push(framed, bytes.len());
+            state.attached
+        };
+        if attached {
+            self.drain();
+        }
     }
 
     /// Writes what is queued to the attached connection, in order; and if the process's output is at its end,

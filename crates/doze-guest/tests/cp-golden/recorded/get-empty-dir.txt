@@ -1,0 +1,3 @@
+status 200
+stat name=empty size=- mode=2148532735 mtime=981173106 linkTarget=
+entry dir empty/ 1777 0:0 size=0 mtime=981173106

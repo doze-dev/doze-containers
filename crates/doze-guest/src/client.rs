@@ -37,6 +37,8 @@ pub struct Output {
     pub stdout: Vec<u8>,
     /// Standard error.
     pub stderr: Vec<u8>,
+    /// Both, in the order their frames arrived.
+    pub merged: Vec<u8>,
     /// How many bytes of output arrived, kept or not.
     pub received: u64,
     /// Whether the stream connection reached its end.
@@ -101,6 +103,14 @@ pub struct Client {
     pub exits: BTreeMap<String, Exit>,
     /// The levels of the `pressure` events seen, in order.
     pub pressure: Vec<String>,
+    /// The `disk` events seen, in order: whether it is full, and the bytes free for containers.
+    pub disk: Vec<(bool, u64)>,
+    /// The anonymous volumes this client made, by container and then by the path they are mounted at: see
+    /// [`Client::anonymous_volumes`].
+    anonymous: BTreeMap<String, BTreeMap<String, String>>,
+    /// The `socket-connection` events seen and not yet taken: the socket's host path, the ticket to connect
+    /// with, and the container when the agent could tell.
+    pub socket_connections: Vec<(String, StreamTicket, Option<String>)>,
     /// Lines on the control connection that were not frames.
     pub noise: Vec<String>,
     /// Why the control connection ended, once it has.
@@ -126,6 +136,21 @@ fn gone(what: &str, why: impl std::fmt::Display) -> Fault {
     Fault::new(ErrorCode::Cancelled, format!("{what}: {why}"))
 }
 
+/// How long one of the client's own threads sleeps in a read before it looks again. macOS (seen on 27.0)
+/// sometimes does not wake a read asleep on a Unix socket when the other end shuts down its writing side
+/// straight after writing: the end of the stream is there for the next read, but the sleeper is not told. A
+/// read that gives up every so often and tries again cannot hang on that. (`spikes/e0-containers/guest-boot/
+/// eof-wakeup.c` shows the fault with nothing of ours; NOTES.md, "The stall".)
+pub(crate) const LOOK_AGAIN: Duration = Duration::from_millis(250);
+
+/// Whether a read failed only because its time was up or a signal came: the caller reads again.
+pub(crate) fn only_waiting(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+    )
+}
+
 impl Client {
     /// Connects to an agent's control socket; `streams` is its stream socket, connected to at each attach.
     ///
@@ -142,13 +167,14 @@ impl Client {
     pub fn over(control: UnixStream, streams: &Path) -> io::Result<Self> {
         let (sender, incoming) = channel();
         let (mut reader, to) = (control.try_clone()?, sender.clone());
+        let _ = reader.set_read_timeout(Some(LOOK_AGAIN));
         std::thread::spawn(move || {
             let mut buffer = vec![0u8; 64 * 1024];
             loop {
                 let chunk = match reader.read(&mut buffer) {
                     Ok(0) => Err(io::ErrorKind::UnexpectedEof.into()),
                     Ok(read) => Ok(buffer.get(..read).unwrap_or_default().to_vec()),
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) if only_waiting(&e) => continue,
                     Err(e) => Err(e),
                 };
                 let last = chunk.is_err();
@@ -174,6 +200,9 @@ impl Client {
             output: BTreeMap::new(),
             exits: BTreeMap::new(),
             pressure: Vec::new(),
+            disk: Vec::new(),
+            anonymous: BTreeMap::new(),
+            socket_connections: Vec::new(),
             noise: Vec::new(),
             closed: None,
         })
@@ -205,6 +234,16 @@ impl Client {
                 );
             }
             Ok(Frame::Event(Event::Pressure { level })) => self.pressure.push(level),
+            Ok(Frame::Event(Event::Disk {
+                full,
+                disk_free_bytes,
+                ..
+            })) => self.disk.push((full, disk_free_bytes)),
+            Ok(Frame::Event(Event::SocketConnection {
+                socket,
+                stdio,
+                container,
+            })) => self.socket_connections.push((socket, stdio, container)),
             Err(_) => match wire::decode::<Hello>(line) {
                 Ok(hello) => self.hello = Some(hello),
                 Err(_) => self.noise.push(String::from_utf8_lossy(line).into_owned()),
@@ -237,6 +276,7 @@ impl Client {
                 let output = self.output.entry(ticket).or_default();
                 output.first_byte.get_or_insert(now);
                 output.received += count;
+                output.merged.extend(bytes.iter().copied());
                 match channel {
                     Channel::Stdout => output.stdout.extend(bytes),
                     Channel::Stderr => output.stderr.extend(bytes),
@@ -315,6 +355,25 @@ impl Client {
     /// # Errors
     /// The agent's fault, or no answer in time.
     pub fn call(&mut self, op: Op) -> Result<Answer, Fault> {
+        // What an engine does about anonymous volumes around a `start` and a `release`: see `anonymous`.
+        let op = self.with_named_volumes(op)?;
+        let released = match &op {
+            Op::Release { container, .. } => Some(container.clone()),
+            _ => None,
+        };
+        let answer = self.call_as_it_is(op);
+        if let (Ok(_), Some(container)) = (&answer, released) {
+            self.forget_anonymous_volumes(&container);
+        }
+        answer
+    }
+
+    /// Sends one request exactly as given and waits for its answer: [`Client::call`] without what it does
+    /// about anonymous volumes, for a test of what the agent says to a plan the engine did not finish.
+    ///
+    /// # Errors
+    /// The agent's fault, or no answer in time.
+    pub fn call_as_it_is(&mut self, op: Op) -> Result<Answer, Fault> {
         let id = self.next_id;
         self.next_id += 1;
         self.write(&wire::encode(&Request { id, op })?)?;
@@ -375,7 +434,10 @@ impl Client {
     }
 }
 
+mod anonymous;
+mod archive;
 pub mod engine;
+mod sockets;
 mod streams;
 
 #[cfg(test)]

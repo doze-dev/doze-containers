@@ -77,6 +77,8 @@ pub(crate) fn hosted(args: &[String]) -> ExitCode {
         data,
         uplink,
     };
-    serve(setup, &Arc::new(Channel::default()));
+    let channel = Arc::new(Channel::default());
+    crate::linux::diskwatch::start(&setup.data, &channel);
+    serve(setup, &channel);
     ExitCode::SUCCESS
 }

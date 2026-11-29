@@ -42,6 +42,10 @@ pub struct ChildConfig {
     /// agent's process ids. The child joins that network namespace before anything else.
     #[serde(default)]
     pub join_net: Option<u32>,
+    /// Where the host sources of the plan's bind mounts are, for those that are not simply paths of the
+    /// agent's own view: in a share, or the engine's socket. By the mount's destination.
+    #[serde(default)]
+    pub host: crate::binds::HostBinds,
 }
 
 #[cfg(test)]
@@ -83,6 +87,7 @@ pub(crate) mod tests {
             },
             plan: plan(&["sh", "-c", "echo hi"]),
             join_net: None,
+            host: crate::binds::HostBinds::default(),
         };
         let json = serde_json::to_vec(&config).unwrap();
         assert_eq!(

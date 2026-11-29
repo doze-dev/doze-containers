@@ -68,7 +68,8 @@ fn exit_codes_signals_and_failures_to_start() {
     assert_eq!(
         agent
             .call(Op::Release {
-                container: "c".into()
+                container: "c".into(),
+                volumes: Vec::new(),
             })
             .unwrap_err()
             .code,

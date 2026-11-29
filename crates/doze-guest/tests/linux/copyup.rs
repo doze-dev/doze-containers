@@ -3,6 +3,7 @@
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 
+use doze_containers_proto::guest::Op;
 use doze_runspec::Mount;
 
 use crate::volumes::{create, volume, volumes, with};
@@ -252,7 +253,8 @@ fn an_empty_volume_is_filled_from_the_image_exactly_and_only_once() {
     );
     assert!(!data.join("cut-off/.copying").exists());
 
-    // An anonymous volume (the image's VOLUME, or -v /path) is filled the same way, and goes with its container.
+    // An anonymous volume (the image's VOLUME, or -v /path) is filled the same way: to the agent it is a volume
+    // with a name, the one the engine drew.
     let anonymous = Mount::Volume {
         name: None,
         target: "/content".into(),
@@ -273,27 +275,20 @@ fn an_empty_volume_is_filled_from_the_image_exactly_and_only_once() {
         )
         .unwrap();
     assert_eq!(agent.wait(&stdio).1, "plain content\n1\n");
+    let kept = agent.release_keeping("c8");
+    let [name] = kept.as_slice() else {
+        panic!("one anonymous volume: {kept:?}");
+    };
+    assert!(name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert!(data.join(name).join("_data/plain").exists());
     assert!(
-        data.join("_anon.c8.10/_data/plain").exists()
-            || std::fs::read_dir(&data).unwrap().any(|e| e
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("_anon.c8."))
-    );
-    assert!(
-        !volumes(&mut agent, false)
+        volumes(&mut agent, false)
             .0
             .iter()
-            .any(|v| v.name.starts_with('_')),
-        "it is not listed as a volume of its own"
+            .any(|v| v.name == *name && v.anonymous && v.used_by.is_empty()),
+        "listed, anonymous, and nobody's after the release"
     );
-    agent.release("c8");
-    assert!(!std::fs::read_dir(&data).unwrap().any(|e| {
-        e.unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with("_anon.")
-    }));
+    agent.call(Op::VolumeRemove { name: name.clone() }).unwrap();
+    assert!(!data.join(name).exists());
     agent.shutdown();
 }

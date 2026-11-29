@@ -1,0 +1,3 @@
+status 200
+stat name=link-dir size=3 mode=134218239 mtime=981173106 linkTarget=/fx/dir
+entry symlink link-dir 777 0:0 size=0 mtime=981173106 -> dir

@@ -17,6 +17,7 @@
 //! ([`inside`]); the agent's other threads never leave their own.
 
 mod dial;
+mod dialudp;
 mod dns;
 mod forward;
 mod links;
@@ -361,9 +362,9 @@ impl Net {
     pub(crate) fn dial(
         &mut self,
         container: &str,
-        port: u16,
-        address: Option<IpAddr>,
+        (address, port): (Option<IpAddr>, u16),
         ticket: &StreamTicket,
+        carries: crate::runtime::Carries,
     ) -> Result<(), Fault> {
         let all = self
             .containers
@@ -383,7 +384,7 @@ impl Net {
             ));
         };
         self.dials
-            .dial(std::net::SocketAddr::new(address, port), &ticket.0)
+            .dial(std::net::SocketAddr::new(address, port), &ticket.0, carries)
     }
 
     /// The agent is stopping: every DNS server stops, every namespace is let go of, and the bridges are

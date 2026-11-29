@@ -3,6 +3,7 @@
 //! ```text
 //! <data>/volumes/<name>/_data        what a container sees
 //! <data>/volumes/<name>/.copying     there while the image's content is being copied in; see below
+//! <data>/volumes/<name>/.anonymous   there if the engine made the volume without a name of the user's
 //! <data>/volumes/.new.<name>         a volume being made
 //! <data>/volumes/.del.<n>            a volume being removed
 //! ```
@@ -10,8 +11,9 @@
 //! Every change is made so that a power cut at any point leaves either the old state or the new one, never
 //! something that looks like a volume and is not:
 //!
-//! - **create**: the directory is made under a `.new.` name, `_data` in it gets its owner and mode, both are
-//!   flushed, and one `rename` gives it its name.
+//! - **create**: the directory is made under a `.new.` name, `_data` in it gets its owner and mode (and the
+//!   directory its `.anonymous` mark, if it is to have one), both are flushed, and one `rename` gives it its
+//!   name: a volume is never seen without its mark or with a mark it should not have.
 //! - **remove**: one `rename` to a `.del.` name takes it away; emptying it comes after.
 //! - **copy-up**: the marker `.copying` is made and flushed before the first file is copied and removed after
 //!   the last one has been flushed. A volume found with the marker was cut off mid-copy: it is emptied and
@@ -32,6 +34,9 @@ use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 
 use crate::linux::copytree::copy_tree;
 use crate::linux::host;
+
+/// The file beside `_data` that marks a volume as anonymous (Docker's label `com.docker.volume.anonymous`).
+const ANONYMOUS: &str = ".anonymous";
 
 /// The most files a size measurement looks at in one volume before it stops and says so.
 pub(crate) const SIZE_WALK: u64 = 200_000;
@@ -113,6 +118,27 @@ fn as_dockers_init_layer(data: &Path, at: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Runs `work` as a container would be let write: without the blocks the disk keeps in reserve. The copy into
+/// a volume is the image's content, as large as the image makes it; done with the agent's own right to the
+/// reserve, one start on a full disk could use all of it up, and with it the room the agent itself works in.
+/// So the copy is made by a thread that has put `CAP_SYS_RESOURCE` down, and on a full disk it fails with "no
+/// space left on device", as a write of the container's would.
+fn without_the_reserve(work: impl FnOnce() -> io::Result<()> + Send) -> io::Result<()> {
+    use rustix::thread::{CapabilitySet, capabilities, set_capabilities};
+    std::thread::scope(|scope| {
+        let copying = scope.spawn(|| {
+            // Where the capability cannot be put down there was none to begin with.
+            if let Ok(mut sets) = capabilities(None) {
+                sets.effective.remove(CapabilitySet::SYS_RESOURCE);
+                let _ = set_capabilities(None, sets);
+            }
+            work()
+        });
+        let died = |_| Err(io::Error::other("the copying thread died"));
+        copying.join().unwrap_or_else(died)
+    })
+}
+
 impl Volumes {
     /// The volumes under `root`, which is made if it is not there; leftovers of a crash are cleared.
     pub(crate) fn open(root: PathBuf) -> Result<Self, Fault> {
@@ -130,8 +156,20 @@ impl Volumes {
         self.data(name).is_dir()
     }
 
+    /// Whether the volume was made anonymous. The mark is all the agent keeps about that: an anonymous volume
+    /// is mounted, filled, measured and removed exactly as one with a name.
+    pub(crate) fn is_anonymous(&self, name: &str) -> bool {
+        self.exists(name) && self.root.join(name).join(ANONYMOUS).exists()
+    }
+
     /// Makes an empty volume. `unchanged` if there is one already.
-    pub(crate) fn create(&self, name: &str, owner: (u32, u32), mode: u32) -> Result<(), Fault> {
+    pub(crate) fn create(
+        &self,
+        name: &str,
+        owner: (u32, u32),
+        mode: u32,
+        anonymous: bool,
+    ) -> Result<(), Fault> {
         if self.exists(name) {
             return Err(Fault::new(
                 ErrorCode::Unchanged,
@@ -149,6 +187,11 @@ impl Volumes {
         fs::create_dir(&data).map_err(failed)?;
         std::os::unix::fs::chown(&data, Some(owner.0), Some(owner.1)).map_err(failed)?;
         fs::set_permissions(&data, fs::Permissions::from_mode(mode & 0o7777)).map_err(failed)?;
+        if anonymous {
+            File::create(making.join(ANONYMOUS))
+                .and_then(|mark| mark.sync_all())
+                .map_err(failed)?;
+        }
         sync(&data).and_then(|()| sync(&making)).map_err(failed)?;
         // A leftover directory of the name without `_data` in it is not a volume; make way.
         let _ = fs::remove_dir_all(self.root.join(name));
@@ -159,7 +202,7 @@ impl Volumes {
 
     /// Makes the volume if it is not there, as root's and 0755: what the first mount of a name does.
     pub(crate) fn ensure(&self, name: &str) -> Result<(), Fault> {
-        match self.create(name, (0, 0), 0o755) {
+        match self.create(name, (0, 0), 0o755, false) {
             Err(fault) if fault.code != ErrorCode::Unchanged => Err(fault),
             _ => Ok(()),
         }
@@ -216,6 +259,7 @@ impl Volumes {
         let volumes = self.names().into_iter().map(|name| {
             let (bytes, complete) = if sizes { self.size(&name) } else { (0, true) };
             VolumeListing {
+                anonymous: self.is_anonymous(&name),
                 name,
                 used_by: Vec::new(),
                 bytes: sizes.then_some(bytes),
@@ -289,8 +333,11 @@ impl Volumes {
             .map_err(failed)?;
         sync(&self.root.join(name)).map_err(failed)?;
         let target: OwnedFd = File::open(&data).map_err(failed)?.into();
-        copy_tree(&source, &target).map_err(failed)?;
-        as_dockers_init_layer(&data, at).map_err(failed)?;
+        without_the_reserve(|| {
+            copy_tree(&source, &target)?;
+            as_dockers_init_layer(&data, at)
+        })
+        .map_err(failed)?;
         // Everything copied is on the disk before the marker goes: without the marker the volume is whole.
         rustix::fs::syncfs(&target).map_err(|e| failed(e.into()))?;
         fs::remove_file(&marker)

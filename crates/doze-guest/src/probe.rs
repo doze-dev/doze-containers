@@ -29,6 +29,8 @@ pub struct Evidence {
     pub userns: bool,
     /// Whether `/proc/sys/fs/binfmt_misc` is there.
     pub binfmt_misc: bool,
+    /// The text of the kernel's `binfmt_misc` entry for Rosetta (`translate::NAME`); empty when there is none.
+    pub rosetta: String,
 }
 
 fn has_filesystem(filesystems: &str, name: &str) -> bool {
@@ -45,6 +47,15 @@ pub fn architecture(machine: &str) -> String {
         "x86_64" => "amd64".to_owned(),
         other => other.to_owned(),
     }
+}
+
+/// The architectures of images this agent runs, as images name them: its own first, then `amd64` when Rosetta
+/// is the kernel's interpreter for x86-64 programs (which only an arm64 machine can have).
+#[must_use]
+pub fn architectures(machine: &str, rosetta: bool) -> Vec<String> {
+    let own = architecture(machine);
+    let translated = (rosetta && own == "arm64").then(|| "amd64".to_owned());
+    std::iter::once(own).chain(translated).collect()
 }
 
 /// The capabilities frame for this kernel.
@@ -69,6 +80,8 @@ pub fn capabilities(evidence: &Evidence) -> Capabilities {
     add("userns", evidence.userns);
     add("virtiofs", fs("virtiofs"));
     add("binfmt_misc", evidence.binfmt_misc || fs("binfmt_misc"));
+    let rosetta = crate::translate::registered(&evidence.rosetta, crate::translate::INTERPRETER);
+    add("rosetta", rosetta);
     let memory_kb = evidence
         .meminfo
         .lines()
@@ -79,7 +92,7 @@ pub fn capabilities(evidence: &Evidence) -> Capabilities {
     Capabilities {
         kernel: evidence.kernel.clone(),
         features,
-        architectures: vec![architecture(&evidence.machine)],
+        architectures: architectures(&evidence.machine, rosetta),
         cpus: evidence.cpus,
         memory_bytes: memory_kb.saturating_mul(1024),
     }
@@ -150,7 +163,36 @@ mod tests {
             device_filter: true,
             userns: true,
             binfmt_misc: false,
+            rosetta: String::new(),
         }
+    }
+
+    #[test]
+    fn rosetta_adds_amd64_and_only_when_the_kernel_says_it_is_in_force() {
+        let entry = "enabled\ninterpreter /run/rosetta/rosetta\nflags: OCF\n";
+        let mut evidence = ours();
+        evidence.binfmt_misc = true;
+        evidence.rosetta = entry.into();
+        let caps = capabilities(&evidence);
+        assert_eq!(caps.architectures, vec!["arm64", "amd64"]);
+        assert!(
+            caps.features
+                .ends_with(&["binfmt_misc".to_owned(), "rosetta".to_owned()])
+        );
+        evidence.rosetta = entry.replace("enabled", "disabled");
+        let caps = capabilities(&evidence);
+        assert_eq!(caps.architectures, vec!["arm64"]);
+        assert!(!caps.features.contains(&"rosetta".to_owned()));
+        // Another translator under the same name is not Rosetta.
+        evidence.rosetta = "enabled\ninterpreter /usr/bin/qemu-x86_64\n".into();
+        assert_eq!(capabilities(&evidence).architectures, vec!["arm64"]);
+        assert_eq!(architectures("aarch64", true), ["arm64", "amd64"]);
+        assert_eq!(architectures("aarch64", false), ["arm64"]);
+        assert_eq!(
+            architectures("x86_64", true),
+            ["amd64"],
+            "an x86-64 machine needs no translator"
+        );
     }
 
     #[test]

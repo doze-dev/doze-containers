@@ -50,6 +50,8 @@ pub struct Agent<R> {
     networks: BTreeMap<String, doze_containers_proto::guest::NetworkSpec>,
     /// The interfaces each running container has: (its name inside, the network).
     endpoints: BTreeMap<String, Vec<(String, String)>>,
+    /// The host's shared directories, the engine's socket paths, and which container binds from which share.
+    host: host::HostState,
     shut_down: bool,
 }
 
@@ -88,8 +90,10 @@ fn not_running(container: &str) -> Fault {
 
 const DONE: Answer = Answer::Done {};
 
+mod host;
 mod more;
 mod net;
+mod ops;
 
 impl<R: Runtime> Agent<R> {
     /// An agent with nothing prepared.
@@ -102,6 +106,7 @@ impl<R: Runtime> Agent<R> {
             mounted: BTreeMap::new(),
             networks: BTreeMap::new(),
             endpoints: BTreeMap::new(),
+            host: host::HostState::default(),
             shut_down: false,
         }
     }
@@ -202,7 +207,7 @@ impl<R: Runtime> Agent<R> {
             }
             Op::Freeze { container } => self.freeze(&container, true),
             Op::Thaw { container } => self.freeze(&container, false),
-            Op::Release { container } => self.release(&container),
+            Op::Release { container, volumes } => self.release(&container, &volumes),
             Op::Resize { stdio, cols, rows } => {
                 if !self.processes.values().any(|p| p.ticket == stdio) {
                     return Err(fault(ErrorCode::NotFound, "no process has that stream"));
@@ -218,11 +223,14 @@ impl<R: Runtime> Agent<R> {
                 self.shut_down = true;
                 Ok(DONE)
             }
+            // A held container's processes, limits and files.
+            op if ops::is_ours(&op) => self.container_op(op),
             // Everything else is about volumes or networks.
             op @ (Op::VolumeCreate { .. }
             | Op::VolumeRemove { .. }
             | Op::VolumePrune { .. }
             | Op::VolumeList { .. }) => self.volume_op(op),
+            op if host::about_host(&op) => self.host_op(op),
             op => self.net_op(op),
         }
     }
@@ -280,6 +288,7 @@ impl<R: Runtime> Agent<R> {
         let plan = Self::plan(plan, "start")?;
         let volumes = named_volumes(&plan)?;
         let interfaces = self.check_net(container, &plan)?;
+        self.bind_sources(container, &plan)?;
         let pid = self.runtime.start(container, &plan, &stdio)?;
         self.endpoints.insert(container.to_owned(), interfaces);
         self.mounted.insert(container.to_owned(), volumes);
@@ -338,9 +347,20 @@ impl<R: Runtime> Agent<R> {
         Ok(DONE)
     }
 
-    fn release(&mut self, container: &str) -> Result<Answer, Fault> {
+    fn release(&mut self, container: &str, volumes: &[String]) -> Result<Answer, Fault> {
+        // A name that is no volume's name refuses the whole request, before anything is undone.
+        for name in volumes {
+            check_volume_name(name)?;
+        }
         match self.containers.get(container) {
-            None => return Err(no_such(container)),
+            None => {
+                // Not held, but something of it may be: the writable layer of a container that was removed
+                // while this VM was off or asleep is still on the data disk. That is cleared; the answer is
+                // still that the agent holds no such container.
+                check_container_id(container)?;
+                self.runtime.forget(container);
+                return Err(no_such(container));
+            }
             Some(Phase::Running { .. }) => {
                 return Err(fault(
                     ErrorCode::Conflict,
@@ -360,6 +380,8 @@ impl<R: Runtime> Agent<R> {
         self.last_exit.remove(container);
         self.mounted.remove(container);
         self.endpoints.remove(container);
+        self.host.released(container);
+        self.remove_anonymous(volumes);
         Ok(DONE)
     }
 

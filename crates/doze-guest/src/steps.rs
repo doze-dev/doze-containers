@@ -9,6 +9,7 @@
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_runspec::{GeneratedFile, MountSource, PlannedMount, RunPlan};
 
+use crate::binds::{HostBind, HostBinds};
 use crate::ids::inside;
 use crate::mountopts::{MountOptions, mount_options};
 
@@ -58,7 +59,7 @@ pub enum Step {
         /// Whether the mount point is a file, if it has to be made.
         file: bool,
     },
-    /// Make a directory, and nothing more (an anonymous volume, which lives in the writable layer for now).
+    /// Make a directory, and nothing more (a volume without a name on an agent without a data disk).
     Directory(String),
     /// Create the plan's device nodes and symlinks in `/dev`.
     Devices,
@@ -82,6 +83,16 @@ pub enum Step {
 pub enum BindSource {
     /// A path in the agent's view.
     Path(String),
+    /// A path of the host, found in a directory the host shares with the VM. It is opened beneath the
+    /// share's directory: a symlink in it that leads out of the share leads nowhere.
+    Shared {
+        /// The share's directory, in the agent's view.
+        root: String,
+        /// The path beneath it; empty for the directory itself.
+        relative: String,
+        /// The path on the host, for messages.
+        host: String,
+    },
     /// One of the generated files, in the container's `etc` directory on the agent's side.
     Generated(GeneratedFile),
     /// The agent's own binary, which is also the init a container can ask for (`doze_runspec::INIT_PATH`).
@@ -112,6 +123,7 @@ fn unsupported(what: impl Into<String>) -> Fault {
 
 fn one_mount(
     mount: &PlannedMount,
+    host: &HostBinds,
     slot: &mut usize,
     before: &mut Vec<Step>,
 ) -> Result<Step, Fault> {
@@ -142,12 +154,30 @@ fn one_mount(
         }),
         MountSource::HostPath(path) => {
             inside(path)?;
-            Ok(bind(BindSource::Path(path.clone()), false, options))
+            Ok(match host.binds.get(&mount.destination) {
+                Some(HostBind::Shared {
+                    root,
+                    relative,
+                    host,
+                }) => {
+                    let source = BindSource::Shared {
+                        root: root.clone(),
+                        relative: relative.clone(),
+                        host: host.clone(),
+                    };
+                    bind(source, false, options)
+                }
+                // The agent's listening socket: a file to mount on.
+                Some(HostBind::Socket { path }) => {
+                    bind(BindSource::Path(path.clone()), true, options)
+                }
+                None => bind(BindSource::Path(path.clone()), false, options),
+            })
         }
         MountSource::Generated(file) => Ok(bind(BindSource::Generated(*file), true, options)),
         MountSource::InitBinary => Ok(bind(BindSource::InitBinary, true, options)),
-        // Without a data disk an anonymous volume is a directory in the writable layer (the agent names every
-        // anonymous volume before the child sees the plan when it has a disk to put it on).
+        // A volume without a name is a directory in the writable layer. It gets here only on an agent without
+        // a data disk: one with a disk refuses the plan before the child is made (the engine names them).
         MountSource::Volume { name: None, .. } => Ok(Step::Directory(at)),
         MountSource::Volume {
             name: Some(name),
@@ -172,6 +202,14 @@ fn one_mount(
 /// A plan that asks for what this version does not do (host devices), or one with a path or an
 /// option that is not what `doze-runspec` writes.
 pub fn steps(plan: &RunPlan) -> Result<Vec<Step>, Fault> {
+    steps_with(plan, &HostBinds::default())
+}
+
+/// [`steps`], with where the host sources of the plan's bind mounts are (a share, the engine's socket).
+///
+/// # Errors
+/// As [`steps`].
+pub fn steps_with(plan: &RunPlan, host: &HostBinds) -> Result<Vec<Step>, Fault> {
     let mounts = &plan.mounts;
     if let Some(device) = mounts.host_devices.first() {
         return Err(unsupported(format!(
@@ -183,7 +221,7 @@ pub fn steps(plan: &RunPlan) -> Result<Vec<Step>, Fault> {
     let mut after = Vec::new();
     let mut slot = 0;
     for mount in &mounts.mounts {
-        after.push(one_mount(mount, &mut slot, &mut before)?);
+        after.push(one_mount(mount, host, &mut slot, &mut before)?);
         if mount.destination == "/dev" && matches!(mount.source, MountSource::Kernel(_)) {
             after.push(Step::Devices);
         }

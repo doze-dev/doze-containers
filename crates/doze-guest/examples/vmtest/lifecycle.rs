@@ -201,3 +201,29 @@ pub(crate) fn lifecycle(vm: &mut Vm, image: &Image, t: &mut Tally) {
     })
     .unwrap();
 }
+
+/// `vmtest order`: `out, err, out` written at once by one process, a hundred times: how often the three
+/// arrive in the order written. (Standard output and standard error are two pipes; nothing says which was
+/// written first once both hold something. Docker 29 on this machine, the same script through `docker run`
+/// with both streams on one pipe: 5 in 100 in order.)
+pub(crate) fn order(images: &[crate::Image]) {
+    let [alpine, ..] = images else { panic!() };
+    let mut vm = crate::Vm::boot(&[alpine], 1024);
+    let mut seen = std::collections::BTreeMap::<String, u32>::new();
+    for n in 0..100 {
+        let name = format!("o{n}");
+        vm.prepare(&name, alpine);
+        let spec = vm.spec(
+            &name,
+            alpine,
+            &crate::shell("echo o1; echo e1 >&2; echo o2"),
+        );
+        let stdio = vm.start(&name, spec).unwrap();
+        vm.client.wait_exit(&stdio).unwrap();
+        let merged = String::from_utf8_lossy(&vm.client.output[&stdio.0].merged).replace('\n', " ");
+        *seen.entry(merged).or_default() += 1;
+        vm.release(&name);
+    }
+    println!("`echo o1; echo e1 >&2; echo o2`, 100 containers: {seen:?}");
+    vm.shutdown();
+}

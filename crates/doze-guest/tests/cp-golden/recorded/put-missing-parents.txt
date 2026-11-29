@@ -1,0 +1,11 @@
+status 200
+/fx/p13 dir 755 0:0 now
+/fx/p13/a dir 755 0:0 now
+/fx/p13/a/b dir 755 0:0 now
+/fx/p13/a/b/c dir 755 0:0 now
+/fx/p13/a/b/c/leaf file 644 5:6 1000000000 size=5 sum=227245404 links=1
+/fx/p13/adir dir 755 0:0 981173106
+/fx/p13/adir/keep file 644 0:0 981173106 size=5 sum=704589907 links=1
+/fx/p13/afile file 644 0:0 981173106 size=4 sum=2371713802 links=1
+/fx/p13/alink link 777 0:0 981173106 -> afile
+/fx/p13/dlink link 777 0:0 981173106 -> adir

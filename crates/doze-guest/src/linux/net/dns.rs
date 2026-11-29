@@ -2,9 +2,10 @@
 //!
 //! The two listening sockets are opened by a thread that joins the container's network namespace for that
 //! and ends; they are served by threads of the agent, which are in the agent's namespace. No process runs in
-//! the container and nothing is redirected: the sockets are simply there. (Docker listens on a random port in
-//! the container's namespace and adds NAT rules there to move port 53 to it; opening the sockets as root, on
-//! port 53 itself, needs no rules. The container cannot take the port: it is taken.)
+//! the container. As under Docker the sockets are on ports the kernel picks, and two rules in the container's
+//! own namespace move what is addressed to 127.0.0.11:53 to them, so that port 53 stays free for a DNS server
+//! the container may run itself (dnsmasq, CoreDNS, Pi-hole bind every address). The first version listened
+//! on port 53 itself, and such a server could not start.
 //!
 //! What to answer is `doze_runspec::net::answer`; this is the loop around it.
 //!
@@ -34,6 +35,7 @@ use rustix::time::Timespec;
 
 use super::inside;
 use crate::linux::uplink;
+use crate::nft::{Action, Chain, Family, Hook, Match, Rule, Ruleset};
 
 /// The address Docker's embedded server has in every container.
 const ADDRESS: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 11);
@@ -95,6 +97,52 @@ pub(crate) struct Server {
     _stop: OwnedFd,
 }
 
+/// Opens the server's two sockets in the calling thread's namespace (a container's). As under Docker they
+/// are on ports the kernel picks, and two address-translation rules in the container's own namespace send
+/// what the container addresses to 127.0.0.11:53 there; replies come back as from port 53 (the kernel undoes
+/// the translation). Port 53 itself stays free, so a container may run a DNS server of its own on every
+/// address. If the rules cannot be made, the sockets are on port 53 itself, which answers the same and takes
+/// the port.
+fn open_sockets() -> io::Result<(UdpSocket, TcpListener)> {
+    let any = SocketAddr::new(ADDRESS.into(), 0);
+    let (udp, tcp) = (UdpSocket::bind(any)?, TcpListener::bind(any)?);
+    let rule = |l4: u8, port: u16| Rule {
+        matches: vec![
+            Match::Family(Family::V4),
+            Match::L4(l4),
+            Match::Daddr(ADDRESS.into()),
+            Match::Dport(53),
+        ],
+        action: Action::Dnat(ADDRESS.into(), port),
+    };
+    let rules = vec![
+        rule(17, udp.local_addr()?.port()),
+        rule(6, tcp.local_addr()?.port()),
+    ];
+    let chain = Chain {
+        name: "dns",
+        nat: true,
+        hook: Hook::Output,
+        priority: -100,
+        accept: true,
+        rules,
+    };
+    let ruleset = Ruleset {
+        uplink: String::new(),
+        sets: Vec::new(),
+        chains: vec![chain],
+        isolated_bridges: Vec::new(),
+        routes: Vec::new(),
+    };
+    match crate::linux::nftsend::apply(&crate::nft::batch(&ruleset, 1)) {
+        Ok(()) => Ok((udp, tcp)),
+        Err(_) => {
+            let at = SocketAddr::new(ADDRESS.into(), 53);
+            Ok((UdpSocket::bind(at)?, TcpListener::bind(at)?))
+        }
+    }
+}
+
 fn random_u16() -> u16 {
     let mut bytes = [0u8; 2];
     let _ = rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty());
@@ -108,8 +156,7 @@ impl Server {
         view: DnsView,
         uplink: uplink::Shared,
     ) -> io::Result<Self> {
-        let at = SocketAddr::new(ADDRESS.into(), 53);
-        let (udp, tcp) = inside(netns, || Ok((UdpSocket::bind(at)?, TcpListener::bind(at)?)))?;
+        let (udp, tcp) = inside(netns, open_sockets)?;
         let (stop_read, stop_write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
         let shared = Arc::new(Shared {
             view: RwLock::new(Arc::new(view)),

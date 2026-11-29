@@ -58,6 +58,7 @@ pub(crate) fn system() -> Result<(), String> {
         "mode=755",
     )?;
     step("mkdir /newroot/data", fs::create_dir_all("/newroot/data"))?;
+    layers_share()?;
     step(
         "copying the agent",
         fs::copy("/newroot/proc/self/exe", "/newroot/doze-guest"),
@@ -101,4 +102,34 @@ pub(crate) fn loopback_up() -> io::Result<()> {
         Some(Err(errno)) => Err(io::Error::from_raw_os_error(errno)),
         None => Err(io::Error::other("the kernel did not acknowledge")),
     }
+}
+
+/// The virtio-fs tag of the engine's directory of converted layers.
+pub(crate) const LAYERS_TAG: &str = "doze-layers";
+/// Where it is mounted, read-only.
+pub(crate) const LAYERS_AT: &str = "/layers";
+
+/// Mounts the engine's layer directory, when the VM was given one: a read-only virtio-fs share under
+/// [`LAYERS_TAG`]. Each layer is then a file there (`LayerSource::File`), mounted as EROFS from the file, so
+/// layers can come while the VM runs. A VM without the share has its layers as disks attached at boot, and
+/// that is no error; a layer named under `/layers` then is, at `prepare`.
+fn layers_share() -> Result<(), String> {
+    let at = format!("/newroot{LAYERS_AT}");
+    step("mkdir /newroot/layers", fs::create_dir_all(&at))?;
+    let flags = MountFlags::RDONLY | MountFlags::NOSUID | MountFlags::NODEV;
+    match mount(
+        LAYERS_TAG,
+        at.as_str(),
+        "virtiofs",
+        flags,
+        None::<&std::ffi::CStr>,
+    ) {
+        Ok(()) => crate::linux::log("the engine's layers are shared at /layers"),
+        // No device with that tag (EINVAL), or a kernel without virtio-fs (ENODEV).
+        Err(rustix::io::Errno::INVAL | rustix::io::Errno::NODEV) => {}
+        Err(why) => crate::linux::log(&format!(
+            "the layer share is there and cannot be mounted: {why}"
+        )),
+    }
+    Ok(())
 }

@@ -16,9 +16,11 @@ use rustix::system::{RebootCommand, reboot};
 use crate::agent::Agent;
 use crate::ids::Layout;
 use crate::link::{CONTROL_PORT, Link, MAX_HELLO, STREAM_PORT, stream_hello};
+use crate::linux::archive::Transfers;
 use crate::linux::channel::Channel;
 use crate::linux::conn::{Conn, Listener};
 use crate::linux::greet::greeting;
+use crate::linux::hostsock::Sockets;
 use crate::linux::net::Dials;
 use crate::linux::runtime::LinuxRuntime;
 use crate::linux::stream::Registry;
@@ -132,7 +134,13 @@ fn first_line(conn: &Conn) -> Option<Vec<u8>> {
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
 /// One stream connection: its hello, then the process it names, or a refusal in one line.
-fn stream(conn: Conn, registry: &Registry, dials: &Dials) {
+fn stream(
+    conn: Conn,
+    registry: &Registry,
+    dials: &Dials,
+    sockets: &Sockets,
+    transfers: &Transfers,
+) {
     conn.read_within(Some(HELLO_WITHIN));
     let ticket = match first_line(&conn) {
         Some(line) => stream_hello(&line),
@@ -153,6 +161,20 @@ fn stream(conn: Conn, registry: &Registry, dials: &Dials) {
     if let Ok(ticket) = &ticket
         && dials.holds(&ticket.0)
         && dials.serve(&ticket.0, &conn, &greeting)
+    {
+        return;
+    }
+    // Nor is a connection a container made to the engine's socket.
+    if let Ok(ticket) = &ticket
+        && sockets.holds(&ticket.0)
+        && sockets.serve(&ticket.0, &conn, &greeting)
+    {
+        return;
+    }
+    // Nor is an archive of a container's files, out or in.
+    if let Ok(ticket) = &ticket
+        && transfers.holds(&ticket.0)
+        && transfers.serve(&ticket.0, &conn, &greeting)
     {
         return;
     }
@@ -185,6 +207,16 @@ fn stream(conn: Conn, registry: &Registry, dials: &Dials) {
         }
         conn.close();
     }
+}
+
+/// Takes stream connections for as long as there are any, each on a thread of its own.
+fn accept_streams(mut streams: Listener, registry: Registry, held: (Dials, Sockets, Transfers)) {
+    std::thread::spawn(move || {
+        while let Ok(Some((_, conn))) = streams.accept() {
+            let (registry, (dials, sockets, transfers)) = (registry.clone(), held.clone());
+            std::thread::spawn(move || stream(conn, &registry, &dials, &sockets, &transfers));
+        }
+    });
 }
 
 /// What the agent serves on, and with.
@@ -238,7 +270,7 @@ pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
         exe,
         block_layers,
         mut control,
-        mut streams,
+        streams,
         data,
         uplink,
     } = setup;
@@ -258,7 +290,11 @@ pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
     let (runtime, volumes) =
         LinuxRuntime::new(layout.clone(), registry.clone(), exe, (wake, uplink));
     let dials = runtime.dials();
+    let transfers = runtime.transfers();
+    let archives = transfers.clone();
     let dialled = dials.clone();
+    let sockets = runtime.sockets().announced_on(channel);
+    let to_engine = sockets.clone();
     let (greeting, refusal) = greeting(&layout, block_layers, disk.or(volumes));
     let attachable = registry.clone();
     let shared: Shared = Arc::new(Mutex::new(Agent::new(runtime)));
@@ -266,12 +302,7 @@ pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
         let (shared, channel) = (shared.clone(), channel.clone());
         std::thread::spawn(move || reaper(&shared, &channel, &woken));
     }
-    std::thread::spawn(move || {
-        while let Ok(Some((_, conn))) = streams.accept() {
-            let (registry, dials) = (registry.clone(), dials.clone());
-            std::thread::spawn(move || stream(conn, &registry, &dials));
-        }
-    });
+    accept_streams(streams, registry, (dials, sockets, transfers));
     loop {
         let (reader, writer) = match control.accept() {
             Ok(Some(conn)) => conn,
@@ -294,6 +325,8 @@ pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
             stream.detach();
         }
         dialled.close_all();
+        archives.close_all();
+        to_engine.close_all();
     }
     // The engine is gone and cannot come back. Nothing it started should outlive it.
     let _ = shared
@@ -329,6 +362,14 @@ pub(crate) fn pid1() -> ExitCode {
         power_off();
     }
     let uplink = crate::linux::uplink::start();
+    // Images for another architecture, if the host shared a translator; `ready` says how it went.
+    let began = std::time::Instant::now();
+    let translation = crate::linux::rosetta::start();
+    log(&format!(
+        "{} ({:?})",
+        translation.describe(),
+        began.elapsed()
+    ));
     let listen = |port, what: &str| {
         Listener::vsock(port).inspect_err(|e| {
             log(&format!(
@@ -359,6 +400,7 @@ pub(crate) fn pid1() -> ExitCode {
         data: crate::linux::datadisk::mount_disk(),
         uplink,
     };
+    crate::linux::diskwatch::start(&setup.data, &channel);
     serve(setup, &channel);
     // The answer to `shutdown` was the agent's last frame; give the transport a moment to carry it.
     std::thread::sleep(Duration::from_millis(20));

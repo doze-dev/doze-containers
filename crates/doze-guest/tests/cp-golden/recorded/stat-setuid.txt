@@ -1,0 +1,2 @@
+status 200
+stat name=deep size=5 mode=8389101 mtime=981173106 linkTarget=

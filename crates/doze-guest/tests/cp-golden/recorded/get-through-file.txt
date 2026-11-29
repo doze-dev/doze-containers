@@ -1,0 +1,2 @@
+status 500
+message lstat /fx/file/x: not a directory

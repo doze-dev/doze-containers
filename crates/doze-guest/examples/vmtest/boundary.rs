@@ -7,13 +7,13 @@
 //! The probes run in node:22-slim, because Debian ships perl, and perl has `syscall()`: no helper binary is
 //! needed to make the raw calls. System-call numbers are arm64's.
 
-use doze_runspec::{ContainerRequest, Mount, Resources};
+use doze_runspec::{ContainerRequest, Resources};
 
 use crate::scenarios::Tally;
 use crate::{Image, Vm, shell};
 
 /// The probes: a label, then what to run. `r` prints `label|output`; `sc` makes one raw system call.
-const PROBES: &str = r#"
+pub(crate) const PROBES: &str = r#"
 r() { l=$1; shift; printf '%s|%s\n' "$l" "$("$@" 2>&1 | tr '\n' ' ')"; }
 sc() { perl -e 'my @a = map { /^-?\d+$/ ? $_ + 0 : $_ } @ARGV; my $n = shift @a; my $r = syscall($n, @a); print $r == -1 ? "errno: $!" : "ok: $r"' "$@"; }
 mknod /dev/xd b 254 0; mknod /dev/xm c 1 1; mknod /dev/xk c 1 11; mknod /dev/xc c 229 0
@@ -22,7 +22,7 @@ r layer-disk sh -c 'head -c 16 /dev/xd | wc -c'
 r dev-mem sh -c 'head -c 4 /dev/xm | wc -c'
 r dev-kmsg sh -c 'echo "<6>doze-guest boundary probe" > /dev/xk && echo wrote'
 r console sh -c 'echo "doze-guest boundary probe" > /dev/xc && echo wrote'
-r existing-node sh -c 'head -c 16 /disk | wc -c'
+r existing-node sh -c 'mknod /disk b 254 0 2>/dev/null; head -c 16 /disk | wc -c'
 r mount mount -t tmpfs none /mnt
 r unshare-userns sc 97 268435456
 r keyctl sc 219 0 -3 0
@@ -51,7 +51,7 @@ const READ_ONLY: &str = "Read-only file system";
 
 /// A probe's label; what its output must contain in a default container; what it must contain in a privileged
 /// one (`=` alone means "nothing: it worked silently"); and what stops it in the default one.
-const EXPECT: &[(&str, &str, &str, &str)] = &[
+pub(crate) const EXPECT: &[(&str, &str, &str, &str)] = &[
     (
         "nodes-made",
         "4",
@@ -206,21 +206,16 @@ const EXPECT: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-fn results(
+pub(crate) fn results(
     vm: &mut Vm,
     image: &Image,
     name: &str,
     request: ContainerRequest,
 ) -> Vec<(String, String)> {
-    // An existing device node the plan does not allow: the first layer disk's own node, bound in from the agent.
-    let disk = Mount::Bind {
-        source: "/dev/vda".into(),
-        target: "/disk".into(),
-        read_only: false,
-        propagation: None,
-    };
+    // An existing device node the plan does not allow is the first layer disk's own (virtio block, 254:0),
+    // which the probe makes itself: a path of the guest cannot be bound in, because in the VM a bind's
+    // source is a path of the host and must be in a share.
     let request = ContainerRequest {
-        mounts: vec![disk],
         entrypoint: Some(vec![String::new()]),
         ..request
     };
@@ -309,7 +304,7 @@ pub(crate) fn boundary(vm: &mut Vm, image: &Image, t: &mut Tally) {
 }
 
 /// A setuid-root program run by a user: it gains root without `no-new-privileges`, and does not with it.
-fn setuid(vm: &mut Vm, image: &Image, t: &mut Tally) {
+pub(crate) fn setuid(vm: &mut Vm, image: &Image, t: &mut Tally) {
     let script = r#"cp /usr/bin/id /tmp/sid && chmod 4755 /tmp/sid && perl -e '$( = 1000; $) = 1000; $< = 1000; $> = 1000; exec "/tmp/sid", "-u"'"#;
     let run = |vm: &mut Vm, name: &str, opts: Vec<String>| {
         let request = ContainerRequest {

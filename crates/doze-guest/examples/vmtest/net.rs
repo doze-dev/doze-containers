@@ -350,6 +350,7 @@ pub(crate) fn run(images: &[Image]) {
     the_vm_itself(&mut vm, &mut net, alpine, &mut t);
     one_network(&mut vm, &mut net, alpine, &mut t);
     crate::netnames::dialled(&mut vm, &mut net, (alpine, node), &mut t);
+    crate::netudp::udp(&mut vm, &mut net, (alpine, node), &mut t);
     crate::netnames::names(&mut vm, &mut net, alpine, &mut t);
     crate::netmore::isolation(&mut vm, &mut net, alpine, &mut t);
     crate::netmore::published(&mut vm, &mut net, alpine, &mut t);

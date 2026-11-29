@@ -39,6 +39,8 @@ pub struct Networks {
     members: BTreeMap<String, Member>,
     next_random: u8,
     sent: Option<doze_runspec::net::Policy>,
+    /// For a test that needs to see what happens without the rules: `firewall` is then never sent.
+    pub without_firewall: bool,
 }
 
 fn invalid(error: impl std::fmt::Display) -> Fault {
@@ -84,6 +86,7 @@ impl Networks {
             members: BTreeMap::new(),
             next_random: 0,
             sent: None,
+            without_firewall: false,
         })
     }
 
@@ -133,7 +136,7 @@ impl Networks {
         // The rules follow from the policy alone, and most changes (a container without published ports
         // coming or going) leave the policy as it was: then there is nothing to send.
         let policy = policy(&self.state, &self.host_addresses);
-        if self.sent.as_ref() == Some(&policy) {
+        if self.without_firewall || self.sent.as_ref() == Some(&policy) {
             return Ok(());
         }
         client.call(Op::Firewall {

@@ -1,0 +1,4 @@
+status 200
+stat name=sub size=- mode=2147484136 mtime=981173106 linkTarget=
+entry dir sub/ 750 0:0 size=0 mtime=981173106
+entry file sub/deep 4755 0:0 size=5 mtime=981173106

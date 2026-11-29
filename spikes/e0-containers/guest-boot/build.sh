@@ -19,3 +19,7 @@ if [ ! -x "$out/boot" ] || [ "$here/boot.swift" -nt "$out/boot" ]; then
   xcrun swiftc -O -swift-version 5 "$here/boot.swift" -o "$out/boot"
   codesign --force --sign - --entitlements "$here/../vz/ent.plist" "$out/boot"
 fi
+# The host-side file watcher of `vmtest binds-watch` (FSEvents; what the engine will do itself).
+if [ ! -x "$out/fswatch" ] || [ "$here/fswatch.swift" -nt "$out/fswatch" ]; then
+  xcrun swiftc -O -swift-version 5 "$here/fswatch.swift" -o "$out/fswatch"
+fi

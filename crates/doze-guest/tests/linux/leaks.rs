@@ -210,7 +210,8 @@ fn prepare_is_undone_exactly() {
     assert_eq!(
         agent
             .call(Op::Release {
-                container: "a".into()
+                container: "a".into(),
+                volumes: Vec::new(),
             })
             .unwrap_err()
             .code,

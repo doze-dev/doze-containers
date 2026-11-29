@@ -16,8 +16,8 @@ use rustix::time::Timespec;
 use super::{LinuxRuntime, no_data_disk};
 use crate::devfilter;
 use crate::failure::verdict;
-use crate::ids::anonymous_volume;
 use crate::linux::host;
+use crate::linux::reserve;
 use crate::linux::stdio::{self, Wiring};
 use crate::linux::stream::Stream;
 use crate::plan::ChildConfig;
@@ -59,37 +59,54 @@ pub(super) fn device_filter(
     sys::bpf_attach_device_program(cgroup.as_fd(), program.as_fd()).map_err(refused)
 }
 
+/// The refusal of a plan that mounts a volume nobody named, on an agent that has volumes.
+fn unnamed_volume(destination: &str) -> Fault {
+    let message = format!(
+        "the plan mounts a volume at {destination} without a name: the engine names an anonymous volume \
+         (volume-create with \"anonymous\": true) and puts the name in the plan"
+    );
+    Fault::new(ErrorCode::Invalid, message).with_exit_code(125)
+}
+
 impl LinuxRuntime {
-    /// Makes ready the volumes a plan mounts, and names the anonymous ones (in `plan`, which is the copy the
-    /// child gets). A volume that is not there is made, as the first `docker run -v name:/path` makes it; an
-    /// empty one is filled from the image if the plan says so.
-    pub(super) fn volumes_of(&self, container: &str, plan: &mut RunPlan) -> Result<(), Fault> {
+    /// Makes ready the volumes a plan mounts, and then, on a data disk with no room, the plan's mount points
+    /// (`linux::reserve`). A volume that is not there is made, as the first
+    /// `docker run -v name:/path` makes it; an empty one is filled from the image if the plan says so.
+    ///
+    /// Every volume has a name by now. The engine names the anonymous ones (it makes each with `volume-create`
+    /// and `anonymous`, and needs the name itself: Docker shows it from the moment the container is created),
+    /// so a volume without a name is a plan the agent cannot keep data for, and is refused. Without a data disk
+    /// there are no volumes at all, and one without a name is a directory of the writable layer, in memory
+    /// like the rest of it.
+    pub(super) fn volumes_of(&self, container: &str, plan: &RunPlan) -> Result<(), Fault> {
         let root = self.layout.root(container);
-        for (index, mount) in plan.mounts.mounts.iter_mut().enumerate() {
+        for mount in &plan.mounts.mounts {
             let MountSource::Volume {
                 name,
                 copy_up_if_empty,
                 ..
-            } = &mut mount.source
+            } = &mount.source
             else {
                 continue;
             };
-            let Some(volumes) = &self.volumes else {
-                if name.is_some() {
-                    return Err(no_data_disk());
-                }
-                // No data disk: an anonymous volume is a directory of the writable layer, as before.
-                continue;
+            let (volumes, name) = match (&self.volumes, name) {
+                (Some(volumes), Some(name)) => (volumes, name),
+                (None, Some(_)) => return Err(no_data_disk()),
+                (None, None) => continue,
+                (Some(_), None) => return Err(unnamed_volume(&mount.destination)),
             };
-            let known = name
-                .get_or_insert_with(|| anonymous_volume(container, index))
-                .clone();
-            volumes.ensure(&known)?;
+            // A volume that cannot be made or filled is a container that could not be started: Docker's 125.
+            let unstartable = |fault: Fault| fault.with_exit_code(125);
+            volumes.ensure(name).map_err(unstartable)?;
             if *copy_up_if_empty {
-                volumes.fill_from(&known, &root, &mount.destination)?;
+                let filled = volumes.fill_from(name, &root, &mount.destination);
+                filled.map_err(unstartable)?;
             }
         }
-        Ok(())
+        match self.stacks.get(container) {
+            Some(stack) => reserve::mount_points(&self.layout, container, stack, plan),
+            None => Ok(()),
+        }
     }
 
     /// A running container's `/etc/hosts` and `/etc/resolv.conf` are files of the agent's, bound into it:
@@ -235,6 +252,7 @@ impl LinuxRuntime {
                 port,
                 address,
                 stdio,
+                carries,
                 ..
             } => {
                 if self
@@ -249,7 +267,7 @@ impl LinuxRuntime {
                     ));
                 }
                 self.net
-                    .dial(container, port, address, stdio)
+                    .dial(container, (address, port), stdio, carries)
                     .map(|()| DONE)
             }
         }

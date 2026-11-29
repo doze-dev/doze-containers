@@ -67,30 +67,34 @@ Where the agent does something other than the first brief said:
 
 ## Not built, or built in part
 
-- **Networking**: see "Networking". Not built there: published UDP by `dial`; ports published on a loopback
+- **Networking**: see "Networking". Not built there: ports published on a loopback
   address or reached at 127.0.0.1 from inside the VM; a port published across address families; SCTP;
   per-port filtering against a container using a neighbour's address on its own network (ARP spoofing), as
   under Docker's bridge; a lease kept across boots (INIT-REBOOT), which would not help while the host's first
   answer is the slow part.
 - **Custom seccomp profiles.** The default profile (Moby's) or none; `doze-runspec` already refuses a custom one.
-- **x86-64.** The seccomp compiler makes and tests an x86-64 filter, and nothing else of the agent has run there.
+- **An x86-64 guest.** The seccomp compiler makes and tests an x86-64 filter, and nothing else of the agent has run on
+  an x86-64 kernel. x86-64 IMAGES on the arm64 guest run: see "Other architectures: Rosetta".
 - **Host devices** are refused with `unsupported` and the name.
-- **Volume labels, drivers and options** are the engine's: the agent knows a volume as a name and a directory.
-  An anonymous volume is named by the agent (`_anon.<container>.<index of the mount>`), filled like a named one,
-  not listed, and removed at `release`. Docker's anonymous volumes have random 64-hex names and survive `rm`
-  without `-v`; if the engine wants that, it creates a named volume and puts the name in the plan.
+- **Volume labels, drivers and options** are the engine's: the agent knows a volume as a name, a directory and
+  whether it was made anonymous. It draws no names: a plan that mounts a volume without one is refused on an
+  agent with a data disk (see "Anonymous volumes"); without a data disk it is a directory of the writable layer.
 - **`rootfs_propagation`** is ignored: the root is private. A privileged container gets no extra device nodes.
-- **`binfmt_misc`/Rosetta**: `architectures` is the agent's own only.
 - **One engine at a time.** A second control connection waits until the first has closed.
 - **Layers are mounted per container**, not shared between containers of one image (each mount of the same device
   shares the superblock, so the cost is a mount, not memory).
 - **A signal to all** other than SIGKILL goes to the processes in the container's own cgroup; ones a privileged
   container moved into a child cgroup of its own making are reached by SIGKILL (`cgroup.kill`) only.
-- **A full disk stops new containers.** overlayfs makes mount points and copies files up with the container's
-  credentials, so the ext4 reserve (kept for `CAP_SYS_RESOURCE`) does not help it: on a disk a container has
-  filled, `start` of another container that needs a mount point made fails with "no space left on device" (125).
-  The agent itself still answers, lists, creates and removes volumes, and running containers keep running.
-- **Disk-full in ring c.** The scenario runs in ring b (a 96 MiB ext4 loop device) only.
+- **On a full disk**, what is still refused is what needs room that is the container's own: copying an image's
+  content into a new volume (the copy is made without the reserve, on purpose), and a mount point for a bind
+  whose source `mountpoints.rs` does not know the kind of (a host directory shared by virtio-fs, `BindSource::Shared`,
+  at a path the image lacks: the child makes that one as before, and on a full disk cannot). A start on a full disk that has to make mount points
+  costs two more mounts and unmounts of the root: 17 to 23 ms against 5 to 7 ms with room, measured in the VM
+  at a load average of 29. The disk's level is asked for, not announced by the kernel: "full" is said up to a
+  quarter of a second after it happened, "room again" up to a second after.
+- **The reserve keeps out accidents, not intent.** Containers have no user namespace, so a container's root can
+  `setuid(65533)` and is then the user the mount reserves blocks for. Nothing a normal image does comes near
+  that id, and what such a container gains is the last 1% of the disk.
 - Removing a cgroup still looks again after 500 µs while the kernel says busy. Freeze and thaw wait on
   `cgroup.events` with `poll(2)`. The stream bridge in `boot.swift` dials the guest's port every 2 ms until the
   agent listens (Virtualization.framework gives no event for "the guest now listens").
@@ -154,7 +158,7 @@ is not ext4, or has a feature outside its lists is refused in `not-ready` (code 
 ("the data disk is not formatted; ...", "has features this agent does not use: encrypt", "has 1024-byte blocks;
 the agent expects 4096"); nothing is written to it.
 
-What the tests use until `doze-ext4` exists (`guest-boot/mkdata.sh`, mke2fs 1.47.4 from Alpine, in a container):
+The tests' images are made by `doze-ext4` (see "Loose ends closed"). The mke2fs line it was written to match, kept as the cross-check (`DOZE_MKDATA=mke2fs guest-boot/mkdata.sh`, mke2fs 1.47.4 from Alpine, in a container):
 
 ```
 mke2fs -q -t ext4 -L doze-data -b 4096 -I 256 -m 1 -J size=64 \
@@ -202,6 +206,7 @@ file, because the Docker engine's VM caches a shared file it has read), and then
                                      start, an agent that restarts, and a power cut
 /data/volumes/<name>/_data           a volume, as a container sees it
 /data/volumes/<name>/.copying        present only while the image's content is being copied in
+/data/volumes/<name>/.anonymous      present if the engine made the volume anonymous
 /data/volumes/.new.<name>            a volume being made;   /data/volumes/.del.<pid>.<n>  one being removed
 /data/agent/                         the agent's own; nothing yet
 ```
@@ -219,6 +224,69 @@ image directory's owner and mode, also when that directory is empty; a volume wi
 touched; a read-only mount is still filled. One thing was found only by comparing: Docker copies from under its
 "init layer", so a volume at `/etc` gets empty 0755 `hosts`, `hostname` and `resolv.conf` and `mtab` as a link to
 `/proc/mounts`, not the image's files. The agent does the same (`volume.rs`, `INIT_LAYER`).
+
+**Anonymous volumes** are Docker's, as recorded from Moby 29 on this machine (29.5.2, and 29.10.1 in a private
+engine for the prunes): `docker create -v /data` and an image's `VOLUME` each make a volume named with 64 hex
+digits and labelled `com.docker.volume.anonymous`, there from the moment the container is created; `docker rm`
+leaves it (listed, dangling, its data recoverable by mounting it by name); `docker rm -v` removes the volumes
+the container did not name itself, skips without a word one that another container mounts, and never removes
+one the container mounted by name, anonymous or not; `docker volume prune` removes unused anonymous volumes
+only, `prune -a` every unused volume.
+
+Who does what: **the engine draws the name** and the agent keeps the mark. The engine needs the name before the
+agent has heard of the container (Docker shows it at `create`), it already keeps the container's mounts, and
+a name in the plan needs nothing new of `doze-runspec`: the engine writes it where the plan said `name: None`.
+So: `volume-create` with `"anonymous": true` (the mark is a file `.anonymous` beside `_data`, made before the
+rename that makes the volume, so it survives the agent and a power cut); `volume-list` says `anonymous` per
+volume; `release` takes `volumes`, the names of the container's own anonymous volumes, and removes each that
+is marked anonymous and that no other held container mounts (anything else is left and is no error; a name
+that is no volume name refuses the whole request before anything is undone). The list and not a flag, because
+only the engine knows which volumes are the container's own: the agent's knowledge of who mounts what is from
+the plans of this boot, which a container that was never started, or was started before the VM last booted,
+does not have. `volume-prune` is unchanged: the engine names what to try (the unused anonymous ones, or all).
+A `release` without `volumes` removes no volume, which is a change: it used to remove the agent's private
+`_anon.` ones. `doze_guest::client::Client` does the engine's part for the tests (`client/anonymous.rs`).
+To the agent an anonymous volume is otherwise a volume: mounted, filled by copy-up, measured and removed by
+the same code, which is how copy-up stays exactly the same.
+
+**A full disk.** ext4 keeps 1% back for `CAP_SYS_RESOURCE` (and the mount's `resuid`/`resgid`, an id nobody
+has). The agent has the capability, so `prepare`, volumes and its own files work on a disk a container filled.
+What did not: overlayfs writes to the upper layer as its mounter *less* `CAP_SYS_RESOURCE` (the kernel's
+source: "never override disk quota limits or use reserved space"), so a mount point the image lacks could not
+be made and `start` failed with 125. Now, when under 1 MiB is free and the plan needs mount points (or a
+working directory) that are not there (`mountpoints.rs` lists them from the child's own steps), the agent
+unmounts the container's root, mounts it again from a thread whose supplementary group is the reserve's group
+(that overlayfs may use the reserve: a group is not a capability and is kept), makes the mount points through
+it with the child's own function, unmounts it, and mounts the root as always (`linux/reserve.rs`). No process
+of the container exists yet, and none ever sees the mount that reaches the reserve.
+
+What a start takes from the disk, measured in the VM (4 KiB blocks; a directory is one block, an empty file
+none): `prepare` 16 KiB (`upper`, `work` and overlayfs's own two); `start` of alpine or node:22-slim 4 KiB
+(`/etc` copied up for the files they lack); of postgres:16 12 KiB; a volume at `/a/new/place` with the working
+directory `/work/dir` 24 KiB. Released, a container gives all of it back.
+
+Why not the other ways: a file kept to be deleted when room is needed gives its blocks to whoever asks first,
+and a container that goes on writing after "no space" (a logger, a database retrying) asks within
+microseconds; the test's hog does exactly that. Making directories at `prepare` cannot know the plan, and
+does not help a container prepared after the disk filled. A file per container is the same race. Project
+quotas are not in the kernel. Letting every container's overlayfs use the reserve (mounter in the group for
+good) hands the reserve to whatever a container writes in its layer.
+
+The image's content for an empty volume is copied by a thread that has put `CAP_SYS_RESOURCE` down: it is the
+container's data, and on a full disk the start fails with "No space left on device" (125) and the reserve is
+whole for the next one.
+
+**The `disk` event** says the disk became full, or has room again, with the size and what is free for
+containers. Full is under 16 MiB free (one segment of postgres's write-ahead log: under it the commonest
+thing on this disk cannot take its next step); room again is 64 MiB or more. Between the two nothing is
+sent, so a writer hovering at the edge is one event; on a disk under 256 MiB the marks are a sixteenth and a
+quarter of the size. The kernel announces neither, so one thread asks `statvfs` (counters, no disk access):
+as often as the fastest writer (4 GiB/s) could have reached the mark, between 250 ms and 30 s (every 15 s
+with 60 GiB free), and every second while full. It is kept for an engine that is away, like an exit, and an
+agent that boots on a full disk says so. `volume-list` gives the level at any time. All of it is
+`diskfull.rs`, pure and tested there. Proven in the VM by `vmtest disk-full` (a 512 MiB image) and in ring b
+by `a_full_data_disk_is_the_containers_trouble_and_not_the_agents` (96 MiB), both with a container that keeps
+writing after it filled the disk.
 
 **Subpaths** are opened inside the volume with `openat2(RESOLVE_IN_ROOT)`: a symlink in the volume that points to
 `/` or `../..` resolves inside the volume. **Names** are checked in the agent against Docker's
@@ -271,9 +339,13 @@ tests; no program is run.
 
 **Names.** Each container on a user-defined network has a DNS server at 127.0.0.11:53, UDP and TCP. The two
 sockets are opened inside the container's namespace by a thread that joins it for that, and served by
-threads of the agent; no process runs in the container and nothing is redirected. (Docker listens on a
-random port there and adds NAT rules inside the container to move port 53 to it; as root on port 53 itself
-no rules are needed, and the container cannot take the port, which is taken.) The answers are
+threads of the agent; no process runs in the container. As under Docker the sockets are on ports the
+kernel picks, and two address-translation rules in the container's OWN namespace (a table `doze` there, one
+`nat` chain on the output hook, built by the same encoder as the firewall) move what is addressed to
+127.0.0.11:53 to them. The first version listened on port 53 itself; then a container could not run a DNS
+server of its own on every address (dnsmasq, CoreDNS, Pi-hole: `bind` said "address in use"), which Docker
+allows. Found by the UDP-dial tests, fixed, and checked in `-- net` (a container binds port 53 on UDP and
+TCP and names still resolve). If the rules cannot be made the sockets fall back to port 53. The answers are
 `doze_runspec::net::answer`. A question it does not answer goes to the view's resolvers, or the lease's
 when it names none, each tried for 4 s (Moby's `extIOTimeout`), then SERVFAIL. Each forward has its own
 socket in the AGENT's namespace, connected to the resolver (the kernel takes replies from that address and
@@ -305,16 +377,114 @@ namespace and hands the connection to the engine as a stream under a ticket; the
 Mac's `localhost:PORT` with no address of the guest being reachable. The connection is copied both ways with
 nothing held (TCP's flow control end to end), half-close is passed on in both directions, and all dialled
 connections are closed when the control connection closes. A connection waits 30 s for the engine to come
-for it. **UDP by this road is not built.** It would need: a `dial` variant that makes a UDP socket connected
-to the container's port, a framing on the stream for datagram boundaries (two bytes of length before each),
-and on the engine side a table from the Mac-side sender to its stream, with an idle timeout, since UDP has
-no end.
+for it.
+
+**UDP by `dial`.** The same request with `"protocol":"udp"` (absent means TCP, as before; anything else is
+refused as `invalid` before the container is looked at). The agent makes a UDP socket in its own namespace,
+connected to the container's address and port, and answers `done`; nothing is sent, so a port nobody listens
+on is not noticed (its datagrams are lost and the stream stays open). On the stream each datagram travels with
+its length before it in two bytes, big-endian, the same both ways (`datagram.rs`, pure). An empty datagram is
+a datagram. The longest is 65,507 bytes (UDP's own limit over IPv4, used for IPv6 too): the sending side is
+refused a longer one before a byte is written (`datagram::encode`), and a length above it read from the engine
+is malformed and ends the stream at once (what follows cannot be trusted to be a boundary). A datagram the
+kernel will not send (the container's kernel answered the last one with "port unreachable") is dropped and the
+stream goes on. Nothing is queued by the agent: a container that sends faster than the engine reads fills the
+socket's buffer (the kernel's default, 212,992 bytes) and the kernel drops the rest, as UDP does; the same in
+the other direction at the container's socket (in the VM test a burst of 1,000 written in under a millisecond
+came back as 862 once and 1,000 other times). There is no half-close: the stream ends when the engine closes
+its connection (either half), on a malformed length, or when no datagram has passed either way for **90
+seconds** (Docker's figure for a published UDP port; measured 90.1 s). All UDP streams, claimed or still
+waiting, are closed with the control connection, like TCP dials; a waiting one is dropped after the same 30 s.
+
+What the engine must do with it, for a published UDP port on the Mac: bind the UDP port; keep a table from
+the Mac-side sender (address and port) to a stream. A datagram from a sender not in the table: `dial` with
+`"protocol":"udp"`, open the stream, add the entry. Each datagram from that sender goes on its stream as one
+frame; each frame read from the stream is sent from the published port back to that sender, so every sender
+looks to the container like a distinct client (its source is the agent's address and a port of its own), and
+answers go back to the right one. An entry goes when its stream ends (the agent's 90 s of silence, or the
+container stopping, which the engine sees as the end of the stream) or when the engine closes it; the engine
+may use a shorter idle time of its own, and should bound the table (each entry is one socket and two threads
+in the agent). The container sees the agent's bridge address as the source, not the Mac-side sender's: the
+same as a TCP dial, and as Docker's userland proxy.
+
+Tests of UDP by `dial`. Ring a: `datagram` 9 (the frame, the longest datagram and one byte more, the empty
+datagram, a frame cut anywhere, a malformed length, the framed stream, and three properties: any split of the
+stream gives the same datagrams, one byte at a time, arbitrary bytes never panic or give a datagram over the
+limit); `agent_tests::dial` 4 (TCP when the field is absent, an old engine's line still a TCP dial, an unknown
+protocol refused by name before the container is looked at, a UDP dial has the rules of any dial); the golden
+line `{"id":29,"op":"dial","container":"dns","port":53,"stdio":"u1","protocol":"udp"}` in `wire_net.rs`. Ring c
+(`-- net`, and `-- net-udp` for this part alone; 13 checks): against node's `dgram` echo server, datagrams of
+1, 512, 1472, 9000 and 65,507 bytes back byte for byte; six sent back to back (one empty) back as six; 65,508
+refused and the stream goes on; 1,000 numbered datagrams fifty at a time, all 1,000 back in order (26 ms); a
+burst of 1,000 loses datagrams whole or not at all; a DNS question (`doze_runspec::net::encode_query`) to a
+DNS server in a container answered and decoded, and NXDOMAIN on the same stream; a malformed length ends the
+stream; a dead port; an unknown protocol over the real wire; one socket in the guest per dial, gone when its
+stream is closed, and all gone (claimed or not) when the control connection closes; with `DOZE_UDP_IDLE=1`,
+the idle end, measured at 90.1 s. Not in ring b (neither is the TCP `dial`); IPv6 not run.
+
+**Found on the way, not fixed (not this part's): a container on a user-defined network cannot bind UDP port 53
+on every address.** `bind(0.0.0.0:53)` fails with `EADDRINUSE`, because the agent's DNS server holds
+127.0.0.11:53 in the container's namespace. Under Docker it succeeds (its server listens on a high port and
+NAT rules send 127.0.0.11:53 there), so dnsmasq, CoreDNS, Pi-hole or any DNS server started in a compose
+network will fail here until the embedded server moves to another port behind a redirect. The VM test's DNS
+server binds the container's own address for this reason.
 
 **What the engine must do** (the tests' engine, `client::engine::Networks`, is the model): create the
 default bridge like any other network; send `firewall` when the policy changes; after any change of names
 send `dns-replace` to every running container that has a DNS server; connect networks one at a time when it
 wants a fixed interface order; pass the VM's lease (`uplink`) into its own state as the host's address,
 routes and resolvers.
+
+## Loose ends closed and what the engine asked for
+
+- **Test images are made by our own formatter.** `guest-boot/mkdata.sh` runs `crates/doze-ext4`'s `mkdisk`
+  (64 MiB journal, 1% reserve, label `doze-data`) and ring b's loop disks are made by the same program built
+  for the container; `DOZE_MKDATA=mke2fs` makes them with real mke2fs as a cross-check, and
+  `DOZE_MKDATA=command` runs any other formatter. The checker is always real `e2fsck -fn`. On doze-ext4
+  images: `-- all` 117, `-- volumes` 21 (27 with the anonymous-volume checks added later), `-- cuts` 14,
+  `-- clean-stop` pass, each ending in a clean `e2fsck`.
+- **The spoofed-source check was wrong and is now right.** The sender was a default container, which cannot
+  give itself an address, so nothing forged was ever sent and the check passed with or without rules. It is now
+  a privileged container sending three datagrams to the VM's own address (as the VM's resolver, from an
+  address of no network, and honestly). `-- spoof-probe` runs it with the firewall never sent: all three
+  arrive, so nothing but the rules stops a forged source. `-- net` runs it with the rules: only the honest one
+  arrives. Of the rules only the `guard` chain looks at the source of a packet from a bridge to the VM itself
+  (the input chain accepts it), so this is the check that fails without the guard.
+- **Loopback-published ports are not the guest's.** `-p 127.0.0.1:P:p`, and any published port asked for at
+  the engine host's own loopback: with Doze on macOS the engine host is the Mac, the engine listens on the
+  Mac's loopback itself and carries each connection in with `dial`; in the VM nobody is on the loopback to
+  ask. The guest has no rule and needs none. The 18 recorded verdicts of that kind are counted apart in ring
+  b's matrix ("not the guest's to give") and are no longer among the differences left, which are now 2.
+- **Kernel trimmed**: `PACKET`, `NFT_REJECT*` and `NFT_FIB*` are out (the DHCP client never needed a packet
+  socket; a container's ping uses a raw IP socket; a program that sniffs frames will not run). Added for
+  this round: `FUSE_FS`, `VIRTIO_FS`, `BINFMT_MISC`, `EROFS_FS_BACKED_BY_FILE`. The kernel is 9,486,344 bytes
+  with all of that (9,418,760 before).
+- **`exec` with a terminal** failed for every image ("taking the controlling terminal: operation not
+  permitted"): the exec path forks after the session was made, so the process that takes the terminal was not
+  a session leader. It now makes its own session first. Ring b
+  (`an_exec_gets_a_terminal_of_its_own_with_a_size_and_ctrl_c`) and ring c (`-- tty`, 5 checks): `tty`, all
+  three streams, a resize, Ctrl-C delivered as SIGINT (exit 130), a second terminal.
+- **A new terminal's size** is 0 by 0 here as under Docker. GNU `stty size` prints `0 0` for that; busybox
+  prints `stty: standard input` and exits 0, under Docker 29 too (recorded: `docker run -t alpine:3 stty size`
+  and `debian:12-slim`). Nothing to change.
+- **Layers as files of a share.** A read-only virtio-fs device tagged `doze-layers` is mounted at `/layers`
+  when the VM has one, and a `LayerSource::File` is mounted as EROFS from its file with `directio` (falling
+  back without it on EINVAL), as the engine measured and chose (spikes/e0-containers/engine/LAYERS.md). Layer
+  disks attached at boot work as before. `DOZE_SHARE_LAYERS=1` makes every `vmtest` set use the share
+  (the harness's `$DOZE_LAYER_SHARE`): `-- all` passes 117 that way. Boot to `ready`, 10 runs each, load
+  average 40: with the share 253 ms (1 image) and 237 ms (19 layers) median; with disks 211 ms (1 disk) and
+  437 ms (19 disks). The share costs about 40 ms once and nothing per layer; a disk costs about 12 ms each.
+- **`release` of a container the agent does not hold** still answers `not-found`, and first removes whatever
+  of that id is on the data disk (`Runtime::forget`): a container removed while the VM was off or asleep
+  leaves no writable layer behind. Unit-tested; not yet tested against a real disk.
+- **The order of standard output and standard error.** They are two pipes, and once both hold something
+  nothing says which was written first. `echo o1; echo e1 >&2; echo o2` a hundred times: Docker 29 on this
+  machine (`docker run ... 2>&1`) gave the written order 5 times, `o1 o2 e1` 57 times and `e1 o1 o2` 38
+  times. The agent, with one reader thread per pipe, gave 5, 63 and 32. Both pipes are now read by ONE
+  thread that takes whichever has something and standard output first when both do: 2, 98 and 0. So the
+  order is kept exactly when the reader gets in between two writes (as before, and as under Docker), and
+  what is new is that standard error never overtakes standard output written before it. Keeping the order
+  always would need one pipe for both, which is what a terminal is.
 
 ## Every unsafe block
 
@@ -467,7 +637,7 @@ running container, and `firewall`, about 20 ms, only when a network or a publish
 | container to the Mac | 0.21 ms average |
 | TCP, 4 GiB of zeros (`dd` into `nc`, to `nc`), container to container, 3 runs | 1773, 1721, 1546 MiB/s |
 | the same, container to the VM's own namespace | 1370, 1468, 1422 MiB/s |
-| `dial` + stream connection + `GET` + answer + close, node's http server, 1,000 one after another | 0.50 ms median, 1,300 to 1,700 a second on one engine thread; worst 122 ms (one in a thousand) |
+| `dial` + stream connection + `GET` + answer + close, node's http server, 1,000 one after another (taken before the bridge waited 2 ms before passing on an end of stream: see "The stall"; `DOZE_BRIDGE_NO_REMEDY=1` for the like) | 0.50 ms median, 1,300 to 1,700 a second on one engine thread; worst 122 ms (one in a thousand) |
 | 1 GiB from a container over a dialled connection (container, agent, vsock, the harness's bridge, a Unix socket), 3 runs | 812, 937, 852 MB/s |
 | postgres over a dialled connection: dial, start-up message, ready for a query (n=50) | 1.3 to 1.8 ms median, 4.7 ms worst |
 | one `select 1` on it (mean of 200 per connection) | 0.07 to 0.10 ms |
@@ -588,6 +758,89 @@ reasoning.
   writes; a container with no memory limit can take the guest's memory (the pressure scenario does), and the kernel
   then kills it, not the agent.
 
+## The stall: a wake-up macOS loses
+
+Once, in `-- net-bench`, a 1 GiB transfer over a dialled connection "fell to 1 MB/s" and the control connection
+then broke. It was reproduced (four times) and is explained. Nothing was slow: every byte had arrived, and
+the reader was asleep waiting for the end of the stream, which had already come.
+
+**The cause is in the macOS kernel** (27.0, build 26A428, xnu-13432.1.9): a `read` asleep on an AF_UNIX stream
+socket is sometimes not woken when the other end calls `shutdown(SHUT_WR)` straight after writing. The socket
+does know the stream has ended (the next `read` returns 0 at once) but the sleeper is not told, so a reader
+with no time limit sleeps for ever. `spikes/e0-containers/guest-boot/eof-wakeup.c` shows it with no VM and
+none of our code (a socket pair, one thread writes 1 MiB and shuts down, the other reads with a 2 s limit):
+at a load average of 30 to 57, **25 lost ends in 160,000** (15 in 80,000, then 10 in 80,000), no lost wake-up
+for data. A second `shutdown` 10 ms later does not wake the sleeper (8 lost before that run was stopped).
+Waiting before the `shutdown` does help: 100 microseconds, 1 lost in 80,000; 2 ms, 0 in 80,000.
+
+Where it bit: every stream connection in the VM tests is two such sockets in a row, the client's Unix socket
+to the harness, and the descriptor Virtualization.framework gives for a vsock connection (a socket pair). Seen
+with the bridge's trace on (`DOZE_BRIDGE_LOG=1`, one line per event on a bridge's descriptors):
+- the client's side, three times (1 GiB transfer 175 of a run, and 64 MiB transfers 1 and 173 of two others):
+  the bridge logs the guest's end of stream and `shutdown(client, SHUT_WR) = 0`; the test, which had read all
+  1,073,741,899 (or 67,108,939) bytes, stays in `read`. In the first of these it sat for seven minutes until
+  killed; the harness's 900 s limit ending the VM under such a wait is what the original "1 MB/s, then
+  Broken pipe" was (1 GiB over 900 s is 1.2 MB/s);
+- the framework's side, once (1 GiB transfer 161): the bridge's own `read` of the vsock descriptor was not
+  woken for the guest's half-close; it returned, with nothing more to read, 32 s later when the client gave up
+  and closed.
+The guest was never short of memory and the agent was never at fault: across 161 back-to-back 1 GiB transfers
+in a 2048 MB guest `MemAvailable` went from 1,973,936 kB to 1,931,256 kB with `AnonPages` 8 to 59 MB and
+slab flat at 9 to 10 MB (no trend beyond the page cache and node's heap), and at every stall the agent
+answered a new stream connection in 1 to 5 ms and `stats` at once.
+
+**What was done.** In the harness's bridge (`boot.swift`): its own reads carry a 250 ms receive time limit and
+are tried again (a guarantee: an end it slept through is seen within 250 ms), and it passes an end of stream
+on no sooner than 2 ms after the last bytes it wrote that way (not a guarantee, see the figures above; it
+adds up to 2 ms to the end of a stream that ends with data, which the `dial` + GET timings in "Measurements"
+were taken without). `DOZE_BRIDGE_NO_REMEDY=1` turns both off. In the test client: the threads that read the
+control connection and a process's stream wake every 250 ms and read again (`client::LOOK_AGAIN`), and the
+hello of a dial's stream connection has a time limit. Not covered: a test that reads a dialled connection
+itself with a plain blocking `read` relies on the bridge's 2 ms.
+
+**What the engine must do.** It will read the framework's vsock descriptors directly, and hand ends of
+streams on to Docker clients over Unix sockets. (1) Never sleep without a bound in a `read` (or a `poll`
+without a timeout) on a vsock connection's descriptor or a Unix socket: use a time limit of a fraction of a
+second and read again. Whether kqueue or a dispatch source loses the same event was not tested. (2) When it
+passes an end of stream on to a client over a Unix socket (`docker run` output ending, a proxied connection),
+the client is exposed to the same fault and cannot be made to use a time limit: leave a moment (2 ms was
+enough here) between the last bytes and the `shutdown`, or close the connection altogether where the protocol
+allows, which wakes the reader by another road. Published ports on the Mac's `localhost` are TCP sockets,
+which were not tested for this.
+
+How to see it again: `DOZE_BRIDGE_NO_REMEDY=1 DOZE_BRIDGE_LOG=1 DOZE_VM_LOG=1 DOZE_SOAK_MIB=64 DOZE_SOAK_N=3000
+DOZE_SOAK_STALL=5 DOZE_BOOT_TIMEOUT=7200 cargo run --release -p doze-guest --example vmtest -- dial-soak` on a
+loaded machine (it stopped at transfers 1 and 173; with the remedies 2,213 went by with no stall, see below).
+`dial-soak` prints each transfer with the wall clock, the guest's memory every tenth, stops at the first
+transfer that stalls (no byte for `DOZE_SOAK_STALL` seconds; the connection is then held open and poked),
+is short, or is slower than a tenth of the median, and writes the Mac side's threads and descriptors to
+`target-guest/soak/`. `DOZE_SOAK_MODE=stdio|pair|both` adds a container printing all the while and a second
+transfer at once; `DOZE_SOAK_MB` is the guest's memory.
+
+The runs (`dial-soak`; the Mac shared with other builds throughout, load average as noted; guest memory
+figures are the first and the last reading of each run, in kB):
+
+| run | load | outcome | `MemAvailable` | `AnonPages` | slab |
+|---|---|---|---|---|---|
+| 200 x 1 GiB, 2048 MB guest, no remedy, no trace | 9 to 12 | **stalled at transfer 175** (the client's read; killed after 7 minutes); the files of this run were lost with the session's scratch directory | | | |
+| the same with the bridge's trace | 13 to 30 | **stalled at 161** (the bridge's read of the vsock descriptor, 32 s) | 1,973,936 to 1,931,256 | 7,980 to 59,412 | 9,444 to 10,060 |
+| 3,000 x 64 MiB, no remedy | 30 | **stalled at 1** (the client's read) | | | |
+| 3,000 x 64 MiB, no remedy, again | 62 to 74 | **stalled at 173** (the client's read) | | | |
+| 3,000 x 64 MiB, with the remedies | 44 to 62 | **2,213 transfers, no stall**; then stopped by the tenth-of-the-median rule on a 1.7 s transfer (see "Not verified": pauses of about a second) | 1,978,488 to 1,964,244 | 7,900 to 23,664 | 9,372 to 10,236 |
+| 50 x 1 GiB, 512 MB guest, remedies | 78 to 34 | no stall; 134 / 341 / 638 MB/s (slowest, median, fastest) | 447,708 to 429,592 | 7,896 to 32,324 | 8,476 to 9,128 |
+| the same with a container printing 100 kB/s on its stream and a second transfer at once | 34 to 19 | no stall; 127 / 216 / 275 MB/s each | 452,692 to 436,320 | 8,008 to 21,368 | 9,080 to 9,504 |
+| 50 x 1 GiB, 2048 MB, printing container and second transfer | 19 to 20 | no stall; 74 / 232 / 395 | 1,972,804 to 1,934,624 | 8,064 to 51,724 | 10,052 to 10,588 |
+| 50 x 1 GiB, 1024 MB, printing container | 20 to 17 | no stall; 173 / 495 / 926 | 957,628 to 917,356 | 8,024 to 31,504 | 9,192 to 9,760 |
+| 50 x 1 GiB, 1024 MB, second transfer at once | 17 to 21 | no stall; 77 / 166 / 327 | 958,420 to 918,948 | 7,888 to 50,868 | 8,792 to 9,076 |
+| 50 x 1 GiB, 256 MB guest | 21 | no stall; 100 / 371 / 629 | 197,732 to 174,844 | 7,920 to 31,960 | 8,716 to 9,012 |
+
+So memory in the guest is not it: `MemAvailable` falls by 15 to 40 MB over a run, in step with `AnonPages`
+(node's heap) and the page cache, and a 256 MB guest carries 50 GiB. The kernel's holding of a closed vsock
+connection's buffers (see "Measurements") does not add up across transfers. Not run: 200 transfers in each of
+the with-remedy configurations (50 each, for the load on the machine), and the Mac under memory pressure made
+on purpose (the cause was found and is not memory, and the machine was at a load of 40 to 78 with other
+builds on it; an allocator of several GiB on top was not risked).
+
 ## Not verified
 
 - **Networking on IPv6 in the VM.** Ring b replays the recorded IPv6 scenarios (addresses, routes, lookups,
@@ -602,9 +855,11 @@ reasoning.
   ran in no ring. A VM that sleeps past its lease, or whose host network changes under it, was not tried.
 - **Upstream resolvers that fail**: the 4 s per resolver, the second resolver, SERVFAIL after the last; DNS
   over TCP to the embedded server (the code is there; busybox's nslookup does not use it), truncated answers.
-- **A one-off stall**: in one benchmark run the third 1 GiB transfer over a dialled connection fell to
-  1 MB/s and the control connection then broke; the guest's log was not being kept. It did not happen again in
-  eight further runs with the log on. Not explained.
+- **Pauses of about a second inside a dialled transfer on a very loaded Mac**: with the load average at 40
+  to 74, about one 64 MiB transfer in 50 to 200 took 1.1 to 1.7 s where the median takes 0.13 s, the pause
+  falling in the last quarter of the stream; every byte arrived. It is there with and without the bridge's
+  remedies (see "The stall"), so it is not them. Not explained (a one-second timer somewhere between node's
+  TCP socket, the guest's vsock and the framework; not looked into).
 - **More than a few dozen networks or containers at once**; the 100-forward and 16-client bounds under a real
   load; `dial` with thousands of connections open at once (each is two threads in the agent).
 - **`host` and `container:X` together with published ports**, and a container whose `container:X` target is
@@ -629,8 +884,8 @@ reasoning.
   its pipe; nothing bounds how long).
 - The measurements on a quiet machine.
 
-- Anything on x86-64: the seccomp filter for it is generated and unit-tested, never installed. Rosetta,
-  `binfmt_misc`, images for another architecture.
+- The agent on an x86-64 kernel. Its x86-64 seccomp filter has been installed once, on arm64, where it kills
+  (see "Other architectures: Rosetta", which also lists what was not tried under Rosetta).
 - **Behaviour against Docker itself, side by side.** The profile is Moby's file and the rules for its sections are
   read from Moby's source; that a given call gets the same answer under a running Docker was not compared. Where
   libseccomp's generated filter and this one could differ (the order of rules for one call with several, the
@@ -649,9 +904,615 @@ reasoning.
 - More than a few containers at once, and fairness between their streams.
 - `memory.swap.max` (the VM kernel has no swap; the file is passed over, as runc does), `cpuset`, `cpu.weight`.
 - Ambient and inheritable capabilities (the plans never ask for them; the code path exists and has not run).
-- Bind mounts of virtio-fs paths, and `rshared`/`rslave` propagation beyond one `shared` bind in ring b.
+- `rshared`/`rslave` propagation beyond what "Bind mounts from the host" lists (the options are accepted and show in `mountinfo`; nothing was propagated through one).
 - `set-clock` after a real host sleep; `resize` under a real terminal client; a pty's flow control.
 - The `pressure` event's thresholds (10 ms of stall in 1 s) against what an engine would want to act on: it fires
   in the one scenario built to cause it, and was not tuned.
 - The 127/126 wording when the failure is in `execve` itself (ENOEXEC, a missing interpreter) and not in the lookup.
 - Time from `start` to output on a VM that has been idle for seconds or minutes (PLAN 4.2's wake penalty).
+
+## Other architectures: Rosetta
+
+`linux/amd64` images run on the arm64 guest through Apple's Rosetta for Linux. Added 2026-11-29.
+
+**How it is set up.** The host (`guest-boot/boot.swift`) adds a `VZLinuxRosettaDirectoryShare` as a virtio-fs
+device with the tag `rosetta` when `VZLinuxRosettaDirectoryShare.availability` is `.installed`, and says on its
+standard error when it is not; `boot rosetta-status` prints `installed`, `not-installed` or `not-supported`.
+Nothing calls `installRosetta`: no test can raise the system's prompt. `DOZE_NO_ROSETTA=1` leaves the device
+out. At boot process 1 (`linux/rosetta.rs`) mounts the tag read-only at `/run/rosetta` in its own mount
+namespace, mounts `binfmt_misc`, and writes one line (`translate::registration`, pure and unit-tested against
+a reading of the kernel's parser):
+
+```
+:rosetta:M::\x7f\x45\x4c\x46\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/run/rosetta/rosetta:PCF
+```
+
+`F`: the kernel opens the translator at registration and keeps it, so no container needs a path to it (a
+container sees neither `/run/rosetta` nor an entry in its own `/proc/sys/fs/binfmt_misc`: checked). `C`: a
+set-user-id x86-64 program gets its credentials as a native one does (the setuid probe passes). `P`: the
+program keeps its `argv[0]`. The spike's line had `CF` only; with it every x86-64 program's `argv[0]` was its
+full path (`/usr/bin/sh: 1: cannot create ...` where arm64 prints `sh: 1: ...`), which changed 25 answers of
+the boundary table's text. Rosetta honours `P`. The whole set-up takes 0.6 to 0.8 ms of the boot (the
+agent's log line carries the time); without the share, 0.05 ms.
+
+**What `ready` says.** `architectures` is `["arm64", "amd64"]` (image names, as before; own first) and
+`features` gains `rosetta`, when the kernel's own entry file says the registration is in force
+(`probe::architectures`, `translate::registered`); otherwise `["arm64"]`. There is no `not-ready`: an arm64
+container needs none of this. The engine does not read `architectures` yet (`doze-containers` only stores
+the frame); it should refuse or pull-select by it, and where `amd64` is missing and the Mac says
+`not-installed`, offer the install. Without the share an x86-64 image fails at `start` with
+`unable to start container process: exec: "/bin/uname": exec format error` (126); the agent adds no hint.
+
+**What seccomp sees: an arm64 process, so the arm64 filter.** Rosetta is an arm64 program that the kernel
+starts in place of the x86-64 one; it translates the code and makes arm64 system calls. Evidence, all in
+`vmtest rosetta`:
+
+1. A filter made for the question (`seccomp/witness.rs`, installed by `doze-guest --seccomp-witness arch --
+   program`, reachable in a container with an init as `/sbin/docker-init`): under `AUDIT_ARCH_AARCH64` it
+   answers `mkdirat` (34) with `EPROTO`, under `AUDIT_ARCH_X86_64` it answers `mkdir` (83) with `EMULTIHOP`,
+   and allows the rest. x86-64 busybox `mkdir /tmp/w` prints "Protocol error", exactly as the arm64 one does.
+2. `/proc/PID/syscall` of a sleeping x86-64 `sleep` reads 101, arm64's `nanosleep` (x86-64's is 35); its
+   `/proc/PID/exe` is `/run/rosetta/rosetta`; `Seccomp: 2`.
+3. Moby's profile compiled for x86-64 (`--seccomp-witness amd64-profile`), the filter that had never run:
+   installed on this kernel it kills the very next system call with SIGSYS (exit 159), whoever makes it,
+   because every call here carries arm64's architecture number. It can never be the filter of a container
+   on this guest.
+
+So `creds.rs` is right as it is (`Arch::host()`), and nothing was changed there: an x86-64 container gets the
+same compiled filter, capabilities, device rules and cgroup as an arm64 one. The profile's `amd64`-only
+names (`arch_prctl`, `modify_ldt`) need no rule: Rosetta handles them inside the process and the kernel never
+sees them (every x86-64 libc calls `arch_prctl` at start, and the images run).
+
+**The boundary table again** (`examples/vmtest/rosetta.rs`): the 27 probes in node:22-slim amd64 with
+x86-64's system-call numbers (perl's `syscall()` takes its own architecture's; Rosetta maps them), default,
+`seccomp=unconfined` and privileged, beside the arm64 image in the same VM. Of 81 answers, **3 differ, all
+one probe**: `readlink /proc/1/exe` gives `/run/rosetta/rosetta` where arm64 gives `/usr/bin/dash`. It names
+a path of the agent's namespace that leads nowhere in the container; the file behind it is the read-only
+translator. Every refusal is the same refusal with the same errno, the unprivileged ones included
+(`unshare`, `keyctl`, `bpf`, `reboot`, `kexec_load`, `init_module`, `clock_settime`, `pivot_root`, the file
+capability), and the setuid probe gives 0 and 1000 as on arm64.
+
+**Per image** (linux/amd64 from public.ecr.aws, converted by doze-oci's `image_to_erofs` through
+`guest-boot/fetch-image.py`, which also drops the image config beside the layers):
+
+| Image | Result |
+|---|---|
+| alpine:3.20 | runs; `uname -m` x86_64, `apk --print-arch` x86_64 |
+| node:22-slim (22.23.5) | runs through `docker-entrypoint.sh`; `process.arch` x64. V8's optimised code, a de-optimisation, regexp, WebAssembly, a worker thread and a typed-array sort print the same as arm64 |
+| postgres:16 (16.16) | entrypoint, `initdb`, server, `select version(), 6*7` by `exec`, SIGINT shutdown with exit 0; ready 1.8 to 4.0 s after start (arm64 was not timed in the same run) |
+| eclipse-temurin:21-jdk | `java B.java` (javac in memory, C1 and C2): right result; the JVM detects `UseAVX=2`, `UseSSE=4`, AES and SHA |
+| mcr.microsoft.com/dotnet/sdk:8.0 | `dotnet build` (msbuild, Roslyn) and the program (RyuJIT): right result; `Avx`, `Avx2`, `Sse42` reported supported |
+
+**Measurements** (`-- rosetta-bench`, 3 runs each, arm64 and x86-64 turn about in one VM, 2 vCPUs; **load
+average 14 to 19 throughout, so these are noisy upper bounds**; two whole sets shown):
+
+| | arm64 native | x86-64 through Rosetta |
+|---|---|---|
+| first x86-64 program after boot, `echo hi`, start to first output | | 18.0; 16.7 ms |
+| `start` to first output, alpine `echo hi` | 7.5, 6.5, 5.6; 7.1, 8.4, 6.7 ms | 13.2, 10.9, 11.9; 16.8, 15.6, 15.7 ms |
+| `start` to first output, node `console.log(1)` | 224, 209, 88; 307, 77, 67 ms | 417, 579, 540; 405, 346, 365 ms |
+| busybox `sh`, a loop of 1,000,000, start to exit | 1597, 1543, 1719; 1387, 1203, 1367 ms | 2301, 2326, 2349; 1849, 1908, 2340 ms |
+| node, `fib(35)` in JavaScript, its own clock | 103, 100, 96; 101, 95, 102 ms | 291, 250, 271; 259, 265, 230 ms |
+| node, sha256 of 512 MiB (OpenSSL's code), its own clock | 334, 279, 244; 333, 292, 319 ms | 1418, 1268, 1008; 1828, 1751, 1739 ms |
+| JVM, primes and sha256 (single runs, load 16) | 1756 ms; 2.4 s in all | 3695 ms; 7.1 s in all |
+| .NET, the same (single runs, load 15) | 1473 ms; build 2.3 s | 2347 ms; build 10.0 s |
+
+Roughly: a start costs 5 to 9 ms more; an interpreter loop 1.4 to 1.5 times; JIT-compiled JavaScript 2.5
+to 2.7 times; node's start-up 4 to 5 times; hashing 4 to 5.5 times (arm64 has SHA instructions; whether the
+x86-64 OpenSSL found any to use under Rosetta was not looked into).
+
+**What does not work, against G34.** Nothing that was tried failed: node's JIT, a JVM and .NET all ran and
+gave right answers on this macOS (27.0), and AVX and AVX2 are offered. What can be said plainly:
+
+- No AVX-512 (`/proc/cpuinfo` has none), and `/proc/cpuinfo` is a synthetic x86 one ("VirtualApple").
+- 32-bit x86 programs are not handed to Rosetta: the registration matches 64-bit files only (unit-tested), and
+  Rosetta translates 64-bit code only (not tried here).
+- `/proc/PID/exe` of every x86-64 process is the translator; a program that re-executes itself by that link,
+  or a tool that names processes by it, sees Rosetta. `/proc/PID/cmdline` is the program's own.
+- A debugger or `strace` inside the container would trace Rosetta, not the program. Not tried.
+- The system-call filter of an x86-64 container cannot tell x86-64 calls apart: a custom profile written with
+  x86-64 names would have to be compiled with arm64's numbers (custom profiles are not built at all).
+
+**Not verified.** Chromium; larger JVM, .NET and node workloads than one CPU loop each; memory use under
+Rosetta; behaviour after a macOS update or on another macOS version; Rosetta's ahead-of-time cache
+(`VZLinuxRosettaCachingOptions`), which is not set up; QEMU as the fallback; a Mac where Rosetta is really
+absent (the absent case was run with `DOZE_NO_ROSETTA=1`, and `rosetta-status` printed only `installed`
+here); the measurements on a quiet machine; arm64 postgres timed beside the amd64 one.
+
+**Tests.** Ring a: 7 (`translate` 5, `probe` 1, `seccomp::witness` 1). Ring c: `-- rosetta` 71 checks (two
+VMs: the framework refuses a configuration with all 25 layer disks at once); `-- rosetta-runtimes` 3;
+`-- rosetta-bench`; `DOZE_NO_ROSETTA=1 ... -- rosetta-without` 2. The first three print `SKIPPED` with the
+reason and pass when Rosetta is not installed. Ring b does not cover this (no Rosetta in Colima's VM).
+Kernel: `FUSE_FS`, `VIRTIO_FS`, `BINFMT_MISC` (already in `boundary.config`). No new `unsafe`.
+
+## Bind mounts from the host
+
+Docker's `-v /host/path:/container/path`, on macOS, over Virtualization.framework's virtio-fs device. Built:
+shares added to a running VM, binds made from them (read-only, read-write, a file, nested, overlapping,
+propagation), the refusal of anything outside a share, the engine's socket as a socket in the container, and
+file events passed on from the host. Tested in ring c by `vmtest binds` (below); the rules and the table of
+shares are tested pure in ring a.
+
+### The sharing model: a directory is shared when a container binds it
+
+**Decision: one virtio-fs device (`doze-binds`) that shows several directories and starts with none; the engine
+adds a directory to it when a container needs it and takes it away when none does.** Not one share of the home
+directory, which is what Colima and Docker Desktop do.
+
+What made it possible: the framework cannot add a file system DEVICE to a running VM (there is no call for
+it; `VZVirtualMachine.directorySharingDevices` is fixed by the configuration), but a device's share can be
+replaced while the VM runs (`VZVirtioFileSystemDevice.share` is settable), and a `VZMultipleDirectoryShare`
+replaced by one with a directory more or less behaves as one would hope. Tried: a new directory is there in the
+guest with no remount (the agent sees it within a millisecond; it reads the device's top directory until the
+name shows, for at most 5 s, because the guest is not told); directories that stay are not disturbed (a
+container read 2,000 files 40 times with identical hashes while 30 other shares were added and removed);
+taking a directory away makes its paths `ENOENT` in the guest, and bringing it back does NOT revive handles
+opened before (a working directory inside it stayed dead), so a share is removed only when no container uses
+it, which the agent enforces (`share-remove` is `conflict` while a held container's plan binds from it).
+
+Why: **what a container can reach of the Mac is what it was given; what the VM can reach is the union of what
+its containers were given.** With the home directory shared, a privileged container, or anything that breaks
+out of a container into the guest, reads and writes all of `~` (keys, browser profiles, every other project).
+With shares per bind it reaches the bound directories only, and a directory the engine shared read-only is
+read-only against the Mac itself (below). The costs: the engine keeps a table (host path, name in the device,
+users); a bind of one FILE shares the file's directory with the VM (not with the container), since a share is
+a directory; and one host file reached through two shares is two files to the guest's kernel (two caches, and
+locks that do not see each other), so the engine should bind from a share that already holds the path, which
+`locate` does (the deepest share that holds it), and should not share a directory and one of its parents to
+different containers if it can avoid it.
+
+The agent does not care which model the engine picks: `share-add` names a host path, a device tag and
+optionally a directory name inside the device, so one fixed share of the home directory is
+`{"op":"share-add","host_path":"/Users/me","tag":"home"}` and works the same (`vmtest binds-bench` boots with
+one fixed device beside the dynamic one).
+
+**Who does what.**
+
+| Step | Who | Why |
+|---|---|---|
+| resolve the source (`realpath`: `/tmp` is `/private/tmp`, links, the stored case of each name) | engine, on the Mac | only the host can; the agent compares bytes |
+| make a missing source as a directory for `-v`, refuse it for `--mount` ("bind source path does not exist") | engine | Docker's rule; the directory is then the Mac user's. The agent never makes a source |
+| decide whether the path may be shared at all (the user's allow-list) and say so in the product's words | engine | policy; S2's finding 7 |
+| add the directory to the VM's device, then `share-add` | engine | |
+| find the plan's host path in a share; refuse one in no share, by name | agent | `invalid mount config for type "bind": bind source path /x is not in a directory the host shares with the VM (shared: ...)`, code `invalid`, exit code 125. In the VM this covers the guest's own paths: `/proc`, `/data/volumes`, `/` are host paths like any other and are refused |
+| open the source beneath the share's directory and bind it | agent's child | `openat2(RESOLVE_BENEATH)`: a link on the way that is absolute or climbs out is refused ("leads out of the shared directory through a symbolic link"); one that stays inside is followed. So an engine that did not resolve, or a link swapped after it looked, cannot make the agent bind something of the guest's |
+| refuse a read-write bind from a share marked read-only | agent | by name, before anything is made |
+
+On a Linux host (the agent as a child of the engine) nothing changes: a bind source that is in no share is a
+path of the agent's own view, as before. The switch is `Runtime::host_is_remote` (true for process 1).
+
+The shares are mounted at `/run/doze/shares/<tag>`, `nosuid,nodev`, with read-ahead 4096 kB. A container never
+sees those mounts, only its bind. A file INSIDE a bound tree that is a link is the container's to follow, in
+its own root (a link to `/etc/passwd` reads the container's), as under every engine.
+
+### Correctness (`vmtest binds`, kernel 6.18.58, macOS 27, APFS case-insensitive)
+
+| | Result |
+|---|---|
+| directory read-write | pass: each side reads the other's file |
+| directory read-only | pass: reads work, four kinds of write refused, the Mac's tree unchanged |
+| a single file, read-write and read-only | pass: it is a file in the container; an append reaches the Mac |
+| nested: a bind, a named or anonymous volume and a tmpfs under a bind; the same directory at two places | pass. The mount points of the inner mounts are made in the Mac's directory (Docker does the same); the volume's and tmpfs's content is not on the Mac |
+| a bind under a read-only bind whose mount point is missing | refused, "read-only file system", 125 (Docker's behaviour) |
+| a fifo and a socket made on the Mac | show as a fifo and a socket. The socket cannot be connected to ("Connection refused"): a socket belongs to one kernel. Once, a `stat` of it before the directory had been listed gave "Not supported" |
+| a fifo and a socket made in a container inside the bind | work between processes of the guest (two containers included); on the Mac they are a fifo and a socket file |
+| propagation `rshared`, `rslave`, `private` | accepted; `rshared` shows as a shared mount. There is no mount of the Mac's to receive or send anything |
+| missing source | `-v`: the engine model makes it, owned by the Mac user. `--mount`: refused by the engine model; given to the agent anyway, refused by name with 125, nothing made |
+| source is a link | inside the share: resolved by the engine model, bound; unresolved, followed by the agent. To `/etc`: refused by the engine model (resolves outside what may be shared); unresolved absolute or climbing link: refused by the agent |
+| source outside every share (`/etc`, `/proc`, `/data/volumes`, `/`, `/Users`, `/run/doze/shares`) | each refused by name, `invalid`, 125 |
+| a share the host made read-only | read-write bind refused by name; a PRIVILEGED container that remounts its read-only bind writable still cannot write or delete: the Mac refuses ("Operation not permitted") |
+| the engine's socket (below) | pass |
+| shares added and removed under load | pass (above) |
+| a write on one side seen on the other | new file from the Mac: seen after 2 ms; change in place: 0.6 ms; removal: 0.4 ms; **a file replaced by rename on the Mac: the guest kept the old name for 998 ms** (see file events) |
+| `mmap` | pass: read through a mapping; a shared mapping's writes are on the Mac |
+| `flock` and `fcntl` locks | hold between two containers. **Not between a container and a Mac process, in either direction: both take the lock.** Locks stay in the guest |
+| rename over an open file; unlink of an open file | pass: the open file keeps its content and can still be written |
+| hard links | pass: link count 2 on both sides |
+| sparse file | pass: 1 GiB long, stays sparse on the Mac, the hole reads as zeros, `SEEK_DATA`/`SEEK_HOLE` work |
+| a file of 2 GiB + 12,345 bytes | pass both ways: written in the container and hashed on the Mac, and the reverse |
+| unicode names | the container lists the bytes the Mac stored (NFC stays NFC, NFD stays NFD; APFS does not normalise). Either form opens the file, because the Mac compares without regard to form; so `ü` made in one form and then created in the other is "exists already": one file |
+| case | on a case-insensitive volume `Readme.md` opens as `README.MD`; creating `CASE.TXT` beside `case.txt` is "exists already" and writes the one file; `dir` and `Dir` are one directory. A program that needs both names cannot have them in a bind |
+| long names | 255 bytes: made. 256 bytes: "Filename too long". 128 two-byte characters (256 bytes): made (APFS counts characters). A path of 2,049 bytes beneath the bind (40 directories of 50 bytes) worked; one of about 3,000 bytes (100-byte directories) was refused, "Filename too long". The limit between was not found |
+| extended attributes | `user.*` and `security.capability` are stored as the Mac file's extended attributes and read back; `trusted.*` is "Operation not permitted" |
+| 20,000 files (`node_modules` shape) | pass: every byte compared in the container |
+| a tarball of 20,000 files unpacked into the bind, read back, compared on the Mac | pass |
+| `git status` on a repository of 14,513 files (this one, cloned on the Mac, then changed there) | the same four lines in the container and on the Mac, before and after. The first run in the container rewrites the index (its stat data are the Mac's) and takes seconds |
+
+`matrix`, `sources`, the socket and the shares: 40 checks. Files and names: 10. Trees: 4. Ownership: 4. File
+events: 4.
+
+### Ownership and permissions
+
+Through Virtualization.framework's device, **a file shows as owned by whoever asks**: root in a container
+sees `0:0`, uid 1000 sees `1000:1000`, for the same file. The guest's kernel keeps the answer for about a
+second, so a user who looks within a second of another sees the other's answer (uid 1000 at once after root:
+`0:0`; 1.5 s later: `1000:1000`; root 1.5 s after that: `0:0` again). On the Mac everything a container makes
+belongs to the Mac user (501:20 here), whoever made it in the container. `chown` by root answers success and
+changes nothing; `chown` by another user to itself likewise, and to someone else is "Operation not permitted"
+(the guest's own rule, from the owner it was shown). `chmod` changes the Mac file's permission bits; the
+setuid bit is dropped (4755 became 755), and the mounts are `nosuid` besides. Permission bits are checked on
+the Mac, against the MAC user, not in the guest against the container's user: uid 1000 read a file that root
+had been shown as `0:0 600` and wrote one that was `640`; a file set to mode 000 could not be read by the user
+who made it. So a bind has no users: any process in a container can do what the Mac user can.
+
+Colima on this machine (the same framework device, mounted by Lima), the same tree through `docker run -v`
+with the first form of the script (no pauses): root saw `0:0`; uid 1000, looking right after root, saw `0:0`
+and had its `chown` refused; it read the `600` file and wrote the `640` file all the same; mode 000 was not
+readable; the Mac side was 501:20 throughout. That is what ours printed with the same script, line for line,
+so **no difference from Colima was found** (the paused form was not run there). Docker Desktop documents the
+same behaviour ("the file appears to be owned by the user accessing it"). The one-second memory is a trap for
+a program that checks that its files are its own right after root (an entrypoint that `chown`s, then drops to
+a user and starts ssh or postgres): it may be shown root's answer.
+
+Docker's own socket under Colima is `0:991 660`; ours is `0:0 660`. **Decided for now** (the owner was not
+there to ask): root's, 660, the closest to Docker's; a non-root user in a container cannot connect, as under
+Docker without the group.
+
+### The engine's socket
+
+`engine-sockets` names the host paths the engine listens on (Docker's default and any other). A bind whose
+source is one of them is never looked for in a share: the agent listens on a Unix socket of its own
+(`/run/doze/sockets/<n>.sock`, root's, 660) and binds that into the container as a file. For each connection
+it reads the peer's process id (`SO_PEERCRED`) and finds the container from the process's cgroup, keeps the
+connection under a ticket it makes (`engine-socket.<n>`), and sends the event
+`{"event":"socket-connection","socket":"/var/run/docker.sock","stdio":"engine-socket.7","container":"ryuk"}`.
+The engine opens a stream connection with that ticket and has the connection: bytes both ways with nothing
+held, half-close passed on, exactly `dial` in the other direction. A connection nobody comes for is closed
+after 30 s; all are closed when the control connection closes; the listening sockets stay for the next
+engine. Tested: two socket paths bound into one container, an HTTP request with its end read on the engine's
+side, 200 kB answered back, the container named in both events, an unknown ticket `not-found`. The engine's
+half (the event to an API connection) is not built here. Not tested: many connections at once, and the event
+kept for an engine that is away (it is queued like an exit, but its connection will have timed out).
+
+### File events
+
+**Found: no inotify event of any kind reaches a container when a file changes on the Mac** (edit in place,
+create, delete, rename, save by rename: nothing, in 1.5 s each), while the same watcher hears a change made in
+the guest. And a second thing, which matters as much: **after a save by rename on the Mac the guest goes on
+using the old name for up to a second** (the kernel trusts a looked-up name for 1 s): an `open` in that time
+fails with "No such file" or, if the old file still exists, reads the old content. A reader in a loop across
+19 saves, 300 ms apart, had 72 to 82% of its reads fail.
+
+**Built: `file-events`.** The engine watches the bound directories on the Mac and sends the changed paths;
+for each the agent (1) reads the path's directory again, once for a request, which makes the kernel match each
+name to the host's file again and so ends the stale name, and (2) sets the file's modification time to what
+the host says it already is, with the access time left out. That is a real `setattr`, changes nothing, and is
+what the kernel reports to watchers as `IN_MODIFY` (setting both times would be `IN_ATTRIB`, the "only chmod
+events" complaint of S1). A path that is gone gets the event on the nearest directory above it that is still
+there. The host allows no `setattr` on the top directory of a share, so there the agent makes and removes a
+file named `.doze-file-event` instead (watchers hear a create and a delete, and rescan); the engine's watcher
+must pass over that name.
+
+With it (`vmtest binds-watch`, busybox `inotifyd` and node's `fs.watch` reading the file on each event):
+
+| Change on the Mac | inotify in the container | First event after |
+|---|---|---|
+| edit in place | `IN_MODIFY` on the file | 4 to 17 ms |
+| create | `IN_MODIFY` on the new file (not `IN_CREATE`) | 4 to 80 ms |
+| delete | in the top directory: create, delete and close of `.doze-file-event`; below it: `IN_MODIFY` on the directory | 5 to 13 ms |
+| rename | `IN_MODIFY` on the new name, and the delete's event for the old | 5 to 49 ms |
+| save by rename | `IN_MODIFY` on the file; node then reads the NEW content | 4 to 131 ms |
+
+(The low figures are from a run at load 20 to 35, the high ones at load 66.) The reader in a loop: 0.10 to
+0.19% of reads bad, from 72 to 82%.
+
+What it is not: `IN_CREATE`, `IN_DELETE` and `IN_MOVED_*` for the real names are never raised (only a real
+create or delete raises them). Tools that rescan on any event in a directory (chokidar, so webpack, vite,
+nodemon) or that rebuild on any write (most Go and Rust watchers) work; one that adds watches only on
+`IN_CREATE` of a new directory will not see inside a directory made on the Mac after it started. A watch on a
+FILE that is then replaced by rename stays on the old file, as on Linux, but gets no `IN_DELETE_SELF`.
+
+What it costs: one request for a batch of paths; in the guest two calls to the host for each path and one
+directory listing for each directory. 2,000 files changed at once took 2.7 s to pass on at load 66 (1.3 ms a
+path). Each touch comes back from the host's watcher as a change of the same path; `hostwatch::Changes` (pure,
+tested) drops it by comparing modification time, size and inode with what was last passed on (3,500 to 5,800
+echoes dropped for those 2,000 files). A change made by a container comes back the same way and is passed on
+once, so the container hears its own write twice. The touch needs a share the host made WRITABLE: on a
+read-only share the host refuses it, so a read-only share has no file events (a read-only BIND from a writable
+share has them). A race is left open: a write on the Mac between the agent's reading of the time and its
+setting of it would have its time set back by the difference, and the next event for it dropped.
+
+The host's watcher in the tests is `guest-boot/fswatch.swift`, on kqueue: a descriptor for each file, which is
+right for a test and wrong for `node_modules`. The engine should use FSEvents (one stream for each bound
+directory, file events, no deferral). An FSEvents form of the helper received no events at all in the
+sandboxed session these tests run in, so **FSEvents as the source is not verified**.
+
+### Measurements
+
+Same script in every place (`vmtest binds-bench`): 20,000 files of 0.2 to 4 kB in a `node_modules` shape
+(42 MB), a repository of 14,513 files, times taken inside the guest, three runs each, "cold" after
+`drop_caches` in the guest (the Mac's cache stays warm). 4 GiB guest, 2 CPUs. **The machine was heavily
+loaded by other work throughout: load average 43 at the start, 28 after our three, 16 at the end of the
+Colima runs. Read these as ratios, not as absolute numbers.** Medians, seconds:
+
+| | bind (virtio-fs) | named volume | writable layer (second run) | Colima bind | Colima volume |
+|---|---|---|---|---|---|
+| stat walk of 20,000 files, cold | 1.67 | 0.27 | 0.29 | 1.52 | 0.40 |
+| the same, warm | 0.95 | 0.037 | 0.041 | 0.97 | 0.062 |
+| read all 20,000, cold | 15.2 | 1.85 | 2.18 | 10.5 | 4.01 |
+| the same, warm | 7.47 | 0.22 | 0.27 | 7.34 | 0.24 |
+| write 5,000 files of 1 kB, then sync | 5.26 | 0.13 | 0.18 | 4.34 | 0.20 |
+| `git status`, cold | 13.8 | 0.47 | 0.55 | 13.8 | 0.10 |
+| `git status`, warm | 0.96 | 0.038 | 0.037 | 0.96 | 0.038 |
+| write 1 GiB (`dd conv=fsync`) | 2.08 | 0.56 | 1.35 | 2.41 | 2.46 |
+| read 1 GiB, cold | 0.83 | 0.18 | 0.52 | 0.77 | 1.24 |
+
+All three runs of every cell are in the scenario's output. The writable layer's column is from a second run of
+our three places (load 17 to 36), because the first run's layer case was broken by the script; in that second
+run the bind and the volume were 2.29/0.28 (walk cold), 1.12/0.038 (walk warm), 19.2/3.0 (read cold),
+14.0/0.24 (read warm), 6.5/0.16 (small writes), 28.5/0.51 and 1.27/0.034 (`git status`), 2.9/1.1 and 0.91/0.16
+(1 GiB).
+
+Ratios of medians, first run (second run in brackets):
+
+| | bind / volume | bind / layer (second run) | Colima bind / Colima volume | Colima bind / our bind |
+|---|---|---|---|---|
+| stat walk, cold | 6.2 (8.1) | 7.9 | 3.8 | 0.9 |
+| stat walk, warm | 26 (30) | 27 | 16 | 1.0 |
+| read all, cold | 8.2 (6.4) | 8.8 | 2.6 | 0.7 |
+| read all, warm | 34 (59) | 53 | 31 | 1.0 |
+| 5,000 small writes | 41 (42) | 36 | 22 | 0.8 |
+| `git status`, cold | 30 (56) | 52 | 140 | 1.0 |
+| `git status`, warm | 25 (37) | 34 | 25 | 1.0 |
+| write 1 GiB | 3.7 (2.7) | 2.2 | 1.0 | 1.2 |
+| read 1 GiB, cold | 4.7 (5.7) | 1.7 | 0.6 | 0.9 |
+
+Plainly: **our bind is as slow as Colima's, to within the noise (0.7 to 1.2 times), because it is the same
+device of the same framework. Against a volume it is 25 to 60 times slower for small-file work once the guest
+is warm, 6 to 8 times cold, and 3 to 6 times for one large file.** That is EXPERIMENTS.md's 20 to 35 times,
+found again. The guest's cache does not make the bind fast: a warm stat walk still takes 0.95 s where a
+volume takes 0.04 s, because the kernel asks the host again for each file.
+
+Settings tried, one at a time, on a device mounted by hand in a privileged container, two runs each at load
+20 to 30 (walk cold, read all cold, read 1 GiB cold, in seconds):
+
+| | walk | read all | read 1 GiB |
+|---|---|---|---|
+| default (`relatime`, read-ahead 128 kB) | 1.34, 1.11 | 7.2, 6.7 | 0.94, 2.47 |
+| `noatime` | 3.52, 4.12 | 27.1, 17.4 | 2.01, 0.88 |
+| read-ahead 4096 kB | 1.11, 1.48 | 9.5, 8.2 | 0.42, 0.40 |
+| read-ahead 0 | 1.59, 0.83 | 10.2, 7.2 | 10.5, 22.2 |
+| `dax`, `dax=always` | refused: "Invalid argument" | | |
+
+- **Read-ahead** is the one that showed anything: 4096 kB read 1 GiB at 2.4 to 2.5 GB/s against 0.4 to 1.1,
+  and none is ruinous (46 to 98 MB/s). The agent now sets 4096 on every share it mounts (checked in
+  `vmtest binds-matrix`). The second full run, made with it, did NOT show a faster 1 GiB read on the bind
+  (0.88, 0.91, 1.43 s at load 17 to 36), so the gain is not established; it does no harm.
+- **`noatime`** did not help (its figures are worse, which is the load, not the option).
+- **DAX is not available**: the mount option is refused. The kernel is built without `CONFIG_DAX` and
+  `CONFIG_FUSE_DAX`, and the framework offers no shared-memory window for it in any case.
+- **Cache modes** (`cache=auto|always|none`) are settings of the virtio-fs SERVER, which here is Apple's and
+  takes none. What it does was measured from the guest: a looked-up name is trusted for about 1 s (the
+  stale name above), file content and attributes are asked for again on every open and stat. There is no
+  guest-side switch for either.
+- **FUSE's `max_pages` and background-request limits**: `fusectl` could not be mounted in the test
+  container, so the negotiated values were not read. Not tried: `CONFIG_FUSE_PASSTHROUGH` and
+  `CONFIG_FUSE_IO_URING` (both need a server that offers them).
+
+So nothing on the guest's side makes a bind of many small files fast. What does is not putting the hot
+directory in the bind: a named volume mounted over `node_modules` inside a bound source tree works (it is in
+the mount matrix) and has the volume's speed. PLAN 4's "warn, prefer volumes" stands.
+
+### Security of the share model
+
+- **What a default container can reach of the Mac**: the directories and files bound into it, with the Mac
+  user's rights (no container user is less than that user on a bind), read-only where the bind says so (the
+  mount's flag) and where the share says so (the Mac's refusal).
+- **What a privileged container, or code that has broken into the guest, can reach**: every directory
+  currently shared with the VM by ANY container (the device is one mount in the guest), each as the host
+  shared it; and for a file bind, the file's whole directory. Not the rest of the home directory, which a
+  fixed home share would give it.
+- **Read-only shares hold against the guest**: writes, deletes and `setattr` are refused by the Mac. The
+  price is no file events on them. The engine has to choose for a `:ro` bind: share read-only (strongest),
+  or share writable and bind read-only (file events work; only the mount flag protects the Mac's files, and a
+  privileged container can remove it).
+- **`nosuid,nodev`** on every share: a file of the Mac is never a way to become root or a device.
+- **Naming a host path gives nothing of the guest**: in the VM a bind source is only ever opened beneath a
+  share's directory.
+- **The engine's socket is the engine**: a container given it controls the engine, as under Docker. The
+  agent's socket is root's, mode 660.
+- **`file-events` touches files on the Mac** (their change time moves) for paths the engine sends; a path in
+  no share is skipped, and one is resolved beneath its share like a bind source.
+- Left open: the allow-list of what may be shared is the engine's and is not built; names differing only in
+  case or unicode form are one file on the Mac, so a container can be surprised but not let out.
+
+### What changed in the tests of others, and what is left
+
+- `vmtest boundary` bound the guest's `/dev/vda` into a container to have an existing device node. That is a
+  bind of a guest path, which the VM now refuses, so the probe makes the node itself (`mknod /disk b 254 0`).
+- Not verified: FSEvents as the watcher; ring b (no test of shares there: Colima's kernel has no device to
+  mount; the engine's socket would work there and has no test); binds on another macOS version or a
+  case-sensitive or external volume; a share of a network or iCloud directory; more than a few dozen shares
+  (the framework's limit, if any, was not looked for); what a suspended and resumed VM does to open files of
+  a share; the quiet-machine numbers.
+
+
+## What the engine asks of a running container
+
+Eight requests, all additions to guest protocol 1 (golden lines: `crates/doze-containers-proto/tests/wire_ops.rs`;
+types: `src/guest_ops.rs` there). No `unsafe` was added, no dependency, no kernel option. Written 2026-11-29.
+
+| Request | Answer | What the agent does |
+|---|---|---|
+| `top {container}` | `processes` | every pid in the container's cgroup and the cgroups under it (`cgroup.procs`), each read from the agent's `/proc/PID/{status,stat,cmdline}`: pid as the guest numbers it (Docker's PID column) and as the container does (`NSpid`), parent, effective uid and gid, state letter, terminal (`pts/0`), CPU time in µs (user + system ticks), start time (boot time + start ticks), the command line by argument, and `stdio`: the ticket, when the process IS a `start` or the program of an `exec` |
+| `signal-process {stdio, signal}` | `done` | one `kill` to the process the ticket names |
+| `update {container, files}` | `updated` (files written) | brings the cgroup to a new plan's files (`src/limits.rs`) |
+| `archive-stat {container, path}` | `path` | Docker's `HEAD .../archive` |
+| `archive-get {container, path, stdio}` | `path`, then a tar on the stream | Docker's `GET .../archive` |
+| `archive-put {container, path, stdio, no_overwrite_dir_non_dir?, chown?}` | `done`, then a tar read from the stream and one line written back | Docker's `PUT .../archive` |
+| `export {container, stdio}` | `done`, then a tar on the stream | Docker's `GET .../export` |
+| `changes {container, stdio?}` | `changes`, or `done` and JSON lines on the stream | Docker's `GET .../changes` |
+
+**For the engine's author** (`crates/doze-containers/NOTES.md`, item 5):
+
+- `top`: Docker's `Titles`/`Processes` can be made from the answer (UID is a number: names are in the image's
+  passwd, and Docker shows the HOST's name for the number, which means nothing here). The agent's own helper
+  process for each `exec` is in the cgroup and is left out: it is not in the container's pid namespace. An
+  exec's program has that helper as its parent, so its `ppid` names a process that is not in the list.
+- `signal-process`: for an `exec` the process the agent tracks (the `pid` of `started`) is its helper, which only
+  waits; the signal goes to the helper's child, the program. Two things to know. (1) An exit is reported when
+  the process's OUTPUT has ended: a killed probe whose children still hold its stdout is reported when they let
+  go of it (there is no request for "an exec and everything it started"; they are in the container's cgroup
+  with everything else). (2) In a paused container the kill is taken, and the `exited` comes when the
+  container thaws: the helper is frozen with the container.
+- `update`: send ALL of `cgroup_plan(new resources).files`. For each limit in the table of `limits.rs`
+  (`memory.max`, `.high`, `.low`, `.min`, `.swap.max`, `.swap.high`, `.oom.group`, `cpu.max`, `.max.burst`,
+  `.weight`, `.idle`, `cpuset.cpus`, `.mems`, `pids.max`, `io.weight`) what the container should have is the
+  plan's content or, if the plan does not name it, the default; files whose present content differs are
+  written, plan order first. Any other file (`cgroup.freeze`, `cgroup.procs`, ...) refuses the whole request as
+  `unsupported`, by name, before anything is written. A value the kernel refuses is a `host` fault naming the
+  file and the value, after the files written before it were put back. `memory.swap.*` is passed over on a
+  kernel without swap, as at `start`. Not running: `conflict` (keep the limits; the next `start` carries them).
+  Device rules are not part of this: they cannot be changed by `update` in Docker either.
+- The tar streams: connect to the stream port with the ticket as for `dial`. Out: the archive, complete if and
+  only if it ends with the two zero blocks; then the agent closes. In: write the archive, half-close, read ONE
+  line: `{"ok":{"id":0,"answer":{"done":{}}}}` or an `err` frame with id 0. A fault from the REQUEST (path not
+  found, not a directory, read-only) comes on the control channel, before any stream. After a refused entry
+  the agent reads the rest of the stream and throws it away, so the engine's write always ends. A ticket not
+  connected to within 30 s is dropped; `release` ends a container's transfers first (they hold its root open).
+- `changes` in one answer holds about 900 kB of paths; more is `invalid` and says to ask with `stdio`.
+- `PathStat::go_mode()` and `ChangeKind::docker()` give the numbers Docker's API carries. The stat header's
+  `mtime` is RFC 3339 in the DAEMON's time zone in Docker; the agent gives seconds and nanoseconds.
+- `copyUIDGID`: pass the container's `Config.User` as `chown` (nothing when it is empty). The agent looks the
+  name up in the container's own `/etc/passwd` and `/etc/group` (`doze_runspec::resolve_user`); Docker looks
+  it up on the host.
+- Status codes are the engine's. The agent's codes: `not-found` where Docker says 404, `invalid` where it says
+  400 and also for an entry Docker refuses by a rule of its own with 500 (`"../x" is outside of "/dest"`,
+  `invalid symlink`, `invalid hardlink`), `conflict` for `noOverwriteDirNonDir` (Docker: 500), `host` for the
+  kernel's refusals (Docker: 500, `lstat /p/file/x: not a directory`).
+
+### Where copy looks, and what keeps it inside
+
+`src/linux/archive/scope.rs`. Every open is `openat2(root, path, RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS)`
+on a descriptor of the container's root; the kernel follows links and `..` as a process chrooted there would.
+The root is `/proc/PID/root` of the first process for a running (or paused) container, checked afterwards to
+still be in the container's cgroup, and the mounted overlay (`c/ID/root`) for a prepared or exited one.
+
+**Decided: a running container is seen through its own mounts, the same ones Docker's copy sees.** Recorded
+from Docker 29.5.2: its copy sees the root, volumes, bind mounts and the three generated `/etc` files, and
+does NOT see a tmpfs, `/proc`, `/sys` or `/dev` (it builds its own view from the rootfs and the volumes). The
+agent takes the mount id (`statx`, `STATX_MNT_ID`) of the root and of each destination of the plan whose
+source is a volume, a host path or a generated file; anything on another mount is not looked into: its mount
+point shows as an empty directory or empty file, and a path under it is "Could not find the file". So nothing
+is read from or written to a kernel file system on a container's say-so.
+
+Nothing but a regular file is opened for reading, and that through the path descriptor that was found to be
+regular (`/proc/self/fd/N`). When unpacking, the directory an entry goes into is opened in the root as above;
+the entry is then made by its last name in that directory, never through a link: what is there is removed
+first (a directory with another file system mounted on it is not emptied), a file is created
+`O_EXCL | O_NOFOLLOW`, owners and times are set without following, a mode through a descriptor. The unpacking
+thread puts `CAP_SYS_RESOURCE` down, so a copy cannot use the data disk's reserve.
+
+### Docker's `cp`, recorded, and where the agent differs
+
+`spikes/e0-containers/guest-boot/record-cp.py` asks the engine on this machine (Docker 29.5.2, containerd
+image store, alpine 3.24.2) the 81 cases of `tests/cp-golden/cases.txt` over its API and writes
+`tests/cp-golden/recorded/`; ring b (`tests/linux/archive.rs`) asks the agent the same and compares every line.
+What Docker does, all of which the agent does too unless listed after:
+
+- The path is joined to `/` and cleaned AS TEXT first (`/a/link/../x` is `/a/x`; `..` never passes the root);
+  a `/` or `/.` at its end is kept. The last part is not followed if it is a link, unless the path ends in `/`
+  or `/.`. Stat `name` is the last part: `dir` for `/fx/dir/`, `.` for `/fx/dir/.`, `/` for the root.
+  `linkTarget` is the link followed inside the root as far as the path exists (`link-climb ->
+  ../../../../../etc/passwd` gives `/etc/passwd`; a dangling one gives its target).
+- `GET`: entries are named from that name (`dir/`, `dir/inner`; `./`, `./inner` for `SRC/.`; `/`, `/bin` for
+  the root), sorted within a directory; a link as the last part is ONE link entry; `link/` is the directory
+  it leads to, named after the link. A second name of a file is a hard link entry to the first. Devices and
+  FIFOs are entries; times are whole seconds; of xattrs only `security.capability` comes out. (`docker cp -L`
+  and the rewriting of `SRC` and `DEST` into a parent directory and a renamed archive are the CLI's; the
+  engine serves the API.)
+- `PUT`: the path must be a directory (404 "Could not find the file ..."; 400 "extraction point is not a
+  directory"); a link there IS followed. An entry named `.` is passed over. Missing directories on the way
+  are made 0755 root:root. A file replaces a file or a link (the link itself, never its target); with
+  `noOverwriteDirNonDir` unset a directory replaces a file and a file replaces a directory with all in it; set,
+  both are refused. A directory entry over a directory keeps what is in it and takes the entry's mode and
+  owner; over a LINK to a directory it replaces the link. Owners are the archive's numbers; with `copyUIDGID`
+  and a container user, that user's. Set-id bits are kept. Directory times are the archive's, set at the end.
+  Device nodes and FIFOs are made. `security.capability` is applied.
+- Refused: `../x` (`"../x" is outside of "/dest"`), while `a/../../dest/x` and `/abs` are fine (text again); a
+  link entry whose relative target climbs out of the directory (`invalid symlink`), while an absolute target
+  is made as given, and a later entry THROUGH it is written where the link leads inside the container
+  (recorded: `out -> /fx-outside`, then `out/planted`, lands in `/fx-outside`); a hard link to `../..`
+  (`invalid hardlink`); a hard link's target is a path under the directory, and may go through a link.
+- Read-only: `container rootfs is marked read-only` (400), a writable volume of such a container is written,
+  `mounted volume is marked read-only` (400).
+- `diff`: Docker compares the two trees. A directory is `C` only if its mode or owner changed or something
+  under it did (a `touch` of a directory, or a file made and removed in it, is nothing); a file is `C` on any
+  of mode, owner, size, time, content; every directory above a change is `C`, never `/`; a directory removed
+  and made again lists what it lost as `D`, name by name. The agent gets the same list from the overlay's
+  upper directory and the layers (`archive/changes.rs`); 26 of 26 lines for `diff-script.sh` in rings b and c.
+- `export`: names without `./`, no entry for the root, mount points empty.
+
+Where the agent differs, each held by `on_purpose` in the ring b test:
+
+| Case | Docker | The agent | Why |
+|---|---|---|---|
+| a STOPPED container's volumes (`stat-stopped-volume`, `get-stopped-volume`) | seen (Docker mounts them for the copy) | not seen: the mount point is an empty directory | **not built**: a stopped container has no mount namespace, and the agent does not make one for a copy |
+| `PUT` into a tmpfs of a running container | 200, written under the mount where the container never sees it | 400, by name | writing where nobody can find it is not a copy |
+| `GET` of a tmpfs mount point | the directory under the mount (0755) | the mount's own mode (1777), empty | the agent cannot see under a mount |
+| a hard link entry whose target is not there | 404 naming the directory | `not-found` naming the link and the target | Docker's sentence names something that is there |
+| a hard link entry's own owner and mode | chowned to the entry's ids (which strips set-id bits of the shared file) | not applied: they are the file's | one inode; GNU tar does the same |
+| xattrs on `PUT` | every `SCHILY.xattr.*`, and a refused one fails the copy | `security.capability` and `user.*`; a refusal is passed over | `trusted.*` is overlayfs's own |
+| refusals by rule | 500 | `invalid` / `conflict` | they are the request's fault |
+
+**Decided, device nodes in an archive: made, as Docker makes them.** A container may `mknod` itself
+(`CAP_MKNOD` is a default); what it may OPEN is its device rules, which a node does not change (ring b:
+`/dev/mem` and a loop device made by `PUT` both say "Operation not permitted" when opened inside).
+Set-user-id root files are made as the archive says, as Docker does: a copy into a container is the engine's
+user putting a file there.
+
+### The tar module
+
+`src/tar/` (pure; 11 tests). Writes ustar, with a PAX header only for what ustar cannot say; reads ustar, v7,
+GNU long names and base-256 numbers, PAX from any writer. No crate: the reason is at the top of `tar/mod.rs`.
+Kept: path, kind (file, directory, symlink, hard link, char, block, FIFO), mode with set-id and sticky,
+numeric owner, size, mtime (nanoseconds through PAX), link target, device numbers, xattrs (`SCHILY.xattr.`).
+Not kept: user and group NAMES, access and change times, sparse maps (a sparse entry is refused by name).
+Tests: every field round trip at seven chunk sizes; a property test (any entries, any chunking, read back
+equal); two that feed it random bytes and damaged archives; and against the Mac's bsdtar both ways (it
+extracts what the writer writes; the reader reads its `ustar`, `pax`, `gnutar` and `v7`).
+
+### Tested
+
+- Ring a: `tar::` 11, `cpath` 7 (Docker's recorded names, refusals and link targets, and two properties),
+  `limits` 4, `changeset` 2, `procinfo` 3, `agent_tests::ops` 6 (the rules, and any sequence with processes
+  ending in between), `wire_ops` 5 golden tests.
+- Ring b (`test-linux.sh archive`, `engineops`): the 81 recorded cases (71 as recorded; 10 differing on
+  purpose, 5 of them in the status code alone); `docker diff`; three hostile tests (below); `top` (5 processes of a container with two execs, none
+  of the agent's helpers, the terminal of a tty exec, CPU time of a busy loop); `signal-process` (TERM, an exec
+  that ignores TERM, KILL, a paused container, the first process); `update` (written, unchanged, refused by
+  name, a value the kernel refuses rolled back, defaults restored, paused, stopped).
+- Hostile (ring b, `tests/linux/archive/hostile.rs`): a secret outside the root, the same path inside with
+  other content. 19 paths through absolute, climbing, chained and `/proc/1/root` links, `..` from the top:
+  12 lead to the file inside, the rest nowhere, none outside, running and stopped. Archives: `../`, a link
+  then an entry through it (to a directory that exists inside, and to one that exists only outside), a file
+  over a container-made link, hard links by `..`, through a link, to nothing; device nodes. And a container
+  that swaps `flip` between a link out, nothing and a directory while archives are unpacked through it and
+  read back for 4 s: nothing outside changed or was read.
+- Ring c (`vmtest engine-ops`, 16 checks): `top` of postgres:16 (the postmaster as pid 1 and uid 999, five
+  workers by the titles they give themselves, the exec's program with its ticket); one exec of two killed by
+  ticket; memory 64 MB to 256 MB and CPU 0.5 to 1.0 live, seen in the container's own cgroup files, and a
+  100 MB allocation then fits; `/usr/local` of node:22-slim out of a never-started container and into a
+  running alpine, read back equal entry for entry; the diff script over EROFS layers, equal to Docker's 26
+  lines; an export.
+
+Measured in the VM with the machine loaded (load average 30): `top` of 7 processes 0.6 to 1.4 ms; a kill by
+ticket to its `exited` 1.0 to 1.2 ms; `update` of three files 0.35 ms; `/usr/local` of node:22-slim (3,047
+entries, 140.6 MB) out in 1.20 s (119 MB/s) and unpacked in 0.66 s (217 MB/s), over the harness's Unix-socket
+bridge; `changes` of 26 in 0.5 ms; an export of alpine (523 entries, 9.1 MB) in 89 ms. One run each.
+
+### Not built, not verified
+
+- A stopped container's volumes in a copy (above). `docker commit` needs nothing new of the agent beyond
+  `export` or `changes` plus `archive-get`; no "the writable layer as an OCI layer tar with whiteouts" request
+  exists.
+- A signal to an exec AND its descendants.
+- `changes` assumes overlayfs without `redirect_dir` and `metacopy` (the kernel's defaults, and ours): a
+  renamed directory or a metadata-only copy-up under those options would be read wrongly.
+- A mount point the agent makes for a volume or bind in the writable layer shows as `A` in `changes`, as it
+  does in Docker; `/sbin/docker-init`'s was not compared with Docker.
+- Not run: a `changes` list over the one-answer bound on a real container (the stream form was run on 26);
+  an archive over 8 GiB end to end (the PAX size is unit-tested only); a copy while the data disk is full;
+  bind mounts from a virtio-fs share in a copy (the mount is seen by rule; no test has one); an x86-64 guest;
+  `top` of a container that made a pid namespace of its own (unit-tested on text only).
+- The transfer client in `client/archive.rs` holds a whole archive in memory; the agent does not.

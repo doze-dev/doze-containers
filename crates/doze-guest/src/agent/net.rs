@@ -2,13 +2,13 @@
 //! Everything that touches the kernel is the runtime's ([`NetCall`]); the rules here hold with any runtime.
 
 use doze_containers_proto::guest::{Answer, NetworkListing, NetworkSpec, Op};
-use doze_containers_proto::{ErrorCode, Fault};
+use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_runspec::RunPlan;
 use doze_runspec::net::{Interface, Route};
 
 use super::{Agent, DONE, fault};
 use crate::ids::check_interface_name;
-use crate::runtime::{NetCall, Runtime};
+use crate::runtime::{Carries, NetCall, Runtime};
 
 impl<R: Runtime> Agent<R> {
     /// The requests about networks.
@@ -60,19 +60,36 @@ impl<R: Runtime> Agent<R> {
                 port,
                 address,
                 stdio,
-            } => {
-                let pid = self.running(&container)?.0;
-                self.free_ticket(&stdio)?;
-                self.runtime.net(NetCall::Dial {
-                    container: &container,
-                    pid,
-                    port,
-                    address,
-                    stdio: &stdio,
-                })
-            }
+                protocol,
+            } => self.dial(&container, (address, port), &stdio, protocol.as_deref()),
             _ => Err(fault(ErrorCode::Internal, "not a network request")),
         }
+    }
+
+    /// `dial`: the protocol must be one the agent knows (TCP when none is named), the container running, and
+    /// the ticket free.
+    fn dial(
+        &mut self,
+        container: &str,
+        (address, port): (Option<std::net::IpAddr>, u16),
+        stdio: &StreamTicket,
+        protocol: Option<&str>,
+    ) -> Result<Answer, Fault> {
+        let Some(carries) = Carries::named(protocol) else {
+            let said = protocol.unwrap_or_default();
+            let message = format!("dial: unknown protocol {said:?} (tcp or udp)");
+            return Err(fault(ErrorCode::Invalid, message));
+        };
+        let pid = self.running(container)?.0;
+        self.free_ticket(stdio)?;
+        self.runtime.net(NetCall::Dial {
+            container,
+            pid,
+            port,
+            address,
+            stdio,
+            carries,
+        })
     }
 
     fn connect(

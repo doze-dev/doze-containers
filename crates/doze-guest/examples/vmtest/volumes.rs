@@ -291,13 +291,14 @@ fn sharing_and_escapes(vm: &mut Vm, alpine: &Image, t: &mut Tally) {
         contained,
         &out,
     );
-    for name in ["../escape", "a/b", "..", ".hidden", "_anon.x.0"] {
+    for name in ["../escape", "a/b", "..", ".hidden", "_made-up"] {
         let fault = vm
             .call(Op::VolumeCreate {
                 name: name.into(),
                 uid: 0,
                 gid: 0,
                 mode: 0o755,
+                anonymous: false,
             })
             .unwrap_err();
         contained &= fault.code == ErrorCode::Invalid;
@@ -420,6 +421,7 @@ pub(crate) fn run(images: &[Image]) {
     postgres_keeps_its_data(&mut vm, postgres, &mut t);
     copy_up_as_docker_does(&mut vm, images, &mut t);
     sharing_and_escapes(&mut vm, alpine, &mut t);
+    crate::diskfull::anonymous_as_docker(&mut vm, alpine, postgres, &mut t);
     layer_persists(&mut vm, alpine, &mut t);
     discard(&mut vm, alpine, &disk.0, &mut t);
     power_cut_mid_transaction(vm, postgres, &mut t);

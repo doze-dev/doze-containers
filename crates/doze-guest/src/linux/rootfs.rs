@@ -35,13 +35,18 @@ fn by_serial(serial: &str) -> Result<PathBuf, Fault> {
 
 fn mount_erofs(source: &Path, at: &Path) -> Result<(), Fault> {
     fs::create_dir_all(at).map_err(|e| host(format!("making {}", shown(at)), e))?;
-    match mount(
-        source,
-        at,
-        "erofs",
-        MountFlags::RDONLY | MountFlags::NODEV | MountFlags::NOSUID,
-        None,
-    ) {
+    let flags = MountFlags::RDONLY | MountFlags::NODEV | MountFlags::NOSUID;
+    // An image FILE is read with direct I/O: without it every page is held twice, once as the file's own and
+    // once as EROFS's (the engine measured 428 MB against 750 MB: spikes/e0-containers/engine/LAYERS.md). A
+    // kernel that does not know the option says EINVAL, and the mount is made without it.
+    let direct: Option<&std::ffi::CStr> = source.is_file().then_some(c"directio");
+    let mounted = match mount(source, at, "erofs", flags, direct) {
+        Err(Errno::INVAL) if direct.is_some() => {
+            mount(source, at, "erofs", flags, None::<&std::ffi::CStr>)
+        }
+        other => other,
+    };
+    match mounted {
         Ok(()) => Ok(()),
         Err(Errno::NOTBLK) => Err(Fault::new(
             ErrorCode::Unsupported,
@@ -89,7 +94,7 @@ fn layer(layout: &Layout, id: &str, index: usize, source: &LayerSource) -> Resul
 
 /// Stacks the layers with the new mount API: one `lowerdir+` per layer, top first, so that neither the number of
 /// layers nor a comma or colon in a path meets the one-page limit and the escaping of a mount option string.
-fn overlay(lowers: &[PathBuf], writable: &Path, at: &Path) -> Result<(), Errno> {
+pub(crate) fn overlay(lowers: &[PathBuf], writable: &Path, at: &Path) -> Result<(), Errno> {
     let fs = fsopen("overlay", FsOpenFlags::FSOPEN_CLOEXEC)?;
     fsconfig_set_string(&fs, "source", "overlay")?;
     for lower in lowers.iter().rev() {
@@ -108,7 +113,23 @@ fn overlay(lowers: &[PathBuf], writable: &Path, at: &Path) -> Result<(), Errno> 
     )
 }
 
-fn build(layout: &Layout, id: &str, layers: &[LayerSource], read_only: bool) -> Result<(), Fault> {
+/// What a container's root is stacked from: enough to mount it again (`linux::reserve` does).
+#[derive(Debug, Clone)]
+pub(crate) struct Stack {
+    /// The layers as directories, lowest first.
+    pub(crate) lowers: Vec<PathBuf>,
+    /// The directory that holds `upper` and `work`.
+    pub(crate) writable: PathBuf,
+    /// Whether that is on the data disk (and not a tmpfs).
+    pub(crate) on_disk: bool,
+}
+
+fn build(
+    layout: &Layout,
+    id: &str,
+    layers: &[LayerSource],
+    read_only: bool,
+) -> Result<Stack, Fault> {
     let dir = |path: &Path| {
         fs::create_dir_all(path).map_err(|e| host(format!("making {}", shown(path)), e))
     };
@@ -123,9 +144,9 @@ fn build(layout: &Layout, id: &str, layers: &[LayerSource], read_only: bool) -> 
     // (`/etc/hosts`, say, which node:22-slim does not have) cannot be made on a root that was never writable.
     // The child makes the root read-only once they exist (`LinuxRuntime::start` sees to it), so the program
     // never writes there.
-    let writable = match (layout.persistent(id), read_only) {
+    let (writable, on_disk) = match (layout.persistent(id), read_only) {
         // On the data disk: it costs no memory and is still there after a stop, a start, or a new agent.
-        (Some(persistent), false) => persistent,
+        (Some(persistent), false) => (persistent, true),
         _ => {
             let writable = layout.writable(id);
             dir(&writable)?;
@@ -137,7 +158,7 @@ fn build(layout: &Layout, id: &str, layers: &[LayerSource], read_only: bool) -> 
             let flags = MountFlags::NOSUID | MountFlags::NODEV;
             mount("tmpfs", &writable, "tmpfs", flags, Some(options))
                 .map_err(|e| host("mounting the writable layer", e))?;
-            writable
+            (writable, false)
         }
     };
     dir(&writable.join("upper"))?;
@@ -147,6 +168,11 @@ fn build(layout: &Layout, id: &str, layers: &[LayerSource], read_only: bool) -> 
             format!("stacking {} layers with overlayfs", lowers.len()),
             e,
         )
+    })?;
+    Ok(Stack {
+        lowers,
+        writable,
+        on_disk,
     })
 }
 
@@ -157,7 +183,7 @@ pub(crate) fn prepare(
     id: &str,
     layers: &[LayerSource],
     read_only: bool,
-) -> Result<(), Fault> {
+) -> Result<Stack, Fault> {
     if layout.container(id).exists() {
         // Left by an agent that died: the engine tells a new agent everything again. The mounts are made
         // afresh; a writable layer on the data disk is kept, which is the point of it.

@@ -3,11 +3,12 @@
 //! `dial` connects; the connection then waits, untouched, for the engine to open a stream connection with the
 //! ticket. From then on bytes are copied both ways with nothing held in between: a slow reader on either side
 //! holds the other back through TCP's own flow control. The end of one direction is passed on as a half-close
-//! and the other direction goes on.
+//! and the other direction goes on. A UDP `dial` waits the same way under its ticket; what its stream then
+//! carries is in `dialudp`.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,17 +16,44 @@ use doze_containers_proto::{ErrorCode, Fault};
 
 use crate::linux::conn::Conn;
 use crate::linux::host;
+use crate::linux::net::dialudp;
+use crate::runtime::Carries;
 
 /// How long a connection waits for the engine to come for it.
 const UNCLAIMED: Duration = Duration::from_secs(30);
 /// How long connecting to the container's port may take.
 const CONNECT: Duration = Duration::from_secs(5);
 
+/// What was dialled: a TCP connection, or a UDP socket connected to the container's port.
+enum Made {
+    Tcp(TcpStream),
+    Udp(UdpSocket),
+}
+
+impl Made {
+    fn try_clone(&self) -> std::io::Result<Self> {
+        Ok(match self {
+            Self::Tcp(stream) => Self::Tcp(stream.try_clone()?),
+            Self::Udp(socket) => Self::Udp(socket.try_clone()?),
+        })
+    }
+
+    /// Ends it for every holder, which wakes whoever is reading it.
+    fn close(&self) {
+        match self {
+            Self::Tcp(stream) => {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            Self::Udp(socket) => dialudp::close(socket),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Inner {
-    waiting: HashMap<String, (TcpStream, Instant)>,
+    waiting: HashMap<String, (Made, Instant)>,
     /// The two ends of every connection being copied, to close them all when the engine goes.
-    live: Vec<(String, Conn, TcpStream)>,
+    live: Vec<(String, Conn, Made)>,
 }
 
 /// The dialled connections, waiting and live.
@@ -37,8 +65,9 @@ impl Dials {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Connects to `to` and keeps the connection under `ticket`.
-    pub(crate) fn dial(&self, to: SocketAddr, ticket: &str) -> Result<(), Fault> {
+    /// Connects to `to` and keeps the connection under `ticket`. For UDP nothing is sent: the socket is made
+    /// and pointed at `to`, and a port nobody listens on shows only as datagrams that are never answered.
+    pub(crate) fn dial(&self, to: SocketAddr, ticket: &str, carries: Carries) -> Result<(), Fault> {
         let mut inner = self.lock();
         inner
             .waiting
@@ -52,12 +81,20 @@ impl Dials {
             ));
         }
         drop(inner);
-        let stream = TcpStream::connect_timeout(&to, CONNECT)
-            .map_err(|e| host(format!("connecting to {to}"), e))?;
-        let _ = stream.set_nodelay(true);
+        let made = match carries {
+            Carries::Tcp => {
+                let stream = TcpStream::connect_timeout(&to, CONNECT)
+                    .map_err(|e| host(format!("connecting to {to}"), e))?;
+                let _ = stream.set_nodelay(true);
+                Made::Tcp(stream)
+            }
+            Carries::Udp => Made::Udp(
+                dialudp::socket(to).map_err(|e| host(format!("a UDP socket to {to}"), e))?,
+            ),
+        };
         self.lock()
             .waiting
-            .insert(ticket.to_owned(), (stream, Instant::now()));
+            .insert(ticket.to_owned(), (made, Instant::now()));
         Ok(())
     }
 
@@ -70,51 +107,20 @@ impl Dials {
     /// `false` (and leaves `conn` alone) if nothing waits under that ticket. Blocks until both directions
     /// have ended.
     pub(crate) fn serve(&self, ticket: &str, conn: &Conn, greeting: &[u8]) -> bool {
-        let Some((stream, _)) = self.lock().waiting.remove(ticket) else {
+        let Some((made, _)) = self.lock().waiting.remove(ticket) else {
             return false;
         };
-        let (Ok(from_engine), Ok(mut to_container), Ok(held), Ok(held_stream)) = (
-            conn.try_clone(),
-            stream.try_clone(),
-            conn.try_clone(),
-            stream.try_clone(),
-        ) else {
+        let (Ok(held), Ok(held_made)) = (conn.try_clone(), made.try_clone()) else {
             return true;
         };
         if conn.write_all(greeting).is_err() {
             return true;
         }
-        self.lock()
-            .live
-            .push((ticket.to_owned(), held, held_stream));
-        let upward = std::thread::spawn(move || {
-            let mut buffer = vec![0u8; 64 * 1024];
-            while let Ok(read) = from_engine.read(&mut buffer) {
-                if read == 0
-                    || to_container
-                        .write_all(buffer.get(..read).unwrap_or_default())
-                        .is_err()
-                {
-                    break;
-                }
-            }
-            let _ = to_container.shutdown(Shutdown::Write);
-        });
-        let mut from_container = stream;
-        let mut buffer = vec![0u8; 64 * 1024];
-        while let Ok(read) = from_container.read(&mut buffer) {
-            if read == 0
-                || conn
-                    .write_all(buffer.get(..read).unwrap_or_default())
-                    .is_err()
-            {
-                break;
-            }
+        self.lock().live.push((ticket.to_owned(), held, held_made));
+        match made {
+            Made::Tcp(stream) => copy(conn, stream),
+            Made::Udp(socket) => dialudp::carry(conn, &socket, dialudp::IDLE),
         }
-        conn.close_write();
-        let _ = upward.join();
-        conn.close();
-        let _ = from_container.shutdown(Shutdown::Both);
         self.lock().live.retain(|(live, _, _)| live != ticket);
         true
     }
@@ -123,9 +129,44 @@ impl Dials {
     pub(crate) fn close_all(&self) {
         let mut inner = self.lock();
         inner.waiting.clear();
-        for (_, conn, stream) in inner.live.drain(..) {
+        for (_, conn, made) in inner.live.drain(..) {
             conn.close();
-            let _ = stream.shutdown(Shutdown::Both);
+            made.close();
         }
     }
+}
+
+/// Copies a TCP connection and the engine's stream connection into each other until both directions end.
+fn copy(conn: &Conn, stream: TcpStream) {
+    let (Ok(from_engine), Ok(mut to_container)) = (conn.try_clone(), stream.try_clone()) else {
+        return;
+    };
+    let upward = std::thread::spawn(move || {
+        let mut buffer = vec![0u8; 64 * 1024];
+        while let Ok(read) = from_engine.read(&mut buffer) {
+            if read == 0
+                || to_container
+                    .write_all(buffer.get(..read).unwrap_or_default())
+                    .is_err()
+            {
+                break;
+            }
+        }
+        let _ = to_container.shutdown(Shutdown::Write);
+    });
+    let mut from_container = stream;
+    let mut buffer = vec![0u8; 64 * 1024];
+    while let Ok(read) = from_container.read(&mut buffer) {
+        if read == 0
+            || conn
+                .write_all(buffer.get(..read).unwrap_or_default())
+                .is_err()
+        {
+            break;
+        }
+    }
+    conn.close_write();
+    let _ = upward.join();
+    conn.close();
+    let _ = from_container.shutdown(Shutdown::Both);
 }
