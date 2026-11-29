@@ -1,5 +1,14 @@
 # A VM's network must not break the Mac's
 
+> **Correction, 30 Nov 00:20: the VM explanation is not supported.** During an agreed freeze (no VM of ours started,
+> stopped or running with a network device from 23:58) the Mac kept dropping: 00:00–00:01, 00:05–00:08 and 00:10–00:11,
+> with no InternetSharing and no vmenet, the Wi-Fi associated at about −66 dBm, and `en0` without a DHCP lease
+> (self-assigned 169.254.101.167) or on a different network (192.168.0.100, then 192.168.1.7 after the owner rebooted the
+> router at about 00:05). The signature points at DHCP and the router, as the coordinating session concluded. The
+> afternoon's timing correlation with VM starts and stops stands as a correlation only. What follows is kept as the
+> record of the investigation and as a test worth running once (a VM start and stop must not disturb the host), not as a
+> known product bug.
+
 Status: found 2026-11-29, likely cause identified, not yet reproduced on purpose. An engine design item for the macOS
 substrate (PLAN 4.3) and a gate for every build. Evidence: `target-mine/dnswatch/` in the `wt-cutover` worktree (a
 watcher's log, not committed) and the head-to-head harness's VM event log
