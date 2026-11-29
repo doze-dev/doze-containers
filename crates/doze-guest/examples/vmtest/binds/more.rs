@@ -249,7 +249,7 @@ for path in ["/var/run/docker.sock", "/custom.sock"]:
         drop(conn);
         seen.push((socket, ticket.0, container, request));
     }
-    let exit = rig.vm.client.wait_exit(&stdio).unwrap();
+    let exit = rig.vm.wait_progressing("ryuk", &stdio).unwrap();
     let out = rig.vm.client.stdout(&stdio);
     rig.vm.release("ryuk");
     t.check(
@@ -317,7 +317,7 @@ pub(crate) fn shares_come_and_go(rig: &mut Rig, t: &mut Tally) {
     }
     let listed = rig.vm.call(Op::ShareList).unwrap();
     let in_use = rig.host.unshare(&mut rig.vm, &busy);
-    let exit = rig.vm.client.wait_exit(&stdio).unwrap();
+    let exit = rig.vm.wait_progressing("b-busy", &stdio).unwrap();
     let out = rig.vm.client.stdout(&stdio);
     t.check(
         "30 shares added and removed while a container reads 2,000 files 40 times: every pass the same",

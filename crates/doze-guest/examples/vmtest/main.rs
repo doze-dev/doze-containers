@@ -50,7 +50,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use doze_containers_proto::guest::{Answer, Capabilities, LayerSource, Op};
-use doze_containers_proto::{Fault, StreamTicket};
+use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_guest::client::{Client, Exit};
 use doze_oci::ImageConfig;
 use doze_runspec::{ContainerRequest, Facts, Host, RunPlan};
@@ -160,6 +160,15 @@ pub static HARNESS_ENV: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mut
 
 static BOOTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Whether the VMs of this run get the NAT network device. Only the sets about networking set it: every VM
+/// with the device makes macOS add a bridge interface and hand out a DHCP lease, and the rest do not need one.
+pub static WITH_NETWORK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the sets that need the VM's own network.
+pub fn with_network() {
+    WITH_NETWORK.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 impl Vm {
     /// Boots a VM with the layers of `images` attached, and waits for the agent's `ready`.
     pub fn boot(images: &[&Image], memory_mb: u32) -> Self {
@@ -195,6 +204,9 @@ impl Vm {
         }
         command.args(disks).env("DOZE_SOCKETS", &sockets);
         command.envs(HARNESS_ENV.lock().unwrap().iter().cloned());
+        if !WITH_NETWORK.load(std::sync::atomic::Ordering::Relaxed) {
+            command.env("DOZE_NO_NET", "1");
+        }
         let quiet = std::env::var_os("DOZE_VM_LOG").is_none();
         // The harness ends the VM when its standard input closes: when this process ends, however it ends.
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -317,6 +329,72 @@ impl Vm {
     }
 
     /// Prepare, start, and wait for the end: the exit and everything printed.
+    /// Waits for the exit of `stdio`, a process of `container`, for as long as the container is doing
+    /// something: the patience is per stretch without progress (CPU time used, or output arrived), not for the
+    /// whole of the work, so that a step that is slow on a loaded machine is not taken for one that hangs. On
+    /// giving up it prints what the container's processes are doing (`top`), the guest's view of them.
+    pub fn wait_progressing(
+        &mut self,
+        container: &str,
+        stdio: &StreamTicket,
+    ) -> Result<Exit, Fault> {
+        let patience = self.client.patience;
+        let slice = patience.min(Duration::from_secs(10));
+        let mut last = (0u64, 0u64);
+        let mut idle = Duration::ZERO;
+        loop {
+            self.client.patience = slice;
+            let waited = self.client.wait_exit(stdio);
+            self.client.patience = patience;
+            match waited {
+                Err(fault) if fault.code == ErrorCode::Cancelled => {}
+                other => return other,
+            }
+            let cpu = match self.call(Op::Stats) {
+                Ok(Answer::Stats(all)) => all
+                    .iter()
+                    .find(|s| s.container == container)
+                    .map_or(0, |s| s.cpu_usec),
+                _ => 0,
+            };
+            let output = self.client.output.get(&stdio.0).map_or(0, |o| o.received);
+            if (cpu, output) == last {
+                idle += slice;
+            } else {
+                idle = Duration::ZERO;
+                println!(
+                    "    ({} still working: {} ms of CPU so far, {output} bytes of output)",
+                    stdio.0,
+                    cpu / 1000
+                );
+            }
+            last = (cpu, output);
+            if idle >= patience {
+                println!(
+                    "no progress for {idle:?}: {} µs of CPU, {output} bytes of output",
+                    cpu
+                );
+                if let Ok(Answer::Processes(all)) = self.call(Op::Top {
+                    container: container.to_owned(),
+                }) {
+                    for p in all {
+                        println!(
+                            "    pid {} ({} in the container) state {} cpu {} µs: {:?}",
+                            p.pid, p.container_pid, p.state, p.cpu_usec, p.command
+                        );
+                    }
+                }
+                return Err(Fault::new(
+                    ErrorCode::Cancelled,
+                    format!(
+                        "no progress for {idle:?} waiting for the exit of {}",
+                        stdio.0
+                    ),
+                ));
+            }
+        }
+    }
+
     pub fn run(
         &mut self,
         container: &str,
@@ -328,18 +406,20 @@ impl Vm {
         let stdio = self
             .start(container, spec)
             .unwrap_or_else(|fault| panic!("start {container}: {}", fault.message));
-        let exit = self.client.wait_exit(&stdio).unwrap_or_else(|fault| {
-            panic!(
-                "{container}: {}
+        let exit = self
+            .wait_progressing(container, &stdio)
+            .unwrap_or_else(|fault| {
+                panic!(
+                    "{container}: {}
 exits {:?}
 stdout {}
 stderr {}",
-                fault.message,
-                self.client.exits,
-                self.client.stdout(&stdio),
-                self.client.stderr(&stdio)
-            )
-        });
+                    fault.message,
+                    self.client.exits,
+                    self.client.stdout(&stdio),
+                    self.client.stderr(&stdio)
+                )
+            });
         let out = (exit, self.client.stdout(&stdio), self.client.stderr(&stdio));
         self.release(container);
         out

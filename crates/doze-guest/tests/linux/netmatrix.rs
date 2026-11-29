@@ -142,7 +142,9 @@ fn set_up(engine: &Value) -> bool {
     // The package index is fetched from the network, which fails now and then ("DNS: transient error"):
     // test-linux.sh installs these when the container starts, and here they are only made sure of, trying
     // again a few times.
-    sh("for try in 1 2 3 4 5 6; do apk add -q iproute2 nftables dnsmasq >/dev/null 2>&1 && exit 0; sleep 5; done; apk add iproute2 nftables dnsmasq");
+    sh(
+        "for try in 1 2 3 4 5 6; do apk add -q iproute2 nftables dnsmasq >/dev/null 2>&1 && exit 0; sleep 5; done; apk add iproute2 nftables dnsmasq",
+    );
     sh(&format!(
         "ip netns del {NAMESPACE} 2>/dev/null; ip link del dzg-nm0 2>/dev/null; set -e; ip netns add {NAMESPACE}
          ip link add dzg-nm0 type veth peer name eth0 netns {NAMESPACE}

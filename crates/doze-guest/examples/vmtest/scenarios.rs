@@ -296,15 +296,18 @@ pub(crate) fn run(name: &str) {
         return crate::cuts::disk_bench(&all);
     }
     if name == "net-bench" {
+        crate::with_network();
         return crate::netbench::run(&all);
     }
     if name == "dial-soak" {
         return crate::dialsoak::run(&all);
     }
     if name == "net-udp" {
+        crate::with_network();
         return crate::netudp::run(&all);
     }
     if name == "spoof-probe" {
+        crate::with_network();
         return crate::netsec::spoof_probe(&all);
     }
     if name == "tty" {
@@ -314,6 +317,7 @@ pub(crate) fn run(name: &str) {
         return crate::lifecycle::order(&all);
     }
     if name == "net" {
+        crate::with_network();
         return crate::net::run(&all);
     }
     if name.starts_with("binds") {

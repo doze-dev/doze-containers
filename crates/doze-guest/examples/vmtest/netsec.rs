@@ -58,11 +58,24 @@ pub(crate) fn dns_under_load(
     net.network(vm, "load", |_| {});
     let target = net.start(vm, "t1", alpine, &on("load", "sleep 3000"));
     let t1 = ip_of(net, "t1");
+    // Before the resolver below starts: it is a process of its own, not the agent's.
     let (available, anon) = meminfo(vm, net, alpine, "mem0");
-    let script = "const {Resolver} = require('dns').promises; const r = new Resolver({timeout: 5000, tries: 2}); r.setServers(['127.0.0.11']); (async () => { let ok = 0, passed = 0, bad = 0, failed = 0; const began = Date.now(); for (let b = 0; b < 100; b++) { await Promise.all(Array.from({length: 100}, (_, i) => { const name = i % 10 == 9 ? 'example.com' : 't1'; return r.resolve4(name).then(a => { if (name == 't1') { if (a.length == 1 && a[0] == process.env.T1) ok++; else bad++; } else passed++; }).catch(() => failed++); })); } console.log(`${ok} ${passed} ${bad} ${failed} ${Date.now() - began}`); })()";
+    // The questions passed on go to a resolver in a container of this VM (`--dns`), not to the Mac's: a load
+    // test of forwarding should not load the host's DNS service with a thousand questions.
+    let resolver_request = ContainerRequest {
+        network_mode: named("load"),
+        entrypoint: Some(vec!["node".into(), "-e".into(), crate::netudp::DNS.into()]),
+        command: Some(vec![]),
+        ..ContainerRequest::default()
+    };
+    let resolver = net.start(vm, "upstream", node, &resolver_request);
+    vm.client.wait_output(&resolver, |o| o.stdout.windows(5).any(|w| w == b"ready")).unwrap();
+    let upstream = ip_of(net, "upstream");
+    let script = "const {Resolver} = require('dns').promises; const r = new Resolver({timeout: 5000, tries: 2}); r.setServers(['127.0.0.11']); (async () => { let ok = 0, passed = 0, bad = 0, failed = 0; const began = Date.now(); for (let b = 0; b < 100; b++) { await Promise.all(Array.from({length: 100}, (_, i) => { const name = i % 10 == 9 ? 'udp.doze.test' : 't1'; return r.resolve4(name).then(a => { if (name == 't1') { if (a.length == 1 && a[0] == process.env.T1) ok++; else bad++; } else if (a.length == 1 && a[0] == '10.9.8.7') passed++; else bad++; }).catch(() => failed++); })); } console.log(`${ok} ${passed} ${bad} ${failed} ${Date.now() - began}`); })()";
     let request = ContainerRequest {
         network_mode: named("load"),
         env: vec![format!("T1={t1}")],
+        dns: vec![upstream.clone()],
         entrypoint: Some(vec!["node".into(), "-e".into(), script.into()]),
         command: Some(vec![]),
         ..ContainerRequest::default()
@@ -79,6 +92,7 @@ pub(crate) fn dns_under_load(
         .collect();
     net.nets.leave(&mut vm.client, "asker").unwrap();
     vm.release("asker");
+    net.stop(vm, "upstream", &resolver);
     let (available_after, anon_after) = meminfo(vm, net, alpine, "mem1");
     println!(
         "    10,000 questions, 100 at a time: {out:?} (answered locally, passed on and answered, wrong, failed, ms); whole container {:?}",
@@ -95,15 +109,11 @@ pub(crate) fn dns_under_load(
         exit.code == 0 && ok == 9000 && bad == 0,
         &out,
     );
-    if passed == 0 {
-        println!("    SKIPPED: nothing came back from outside (no internet?): {failed} failed");
-    } else {
-        t.check(
-            "the questions passed on were answered",
-            passed + failed == 1000 && failed <= 10,
-            &out,
-        );
-    }
+    t.check(
+        "the questions passed on were answered",
+        passed + failed == 1000 && failed <= 10,
+        &out,
+    );
     t.check(
         "the agent holds no more memory after than before",
         available_after < available + 2048,

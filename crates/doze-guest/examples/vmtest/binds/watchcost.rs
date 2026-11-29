@@ -67,7 +67,7 @@ pub(super) fn stale_names(
             }
             std::thread::sleep(Duration::from_micros(300));
         }
-        rig.vm.client.wait_exit(&stdio).unwrap();
+        rig.vm.wait_progressing("b-reader", &stdio).unwrap();
         let out = rig.vm.client.stdout(&stdio).trim().to_owned();
         rig.vm.release("b-reader");
         println!(

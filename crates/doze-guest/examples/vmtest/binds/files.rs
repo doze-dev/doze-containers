@@ -129,7 +129,7 @@ pub(crate) fn semantics(rig: &mut Rig, t: &mut Tally) {
     std::fs::rename(tree.join(".tmp"), tree.join("from-mac")).unwrap();
     wait_for(&tree.join("seen-3"));
     std::fs::remove_file(tree.join("from-container")).unwrap();
-    let exit = rig.vm.client.wait_exit(&stdio).unwrap();
+    let exit = rig.vm.wait_progressing("b-both", &stdio).unwrap();
     let out = rig.vm.client.stdout(&stdio);
     rig.vm.release("b-both");
     println!(
@@ -228,7 +228,7 @@ fn locks(rig: &mut Rig, t: &mut Tally, tree: &Path, mount: doze_runspec::Mount) 
         );
         // A process on the Mac asks for it too, while A still holds it.
         let on_mac = mac("python3", &["locker.py", kind, "lockfile", "0"], tree);
-        rig.vm.client.wait_exit(&stdio).unwrap();
+        rig.vm.wait_progressing(&name, &stdio).unwrap();
         rig.vm.release(&name);
         std::fs::remove_file(tree.join(format!("lockfile.{kind}.held"))).unwrap();
         // The other way: the Mac holds it, a container asks.

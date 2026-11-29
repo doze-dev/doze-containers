@@ -464,7 +464,11 @@ routes and resolvers.
   b's matrix ("not the guest's to give") and are no longer among the differences left, which are now 2.
 - **Kernel trimmed**: `PACKET`, `NFT_REJECT*` and `NFT_FIB*` are out (the DHCP client never needed a packet
   socket; a container's ping uses a raw IP socket; a program that sniffs frames will not run). Added for
-  this round: `FUSE_FS`, `VIRTIO_FS`, `BINFMT_MISC`, `EROFS_FS_BACKED_BY_FILE`. The kernel is 9,486,344 bytes
+  this round: `FUSE_FS`, `VIRTIO_FS`, `BINFMT_MISC`, `EROFS_FS_BACKED_BY_FILE`. And for the engine's memory balloon: `MEMORY_BALLOON`, `VIRTIO_BALLOON`, `BALLOON_COMPACTION`,
+  `COMPACTION`, `MIGRATION`. `PAGE_REPORTING` was not asked for (Virtualization.framework's balloon does not
+  offer free page reporting) but comes in anyway: `VIRTIO_BALLOON` selects it, and it is inert without the
+  device feature. The guest binds the `virtio_balloon` driver; `all` 117 and `pressure` pass on that kernel. The
+  kernel Image is 9,486,344 bytes, the same size as before the balloon (the arm64 Image is padded). The kernel is 9,486,344 bytes
   with all of that (9,418,760 before).
 - **`exec` with a terminal** failed for every image ("taking the controlling terminal: operation not
   permitted"): the exec path forks after the session was made, so the process that takes the terminal was not
@@ -857,6 +861,24 @@ connection's buffers (see "Measurements") does not add up across transfers. Not 
 the with-remedy configurations (50 each, for the load on the machine), and the Mac under memory pressure made
 on purpose (the cause was found and is not memory, and the machine was at a load of 40 to 78 with other
 builds on it; an allocator of several GiB on top was not risked).
+
+## What the VM tests ask of the Mac
+
+Each VM with the NAT network device makes macOS add and remove a bridge interface and hand out a DHCP lease,
+and every question a container's DNS server passes on goes to the Mac's own DNS service. Since this round:
+
+- **Only the sets about networking give their VMs the NAT device** (`net`, `net-udp`, `net-bench`,
+  `spoof-probe`); every other set boots with `DOZE_NO_NET=1`. Before, every VM had it.
+- **The DNS load test no longer loads the Mac's resolver.** Its thousand questions that are passed on now go
+  to a small DNS server in a container of the same VM (`--dns` pointing at it), not to 192.168.64.1. What
+  reaches the Mac from a run of `net` is now a handful of questions (two lookups of `example.com`, A and AAAA,
+  and one page fetch), against about a thousand before.
+- **How many VMs**: each test set starts its own VM or VMs and runs all its checks in them, not one per check.
+  A full ring c run (every set, as in "What was tested") starts about 33 VMs over roughly an hour and a half,
+  about 20 an hour, of which now 2 have the network device. The benchmark sets boot many more, because the
+  time to boot IS what they measure: `bench` about 21, `net-bench` 11 (each with the device), `disk-bench` 11,
+  `cuts` 7, `rosetta-bench` 3. They are not part of a routine run. These figures are counted from the code,
+  not from a log of starts.
 
 ## Not verified
 
@@ -1343,6 +1365,42 @@ the mount matrix) and has the volume's speed. PLAN 4's "warn, prefer volumes" st
   no share is skipped, and one is resolved beneath its share like a bind source.
 - Left open: the allow-list of what may be shared is the engine's and is not built; names differing only in
   case or unicode form are one file on the Mac, so a container can be surprised but not let out.
+
+### `vmtest binds` timing out under load (found after the clean run)
+
+On a machine loaded by other builds the step "a tarball of 20,000 files unpacked into the bind, read back
+and digested" (ticket t37 of `binds`) gave up after the client's patience of 60 s with no output and no exit.
+It was not a hang and not the lost end-of-stream: in the clean run (load 17 to 39, patience 120 s) the same
+step took 113.6 s and passed, at load 26 it took 29.6 s, and every 10 s of it the container had used more CPU
+(the progress the wait now prints). It is three passes over 20,000 files through virtio-fs (write, read,
+digest), whose time grows with the Mac's load. The fix is in the waiting, not in a bigger constant:
+`Vm::run` now waits with `wait_progressing`, whose patience is for a stretch WITHOUT progress (CPU time or
+output of that container), checked every 10 s, so a slow step goes on and a stuck one still fails after the
+same patience, printing what the container's processes are doing (`top`: pid, state, CPU, command line).
+The first five loaded runs after that change (load average 36 to 67) all stopped one step later, in "30 shares
+added and removed while a container reads 2,000 files 40 times", for the same reason: that test waited on the
+exit itself, with the flat 60 s. Every long wait of `binds` (the busy reader, the engine's socket, both-ways,
+the many-writers and the watch-cost readers) now goes through `wait_progressing`; two waits that only clean
+up and ignore their result are left as they were.
+Those five runs were taken while three build loops of mine were also running (24 jobs, load average 36 to
+67), which is beyond this machine's rule for load generators; they count only as abnormal load. Then five
+runs in a row with no load of mine, under what the other sessions on the Mac made (load average 10 to 42):
+**62 of 62 passed each time**; the 20,000-file step took 123, 44, 36, 30 and 53 s, and its wait went on
+through 18, 5, 5, 4 and 8 stretches in which the work was still using CPU. Neither the lost end-of-stream
+(the bridge's remedy is on this path: the step's output is a stream through it) nor a hang of the agent
+or of a FUSE request was seen: at every check the container's CPU time had grown.
+
+### What the bind tests cost the Mac
+
+During `vmtest binds` the Mac's `fseventsd` ran at about 100% of a core (seen by the coordinator): the test
+makes, unpacks and deletes tens of thousands of files in a shared directory, and macOS records every change for
+FSEvents. This is a real cost of bind mounts, the same under any engine: a container that writes 20,000 files
+into a bound directory makes the Mac's own file-event service work for each of them. The test trees are under
+`target-guest/vm/binds-<pid>`, in the worktree on the boot volume, which fseventsd watches like any other
+directory. Whether a directory fseventsd ignores exists on the boot volume was not tried; a separate APFS
+volume or disk image with `.fseventsd/no_log` at its root is the documented way to keep FSEvents off a volume,
+and a test tree there would no longer be like a user's project, which is what the test is about. Left as it
+is, and noted.
 
 ### What changed in the tests of others
 
