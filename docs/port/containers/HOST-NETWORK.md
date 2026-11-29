@@ -27,6 +27,15 @@ Episodes observed by a probe in another session, against VM starts and stops rec
 Every episode began 0.5 to 2 minutes after a VM with a Virtualization.framework NAT device started or stopped, whatever
 the product. configd logged a `vmenet` detach as the network was rebuilt.
 
+## Later evidence, from a watcher that records the router's ARP entry at each failure
+
+- At 23:34:01, during an episode, the Mac's ARP entry for its router (192.168.1.1) was `(incomplete) on bridge100`:
+  for a moment the Mac was looking for its Wi-Fi router on the VMs' bridge. That is a concrete sign that the vmnet
+  reconfiguration disturbs the host's own routing, not only the VMs'.
+- The last NAT VM was stopped at 23:37:46; InternetSharing exited at 23:38:42; an episode began at 23:38:56 and lasted
+  until about 23:57 with no VM of any kind attached (router ARP entry gone: "no entry"). So an episode, once triggered by
+  a detach, does not need a running VM to continue; it ends by itself after minutes, or when Wi-Fi is turned off and on.
+
 ## The suspect
 
 `VZNATNetworkDeviceAttachment` is vmnet's shared mode: macOS's `InternetSharing` provides NAT, DHCP on 192.168.64.0/24
