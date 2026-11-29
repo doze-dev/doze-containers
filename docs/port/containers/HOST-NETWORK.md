@@ -36,6 +36,16 @@ the product. configd logged a `vmenet` detach as the network was rebuilt.
   until about 23:57 with no VM of any kind attached (router ARP entry gone: "no entry"). So an episode, once triggered by
   a detach, does not need a running VM to continue; it ends by itself after minutes, or when Wi-Fi is turned off and on.
 
+## Episodes that do not fit (added 23:59)
+
+Two episodes had no vmnet attach or detach of ours before them: 23:33:03 (one NAT VM had been running unchanged since
+22:23, InternetSharing's pid unchanged; only the engine daemon was being restarted, which creates no interface) and
+23:45:27 (no NAT VM and no InternetSharing at all; a VM with no network device had started 36 s before). Another
+session installed a new build of doze's own `netd` (the `.doze` name service) at 23:31:40 and is checking it as a
+suspect. So the VM-churn explanation is strong for the afternoon's episodes but does not account for all of them; the
+cause may be two things, or something both touch (the host's routing as InternetSharing and a resolver change rebuild
+it). Treat the options below as conditional on confirming it.
+
 ## The suspect
 
 `VZNATNetworkDeviceAttachment` is vmnet's shared mode: macOS's `InternetSharing` provides NAT, DHCP on 192.168.64.0/24
