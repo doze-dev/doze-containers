@@ -283,10 +283,7 @@ impl<F: Fs> Engine<F> {
                 if let Some(runtime) = self.lock().runtime.get_mut(id) {
                     runtime.embedded_dns = embedded_dns;
                 }
-                self.spawn_pump(&agent, id, &ticket, record.request.tty);
-                self.begin_health(id, generation, health);
-                self.begin_service(id);
-                Ok(record)
+                self.after_started(&agent, &record, &ticket, generation, health)
             }
             Err(why) => {
                 let mut inner = self.lock();
@@ -384,6 +381,29 @@ impl<F: Fs> Engine<F> {
                 Err(why)
             }
         }
+    }
+
+    /// What follows a recorded start: its output carried, its health and sleep policies begun, and an exit that
+    /// came before the record was made (a process that ended in its first milliseconds, as `true` on a fresh VM
+    /// does) taken now.
+    fn after_started(
+        self: &Arc<Self>,
+        agent: &Arc<dyn Agent>,
+        record: &ContainerRecord,
+        ticket: &StreamTicket,
+        generation: u64,
+        health: Option<doze_runspec::HealthConfig>,
+    ) -> Result<ContainerRecord, Fault> {
+        let id = record.id.as_str();
+        self.spawn_pump(agent, id, ticket, record.request.tty);
+        self.begin_health(id, generation, health);
+        self.begin_service(id);
+        let early = self.lock().early_exits.remove(&ticket.0);
+        if let Some((code, oom)) = early {
+            self.exited(id, Some(ticket), code, oom);
+            return self.inspect(id);
+        }
+        Ok(record.clone())
     }
 
     /// A process runs: the record says so, the VM is held, and the start is announced.

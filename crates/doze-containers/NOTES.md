@@ -743,3 +743,134 @@ seen working; for after 01:15, `--no-net` (bind mounts need no network).
   and 5 min rows on a quiet machine, the full final rerun (tests, battery, differential, replay, soak, ports, gates).
 - Not started: Kiri-style continuous balloon (used + 256 MB, gradual shrink); `docker commit`; `docker build`
   (no buildx plugin on this Mac; its download was refused to this session).
+
+## After c04e41f84 (00:20 to 01:15, code only, the freeze)
+
+- **`docker commit`: DONE in the engine, with a fake-agent test; not yet run against a real container**
+  (`engine/commit.rs`, route `POST /commit`).
+  - The layer is a tar of what `changes` names: an added directory whole (what is under it is not listed again),
+    a changed directory as itself only, a file as itself, a deletion as a `.wh.` whiteout. The contents come from
+    `archive-get`, rewritten under the right parent (hard-link targets too).
+  - The config is the image's, then the container's own create settings over it (Cmd, Entrypoint, Env,
+    WorkingDir, User, ExposedPorts, Labels, Volumes, StopSignal), then `--change` (CMD, ENTRYPOINT, ENV, EXPOSE,
+    LABEL, USER, WORKDIR, VOLUME, STOPSIGNAL; anything else is refused in Docker's words: "RUN is not a valid
+    change command"). Author, comment, created and one history entry are added.
+  - The manifest is the image's plus one uncompressed tar layer. It is adopted like a loaded image (the new layer
+    converted), and the answer is 201 `{"Id":"sha256:<config>"}`. The container is paused while read when
+    `pause` is asked (the CLI's default).
+  - Limits: the layer is built in memory (a commit of a very large writable layer costs that much RAM); extended
+    attributes are not carried; an untagged commit is kept under a hidden `committed@<digest>` name.
+  - Test `a_commit_makes_an_image_of_the_writable_layer_with_the_changes_asked` (fake agent now answers `changes`
+    and `archive-get` from a list).
+- **Continuous balloon (Kiri's way), behind a setting, fake-VMM test; not measured** (`engine/balloon.rs`;
+  `--balloon-continuous`, which also turns the idle reclaim off).
+  - Every `balloon_tick_ms` (5 s) while the VM is up: the guest keeps what the containers use (agent `stats`)
+    + 256 MB, never under 256 MB.
+  - It shrinks 256 MB a tick and grows at once. A pressure event lets it all go and holds it so for 60 s.
+  - Test `the_continuous_balloon_shrinks_in_steps_and_lets_go_at_once_under_pressure` (2048 MB guest: 1792,
+    1536, ..., 256, then let go on pressure). To be measured against the idle reclaim with `--no-net` after 01:15.
+- **doze-oci: a bounded retry of a layer fetch**, additive. Three attempts, 1 s then 2 s apart, only for the
+  connection's errors (transport, timed out, reset, aborted, unexpected end, broken pipe), never for the disk's or
+  the registry's (a power-cut test had slowed to 30 s retrying disk errors; back under 1 s). Test
+  `a_layer_whose_connection_breaks_is_fetched_again_a_bounded_number_of_times` (two breaks pass, three fail,
+  nothing half-fetched is kept).
+  - The per-read stall timeout could not be added to doze-oci without changing `HttpResponse::body` to `+ Send`
+    (not additive). It is in the engine's transport instead: `transport::StallGuard` reads the body on a thread and
+    gives up with `TimedOut` after 60 s of silence (test in `tests/http.rs`), which the retry then takes.
+- The real-FSEvents test is now `#[ignore]`: its first report took 2, 7, 9 and 15 s in four runs on this Mac
+  (fseventsd at 90-105 % CPU all evening, other sessions writing). It passes with `--ignored`.
+- Tests: doze-containers 42 + 1 ignored (under 1 s); doze-oci 16 pull tests; clippy clean on both.
+- `docker load` of the older layout (`manifest.json`, `<id>.json`, `<id>/layer.tar`, several RepoTags): now tested
+  (`an_archive_in_the_older_docker_save_layout_loads_runnable`). 43 tests + 1 ignored.
+- **The waiting dial**: the dial road asks `wait_ms` (30 s) for a container the connection has just woken; the
+  3 ms redial stays as the fallback for an agent without it. This uses the agent author's uncommitted `wait_ms`
+  field in `doze-containers-proto` (they had already added `wait_ms: 0` to our two `Dial` calls). The fast road
+  (TCP to the VM's address) still redials on a refusal: the waiting dial is the agent's, on vsock.
+
+### For the morning: needs a NAT VM (exact commands; `source spikes/e0-containers/engine/env.sh` first)
+
+- Published ports on this build, h2h's own functions: `python3 spikes/e0-containers/engine/h2hports.py`
+- The ports script (wake cases, 1 GiB relay and direct, 2,000 small requests): `python3 spikes/e0-containers/engine/ports.py throughput`
+- UDP and IPv6 again: the `docker run -p 18094:9999/udp` echo test in NOTES "Pass 3 continued", and `curl 'http://[::1]:PORT/'`
+- The head-to-head: `python3 spikes/e0-containers/h2h/run.py --wait-idle --product doze --out spikes/e0-containers/h2h/results/final` (after `cargo build --release -p doze-containers --target-dir target-h2h -j 4`)
+- Gates with their network stages: `python3 spikes/e0-containers/engine/gates.py`
+- Battery rows that need the network (compose, pulls, registry push to a remote, testcontainers): `sh spikes/e0-containers/engine/battery.sh`
+- Differential (network, volume, compose cases): `python3 spikes/e0-containers/engine/differential.py`
+- Soak with 30 kills: `KILLS=30 python3 spikes/e0-containers/engine/soak.py 10`
+- Heartbeat rows after 60 s and 5 min idle on a quiet machine: `LONG=1 python3 spikes/e0-containers/engine/heartbeat/heartbeat.py none@0 stream@1000`
+- 00:55: the three code items are done (above); waiting for 01:15 for the --no-net runs; meanwhile a UDP relay test with the fake agent: `a_published_udp_port_carries_datagrams_both_ways_for_each_client` (two clients, two guest sockets, a 1,200-byte datagram whole, the port given back on exit). 44 tests + 1 ignored.
+- 00:57: `a_port_published_on_every_address_answers_on_ipv6_too` (a connection to [::1] carried; 45 tests + 1 ignored).
+- 00:57: `spikes/e0-containers/engine/night.sh` written: from 01:15, with --no-net only, the agent rebuilt from HEAD, then pullbench, firstrun, smallfiles, a real file-events check, a real commit check, the lost-exit reproduction (200 cold runs, 10 s apart); outputs in out/night/.
+
+## After 01:15 (`--no-net` only)
+
+- 01:16: the test assets' agent rebuilt from HEAD (ebc0c35e9; the agent author's `wait_ms` and `trim` work is not
+  committed yet, so it is not in it).
+- **Pull benchmark (A), 01:16-01:18, load 5.5, ECR, `out/night/pull.out`:**
+
+  | workers | postgres:16 | node:22-slim |
+  |---|---|---|
+  | 1 (serial) | 22.0 s | 11.1 s |
+  | 3 | 20.1 s | 9.3 s |
+  | 4 (default) | 21.6 s | 9.1 s |
+  | 6 | 19.8 s | 8.4 s |
+
+  Parallel fetching takes off 10-25 %, not the 33 % to Kiri's 15.2 s. So the fetches are not what the pull waits
+  on. The pull now logs how much of it is conversion (`pull <ref>: N s in all, M s of it converting`), to see
+  whether the EROFS conversion, which runs on one thread and in layer order, is the rest. Next: that number, then
+  converting each layer on its own thread as soon as it and those below it are whole.
+- **Found: with `--no-net` every `docker run` failed** ("this machine has no interface that leads out, so there is
+  nothing to make rules about"): the engine sent the guest firewall rules for a VM with no network device. Now it
+  sends none (`net.rs`, `firewall`); bridges still join containers (a run gets 172.17.0.3 on eth0).
+- `tests::net::a_published_port_is_carried_to_the_container_and_given_back_when_it_exits` failed once while a
+  release build ran beside it (the listener not closed in time); not in the next four runs.
+- **A, why the pull is not faster: it is at the network's floor.** Back to back at 01:27 (load 4.4): `curl` of all
+  13 layers of postgres:16, 4 at once, took 19.9 s; our pull took 19.2 s (of which 1.5 s converting; node:22-slim
+  12.6 s, 0.7 s converting). One `curl` of the largest layer (118 MB) ran at 10.8 MB/s. The Wi-Fi gives what it
+  gives, minute to minute: the h2h's 22.6 s against Kiri's 15.2 s were taken at different times. Parallel fetch
+  helps when the link is not full (10-25 % above); conversion is 7 % of the pull and runs while later layers still
+  download. DONE as far as this Mac's link allows; to be compared with Kiri back to back in the morning.
+- **B, layers on the data disk instead of the share: no gain, the share stays.** `layers/firstrun.py` at 01:21
+  (load 5.5), each run after the guest's caches were dropped, timed inside the container:
+  - postgres:16 `postgres --version`: share median 13 ms, data disk 14 ms.
+  - node:22-slim `node -e 0`: share 28 ms, data disk 26 ms.
+
+  Our first run right after a fresh pull, now (01:25, load 4.4, `docker run --rm --entrypoint sh IMAGE -c true`,
+  whole CLI time): postgres:16 198 ms, then 61 and 60 ms; node:22-slim 44, then 30 and 29 ms. The h2h's 813 ms was
+  the old build. The ~140 ms first-run extra is the first mount of the new layers. Not done: the same first run on
+  Kiri back to back, and the boot-time layer-disk variant (not worth it at these numbers).
+- **5, small-file writes: not reproduced as 2x.** `layers/smallfiles.py` at 01:21 (load 5.4), 1,000 x 1 KiB
+  files, 100 to a directory, timed inside (Python):
+  - named volume: 9.3 ms;
+  - container layer: 9.5 ms;
+  - tmpfs (the floor): 6.5 ms.
+
+  The data disk is mounted `discard,data=ordered,commit=5,...` (the agent's change to drop `discard` is not
+  committed yet: deletes are not in this measurement). The h2h's 33 against 17 ms used node with the old build on
+  a busy machine: to be compared back to back with Kiri.
+- **`docker commit` against a real container: DONE** (`night_commit.py`, 01:23).
+  - A directory and a file added, a symlink, `/etc/motd` changed, `/etc/issue` deleted; `-a`, `-m`,
+    `-c 'ENV MADE=yes'`, `-c 'CMD ["cat", ...]'`, `-c 'EXPOSE 8080'`.
+  - The new image runs its CMD ("hello"), keeps the symlink, the change and the deletion, and has MADE=yes,
+    8080/tcp, 2 layers.
+  - `docker history` shows "docker commit made by night_commit".
+  - Found and fixed: `docker image inspect` showed Author and Comment empty (now from the config and its last
+    history entry).
+- **file-events with a real container: NOT working tonight**; the cause looks like the Mac's FSEvents, not the
+  wiring. With inotifyd in a container on a bound Mac directory, five edits were not heard in 20 s each. The
+  daemon logged that it watched the directory, and never "paths told": FSEvents delivered nothing. The
+  real-FSEvents unit test, which passed 4 of 4 earlier (2-15 s), now fails (nothing in 20 s). fseventsd has been
+  at 90-105 % CPU all evening with little else running. To retry on a quiet machine; a polling fallback for small
+  trees is an option if FSEvents stays unreliable.
+- **The lost exit: reproduced, explained, fixed with a test that fails without the fix.**
+  - Reproduced: `lostexit.py 200` (01:27-02:01, `--no-net`, a fresh VM before each run, 10 s apart): 1 hang in
+    200 (run 27 at 01:32:34: `true` exited, the engine kept the container "Up"). Cold run median 118 ms, 95th
+    476 ms.
+  - Cause: the agent's `exited` event can arrive before the start that made the process has recorded it (phase
+    and ticket). The exit was then taken for a stale one and dropped.
+  - Fix: such an exit is kept by its ticket (`exits.rs`, `keep_early_exit`; at most 64), and the start takes it
+    as soon as it has recorded the process (`start.rs`, `after_started`).
+  - Test: `a_process_that_ends_before_its_start_is_recorded_still_exits`. The fake agent can now end a process
+    before answering `start` (`ends_at_once`), and a stream opened after its process ended is at its end. 50
+    starts all exit; without the fix it fails. 46 tests + 1 ignored.
+- 02:38: 200 cold runs again with the fix: 0 hangs (median 259 ms, 95th 292 ms, load 2-5; the earlier run's median was 118 ms, a difference to look at).

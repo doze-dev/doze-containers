@@ -29,6 +29,7 @@ impl<F: Fs> Engine<F> {
             return;
         }
         let Some(waits) = self.current_process(id, ticket) else {
+            self.keep_early_exit(id, ticket, code, oom);
             return;
         };
         if let (Some((hub, run)), Some(_)) = (waits, ticket) {
@@ -109,6 +110,28 @@ impl<F: Fs> Engine<F> {
 
     /// Whether `ticket` is the container's running first process; if so, what to wait on for its last output.
     #[allow(clippy::type_complexity)] // WHY: a pair in two options, used once, three lines above
+    /// An exit for a process no record names yet: the start that made it has not recorded it (the process ended
+    /// in its first milliseconds). It is kept for that start, by ticket; a few at most (an exit of a run long
+    /// gone has no start to take it).
+    fn keep_early_exit(&self, id: &str, ticket: Option<&StreamTicket>, code: i32, oom: bool) {
+        let Some(ticket) = ticket else {
+            return;
+        };
+        let mut inner = self.lock();
+        let recorded = inner
+            .store
+            .containers
+            .get(id)
+            .and_then(|r| r.ticket.clone());
+        if recorded.as_deref() == Some(ticket.0.as_str()) {
+            return;
+        }
+        if inner.early_exits.len() >= 64 {
+            inner.early_exits.clear();
+        }
+        inner.early_exits.insert(ticket.0.clone(), (code, oom));
+    }
+
     fn current_process(
         &self,
         id: &str,

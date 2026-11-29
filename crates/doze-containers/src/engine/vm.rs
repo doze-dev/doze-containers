@@ -54,6 +54,7 @@ impl<F: Fs> Engine<F> {
                 if self.config.reclaim_idle_ms.is_some() {
                     self.load_check();
                 }
+                self.start_balloon(&mut inner);
                 if let Some(every) = self.config.heartbeat_ms {
                     self.heartbeat(every, &mut inner);
                 }
@@ -244,6 +245,7 @@ impl<F: Fs> Engine<F> {
             }
             AgentEvent::Guest(Event::Pressure { level }) => {
                 self.end_reclaim();
+                self.balloon_pressure();
                 let mut inner = self.lock();
                 inner.problem = Some(fault(
                     ErrorCode::Host,

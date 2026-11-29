@@ -85,7 +85,7 @@ impl Transport for Https {
         Ok(HttpResponse {
             status,
             headers,
-            body: Box::new(response.into_body().into_reader()),
+            body: Box::new(StallGuard::new(response.into_body().into_reader(), STALL)),
         })
     }
 }
@@ -172,5 +172,75 @@ impl Transport for NoNetwork {
             "this engine was built without a network transport ({})",
             request.url
         )))
+    }
+}
+
+/// How long a response body may send nothing before it is given up (the pull asks for the blob again).
+#[cfg(feature = "tls")]
+const STALL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A body read on a thread of its own, so that a read that waits longer than the stall gives up with `TimedOut`
+/// (ureq has no per-read timeout). The thread ends when the body does or when the transport's bound on the whole
+/// body (30 min) ends it; nothing waits on it after a stall.
+#[derive(Debug)]
+pub struct StallGuard {
+    chunks: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    pending: Vec<u8>,
+    stall: std::time::Duration,
+    ended: bool,
+}
+
+impl StallGuard {
+    /// Starts reading `body`.
+    pub fn new(mut body: impl std::io::Read + Send + 'static, stall: std::time::Duration) -> Self {
+        let (tx, chunks) = std::sync::mpsc::sync_channel(4);
+        let _ = std::thread::Builder::new()
+            .name("body".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let mut buf = vec![0u8; 256 * 1024];
+                loop {
+                    let chunk = match body.read(&mut buf) {
+                        Ok(0) => Ok(Vec::new()),
+                        Ok(n) => Ok(buf.get(..n).unwrap_or_default().to_vec()),
+                        Err(e) => Err(e),
+                    };
+                    let last = !matches!(&chunk, Ok(c) if !c.is_empty());
+                    if tx.send(chunk).is_err() || last {
+                        return;
+                    }
+                }
+            });
+        Self {
+            chunks,
+            pending: Vec::new(),
+            stall,
+            ended: false,
+        }
+    }
+}
+
+impl std::io::Read for StallGuard {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pending.is_empty() && !self.ended {
+            match self.chunks.recv_timeout(self.stall) {
+                Ok(Ok(chunk)) if chunk.is_empty() => self.ended = true,
+                Ok(Ok(chunk)) => self.pending = chunk,
+                Ok(Err(e)) => return Err(e),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "the registry sent nothing for a minute",
+                    ));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => self.ended = true,
+            }
+        }
+        let n = buf.len().min(self.pending.len());
+        if let (Some(to), Some(from)) = (buf.get_mut(..n), self.pending.get(..n)) {
+            to.copy_from_slice(from);
+        }
+        self.pending.drain(..n);
+        Ok(n)
     }
 }

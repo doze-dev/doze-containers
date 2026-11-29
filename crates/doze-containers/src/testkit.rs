@@ -46,6 +46,21 @@ pub struct State {
     pub deadline: Option<u64>,
     /// A deadline fired: the guest was asked to shut down and powers off at this time (the helper's grace).
     pub powers_off_at: Option<u64>,
+    /// Every balloon target the engine set, in order (`None`: all memory back).
+    pub balloons: Vec<Option<u32>>,
+    /// Every process ends the moment it starts: its exit is sent before the answer to `start` (`true` on a fresh VM).
+    pub ends_at_once: bool,
+    /// Tickets of processes that have ended: their stream, opened later, is at its end at once.
+    ended: std::collections::HashSet<String>,
+    /// The writable layer `changes` and `archive-get` answer from: a path, what happened to it, and a file's
+    /// contents (`None` for a directory).
+    pub writable: Vec<(
+        String,
+        doze_containers_proto::guest::ChangeKind,
+        Option<Vec<u8>>,
+    )>,
+    /// Archives waiting for their stream to be opened, by ticket.
+    archives: HashMap<String, Vec<u8>>,
     /// Containers whose first process ignores SIGTERM.
     pub stubborn: Vec<String>,
     /// Every request the agent got, by name.
@@ -133,6 +148,7 @@ impl World {
         held.state = Some(ContainerState::Exited);
         held.exited = Some((code, false));
         state.streams.remove(&ticket);
+        state.ended.insert(ticket.clone());
         let event = Event::Exited {
             container: id.to_owned(),
             stdio: StreamTicket(ticket),
@@ -143,6 +159,74 @@ impl World {
         match &state.events {
             Some(events) => drop(events.send(AgentEvent::Guest(event))),
             None => state.missed.push(event),
+        }
+    }
+
+    /// What `archive-get` of `path` answers: its stat, and a tar of it (a directory with what is under it).
+    fn archive_of(
+        state: &State,
+        path: &str,
+    ) -> Result<(doze_containers_proto::guest::PathStat, Vec<u8>), Fault> {
+        let (_, _, contents) = state
+            .writable
+            .iter()
+            .find(|(p, _, _)| p == path)
+            .ok_or_else(|| {
+                Fault::new(
+                    ErrorCode::NotFound,
+                    format!("Could not find the file {path} in container"),
+                )
+            })?;
+        let base = path.rsplit('/').next().unwrap_or_default().to_owned();
+        let mut out = tar::Builder::new(Vec::new());
+        let mut add = |name: &str, contents: &Option<Vec<u8>>| {
+            let mut header = tar::Header::new_gnu();
+            match contents {
+                Some(bytes) => {
+                    header.set_entry_type(tar::EntryType::Regular);
+                    header.set_size(bytes.len() as u64);
+                    header.set_mode(0o644);
+                    out.append_data(&mut header, name, &bytes[..]).unwrap();
+                }
+                None => {
+                    header.set_entry_type(tar::EntryType::Directory);
+                    header.set_size(0);
+                    header.set_mode(0o755);
+                    out.append_data(&mut header, format!("{name}/"), std::io::empty())
+                        .unwrap();
+                }
+            }
+        };
+        add(&base, contents);
+        if contents.is_none() {
+            for (p, _, c) in &state.writable {
+                if let Some(rest) = p.strip_prefix(&format!("{path}/")) {
+                    add(&format!("{base}/{rest}"), c);
+                }
+            }
+        }
+        let stat = doze_containers_proto::guest::PathStat {
+            name: base,
+            size: contents.as_ref().map_or(0, |c| c.len() as u64),
+            mode: if contents.is_some() {
+                0o100_644
+            } else {
+                0o040_755
+            },
+            mtime_secs: 0,
+            mtime_nanos: 0,
+            link_target: String::new(),
+        };
+        Ok((stat, out.into_inner().unwrap()))
+    }
+
+    /// The guest says it is short of memory.
+    pub fn pressure(&self) {
+        let state = self.state.lock().unwrap();
+        if let Some(events) = &state.events {
+            let _ = events.send(AgentEvent::Guest(Event::Pressure {
+                level: "some".into(),
+            }));
         }
     }
 
@@ -211,6 +295,9 @@ impl Vmm for FakeVmm {
     fn set_deadline(&self, at_ms: Option<u64>) {
         self.0.state.lock().unwrap().deadline = at_ms;
     }
+    fn balloon(&self, target_mb: Option<u32>) {
+        self.0.state.lock().unwrap().balloons.push(target_mb);
+    }
 }
 
 fn done() -> Result<Answer, Fault> {
@@ -265,6 +352,12 @@ impl Agent for FakeAgent {
                 held.state = Some(ContainerState::Running);
                 held.ticket = Some(stdio.0);
                 held.exited = None;
+                if state.ends_at_once {
+                    World::end(&mut state, &container, 0);
+                    // The exit is handled before the answer arrives, as it was in the hang seen for real.
+                    drop(state);
+                    std::thread::sleep(Duration::from_millis(30));
+                }
                 Ok(Answer::Started { pid: 42 })
             }
             Op::Exec {
@@ -346,6 +439,21 @@ impl Agent for FakeAgent {
                 }
             }
             Op::Stats => Ok(Answer::Stats(Vec::new())),
+            Op::Changes { .. } => Ok(Answer::Changes(
+                state
+                    .writable
+                    .iter()
+                    .map(|(path, kind, _)| doze_containers_proto::guest::Change {
+                        path: path.clone(),
+                        kind: *kind,
+                    })
+                    .collect(),
+            )),
+            Op::ArchiveGet { path, stdio, .. } => {
+                let (stat, archive) = World::archive_of(&state, &path)?;
+                state.archives.insert(stdio.0, archive);
+                Ok(Answer::Path(stat))
+            }
             _ => done(),
         }
     }
@@ -353,6 +461,30 @@ impl Agent for FakeAgent {
     fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
         let (ours, theirs) =
             UnixStream::pair().map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
+        if ticket.0.starts_with("d-") && ticket.0.contains("-u") {
+            // A UDP dial: the "server" echoes each framed datagram back with "echo:" before it.
+            let mut server = ours;
+            std::thread::spawn(move || {
+                loop {
+                    let mut length = [0u8; 2];
+                    if std::io::Read::read_exact(&mut server, &mut length).is_err() {
+                        return;
+                    }
+                    let mut datagram = vec![0u8; usize::from(u16::from_be_bytes(length))];
+                    if std::io::Read::read_exact(&mut server, &mut datagram).is_err() {
+                        return;
+                    }
+                    let mut back = b"echo:".to_vec();
+                    back.extend_from_slice(&datagram);
+                    let mut frame = u16::try_from(back.len()).unwrap().to_be_bytes().to_vec();
+                    frame.extend_from_slice(&back);
+                    if server.write_all(&frame).is_err() {
+                        return;
+                    }
+                }
+            });
+            return Ok(Box::new(theirs));
+        }
         if ticket.0.starts_with("d-") {
             // A dialled connection: the "server" in the container answers once and closes.
             let mut server = ours;
@@ -363,12 +495,19 @@ impl Agent for FakeAgent {
             });
             return Ok(Box::new(theirs));
         }
-        self.0
-            .state
-            .lock()
-            .unwrap()
-            .streams
-            .insert(ticket.0.clone(), ours);
+        let mut state = self.0.state.lock().unwrap();
+        if let Some(archive) = state.archives.remove(&ticket.0) {
+            let mut writer = ours;
+            std::thread::spawn(move || {
+                let _ = writer.write_all(&archive);
+            });
+            return Ok(Box::new(theirs));
+        }
+        if state.ended.contains(&ticket.0) {
+            drop(ours);
+            return Ok(Box::new(theirs));
+        }
+        state.streams.insert(ticket.0.clone(), ours);
         Ok(Box::new(theirs))
     }
 

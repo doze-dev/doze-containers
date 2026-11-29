@@ -135,6 +135,31 @@ fn create<F: Fs>(
     x.json(201, &json!({ "Id": record.id, "Warnings": warnings }))
 }
 
+/// `docker commit`: 201 and the new image's id.
+fn commit<F: Fs>(
+    x: &mut Exchange<'_, F>,
+    params: doze_dockerapi::route::CommitParams,
+) -> Result<(), ApiError> {
+    let reference = params.repo.filter(|r| !r.is_empty()).map(|repo| {
+        match params.tag.filter(|t| !t.is_empty()) {
+            Some(tag) => format!("{repo}:{tag}"),
+            None => repo,
+        }
+    });
+    let spec = crate::engine::CommitSpec {
+        reference,
+        comment: params.comment.unwrap_or_default(),
+        author: params.author.unwrap_or_default(),
+        pause: params.pause,
+        changes: params.changes,
+    };
+    let id = x
+        .engine
+        .commit(&params.container, &spec)
+        .map_err(api_error)?;
+    x.json(201, &json!({ "Id": id.to_string() }))
+}
+
 /// The calls that move a container and answer nothing: 204.
 fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
     let engine = x.engine;
@@ -183,10 +208,6 @@ fn absent(route: &Route) -> ApiError {
             "BuildKit sessions on the engine's own socket",
             "use buildx's docker-container driver, which runs BuildKit as a container here",
         ),
-        Route::Commit(_) => not_yet(
-            "commit",
-            "an image layer made from a container's writable layer: the agent reads it (`changes`, `export`); the engine does not make layers yet",
-        ),
         _ => not_yet("this call", "nothing in the engine is behind it"),
     }
 }
@@ -207,6 +228,7 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
             x.json(200, &inspect::container(engine, &record))
         }
         Route::ContainerUpdate { id } => update(x, &id),
+        Route::Commit(params) => commit(x, params),
         Route::ContainerPrune(_) => {
             let stopped: Vec<_> = engine
                 .list()

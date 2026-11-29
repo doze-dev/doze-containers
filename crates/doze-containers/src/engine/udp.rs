@@ -140,6 +140,7 @@ impl<F: Fs> Engine<F> {
                 address: None,
                 stdio: ticket.clone(),
                 protocol: Some("udp".into()),
+                wait_ms: 0,
             })
         };
         // A UDP socket in the guest can be made before the program binds; only a container that just woke

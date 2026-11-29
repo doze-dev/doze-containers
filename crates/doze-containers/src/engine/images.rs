@@ -104,6 +104,7 @@ impl<F: Fs> Engine<F> {
             return Ok(held);
         }
         let mut converter = self.converter()?;
+        let began = std::time::Instant::now();
         let via = Via(&*self.transport);
         let pulled = Puller::new(&via, self.blobs()).pull_parallel(
             &parsed,
@@ -137,6 +138,12 @@ impl<F: Fs> Engine<F> {
             },
         );
         let pulled = pulled.map_err(|e| pull_fault(&e))?;
+        eprintln!(
+            "pull {reference}: {:.1} s in all, {:.1} s of it converting ({} workers)",
+            began.elapsed().as_secs_f64(),
+            converter.spent.as_secs_f64(),
+            self.config.pull_workers
+        );
         if let Some(why) = converter.failed {
             return Err(why);
         }
@@ -155,6 +162,7 @@ impl<F: Fs> Engine<F> {
             done: Vec::new(),
             dirs: None,
             failed: None,
+            spent: std::time::Duration::ZERO,
         })
     }
 

@@ -148,12 +148,18 @@ impl<F: Fs> Engine<F> {
                 address: None,
                 stdio: ticket.clone(),
                 protocol: None,
+                // A container this connection has just woken may not listen yet: the agent waits for its port
+                // (the answer comes on the stream connection). An agent before `wait_ms` ignores it and answers
+                // the one attempt; for it, the loop below dials again every few milliseconds.
+                wait_ms: if woke {
+                    u64::try_from(WAKE_PATIENCE.as_millis()).unwrap_or(30_000)
+                } else {
+                    0
+                },
             })
         };
-        // A container this connection has just woken is not listening yet, and nothing says when it does but
-        // its port: the dial is made again every few milliseconds until the program listens, the container
-        // ends, or half a minute passes. This waits for the service, as its client would have to; a container
-        // that was awake is dialled once.
+        // An agent without the waiting dial: the dial is made again every few milliseconds until the program
+        // listens, the container ends, or half a minute passes. A container that was awake is dialled once.
         let begun = std::time::Instant::now();
         let mut dialled = dial();
         while woke && dialled.is_err() && begun.elapsed() < WAKE_PATIENCE && self.pid_of(id) != 0 {

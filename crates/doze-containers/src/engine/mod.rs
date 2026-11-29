@@ -5,7 +5,10 @@
 //! `start`s, a `stop` during a `start`). Everything that waits (a `wait`, a `stop`'s grace) waits on one
 //! condition variable that every change of a container signals.
 
-pub(crate) mod binds;
+pub(crate) mod balloon;
+pub use commit::CommitSpec;
+mod binds;
+mod commit;
 mod convert;
 mod exec;
 mod exits;
@@ -206,6 +209,14 @@ pub(crate) struct Inner<F: Fs> {
     pub reclaim_under_load: bool,
     /// The heartbeat runs ([`Engine::heartbeat`]).
     pub heartbeating: bool,
+    /// The continuous balloon's ticks run ([`Engine::start_balloon`]).
+    pub ballooning: bool,
+    /// Exits that came before their start had recorded the process, by ticket ([`Engine::exited`]).
+    pub early_exits: HashMap<String, (i32, bool)>,
+    /// What the continuous balloon lets the guest keep, in MB; `None`, all of it.
+    pub balloon_mb: Option<u64>,
+    /// No shrinking until then: the guest was short of memory.
+    pub balloon_hold_off: Option<Instant>,
     /// The directories of the Mac the VM's bind device shows, by host path.
     pub shares: binds::Shares,
     /// Starts in flight: no reclaim while one is.
@@ -255,6 +266,10 @@ impl<F: Fs> Inner<F> {
             reclaiming: false,
             reclaim_under_load: false,
             heartbeating: false,
+            ballooning: false,
+            early_exits: HashMap::new(),
+            balloon_mb: None,
+            balloon_hold_off: None,
             touched: false,
             starting: 0,
             shares: binds::Shares::new(),
@@ -546,4 +561,9 @@ pub(crate) fn resolve<F: Fs>(inner: &Inner<F>, name: &str) -> Result<String, Fau
             format!("No such container: {name}"),
         )),
     }
+}
+
+#[cfg(test)]
+pub(crate) fn balloon_next_for_tests(current_mb: u64, used_mb: u64, whole_mb: u64) -> Option<u64> {
+    balloon::next_target(current_mb, used_mb, whole_mb)
 }

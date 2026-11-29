@@ -39,6 +39,8 @@ pub(super) struct Converter<'a, F: Fs> {
     /// The directory index after the last layer of `done`, when it is in memory.
     pub(super) dirs: Option<DirIndex>,
     pub(super) failed: Option<Fault>,
+    /// Time spent converting, for the pull's log line.
+    pub(super) spent: std::time::Duration,
 }
 
 fn kind_of(magic: &[u8]) -> LayerKind {
@@ -66,7 +68,10 @@ impl<F: Fs> Converter<'_, F> {
         if self.failed.is_some() {
             return;
         }
-        if let Err(why) = self.convert(blob, progress) {
+        let began = std::time::Instant::now();
+        let converted = self.convert(blob, progress);
+        self.spent += began.elapsed();
+        if let Err(why) = converted {
             self.failed = Some(why);
         }
     }

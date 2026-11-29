@@ -173,6 +173,11 @@ impl<F: Fs> Engine<F> {
 
     /// Sends the firewall if what it should be is not what was sent last.
     pub(crate) fn firewall(&self, agent: &Arc<dyn Agent>) -> Result<(), Fault> {
+        // A VM with no network device (`--no-net`) has nothing that leads out, and the agent refuses rules for it:
+        // its bridges still join containers to each other, with no NAT and no published port in the guest.
+        if !self.config.net {
+            return Ok(());
+        }
         let wanted = {
             let inner = self.lock();
             let own: Vec<IpAddr> = inner

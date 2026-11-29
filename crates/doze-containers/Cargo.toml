@@ -39,6 +39,8 @@ signal-hook = { version = "0.3", default-features = false }
 socket2 = "0.6"
 # FSEvents on the directories containers bind, told to the guest as `file-events` (in the lock already).
 notify = "8"
+# `docker commit` writes the new layer as a tar (in the lock already).
+tar = { version = "0.4", default-features = false }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"], optional = true }
 rustls-native-certs = { version = "0.8", optional = true }

@@ -307,3 +307,77 @@ fn a_wake_is_an_event_with_its_cause_and_the_wire_line_is_held() {
         r#"{"seq":7,"at_ms":1000,"event":"wake","cause":"docker: POST /containers/create","took_ms":612,"stages":[["kernel booted, agent ready",258]]}"#
     );
 }
+
+#[test]
+fn a_published_udp_port_carries_datagrams_both_ways_for_each_client() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    let port = std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let id = on(
+        &engine,
+        "dns",
+        NetworkMode::Bridge,
+        &format!("127.0.0.1:{port}:53/udp"),
+        Sleep::Default,
+    );
+    let ask = |client: &std::net::UdpSocket, what: &[u8]| {
+        client.send_to(what, ("127.0.0.1", port)).unwrap();
+        let mut buf = [0u8; 2048];
+        let (n, _) = client.recv_from(&mut buf).unwrap();
+        buf[..n].to_vec()
+    };
+    let (a, b) = (
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+    );
+    for client in [&a, &b] {
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+    }
+    assert_eq!(ask(&a, b"one"), b"echo:one");
+    assert_eq!(ask(&a, &[7u8; 1200]).len(), 1205, "a datagram stays whole");
+    assert_eq!(ask(&b, b"two"), b"echo:two");
+    assert_eq!(
+        calls(&world, "dial"),
+        2,
+        "one guest socket for each client address"
+    );
+    world.exit(&id, 0);
+    eventually("the port is given back", || {
+        std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok()
+    });
+}
+
+#[test]
+fn a_port_published_on_every_address_answers_on_ipv6_too() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, _world, engine) = up();
+    let port = free_port();
+    let id = on(
+        &engine,
+        "web6",
+        NetworkMode::Bridge,
+        &format!("{port}:80"),
+        Sleep::Default,
+    );
+    let published: Vec<_> = engine.net_of(&id).1.iter().map(|p| p.host_ip).collect();
+    assert!(
+        published.iter().any(std::net::IpAddr::is_ipv6),
+        "Docker publishes :: beside 0.0.0.0: {published:?}"
+    );
+    let mut stream = TcpStream::connect(("::1", port)).unwrap();
+    stream.write_all(b"ping").unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    assert_eq!(answer, b"pong");
+    assert_eq!(ask(port).unwrap(), b"pong", "and on IPv4");
+}

@@ -438,3 +438,147 @@ fn a_saved_image_loads_back_runnable_after_it_was_removed() {
         .unwrap();
     assert!(engine.load(&mut &b"not a tar at all"[..]).is_err());
 }
+
+#[test]
+#[allow(clippy::too_many_lines)] // WHY: one commit, and everything Docker's commit makes of it, read top to bottom
+fn a_commit_makes_an_image_of_the_writable_layer_with_the_changes_asked() {
+    use doze_containers_proto::guest::ChangeKind::{Added, Deleted, Modified};
+    let fs = SimFs::new();
+    let world = Arc::new(World::default());
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let id = engine
+        .create(CreateSpec {
+            image: IMAGE.into(),
+            ..CreateSpec::default()
+        })
+        .unwrap()
+        .id;
+    engine.start(&id).unwrap();
+    world.state.lock().unwrap().writable = vec![
+        ("/data".into(), Added, None),
+        ("/data/a.txt".into(), Added, Some(b"hello".to_vec())),
+        ("/etc".into(), Modified, None),
+        ("/etc/new.conf".into(), Added, Some(b"x".to_vec())),
+        ("/etc/old.conf".into(), Added, Some(b"y".to_vec())),
+        ("/tmp/gone".into(), Deleted, None),
+    ];
+    let spec = crate::engine::CommitSpec {
+        reference: Some("registry.test/committed:1".into()),
+        comment: "made here".into(),
+        author: "someone".into(),
+        pause: true,
+        changes: vec![
+            r#"CMD ["/app", "--x"]"#.into(),
+            "ENV A=1".into(),
+            "EXPOSE 8080".into(),
+        ],
+    };
+    let config_digest = engine.commit(&id, &spec).unwrap();
+    let calls = world.state.lock().unwrap().calls.clone();
+    assert!(
+        calls.iter().any(|c| c == "freeze") && calls.iter().any(|c| c == "thaw"),
+        "paused while read: {calls:?}"
+    );
+    let base = engine.image(IMAGE).unwrap();
+    let image = engine.image("registry.test/committed:1").unwrap();
+    assert_eq!(image.config, config_digest);
+    assert_eq!(image.layers.len(), base.layers.len() + 1);
+    let config: serde_json::Value =
+        serde_json::from_slice(&engine.blob(&image.config).unwrap()).unwrap();
+    assert_eq!(config["config"]["Cmd"], serde_json::json!(["/app", "--x"]));
+    assert!(
+        config["config"]["Env"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e == "A=1")
+    );
+    assert!(config["config"]["ExposedPorts"]["8080/tcp"].is_object());
+    assert_eq!(config["author"], "someone");
+    assert_eq!(
+        config["history"].as_array().unwrap().last().unwrap()["comment"],
+        "made here"
+    );
+    let layer = engine.blob(&image.layers.last().unwrap().blob).unwrap();
+    let mut names: Vec<String> = tar::Archive::new(&layer[..])
+        .entries()
+        .unwrap()
+        .map(|e| e.unwrap().path().unwrap().display().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "data/",
+            "data/a.txt",
+            "etc/",
+            "etc/new.conf",
+            "etc/old.conf",
+            "tmp/.wh.gone"
+        ],
+        "an added directory whole, a changed one as itself, a deletion as a whiteout"
+    );
+    assert!(
+        engine
+            .create(CreateSpec {
+                image: "registry.test/committed:1".into(),
+                ..CreateSpec::default()
+            })
+            .is_ok()
+    );
+    // A change Docker does not take is refused in its words.
+    let bad = crate::engine::CommitSpec {
+        changes: vec!["RUN make".into()],
+        ..spec
+    };
+    assert_eq!(
+        engine.commit(&id, &bad).unwrap_err().message,
+        "RUN is not a valid change command"
+    );
+}
+
+#[test]
+fn an_archive_in_the_older_docker_save_layout_loads_runnable() {
+    let fs = SimFs::new();
+    let world = Arc::new(World::default());
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let image = engine.image(IMAGE).unwrap();
+    // The layout Docker wrote before 25: manifest.json, <id>.json, <id>/layer.tar.
+    let mut out = tar::Builder::new(Vec::new());
+    let mut add = |name: &str, bytes: &[u8]| {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        out.append_data(&mut header, name, bytes).unwrap();
+    };
+    add("cfg.json", &engine.blob(&image.config).unwrap());
+    let mut layers = Vec::new();
+    for (n, layer) in image.layers.iter().enumerate() {
+        add(
+            &format!("l{n}/layer.tar"),
+            &engine.blob(&layer.blob).unwrap(),
+        );
+        layers.push(format!("l{n}/layer.tar"));
+    }
+    let listed = serde_json::json!([{ "Config": "cfg.json", "RepoTags": ["registry.test/legacy:1", "registry.test/legacy:2"], "Layers": layers }]);
+    add("manifest.json", listed.to_string().as_bytes());
+    let archive = out.into_inner().unwrap();
+    engine.remove_image(IMAGE, false).unwrap();
+    let loaded = engine.load(&mut archive.as_slice()).unwrap();
+    assert_eq!(loaded, ["registry.test/legacy:1", "registry.test/legacy:2"]);
+    assert_eq!(
+        engine.image("registry.test/legacy:2").unwrap().config,
+        image.config,
+        "the same config"
+    );
+    assert!(
+        engine
+            .create(CreateSpec {
+                image: "registry.test/legacy:1".into(),
+                ..CreateSpec::default()
+            })
+            .is_ok()
+    );
+}

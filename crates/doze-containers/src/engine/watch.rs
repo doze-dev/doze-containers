@@ -128,7 +128,7 @@ fn tell<F: Fs>(engine: &Weak<Engine<F>>, rx: &Receiver<PathBuf>) {
         }
         let count = paths.len();
         match agent.call(Op::FileEvents { paths }) {
-            Ok(answer) => eprintln!("file-events: {count} paths: {answer:?}"),
+            Ok(answer) => eprintln!("file-events: {count} paths told: {answer:?}"),
             Err(f) => eprintln!("file-events: {count} paths not told: {}", f.message),
         }
     }

@@ -38,6 +38,10 @@ pub struct Config {
     pub pull_workers: usize,
     /// A request to the agent this often while the VM is up; `None`, none.
     pub heartbeat_ms: Option<u64>,
+    /// Kiri's balloon instead of the idle reclaim: the guest keeps what it uses plus headroom, shrunk gradually.
+    pub balloon_continuous: bool,
+    /// How often the continuous balloon looks.
+    pub balloon_tick_ms: u64,
 }
 
 impl Config {
@@ -60,6 +64,8 @@ impl Config {
             registry_port: Some(5050),
             pull_workers: 4,
             heartbeat_ms: None,
+            balloon_continuous: false,
+            balloon_tick_ms: 5000,
         }
     }
 

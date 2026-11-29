@@ -430,9 +430,26 @@ pub(crate) fn image<F: Fs>(engine: &Engine<F>, image: &ImageRecord) -> Value {
                 json!(c.rootfs.diff_ids),
             )
         });
+    // What `docker commit -a -m` wrote: the config's author, and the comment of its last history entry.
+    let raw: Value = engine
+        .blob(&image.config)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let author = raw
+        .get("author")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let comment = raw
+        .get("history")
+        .and_then(Value::as_array)
+        .and_then(|h| h.last())
+        .and_then(|h| h.get("comment"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     json!({
-        "Id": image.config.to_string(), "RepoTags": tags, "RepoDigests": digests, "Parent": "", "Comment": "",
-        "Created": created, "DockerVersion": "", "Author": "", "Architecture": architecture, "Os": os, "Size": size(image),
+        "Id": image.config.to_string(), "RepoTags": tags, "RepoDigests": digests, "Parent": "", "Comment": comment,
+        "Created": created, "DockerVersion": "", "Author": author, "Architecture": architecture, "Os": os, "Size": size(image),
         "GraphDriver": { "Data": null, "Name": "erofs" }, "RootFS": { "Type": "layers", "Layers": layers },
         "Metadata": { "LastTagTime": rfc3339_ms(image.pulled_ms) }, "Config": runtime,
     })

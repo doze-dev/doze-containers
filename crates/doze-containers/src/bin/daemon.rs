@@ -1,7 +1,7 @@
 //! `doze-containersd`: the Doze Containers engine daemon.
 //!
 //! ```text
-//! doze-containersd --data DIR --run DIR --assets DIR [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--heartbeat-ms N]
+//! doze-containersd --data DIR --run DIR --assets DIR [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--heartbeat-ms N] [--balloon-continuous]
 //!                  [--idle-exit-secs N|never] [--no-net] [--inherit]
 //! ```
 //!
@@ -55,6 +55,10 @@ fn config(args: &[String]) -> Result<Config, String> {
     }
     if let Some(cpus) = number("--cpus")? {
         config.cpus = u32::try_from(cpus).unwrap_or(config.cpus);
+    }
+    if args.iter().any(|a| a == "--balloon-continuous") {
+        config.balloon_continuous = true;
+        config.reclaim_idle_ms = None;
     }
     if let Some(ms) = number("--heartbeat-ms")? {
         config.heartbeat_ms = Some(ms).filter(|ms| *ms > 0);

@@ -205,3 +205,31 @@ proptest! {
         prop_assert_eq!(three(sizes).0, three(vec![THREE.len()]).0);
     }
 }
+
+#[test]
+fn a_body_that_stops_sending_is_given_up_after_the_stall_and_one_that_flows_is_read_whole() {
+    use std::io::Read;
+    use std::time::Duration;
+    struct Slow(u32);
+    impl Read for Slow {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.0 == 0 {
+                std::thread::sleep(Duration::from_millis(400));
+                return Ok(0);
+            }
+            self.0 -= 1;
+            buf[0] = b'x';
+            Ok(1)
+        }
+    }
+    let mut stalled = crate::transport::StallGuard::new(Slow(3), Duration::from_millis(100));
+    let mut got = Vec::new();
+    let err = stalled.read_to_end(&mut got).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert_eq!(got, b"xxx", "what came before the stall was read");
+    let mut whole = Vec::new();
+    crate::transport::StallGuard::new(&b"all of it"[..], Duration::from_millis(100))
+        .read_to_end(&mut whole)
+        .unwrap();
+    assert_eq!(whole, b"all of it");
+}
