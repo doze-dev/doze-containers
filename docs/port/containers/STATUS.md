@@ -42,6 +42,9 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
 
 ## Found on the way
 
+- **Starting or stopping a VM with Virtualization.framework's NAT device knocked the owner's Mac off its Wi-Fi router
+  for 2 to 5 minutes**, 0.5 to 2 minutes later, every time (Doze, Kiri, Colima and Podman alike). A design item for the
+  engine: [HOST-NETWORK.md](HOST-NETWORK.md). Until it is decided, no NAT VM is cycled on the owner's Mac.
 - Staging a blob in a separate directory and renaming it into place can lose an acknowledged blob to a power cut. Blobs
   are staged in the directory they will live in.
 - The `tar` crate splits PAX records on newlines, so a binary extended attribute with a newline byte in it (a file
