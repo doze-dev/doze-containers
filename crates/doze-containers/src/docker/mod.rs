@@ -371,6 +371,7 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         | Route::NetworkRemove { .. }
         | Route::NetworkConnect { .. }
         | Route::NetworkDisconnect { .. } => misc::answer(x, routed.route),
+        Route::Build(params) => crate::build::classic::answer(x, params),
         other => containers::answer(x, other),
     }
 }
@@ -381,11 +382,12 @@ pub(crate) fn state_word_for_tests(record: &crate::state::ContainerRecord) -> &'
     inspect::state_word(record)
 }
 
-/// Whether a request's body is read by its handler as a stream: an archive put into a container, an image archive.
+/// Whether a request's body is read by its handler as a stream: an archive put into a container, an image archive,
+/// a build context.
 fn streams_body(head: &Head) -> bool {
     let path = head.target.split('?').next().unwrap_or_default();
     (head.method == "PUT" && path.ends_with("/archive"))
-        || (head.method == "POST" && path.ends_with("/images/load"))
+        || (head.method == "POST" && (path.ends_with("/images/load") || path.ends_with("/build")))
 }
 
 /// The 501 for a call Docker has and this engine does not, saying what it waits for.

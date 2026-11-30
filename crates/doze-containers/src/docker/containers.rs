@@ -199,11 +199,6 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
 /// The 501 of each call the engine has nothing behind, saying what it waits for.
 fn absent(route: &Route) -> ApiError {
     match route {
-        Route::Build(_) => ApiError::NotImplemented(
-            "Doze Containers does not run the legacy builder: build with buildx \
-             (`docker buildx create --name doze --driver docker-container --use`, then `docker buildx build`)"
-                .to_owned(),
-        ),
         Route::Grpc | Route::Session => not_yet(
             "BuildKit sessions on the engine's own socket",
             "use buildx's docker-container driver, which runs BuildKit as a container here",

@@ -105,12 +105,24 @@ impl<F: Fs> Engine<F> {
             .values()
             .map(|c| &c.image_digest)
             .collect();
+        // What removing every unused image would give back: the layers no used image shares, each counted once
+        // (images share layers; a classic build keeps an image per step).
+        let kept: std::collections::BTreeSet<&str> = inner
+            .store
+            .images
+            .iter()
+            .filter(|i| used.contains(&i.digest))
+            .flat_map(|i| i.layers.iter().map(|l| l.chain.as_str()))
+            .collect();
+        let mut counted = std::collections::BTreeSet::new();
         let reclaimable_bytes = inner
             .store
             .images
             .iter()
             .filter(|i| !used.contains(&i.digest))
-            .map(crate::state::ImageRecord::bytes)
+            .flat_map(|i| i.layers.iter())
+            .filter(|l| !kept.contains(l.chain.as_str()) && counted.insert(l.chain.as_str()))
+            .map(|l| l.blob_bytes + l.image_bytes)
             .sum();
         DiskView {
             images_bytes,

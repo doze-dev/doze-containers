@@ -166,8 +166,8 @@ impl<F: Fs> Engine<F> {
         self.commit_image(&record, &layer, spec)
     }
 
-    /// The writable layer as a tar.
-    fn layer_tar(self: &Arc<Self>, id: &str) -> Result<Vec<u8>, Fault> {
+    /// The writable layer as a tar (also a classic build's RUN layer).
+    pub(crate) fn layer_tar(self: &Arc<Self>, id: &str) -> Result<Vec<u8>, Fault> {
         let mut changes = self.changes(id)?;
         changes.sort_by(|a, b| a.path.cmp(&b.path));
         let mut out = tar::Builder::new(Vec::new());

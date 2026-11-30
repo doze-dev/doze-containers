@@ -61,7 +61,7 @@ step image-ops ""; run docker export -o "$W/web.tar" $N-web; run docker commit $
 step image-ops-tag-history; run docker tag $ALPINE $N/tagged:2; run docker image history $N/tagged:2; run docker image inspect $N/tagged:2; expect Untagged docker rmi $N/tagged:2; end
 step volumes; run docker volume create $L $N-vol2; run docker volume inspect $N-vol2; expect $N-vol2 docker volume ls --filter label=dev.doze.s2=1; run docker volume rm $N-vol2; end
 step events; ( to 6 docker events --filter label=dev.doze.s2=1 > "$W/events.out" 2>&1 & ); sleep 1; run docker run --rm $L $ALPINE true; sleep 6; ran=$((ran+1)); for a in create start die destroy; do grep -q " $a " "$W/events.out" || fails="$fails | docker events: no '$a' event"; done; end
-step build-legacy; expect buildx sh -c "DOCKER_BUILDKIT=0 docker build $L -t $N/legacy:1 '$S/api' 2>&1; true"; end
+step build-legacy; DOCKER_BUILDKIT=0 run docker build $L -t $N/legacy:1 "$S/api"; expect built docker run --rm $L $N/legacy:1 cat /out.txt; docker rmi $N/legacy:1 > /dev/null 2>&1; end
 step buildx-container-driver; run docker buildx create --name $N-builder --driver docker-container --driver-opt image=public.ecr.aws/vend/moby/buildkit:buildx-stable-1 --bootstrap; end
 step build-buildkit-load; run docker buildx build --builder $N-builder --load -t $N/bk:1 "$S/api"; expect built docker run --rm $L $N/bk:1 cat /out.txt; end
 step build-output-local; run docker buildx build --builder $N-builder --output type=local,dest="$W/out-local" "$S/api"; ran=$((ran+1)); [ -f "$W/out-local/out.txt" ] || fails="$fails | --output type=local wrote no out.txt"; docker buildx rm $N-builder > /dev/null 2>&1; docker rmi $N/bk:1 > /dev/null 2>&1; end

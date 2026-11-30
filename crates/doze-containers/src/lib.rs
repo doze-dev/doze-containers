@@ -3,6 +3,7 @@
 #![recursion_limit = "256"]
 
 pub mod agent;
+pub mod build;
 pub mod client;
 pub mod config;
 pub mod control;

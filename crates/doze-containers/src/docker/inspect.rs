@@ -374,6 +374,10 @@ pub(crate) fn names(image: &ImageRecord) -> (Vec<String>, Vec<String>) {
     let mut tags = Vec::new();
     let mut digests = Vec::new();
     for name in &image.references {
+        // An intermediate image of a classic build has no name a client sees (Moby's `<none>`).
+        if crate::build::classic::is_intermediate(name) {
+            continue;
+        }
         let Ok(reference) = name.parse::<Reference>() else {
             continue;
         };

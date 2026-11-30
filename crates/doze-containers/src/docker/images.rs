@@ -113,7 +113,14 @@ fn history<F: Fs>(x: &mut Exchange<'_, F>, name: &str) -> Result<(), ApiError> {
         .map(|step| {
             let empty = step.get("empty_layer").and_then(Value::as_bool).unwrap_or(false);
             let size = if empty { 0 } else { layers.next().map_or(0, |l| l.image_bytes) };
-            json!({ "Id": "<missing>", "Created": 0, "CreatedBy": step.get("created_by").cloned().unwrap_or_else(|| json!("")),
+            // The step's time, as Docker shows it (seconds); 0 when the config has none.
+            let now = doze_dockerapi::parse::Timestamp::from_nanos(0);
+            let created = step
+                .get("created")
+                .and_then(Value::as_str)
+                .and_then(|t| doze_dockerapi::parse::parse_timestamp(t, now).ok())
+                .map_or(0, |t| t.secs);
+            json!({ "Id": "<missing>", "Created": created, "CreatedBy": step.get("created_by").cloned().unwrap_or_else(|| json!("")),
                 "Tags": null, "Size": size, "Comment": step.get("comment").cloned().unwrap_or_else(|| json!("")) })
         })
         .collect();
@@ -125,7 +132,11 @@ fn history<F: Fs>(x: &mut Exchange<'_, F>, name: &str) -> Result<(), ApiError> {
     x.json(200, &out)
 }
 
-fn list<F: Fs>(x: &mut Exchange<'_, F>, filters: &doze_dockerapi::Filters) -> Result<(), ApiError> {
+fn list<F: Fs>(
+    x: &mut Exchange<'_, F>,
+    filters: &doze_dockerapi::Filters,
+    intermediate_too: bool,
+) -> Result<(), ApiError> {
     let engine = x.engine;
     let wanted = |tags: &[String]| {
         let named = |want: &String| {
@@ -141,6 +152,8 @@ fn list<F: Fs>(x: &mut Exchange<'_, F>, filters: &doze_dockerapi::Filters) -> Re
     let all: Vec<Value> = engine
         .images()
         .iter()
+        // A classic build's intermediate images are listed with `-a` only, as Moby lists them.
+        .filter(|i| intermediate_too || !crate::build::classic::only_intermediate(i))
         .filter(|i| wanted(&inspect::names(i).0))
         .map(|i| inspect::image_summary(engine, i))
         .collect();
@@ -282,7 +295,7 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
     let engine = x.engine;
     match route {
         Route::ImageCreate(params) => pull(x, &params),
-        Route::ImageList(params) => list(x, &params.filters),
+        Route::ImageList(params) => list(x, &params.filters, params.all),
         Route::ImageInspect { name, .. } => {
             let image = engine.image(&name).map_err(api_error)?;
             x.json(200, &inspect::image(engine, &image))
