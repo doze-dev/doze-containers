@@ -8,6 +8,9 @@
 > afternoon's timing correlation with VM starts and stops stands as a correlation only. What follows is kept as the
 > record of the investigation and as a test worth running once (a VM start and stop must not disturb the host), not as a
 > known product bug.
+>
+> Overnight confirmation: the drops went on from about 02:30 to 03:15 and from 07:20 to 09:15 on 30 Nov with no NAT VM
+> of ours (no InternetSharing, no vmenet) at any point.
 
 Status: found 2026-11-29, likely cause identified, not yet reproduced on purpose. An engine design item for the macOS
 substrate (PLAN 4.3) and a gate for every build. Evidence: `target-mine/dnswatch/` in the `wt-cutover` worktree (a
