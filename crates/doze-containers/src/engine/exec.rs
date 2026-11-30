@@ -70,6 +70,8 @@ impl<F: Fs> Engine<F> {
             pid: 0,
             exit_code: None,
             detach_keys: Vec::new(),
+            made_ms: now_ms(),
+            stdin: true,
         };
         self.lock().execs.insert(id.clone(), state);
         Ok(id)
@@ -195,12 +197,16 @@ impl<F: Fs> Engine<F> {
             },
             Some(docker),
         );
-        // Old execs are forgotten: a client asks for an exec's exit code right after it ends or never.
+        // Old execs are forgotten, the oldest finished first, and never one made in the last minute: a client asks
+        // for an exec's exit code right after it ends. (It used to forget any finished one, and with 8 clients at
+        // once 40 % of them were told "No such exec instance" for their own exec.)
         while inner.execs.len() > 256 {
+            let minute_ago = now_ms().saturating_sub(60_000);
             let Some(oldest) = inner
                 .execs
                 .iter()
-                .find(|(_, e)| !e.running)
+                .filter(|(_, e)| !e.running && e.made_ms < minute_ago)
+                .min_by_key(|(_, e)| e.made_ms)
                 .map(|(k, _)| k.clone())
             else {
                 break;
@@ -241,11 +247,18 @@ impl<F: Fs> Engine<F> {
         self.lock().execs.get(exec).map(|e| e.ticket.clone())
     }
 
-    /// The keys that detach a client from an exec, set at its creation.
-    pub fn set_exec_detach_keys(&self, exec: &str, keys: Vec<u8>) {
+    /// The keys that detach a client from an exec, and whether it takes the client's input: set at its creation.
+    pub fn set_exec_attach(&self, exec: &str, keys: Vec<u8>, stdin: bool) {
         if let Some(state) = self.lock().execs.get_mut(exec) {
             state.detach_keys = keys;
+            state.stdin = stdin;
         }
+    }
+
+    /// Whether an exec takes its client's input.
+    #[must_use]
+    pub fn exec_takes_input(&self, exec: &str) -> bool {
+        self.lock().execs.get(exec).is_none_or(|e| e.stdin)
     }
 
     /// The same, read when the exec starts.

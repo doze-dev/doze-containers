@@ -51,9 +51,10 @@ def pids(pattern):
     return [int(p) for p in subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True).stdout.split()]
 
 def kill_daemon():
-    subprocess.run(["pkill", "-f", "doze-containersd"])
+    # Ours only: other sessions on this Mac run daemons and helpers of their own, with other run directories.
+    subprocess.run(["pkill", "-f", f"doze-containersd.*--run {RUN}( |$)"])
     for _ in range(200):
-        if not pids("doze-containersd"): return
+        if not pids(f"doze-containersd.*--run {RUN}( |$)"): return
         time.sleep(0.01)
 
 def admin(request):
@@ -75,7 +76,7 @@ def vm_footprint():
     return footprint_mb(status["pid"], status["vm_pid"]), status["footprint_bytes"] / 1048576
 
 def daemon_rss_mb():
-    pid = pids("doze-containersd")[0]
+    pid = pids(f"doze-containersd.*--run {RUN}( |$)")[0]
     return int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout) / 1024
 
 def gate(name, ok, detail):
@@ -95,7 +96,7 @@ def http(path, method="GET"):
 # ---- idle: nothing of ours runs
 dzc("pull", ALPINE); dzc("pull", PG)
 dzc("engine", "stop"); kill_daemon()
-ours = pids("doze-containersd") + pids("doze-vmm")
+ours = pids(f"doze-containersd.*--run {RUN}( |$)") + pids(f"doze-vmm --run {RUN}( |$)")
 gate("zero processes when idle", not ours, f"{len(ours)} processes of ours with the VM stopped and the daemon gone")
 
 # ---- cold, with no daemon either (the daemon is started by dzc, as launchd would start it)

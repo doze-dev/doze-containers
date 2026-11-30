@@ -8,7 +8,7 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
 use super::{Engine, fault, host};
-use crate::state::{ContainerRecord, Garbage, images};
+use crate::state::{ContainerRecord, Garbage};
 
 impl<F: Fs> Engine<F> {
     /// `container.remove`.
@@ -75,18 +75,22 @@ impl<F: Fs> Engine<F> {
             None if record.started_ms.is_some() => {
                 // Its writable layer is on the data disk of a VM that sleeps: released at the next wake.
                 let mut inner = self.lock();
-                let layers = inner
-                    .store
-                    .images
-                    .iter()
-                    .find(|i| i.digest == record.image_digest)
-                    .map(|i| {
-                        i.layers
-                            .iter()
-                            .map(|l| images::layer_file(&l.chain))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let layers = if record.layer_files.is_empty() {
+                    inner
+                        .store
+                        .images
+                        .iter()
+                        .find(|i| i.digest == record.image_digest)
+                        .map(|i| {
+                            i.layers
+                                .iter()
+                                .map(crate::state::LayerRecord::file_name)
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    record.layer_files.clone()
+                };
                 inner.store.garbage.push(Garbage {
                     id: id.clone(),
                     layers,

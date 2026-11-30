@@ -190,6 +190,7 @@ impl<F: Fs> Engine<F> {
             bound: Vec::new(),
             anonymous_volumes: anonymous.clone(),
             docker: spec.docker,
+            layer_files: Vec::new(),
         };
         inner
             .store
@@ -400,8 +401,14 @@ impl<F: Fs> Engine<F> {
         self.begin_service(id);
         let early = self.lock().early_exits.remove(&ticket.0);
         if let Some((code, oom)) = early {
-            self.exited(id, Some(ticket), code, oom);
-            return self.inspect(id);
+            // On a thread of its own, as an exit from the agent is: this start holds the container's lock, and
+            // an exit may need it (`--rm` removes the container). Taken here, it deadlocked (`dzc run --rm`,
+            // 41 minutes, 14:21).
+            let (engine, owner, ticket) = (Arc::clone(self), id.to_owned(), ticket.clone());
+            let _ = std::thread::Builder::new()
+                .name("exit".into())
+                .stack_size(512 * 1024)
+                .spawn(move || engine.exited(&owner, Some(&ticket), code, oom));
         }
         Ok(record.clone())
     }
@@ -448,6 +455,47 @@ impl<F: Fs> Engine<F> {
         Ok((record, generation))
     }
 
+    /// The container's root in the guest (its layers mounted, its writable layer made), if the agent does not hold
+    /// it already: before a start, and before `docker cp` into a container that was created and never started.
+    pub(crate) fn prepare_root(
+        &self,
+        agent: &Arc<dyn Agent>,
+        record: &ContainerRecord,
+        image: &ImageRecord,
+    ) -> Result<(), Fault> {
+        if self.lock().held.contains(&record.id) {
+            return Ok(());
+        }
+        let files: Vec<String> = image
+            .layers
+            .iter()
+            .map(crate::state::LayerRecord::file_name)
+            .collect();
+        let layers = files
+            .iter()
+            .map(|f| LayerSource::File {
+                path: format!("/layers/{f}"),
+            })
+            .collect();
+        // Recorded before the guest is asked: from now on these files stay on the Mac while the record does.
+        {
+            let mut inner = self.lock();
+            if let Some(mut stored) = inner.store.containers.get(&record.id).cloned()
+                && stored.layer_files != files
+            {
+                stored.layer_files.clone_from(&files);
+                inner.store.put_container(stored, false).map_err(host)?;
+            }
+        }
+        agent.call(Op::Prepare {
+            container: record.id.clone(),
+            layers,
+            read_only: record.request.read_only_rootfs,
+        })?;
+        self.lock().held.insert(record.id.clone());
+        Ok(())
+    }
+
     /// Prepare (if the agent does not hold the root already), the volumes, then `start`.
     fn launch(
         &self,
@@ -457,21 +505,7 @@ impl<F: Fs> Engine<F> {
         plan: RunPlan,
     ) -> Result<(StreamTicket, u32), Fault> {
         let id = &record.id;
-        if !self.lock().held.contains(id) {
-            let layers = image
-                .layers
-                .iter()
-                .map(|l| LayerSource::File {
-                    path: format!("/layers/{}", images::layer_file(&l.chain)),
-                })
-                .collect();
-            agent.call(Op::Prepare {
-                container: id.clone(),
-                layers,
-                read_only: record.request.read_only_rootfs,
-            })?;
-            self.lock().held.insert(id.clone());
-        }
+        self.prepare_root(agent, record, image)?;
         self.stage("root prepared (layers mounted)");
         self.guest_volumes(agent, &record.request)?;
         let generation = self.lock().runtime.get(id).map_or(0, |r| r.generation) + 1;

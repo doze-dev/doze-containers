@@ -9,6 +9,7 @@
 //! dzc events [--since SEQ] | df | volume create NAME | volume ls | volume rm NAME
 //! dzc engine status|wake|stop
 //! dzc launch -- COMMAND...     runs COMMAND with DOCKER_HOST set to the engine's Docker socket
+//! dzc launch --docker-socket   starts the engine if it is not running and prints its Docker socket as DOCKER_HOST takes it
 //! ```
 //!
 //! The directories come from `DOZE_CONTAINERS_DATA`, `DOZE_CONTAINERS_RUN` and `DOZE_CONTAINERS_ASSETS`. If no
@@ -482,6 +483,16 @@ fn main() -> ExitCode {
             return ExitCode::from(64);
         }
     };
+    if name == "launch" && rest.first().is_some_and(|a| a == "--docker-socket") {
+        // `export DOCKER_HOST=$(dzc launch --docker-socket)`: the daemon is made to answer, then its Docker
+        // socket is printed in the form DOCKER_HOST takes.
+        if let Err(why) = connect(&dirs) {
+            eprintln!("dzc: {why}");
+            return ExitCode::from(125);
+        }
+        println!("unix://{}", dirs.run.join("docker.sock").display());
+        return ExitCode::SUCCESS;
+    }
     if name == "launch" {
         let rest: Vec<&String> = rest.iter().skip_while(|a| *a == "--").collect();
         let Some((program, arguments)) = rest.split_first() else {

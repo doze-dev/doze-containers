@@ -27,7 +27,7 @@ def sh(*a, timeout=120):
     except subprocess.TimeoutExpired: return subprocess.CompletedProcess(a, 124, "", "timeout")
 def daemon_up(): return sh(env["DZC"], "engine", "status").returncode == 0
 def pid(): 
-    out = subprocess.run(["pgrep", "-f", "doze-containers[d]"], capture_output=True, text=True).stdout.split()
+    out = subprocess.run(["pgrep", "-f", "doze-containers[d] .*--run " + env["DOZE_CONTAINERS_RUN"] + "( |$)"], capture_output=True, text=True).stdout.split()
     return int(out[0]) if out else None
 def watch():
     p = pid(); rss = fds = 0
@@ -45,7 +45,7 @@ def hit():
         s = socket.create_connection(("127.0.0.1", PORT), timeout=5); s.sendall(b"GET / HTTP/1.0\r\n\r\n"); ok = s.recv(1) == b"H"; s.close(); return ok
     except Exception: return False
 env["DOZE_CONTAINERS_DAEMON_ARGS"] = env_daemon
-subprocess.run(["pkill", "-f", "doze-containers[d]"]); time.sleep(1)
+subprocess.run(["pkill", "-f", "doze-containers[d] .*--run " + env["DOZE_CONTAINERS_RUN"] + "( |$)"]); time.sleep(1)
 daemon_up(); sh("docker", "rm", "-f", N)
 for c in sh("docker", "ps", "-aq", "--filter", "label=doze.soak=1").stdout.split(): sh("docker", "rm", "-f", c)
 print("start:", watch(), flush=True)
@@ -113,4 +113,4 @@ print(f"3. containers left by cut-short runs: {len(left)} (removed: {len(left) -
 print("end:", watch())
 ok = failed == 0 and counts["recover_failed"] == 0 and not after and status["running"] == 0 and not listening
 print("SOAK:", "ok" if ok else "PROBLEMS")
-subprocess.run(["pkill", "-f", "doze-containers[d]"])
+subprocess.run(["pkill", "-f", "doze-containers[d] .*--run " + env["DOZE_CONTAINERS_RUN"] + "( |$)"])

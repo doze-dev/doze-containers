@@ -150,11 +150,12 @@ impl<F: Fs> Exchange<'_, F> {
         self.begun = true;
         let upgrade = self.head.upgrade();
         let (stream, early) = self.conn.take()?.hijack(upgrade, content_type).ok()?;
-        let reader = std::io::Cursor::new(early).chain(stream.try_clone().ok()?);
-        let closing = stream.try_clone().ok()?;
-        let close: crate::streams::Closer =
-            Box::new(move || drop(closing.shutdown(std::net::Shutdown::Both)));
-        Some((Box::new(Closing(stream)), Box::new(reader), close))
+        let label = format!(
+            "{} {}",
+            self.head.method,
+            self.head.target.split('?').next().unwrap_or_default()
+        );
+        split_hijacked(stream, early, label)
     }
 
     /// The request's body as JSON of a type; an empty body is the type's default.
@@ -169,6 +170,62 @@ pub(crate) type Hijacked = (
     Box<dyn Read + Send>,
     crate::streams::Closer,
 );
+
+/// A taken-over connection as its three parts: the way to the client, the way from it, and what closes it.
+///
+/// macOS does not send the end to a client that has already half-closed its side when the connection is shut down
+/// while another descriptor of it is open (`shutdown` fails with ENOTCONN and the peer reads nothing). So no read
+/// of the client blocks without a bound: each waits at most a second, and once the connection is closed (`done`)
+/// the reader gives the end, its thread lets its descriptor go, and the last descriptor closing ends the
+/// connection for the client. (2,000 execs 8 at a time without the bound: 6 hung until their CLI was killed.)
+pub(crate) fn split_hijacked(
+    stream: UnixStream,
+    early: Vec<u8>,
+    label: String,
+) -> Option<Hijacked> {
+    crate::streams::trace(&label, "hijacked");
+    // (`DOZE_CONTAINERS_UNBOUNDED_READS` takes the bound away: only to reproduce the hang it prevents.)
+    if std::env::var_os("DOZE_CONTAINERS_UNBOUNDED_READS").is_none() {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+    }
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reader = std::io::Cursor::new(early).chain(Bounded {
+        inner: stream.try_clone().ok()?,
+        done: Arc::clone(&done),
+    });
+    let closing = stream.try_clone().ok()?;
+    let close: crate::streams::Closer = Box::new(move || {
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::streams::trace(&label, "closed both ways");
+        drop(closing.shutdown(std::net::Shutdown::Both));
+    });
+    Some((Box::new(Closing(stream)), Box::new(reader), close))
+}
+
+/// A hijacked connection's reading side: a read that times out is tried again until the connection is closed,
+/// then it is the end.
+struct Bounded {
+    inner: UnixStream,
+    done: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Read for Bounded {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.done.load(std::sync::atomic::Ordering::Relaxed) {
+                return Ok(0);
+            }
+            match self.inner.read(buf) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                other => return other,
+            }
+        }
+    }
+}
 
 /// A hijacked connection's writing side: when the handler lets go of it, the client sees the end of the stream.
 struct Closing(UnixStream);

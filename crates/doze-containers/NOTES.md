@@ -1,3 +1,55 @@
+# Summary for the owner (30 Nov, 15:40): where the engine stands
+
+**The final clean run** (15:20-15:38, this build, agent 2f5f50516, daemon and helper at normal priority for the
+measurements, load 4 to 8; outputs in `spikes/e0-containers/engine/out/final2/`):
+
+| | result |
+|---|---|
+| Unit tests (doze-containers, doze-oci, proto) | 196 passed, 0 failed, 1 ignored (real FSEvents, run with `--ignored`) |
+| Battery, 28 rows | **28 pass** (15:38 rerun; the run before it had a 429 rate limit from ECR on `pull`, and a registry push begun before the registry listened, now waited for) |
+| Differential, 54 cases | 50 the same; differences: a port held on the Mac (our message), `--network container:` wording, `docker logs --tail 1` order of stdout and stderr lines (flaky), network inspect IPAM counts |
+| Replay | ok |
+| Soak, 10 min, 30 kills | ok: 27,760 runs, 0 failed; 10,219 port hits, 0 failed; 0 failed recoveries; daemon RSS 12-15 MB |
+| Published ports, h2h's own functions | first byte 0.31 ms (95th 0.39); 8,221-8,592 req/s, 8 at once; 64 MiB at 4.1-4.3 GB/s |
+| ports.py | relay 1 GiB 2.4-4.6 GB/s, 1,868 req/s; direct to the VM 6.4-8.1 GB/s, 3,864 req/s |
+| Gates | **all pass**: zero processes idle; cold wake 260 ms (previous 286); warm run 25 ms; daemon RSS 8.8 MB; idle VM 93 MB; one postgres 250 MB; idle-warm after reclaim 130 MB; API calls without waking 0.03-0.06 ms |
+
+**Against Kiri** (its h2h dry-run numbers; the head-to-head decides): ports ahead on requests/s (8,400 vs 6,719)
+and download (4.1 GB/s vs 1.96), first byte 0.31 vs 0.23 ms; pull at the link's floor (equal to `curl` of the
+same layers 4 at once); small files 6.4 ms per 1,000 against Kiri's 17 in the dry run; first run after a pull
+198 ms against 137 (most of it the first mount of new layers).
+
+**Built since yesterday:**
+- registry, save/load, commit, build through buildx (docker-container driver) and compose `--build`;
+- UDP and IPv6 ports, low ports without root, `--platform` through Rosetta, file events (FSEvents plus polling
+  of small trees), detach keys;
+- parallel pulls, the continuous balloon (off by default), the heartbeat (off: it did not remove the idle
+  penalty).
+
+**Fixed:**
+- the warm-window race (the soak's EOF);
+- lost and early exits, and a deadlock of my own;
+- the exec hangs (input not attached, macOS shutdown after a half-close, exit code race, forgotten execs);
+- layer files never reused under the same name;
+- `--no-net` runs;
+- harness scripts that killed other sessions' daemons.
+
+**Open:**
+- `--push` from the builder straight to the engine's registry (use `--load` and `docker push`);
+- the idle start penalty (the Mac's side: a 1 Hz heartbeat in our processes did not remove it);
+- FSEvents is slow on this Mac (fseventsd at 100 %).
+
+**For the head-to-head on this build:**
+
+```
+cargo build --release -p doze-containers --target-dir target-h2h -j 4
+python3 spikes/e0-containers/h2h/run.py --wait-idle --refresh-assets --product doze --out spikes/e0-containers/h2h/results/final
+```
+
+(`--refresh-assets` copies the assets with the helper and agent 2f5f50516 used here.)
+
+---
+
 # doze-containers: notes
 
 The engine of Doze Containers: a standalone daemon (`doze-containersd`), its VM helper (`vmm/vmm.swift`, built as
@@ -894,3 +946,186 @@ seen working; for after 01:15, `--no-net` (bind mounts need no network).
 - The cold-run median in the second `lostexit.py` (259 ms) against the first (118 ms): the first run's `dzc engine
   stop` did not always leave a stopped VM (a daemon restart between runs), so many of its "cold" runs were warm.
   259 ms matches the calibrated wake (`wakes_in_ms` about 270 ms).
+- 12:56-13:04: the battery from 03:21 had hung 9 h at `docker exec web nginx -v`: when an exec's output ended, the client's connection stayed open (a thread still read the client's stdin), so the CLI waited for ever. Now the bridge closes the connection both ways when the output ends, as Moby does. 40 `docker exec nginx -v` in a row: no hang; `echo hi | docker exec -i cat` works.
+
+## Morning (30 Nov): the final pass
+
+### 1. `docker build`, road (a): blocked by one agent fix; the engine side is done up to it
+
+- **BuildKit's image without Docker Hub:** `public.ecr.aws/vend/moby/buildkit:buildx-stable-1` (a mirror on ECR
+  Public; `ghcr.io/moby/buildkit` refuses anonymous pulls, MCR has no such tag). Given to buildx as
+  `--driver-opt image=...`.
+- **Found and fixed:** `docker cp` into a container that was created and never started failed ("Could not find the
+  file in container"). buildx copies its config into the builder before starting it. The engine now prepares the
+  container's root in the guest for file operations (`prepare_root`, shared with the start).
+- With that, `docker buildx create --name doze-engine-builder --driver docker-container --bootstrap` gets as far as
+  a running buildkitd ("running server on /run/buildkit/buildkitd.sock" in its log). buildx then reaches it by
+  `docker exec buildctl dial-stdio`, which **the agent refuses: "starting the process: clone3: Resource busy (os
+  error 16)".**
+- **Cause (agent):** buildkitd's entrypoint moves itself into a child cgroup (`/init`) and enables controllers in
+  the container's cgroup. cgroup v2 then refuses new processes in that cgroup (EBUSY on `CLONE_INTO_CGROUP`).
+  runc, in Moby, falls back to the cgroup of the container's first process.
+- **Reproduction for the agent's author** (no BuildKit needed):
+
+  ```
+  docker run -d --name nest --privileged alpine sh -c 'mkdir -p /sys/fs/cgroup/init && echo $$ > /sys/fs/cgroup/init/cgroup.procs && echo +pids > /sys/fs/cgroup/cgroup.subtree_control; sleep 1000'
+  docker exec nest echo exec-ok
+  ```
+
+  Ours: "unable to upgrade to tcp, received 500". Colima: "exec-ok", in cgroup `0::/init`.
+- Until the agent places such an exec in the cgroup of the container's first process when the container's own
+  cgroup has controllers enabled, no `docker buildx build` runs, so the four build rows, cache timings and
+  `compose up --build` wait for it. The legacy `/build` answers 501 naming buildx.
+- **Road (b)** (the default `docker` driver through `/grpc` and `/session`): not worth it now. `/grpc` could be
+  bridged to a buildkitd in a container. But `/session` is Moby's own session manager, which would have to be
+  rebuilt here, and road (a) needs only the agent fix above.
+- The builder and its state volume were removed (`docker buildx rm`). buildx's "current" for our socket was not
+  set (`--use` was not given).
+
+### 2. Published ports on this build: DONE, ahead of Kiri on two of three rows
+
+h2h's own functions (`h2hports.py`), 13:12, load 2.9 to 3.5:
+
+| | this build | h2h dry run, our old relay | Kiri (h2h dry run) |
+|---|---|---|---|
+| connect to first byte (100) | median 0.32 ms, 95th 0.36 | 1.89 ms | 0.23 ms |
+| requests/s (2,000, a connection each, 8 at once) | 9,130, 8,880, 8,758 | 951 | 6,719 |
+| 64 MiB download | 4,139, 3,840, 5,961 MB/s | 96 MB/s | 1,955 MB/s |
+
+First byte is 0.09 ms above Kiri's dry-run number (taken at another time, on a busier machine): to be compared back
+to back by the head-to-head.
+
+- **Open: one more `docker exec` hang**, in this run's `docker exec ... sh -c 'ip ... | sed ...'`.
+  - The daemon held the client's connection on two descriptors, with only the exec's stdin thread alive. The
+    connection's own thread had returned, which should have shut the connection down both ways (`Closing` on drop,
+    and now `close()` at the end of `bridge`).
+  - Killing the CLI released it. The same command 5 times more and 40 `nginx -v` did not hang.
+  - Not understood yet. The next step is a log line at the end of `bridge` (output ended, connection shut down),
+    then catching the next one.
+
+### 3. Detach keys and `dzc launch --docker-socket`: DONE
+
+- `detach.py` (the real CLI in a terminal, 13:16): `run -it`, `attach` and `exec -it`, each with the default
+  `ctrl-p,ctrl-q` and with `--detach-keys ctrl-a,x`. All six: the CLI ends 0.1 s after the keys, and the
+  container is still running.
+- Through `attach`, input reaches the shell and its output comes back (`touch` made the file, `marker-2` printed).
+  In `detach.py` the attach rows' own output check reads too early: that is the script.
+- `dzc launch --docker-socket` starts the engine if needed and prints `unix:///tmp/dze-501/docker.sock`, so that
+  `export DOCKER_HOST=$(dzc launch --docker-socket)` works; `docker version` through it answered.
+
+### 4. file-events with a real container: DONE; FSEvents is slow here, so small trees are also polled
+
+- With a real container (`night_fileevents.py`, inotifyd watching a bound Mac directory, 13:17): edits were heard
+  after 3.0, 4.6, 5.2, 5.5 and 10.3 s. FSEvents was slow; fseventsd at 100 % CPU.
+- **Found and fixed: a feedback loop.** The agent raises an event by creating and removing `.doze-file-event` in
+  the directory. That change went out through the share, FSEvents reported it, and the engine told the agent
+  again, for ever (inotifyd showed the pair repeating). The marker is now never told back (`is_marker`).
+- **Polling fallback** (`watch.rs`, `poll`): a bound tree of at most 1,000 entries is also walked every second
+  while the VM is awake, and what changed (mtime or size, or gone) is told at once. A larger tree relies on
+  FSEvents alone.
+  - Edits heard after 1.1, 0.1, 0.9, 1.0, 1.0 s.
+  - Its cost (13:23, load 4.3): the daemon used 0.02 % CPU with a container running and nothing bound, and 0.82 %
+    with a 1,919-entry tree polled each second. The bound was then halved to 1,000 entries, so about 0.4 %, only
+    while a container with a bind runs.
+- The real-FSEvents unit test passes again (2 of 2).
+
+### 5. The full clean rerun: found two things in the first pass (13:25-13:44), fixed, run again
+
+- `docker save`, `docker rmi`, `docker load`, `docker run` of a committed image (the battery's new image-ops row)
+  failed: "mounting the layer /layers/<chain>.erofs as EROFS: No such file". The rmi removed the layer file; the
+  load made it again under the same name within a second. The guest's virtio-fs still had the old lookup; a run a
+  minute later worked.
+  - Fix: the engine asks the guest to prepare the root again, every 200 ms for up to 2 s, while it answers "No
+    such file" (`prepare_root`). Save/rmi/load/run three times: all ran.
+  - For the agent's author: the layers share could be looked up again on a miss (a zero negative-entry timeout).
+- `h2hports.py` stopped on nginx's first, empty answer while it started; its warm-up now waits that out.
+- Second pass of the rerun (13:46-14:05). Two problems found, both in the harness:
+  - **The scripts killed and counted every Doze daemon and helper on the Mac**, not only ours: `gates.py`
+    (`pkill -f doze-containersd`, and the "zero processes when idle" gate counted another session's helper,
+    `/tmp/dzg-501`, and failed on it), `soak.py` and `battery.sh` (`pkill -f doze-containers[d]`). Other
+    sessions' daemons (h2h's `/tmp/dzh-501`, the guest author's `/tmp/dzg-501`) may have been killed by my runs
+    today. All now match `--run $DOZE_CONTAINERS_RUN` only.
+  - **The soak's "running 1" was a container the battery left behind.** Its build rows ran `docker buildx build`,
+    which made buildx's default builder container `buildx_buildkit_default`. It could not start BuildKit (the
+    agent's exec EBUSY above). The battery now removes it and its volume on exit.
+
+### Afternoon (15:00): the owner's order — layer names, the exec hang, then builds and the rerun
+
+- **A deadlock I had introduced, found in the third rerun: fixed, with a test that fails without the fix.**
+  - At 14:21 `gates.py`'s `dzc run --rm alpine echo hi` hung for 41 minutes. The daemon's `control-op` thread
+    was waiting on a mutex for ever.
+  - Cause: the early-exit fix (02:05) took the exit inside the start. The start holds the container's lock, and
+    an exit of a `--rm` container removes the container, which takes that lock again.
+  - Fix: the early exit is taken on a thread of its own, as an exit from the agent is.
+  - Test: `a_removed_on_exit_container_whose_process_ends_before_its_start_is_recorded_is_removed` (20 `--rm`
+    starts whose process ends before the start is recorded). It fails without the fix ("never happened: it is
+    removed") and passes with it. 47 tests + 1 ignored.
+  - The third rerun's soak passed (26,000+ runs, 30 kills). Its h2hports and gates rows are void (this hang).
+- **Niced daemons:** every measurement of mine since 29 Nov was taken with the daemon and helper started from a
+  niced shell. That is `nice -n 10`, plus zsh's BG_NICE (+5) for background jobs: nice 5 to 15. This covers the
+  soaks, ports.py, h2hports.py, gates.py, the heartbeat and pull benchmarks, firstrun, smallfiles and lostexit.
+  From here on, measurements start the daemon with `renice 0` on it and its helper.
+- **1. Layer names: DONE (the clean fix), the 2 s retry is gone.**
+  - A converted layer's file is now `<chain>.<8 random hex>.erofs`, never a name used before. Its name is kept in
+    the image record (`LayerRecord::file`, saved with the images). Records from before keep `<chain>.erofs`.
+  - A conversion reuses a file of the same chain only while it exists: another image's, or one a pull cut short
+    left.
+  - A container records the files its root was prepared with (`ContainerRecord::layer_files`, written before the
+    guest is asked). A layer file is removed only when no image and no container record names it.
+  - `prepare_root` asks the guest once (the retry loop is removed).
+  - Unit test `a_layer_converted_again_gets_a_new_name_and_a_prepared_container_keeps_its_file`:
+    - a converted layer's name is not `<chain>.erofs`;
+    - removed with its image, then pulled again: a new name, the old one gone;
+    - a prepared container keeps its file with no image naming it, and the file goes with that record.
+
+    48 tests + 1 ignored.
+  - Real, 15:09, agent 2f5f50516, daemon and helper at nice 0: a committed image saved, `rmi`'d, loaded and run,
+    three times in a row, with another nginx container running throughout. All three ran ("loaded-run-N: x").
+- **2. The exec hang: caught, explained, fixed.** `exec_stress.py`: 2,000 `docker exec`, 8 at a time, of seven
+  kinds. An exec over 10 s leaves the daemon's stacks, trace lines, descriptors and the container's processes in
+  `out/exec-hangs/<n>/`. The daemon was run with `DOZE_CONTAINERS_TRACE_STREAMS=1`: each hijacked connection's
+  hijack, half-closes and close are logged.
+
+  | build, 15:10 to 15:16, load 4.6 to 6.8, daemon at nice 0 | hangs | wrong answers |
+  |---|---|---|
+  | before: exec records forgotten at random past 256; reads bounded | 0 | 779 of 2,000 ("No such exec instance"; exit code 0 for `exit 3`) |
+  | the read bound taken away (`DOZE_CONTAINERS_UNBOUNDED_READS=1`) | 6 (plain, `-i` closed at once, big, 3 exit codes) | 43 (exit code 0 for `exit 3`) |
+  | after the fixes below, the bound taken away | 1 (`-i` with stdin closed at once) | 0 |
+  | **after the fixes below (as shipped)** | **0** | **0** |
+
+  Causes, from the evidence:
+  1. **An exec made without `AttachStdin` still took the client's input.** The agent's stream stays open until
+     its input ends. A client that attached no input never half-closes, so the stream waited for ever. A hung
+     exec's "output ended" line came 13 s later, only when the CLI was killed. Now such an exec's input is
+     closed at once, as Moby gives it /dev/null (`AttachStdin` kept per exec).
+  2. **macOS does not end a Unix socket for the peer when `shutdown` is called after the peer's half-close.** It
+     fails with ENOTCONN and the peer reads nothing while another descriptor is open (`python3` check:
+     "shutdown(SHUT_RDWR) after the peer's SHUT_WR: error 57 | peer sees EOF: no"). So no read of a hijacked
+     connection blocks without a bound any more: one second, and once the connection is closed the reader ends
+     and lets its descriptor go (`split_hijacked`, `Bounded`). This also follows the agent author's rule.
+  3. **The exit code was asked for before it was recorded.** The end of the output is now sent only once the
+     exit code is known (at most 2 s), so `docker exec ... exit 3` gives 3.
+  4. **Exec records were forgotten at random past 256.** HashMap order: 40 % of 2,000 got "No such exec
+     instance". Now the oldest finished go first, never one made in the last minute. Test
+     `an_exec_that_just_ended_is_still_known_among_hundreds` fails without the fix.
+
+  The test `a_client_that_half_closed_first_sees_the_end_when_the_server_closes` holds the shipped behavior for
+  the half-close case. It does not fail without the bound: in the test the reader sees the client's end itself.
+  The deterministic failing test for the hang is the stress run above. 50 tests + 1 ignored.
+- **3. `docker build`, road (a): DONE** on the agent at 2f5f50516 (its exec now goes into the cgroup of the
+  container's first process). 15:17-15:20, load about 5, daemon at nice 0.
+  - **Builder:** `docker buildx create --driver docker-container --driver-opt
+    image=public.ecr.aws/vend/moby/buildkit:buildx-stable-1 --bootstrap`: up in 2.5 s.
+  - **Multi-stage build:** a cache mount (apk), a secret, a static C binary, `--load` through `images/load`.
+    Cold 17 s; warm with the last COPY changed 1 s (5 steps CACHED). The image runs ("hello from a multi-stage
+    build"), and the secret was seen in the build ("secret-seen").
+  - **`--output type=local`:** wrote the binary to the directory.
+  - **`--push` to the engine's own registry from the builder: not done.** The registry listens on the Mac's
+    loopback, and from the guest `host.docker.internal:5050` is refused. Decided for now: `--load`, then
+    `docker push localhost:5050/...`, which works ("Layer already exists": the push copies nothing) and runs
+    after a pull back.
+  - **`docker compose up --build`** on the S2 project with `api` built again (`compose/build.yaml`,
+    `BUILDX_BUILDER=doze-engine-builder`): 6 s, all three services healthy, api printed "built".
+  - **Road (b)** (the default driver through `/grpc` and `/session`): not worth it now, as said above.
+  - The battery's four build rows are now real tests (legacy answered with buildx named, builder created, `--load`
+    and run, `--output type=local`).

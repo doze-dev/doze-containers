@@ -7,7 +7,7 @@
 here=$(cd "$(dirname "$0")" && pwd); source "$here/env.sh"
 # The daemon exits when idle and the Docker CLI cannot start it (in the product launchd holds the socket): for the
 # length of this script it is told to stay.
-pkill -f "doze-containers[d]"; while pgrep -f "doze-containers[d]" > /dev/null; do sleep 0.05; done   # SIGTERM is a clean exit: wait for it
+pkill -f "doze-containers[d] .*--run $DOZE_CONTAINERS_RUN( |$)"; while pgrep -f "doze-containers[d] .*--run $DOZE_CONTAINERS_RUN( |$)" > /dev/null; do sleep 0.05; done   # SIGTERM is a clean exit: wait for it
 export DOZE_CONTAINERS_DAEMON_ARGS="--idle-exit-secs never"
 "$DZC" engine status > /dev/null || exit 1
 PTY="python3 $here/withpty.py"   # script(1) needs a terminal on its standard input, which a harness does not have
@@ -34,10 +34,12 @@ end() {
   else printf '%-30s %-8s %s\n' "$cur" FAIL "$fails"; printf '%s\tFAIL\t\t%s\n' "$cur" "$fails" >> "$out"; fi
 }
 cleanup() {
-  for c in $(docker ps -aq --filter label=dev.doze.s2=1) $N-web $N-a $N-a2 $N-reg; do docker rm -f -v "$c" > /dev/null 2>&1; done
+  for c in $(docker ps -aq --filter label=dev.doze.s2=1) $N-web $N-a $N-a2 $N-reg buildx_buildkit_default; do docker rm -f -v "$c" > /dev/null 2>&1; done
+  docker volume rm buildx_buildkit_default_state > /dev/null 2>&1
   docker volume rm $N-vol $N-vol2 > /dev/null 2>&1; docker network rm $N-net > /dev/null 2>&1; docker rmi $N/tagged:2 localhost:15000/$N/alpine:1 localhost:5050/$N/alpine:2 > /dev/null 2>&1
 }
 cleanup
+trap cleanup EXIT
 NET="container networking in the engine (the agent's bridge, DNS and published ports are being built)"
 
 step basics; run docker version; run docker info; run docker ps -a; run docker images; to 25 docker system df > "$W/out.last" 2>&1; run docker network ls; run docker volume ls; end
@@ -59,11 +61,11 @@ step image-ops ""; run docker export -o "$W/web.tar" $N-web; run docker commit $
 step image-ops-tag-history; run docker tag $ALPINE $N/tagged:2; run docker image history $N/tagged:2; run docker image inspect $N/tagged:2; expect Untagged docker rmi $N/tagged:2; end
 step volumes; run docker volume create $L $N-vol2; run docker volume inspect $N-vol2; expect $N-vol2 docker volume ls --filter label=dev.doze.s2=1; run docker volume rm $N-vol2; end
 step events; ( to 6 docker events --filter label=dev.doze.s2=1 > "$W/events.out" 2>&1 & ); sleep 1; run docker run --rm $L $ALPINE true; sleep 6; ran=$((ran+1)); for a in create start die destroy; do grep -q " $a " "$W/events.out" || fails="$fails | docker events: no '$a' event"; done; end
-step build-legacy "BuildKit run as a container (needs container networking); the legacy builder is not planned"; DOCKER_BUILDKIT=0 run docker build $L -t $N/legacy:1 "$S/api"; end
-step build-buildkit-docker-driver "BuildKit run as a container (needs container networking)"; run docker buildx build --load -t $N/bk:1 "$S/api"; end
-step build-output-local "BuildKit run as a container (needs container networking)"; run docker buildx build --output type=local,dest="$W/out-local" "$S/api"; end
-step buildx-container-driver "container networking (the builder container must reach registries) and docker cp"; run docker buildx create --name $N-builder --driver docker-container --bootstrap; docker buildx rm $N-builder > /dev/null 2>&1; end
-step registry-push; run docker run -d --name $N-reg $L -p 15000:5000 $REGISTRY; sleep 2; run docker tag $ALPINE localhost:15000/$N/alpine:1; run docker push localhost:15000/$N/alpine:1; run docker rmi localhost:15000/$N/alpine:1; run docker pull localhost:15000/$N/alpine:1; expect pushed-and-pulled docker run --rm localhost:15000/$N/alpine:1 echo pushed-and-pulled; run docker tag $ALPINE localhost:5050/$N/alpine:2; expect "Layer already exists" docker push localhost:5050/$N/alpine:2; run docker rmi localhost:5050/$N/alpine:2; expect from-our-own docker run --rm localhost:5050/$N/alpine:2 echo from-our-own; end
+step build-legacy; expect buildx sh -c "DOCKER_BUILDKIT=0 docker build $L -t $N/legacy:1 '$S/api' 2>&1; true"; end
+step buildx-container-driver; run docker buildx create --name $N-builder --driver docker-container --driver-opt image=public.ecr.aws/vend/moby/buildkit:buildx-stable-1 --bootstrap; end
+step build-buildkit-load; run docker buildx build --builder $N-builder --load -t $N/bk:1 "$S/api"; expect built docker run --rm $L $N/bk:1 cat /out.txt; end
+step build-output-local; run docker buildx build --builder $N-builder --output type=local,dest="$W/out-local" "$S/api"; ran=$((ran+1)); [ -f "$W/out-local/out.txt" ] || fails="$fails | --output type=local wrote no out.txt"; docker buildx rm $N-builder > /dev/null 2>&1; docker rmi $N/bk:1 > /dev/null 2>&1; end
+step registry-push; run docker run -d --name $N-reg $L -p 15000:5000 $REGISTRY; for i in $(seq 1 100); do curl -s -m 1 -o /dev/null http://127.0.0.1:15000/v2/ && break; sleep 0.2; done; run docker tag $ALPINE localhost:15000/$N/alpine:1; run docker push localhost:15000/$N/alpine:1; run docker rmi localhost:15000/$N/alpine:1; run docker pull localhost:15000/$N/alpine:1; expect pushed-and-pulled docker run --rm localhost:15000/$N/alpine:1 echo pushed-and-pulled; run docker tag $ALPINE localhost:5050/$N/alpine:2; expect "Layer already exists" docker push localhost:5050/$N/alpine:2; run docker rmi localhost:5050/$N/alpine:2; expect from-our-own docker run --rm localhost:5050/$N/alpine:2 echo from-our-own; end
 step compose-up; cd "$here/compose"; run docker compose up -d --wait; run docker compose ps; run docker compose logs --no-color --tail 3; run docker compose exec -T web nginx -v; run docker compose top; run docker compose images; expect 200 curl -s -m 5 -o /dev/null -w "%{http_code}" http://127.0.0.1:18089/; end
 step compose-run-profile; expect "tool ran" docker compose --profile tools run --rm tool; to 4 docker compose events > "$W/out.last" 2>&1; run docker compose stop; run docker compose start; run docker compose restart api; end
 step compose-down; run docker compose --profile tools down -v --remove-orphans; cd "$here"; end

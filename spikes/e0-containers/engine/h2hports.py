@@ -15,7 +15,7 @@ sh("docker", "run", "-d", "--name", N, "-p", f"{PORT}:80", "public.ecr.aws/nginx
 for _ in range(100):
     try:
         first_byte_ms(PORT); break
-    except OSError:
+    except (OSError, RuntimeError):
         time.sleep(0.1)
 sh("docker", "exec", N, "sh", "-c", "dd if=/dev/zero of=/usr/share/nginx/html/big bs=1M count=64 2>/dev/null")
 vm = sh("docker", "exec", N, "sh", "-c", "ip -4 addr show eth0 | sed -n 's/.*inet \\([0-9.]*\\).*/\\1/p'").stdout.strip()

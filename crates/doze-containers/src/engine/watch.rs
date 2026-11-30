@@ -49,6 +49,7 @@ impl<F: Fs> Engine<F> {
                 return;
             }
             let (tx, rx) = channel::<PathBuf>();
+            let polled = tx.clone();
             let made = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 if let Ok(event) = event
                     && matches!(
@@ -56,7 +57,7 @@ impl<F: Fs> Engine<F> {
                         EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
                     )
                 {
-                    for path in event.paths {
+                    for path in event.paths.into_iter().filter(|p| !is_marker(p)) {
                         let _ = tx.send(path);
                     }
                 }
@@ -76,6 +77,11 @@ impl<F: Fs> Engine<F> {
             if spawned.is_err() {
                 return;
             }
+            let engine = Arc::downgrade(self);
+            let _ = std::thread::Builder::new()
+                .name("file-poll".into())
+                .stack_size(256 * 1024)
+                .spawn(move || poll(&engine, &polled));
             watch.watcher = Some(watcher);
         }
         let Watch { watcher, watched } = &mut *watch;
@@ -92,6 +98,89 @@ impl<F: Fs> Engine<F> {
             }
         }
         *watched = dirs;
+    }
+}
+
+/// The file the agent creates and removes in a shared directory to raise an event there: its own change must not
+/// be told back to it, or each raise would cause the next.
+fn is_marker(path: &std::path::Path) -> bool {
+    path.file_name().is_some_and(|n| n == ".doze-file-event")
+}
+
+/// How often a small bound tree is looked at by the poller.
+const POLL: std::time::Duration = std::time::Duration::from_secs(1);
+/// The most entries a tree may have for the poller to look at it; a larger one relies on FSEvents alone.
+const POLL_MOST: usize = 1_000;
+
+type Seen = std::collections::BTreeMap<PathBuf, (std::time::SystemTime, u64)>;
+
+/// What is under `dir`, to `POLL_MOST` entries; `None` past it.
+fn snapshot(dir: &std::path::Path) -> Option<Seen> {
+    let mut seen = Seen::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(next) = todo.pop() {
+        let Ok(entries) = std::fs::read_dir(&next) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if is_marker(&path) {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                todo.push(path.clone());
+            }
+            seen.insert(
+                path,
+                (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len()),
+            );
+            if seen.len() > POLL_MOST {
+                return None;
+            }
+        }
+    }
+    Some(seen)
+}
+
+/// The poller: FSEvents on a busy Mac took 3 to 10 s to report a change (fseventsd near 100 % CPU); a bound tree
+/// of at most [`POLL_MOST`] entries is also looked at every [`POLL`], and what changed is told at once. A tree
+/// larger than that is left to FSEvents. Ends with the engine.
+fn poll<F: Fs>(engine: &Weak<Engine<F>>, tx: &std::sync::mpsc::Sender<PathBuf>) {
+    let mut last: std::collections::BTreeMap<String, Option<Seen>> =
+        std::collections::BTreeMap::new();
+    loop {
+        std::thread::sleep(POLL);
+        let Some(strong) = engine.upgrade() else {
+            return;
+        };
+        let dirs = strong
+            .watch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .watched
+            .clone();
+        let awake = strong.lock().agent.is_some();
+        drop(strong);
+        last.retain(|d, _| dirs.contains(d));
+        for dir in &dirs {
+            // A tree found too large once is not walked again.
+            if matches!(last.get(dir), Some(None)) || !awake {
+                continue;
+            }
+            let now = snapshot(std::path::Path::new(dir));
+            if let (Some(Some(before)), Some(after)) = (last.get(dir), &now) {
+                for (path, stamp) in after {
+                    if before.get(path) != Some(stamp) {
+                        let _ = tx.send(path.clone());
+                    }
+                }
+                for path in before.keys().filter(|p| !after.contains_key(*p)) {
+                    let _ = tx.send(path.clone());
+                }
+            }
+            last.insert(dir.clone(), now);
+        }
     }
 }
 

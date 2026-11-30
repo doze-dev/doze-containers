@@ -9,9 +9,9 @@ use doze_fs::sim::{Cut, DataCut, NameCut, SimFs};
 use doze_oci::BlobStore;
 
 use crate::engine::CreateSpec;
-use crate::state::images::{chain_ids, layer_file};
+use crate::state::images::chain_ids;
 use crate::state::{EventLog, Store, What};
-use crate::testkit::{IMAGE, World, config, engine};
+use crate::testkit::{IMAGE, World, config, engine, eventually};
 
 const CUTS: [(DataCut, NameCut); 6] = [
     (DataCut::Drop, NameCut::Durable),
@@ -45,8 +45,7 @@ fn sound(fs: &SimFs) -> usize {
         }
         for layer in &image.layers {
             assert!(
-                fs.stat(&settings.layers().join(layer_file(&layer.chain)))
-                    .is_ok(),
+                fs.stat(&settings.layers().join(layer.file_name())).is_ok(),
                 "a layer that is not there"
             );
         }
@@ -580,5 +579,75 @@ fn an_archive_in_the_older_docker_save_layout_loads_runnable() {
                 ..CreateSpec::default()
             })
             .is_ok()
+    );
+}
+
+/// A layer converted again gets a new file name; a file stays while an image or a container record names it.
+#[test]
+fn a_layer_converted_again_gets_a_new_name_and_a_prepared_container_keeps_its_file() {
+    let fs = SimFs::new();
+    let world = Arc::new(World::default());
+    let settings = config();
+    let engine = engine(&fs, &world, settings.clone());
+    let on_disk = |name: &str| fs.stat(&settings.layers().join(name)).is_ok();
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let first = engine.image(IMAGE).unwrap().layers[0].file_name();
+    assert_ne!(
+        first,
+        crate::state::images::layer_file(&engine.image(IMAGE).unwrap().layers[0].chain)
+    );
+    assert!(on_disk(&first));
+    // Removed with its image, then made again: under another name, never the old one.
+    engine.remove_image(IMAGE, false).unwrap();
+    assert!(!on_disk(&first));
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let second = engine.image(IMAGE).unwrap().layers[0].file_name();
+    assert_ne!(second, first, "a name is never used twice");
+    assert!(on_disk(&second));
+    // A container prepared with it keeps the file even when no image names it any more.
+    let id = engine
+        .create(CreateSpec {
+            image: IMAGE.into(),
+            ..CreateSpec::default()
+        })
+        .unwrap()
+        .id;
+    engine.start(&id).unwrap();
+    assert_eq!(
+        engine.inspect(&id).unwrap().layer_files,
+        std::slice::from_ref(&second)
+    );
+    {
+        let mut inner = engine.lock();
+        inner.store.images.clear();
+        let blobs = BlobStore::open(fs.clone(), &settings.store()).unwrap();
+        crate::state::images::settle(
+            &mut inner.store,
+            &blobs,
+            &settings.layers(),
+            Some(&std::collections::BTreeSet::new()),
+        )
+        .unwrap();
+    }
+    assert!(on_disk(&second), "the guest has it mounted");
+    world.exit(&id, 0);
+    eventually("exited", || {
+        engine.inspect(&id).unwrap().phase == crate::state::Phase::Exited
+    });
+    engine.remove(&id, false, false).unwrap();
+    {
+        let mut inner = engine.lock();
+        let blobs = BlobStore::open(fs.clone(), &settings.store()).unwrap();
+        crate::state::images::settle(
+            &mut inner.store,
+            &blobs,
+            &settings.layers(),
+            Some(&std::collections::BTreeSet::new()),
+        )
+        .unwrap();
+    }
+    assert!(
+        !on_disk(&second),
+        "and it goes with the last record that names it"
     );
 }

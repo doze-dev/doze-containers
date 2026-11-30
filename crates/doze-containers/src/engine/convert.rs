@@ -82,11 +82,41 @@ impl<F: Fs> Converter<'_, F> {
             return Ok(false);
         };
         let chain = self.chain_over(&diff_id);
-        let Ok(stat) = self
-            .engine
-            .fs
-            .stat(&self.layers_dir.join(layer_file(&chain)))
-        else {
+        // The file another image of the same chain names, if it is there; else the name of old records.
+        let named: Vec<String> = {
+            let inner = self.engine.lock();
+            let mut names: Vec<String> = inner
+                .store
+                .images
+                .iter()
+                .flat_map(|i| i.layers.iter())
+                .filter(|l| l.chain == chain)
+                .map(super::super::state::LayerRecord::file_name)
+                .collect();
+            names.push(layer_file(&chain));
+            names
+        };
+        // And a file of this chain that no record names yet (a pull cut short after its conversion).
+        let prefix = format!("{chain}.");
+        let named: Vec<String> = named
+            .into_iter()
+            .chain(
+                self.engine
+                    .fs
+                    .list_dir(&self.layers_dir)
+                    .map_err(host)?
+                    .into_iter()
+                    .map(|e| e.name)
+                    .filter(|n| n.starts_with(&prefix) && n.ends_with(".erofs")),
+            )
+            .collect();
+        let Some((file, stat)) = named.into_iter().find_map(|f| {
+            self.engine
+                .fs
+                .stat(&self.layers_dir.join(&f))
+                .ok()
+                .map(|s| (f, s))
+        }) else {
             return Ok(false);
         };
         let diff_id = diff_id.parse().map_err(host)?;
@@ -96,6 +126,7 @@ impl<F: Fs> Converter<'_, F> {
             chain,
             blob_bytes,
             image_bytes: stat.bytes,
+            file,
         });
         self.dirs = None;
         Ok(true)
@@ -155,7 +186,12 @@ impl<F: Fs> Converter<'_, F> {
         let diff_id = summary.layer.diff_id.clone();
         let chain = self.chain_over(&diff_id.to_string());
         write_dirs(fs, &self.layers_dir.join(dirs_file(&chain)), &dirs).map_err(host)?;
-        fs.rename(&staged, &self.layers_dir.join(layer_file(&chain)))
+        // A name never used before (see `LayerRecord::file`).
+        let file = format!(
+            "{chain}.{}.erofs",
+            crate::util::random_hex(4).map_err(host)?
+        );
+        fs.rename(&staged, &self.layers_dir.join(&file))
             .map_err(host)?;
         fs.sync_dir(&self.layers_dir).map_err(host)?;
         self.diff_ids.insert(blob.to_string(), diff_id.to_string());
@@ -168,6 +204,7 @@ impl<F: Fs> Converter<'_, F> {
             chain,
             blob_bytes,
             image_bytes,
+            file,
         });
         self.dirs = Some(dirs);
         progress(PullEvent::Layer {

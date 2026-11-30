@@ -165,7 +165,7 @@ pub fn settle<F: Fs>(
         let whole = image
             .layers
             .iter()
-            .all(|l| on_disk.contains(&layer_file(&l.chain)))
+            .all(|l| on_disk.contains(&l.file_name()))
             && blobs_of(&image).all(|d| matches!(blobs.size(d), Ok(Some(_))));
         if whole {
             kept.push(image);
@@ -180,11 +180,18 @@ pub fn settle<F: Fs>(
     let Some(linked) = collect else {
         return Ok(done);
     };
+    // A layer file stays while an image names it, or a container record does (the guest may have it mounted).
     let used: BTreeSet<String> = state
         .images
         .iter()
         .flat_map(|i| i.layers.iter())
-        .flat_map(|l| [layer_file(&l.chain), dirs_file(&l.chain)])
+        .flat_map(|l| [l.file_name(), dirs_file(&l.chain)])
+        .chain(
+            state
+                .containers
+                .values()
+                .flat_map(|c| c.layer_files.iter().cloned()),
+        )
         .collect();
     for name in on_disk.difference(&used) {
         let path = layers.join(name);

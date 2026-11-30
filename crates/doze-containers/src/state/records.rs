@@ -21,6 +21,24 @@ pub struct LayerRecord {
     pub blob_bytes: u64,
     /// The converted image's size.
     pub image_bytes: u64,
+    /// The converted image's file in the layers directory. Never a name used before: a layer converted again (its
+    /// file was removed, then the image came back) gets a new one, because the guest's virtio-fs may still hold
+    /// the old name's entry while another container has that file mounted. Empty in records written before this:
+    /// `<chain>.erofs`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub file: String,
+}
+
+impl LayerRecord {
+    /// The converted image's file name in the layers directory.
+    #[must_use]
+    pub fn file_name(&self) -> String {
+        if self.file.is_empty() {
+            crate::state::images::layer_file(&self.chain)
+        } else {
+            self.file.clone()
+        }
+    }
 }
 
 /// An image that is wholly here: its documents in the blob store, every layer converted.
@@ -129,6 +147,10 @@ pub struct ContainerRecord {
     /// What a Docker client sent at create, kept so `inspect` can give back fields the engine has no use for.
     #[serde(default)]
     pub docker: Option<serde_json::Value>,
+    /// The layer files its root was prepared with in the guest: kept on the Mac while the record is, whatever
+    /// happens to the image (the guest has them mounted).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_files: Vec<String>,
 }
 
 /// One volume. Its bytes are on the VM's data disk; this is what the agent does not keep.

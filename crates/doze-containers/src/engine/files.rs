@@ -30,14 +30,27 @@ impl<F: Fs> Engine<F> {
     fn files_agent(self: &Arc<Self>, id: &str) -> Result<Arc<dyn crate::agent::Agent>, Fault> {
         self.because(format!("files of {}", id.get(..12).unwrap_or(id)));
         let agent = self.agent()?;
-        // A container the VM does not hold a root for (it never started since the VM booted) has none to read.
-        // Two looks, not one: the guard of the first must be gone before `inspect` takes the lock again.
+        // A container the VM does not hold a root for (created and never started, or not since the VM booted):
+        // its root is prepared now, as Docker can copy into a created container (buildx's docker-container driver
+        // puts its config into the builder before starting it). Two looks, not one: the guard of the first must be
+        // gone before `inspect` takes the lock again.
         let held = self.lock().held.contains(id);
-        if !held && self.inspect(id)?.started_ms.is_none() {
-            return Err(fault(
-                ErrorCode::NotFound,
-                format!("Could not find the file in container {id}"),
-            ));
+        if !held {
+            let record = self.inspect(id)?;
+            let image = self
+                .lock()
+                .store
+                .images
+                .iter()
+                .find(|i| i.digest == record.image_digest)
+                .cloned()
+                .ok_or_else(|| {
+                    fault(
+                        ErrorCode::NotFound,
+                        format!("Could not find the file in container {id}"),
+                    )
+                })?;
+            self.prepare_root(&agent, &record, &image)?;
         }
         Ok(agent)
     }

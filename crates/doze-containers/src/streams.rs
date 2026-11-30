@@ -157,6 +157,20 @@ impl Detach {
 /// What ends a client's connection from the side that reads its input (a detach).
 pub type Closer = Box<dyn Fn() + Send + Sync>;
 
+/// One line of the hijacked connections' lifecycle to the daemon's log, when `DOZE_CONTAINERS_TRACE_STREAMS` is set
+/// (cheap enough to leave on while a hang is hunted).
+#[allow(clippy::print_stderr)] // WHY: the lifecycle goes to the daemon's log
+pub fn trace(what: &str, event: &str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("DOZE_CONTAINERS_TRACE_STREAMS").is_some()) {
+        let ms = crate::util::now_ms();
+        eprintln!(
+            "stream {ms} {:?} {what}: {event}",
+            std::thread::current().id()
+        );
+    }
+}
+
 /// Joins a client's connection to a container's process through its hub, until the process's output ends or the
 /// client leaves. `to_client` and `from_client` are the two directions of the client's connection.
 pub fn attach(
@@ -214,11 +228,14 @@ pub fn bridge(
     mut from_client: Box<dyn Read + Send>,
     detach_keys: Vec<u8>,
     close: Closer,
+    before_close: Box<dyn FnOnce() + Send>,
 ) {
     let Ok(mut input) = stream.split() else {
         return;
     };
     let mut detach = Detach::new(detach_keys);
+    let close = std::sync::Arc::new(close);
+    let closer = std::sync::Arc::clone(&close);
     let _ = std::thread::Builder::new()
         .name("exec-in".into())
         .stack_size(128 * 1024)
@@ -233,12 +250,16 @@ pub fn bridge(
                             break;
                         }
                         if detached {
-                            close();
+                            closer();
                             return;
                         }
                     }
                 }
             }
+            trace(
+                "exec",
+                "client's input ended; half-close sent to the process",
+            );
             input.close_write();
         });
     let mut stream = stream;
@@ -258,4 +279,11 @@ pub fn bridge(
             }
         }
     }
+    // What the client asks right after the end (the exit code) must be known before it sees the end.
+    before_close();
+    trace("exec", "output ended; closing the client's connection");
+    // The process's output has ended: the client's connection is closed both ways, as Moby closes it. Without
+    // this the thread above kept reading a client that sends nothing more (no `-i`), the connection stayed open,
+    // and `docker exec` waited for ever (seen: `docker exec web nginx -v`, 9 hours).
+    close();
 }

@@ -468,3 +468,55 @@ fn a_process_that_ends_before_its_start_is_recorded_still_exits() {
         assert_eq!(engine.inspect(&id).unwrap().exit_code, Some(0));
     }
 }
+
+/// The same with `--rm`: the early exit removes the container, which needs the container's lock that the start
+/// holds. Taken under the start, it deadlocked (`dzc run --rm`, 41 minutes, 30 Nov 14:21).
+#[test]
+fn a_removed_on_exit_container_whose_process_ends_before_its_start_is_recorded_is_removed() {
+    let (_fs, world, engine) = up();
+    world.state.lock().unwrap().ends_at_once = true;
+    for n in 0..20 {
+        let spec = CreateSpec {
+            name: Some(format!("rm{n}")),
+            image: IMAGE.to_owned(),
+            auto_remove: true,
+            ..CreateSpec::default()
+        };
+        let id = engine.create(spec).unwrap().id;
+        let (engine2, id2) = (Arc::clone(&engine), id.clone());
+        let started = std::thread::spawn(move || engine2.start(&id2).is_ok());
+        eventually("it is removed", || engine.inspect(&id).is_err());
+        assert!(started.join().unwrap());
+    }
+}
+
+/// With many execs at once, a client asks for its exec's exit code right after it ends: the engine must still know
+/// it. (It forgot an arbitrary finished one past 256, and 40 % of 2,000 execs 8 at a time got "No such exec
+/// instance".)
+#[test]
+fn an_exec_that_just_ended_is_still_known_among_hundreds() {
+    let (_fs, _world, engine) = up();
+    let id = made(&engine, "busy", RestartPolicy::No);
+    engine.start(&id).unwrap();
+    let mut made_ids = Vec::new();
+    for _ in 0..300 {
+        let spec = doze_containers_proto::control::Exec {
+            container: id.clone(),
+            argv: vec!["true".into()],
+            env: Vec::new(),
+            user: None,
+            working_dir: None,
+            tty: false,
+        };
+        let exec = engine.exec_create(spec).unwrap();
+        let ticket = engine.lock().execs.get(&exec).unwrap().ticket.clone();
+        assert!(engine.exec_exited(&ticket, 0));
+        made_ids.push(exec);
+    }
+    for exec in &made_ids {
+        assert!(
+            engine.exec_inspect(exec).is_ok(),
+            "an exec made a moment ago is forgotten"
+        );
+    }
+}

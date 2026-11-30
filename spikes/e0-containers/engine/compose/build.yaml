@@ -1,0 +1,7 @@
+# compose up --build: the S2 project's `api` built again (its multi-stage Dockerfile, with a cache mount), instead of
+# the stand-in image. Use with compose.yaml: docker compose -f compose.yaml -f build.yaml up --build -d --wait
+services:
+  api:
+    image: doze-engine-s2c-api:built
+    build: ../../s2/api
+    command: ["sh", "-c", "cat /out.txt; while true; do sleep 5; done"]

@@ -146,6 +146,10 @@ pub(crate) struct ExecState {
     pub pid: u32,
     pub exit_code: Option<i32>,
     pub detach_keys: Vec<u8>,
+    /// When it was made (milliseconds since the epoch): the oldest finished ones are forgotten first.
+    pub made_ms: u64,
+    /// The client asked for its standard input (Docker's `AttachStdin`); without it the process reads nothing.
+    pub stdin: bool,
 }
 
 /// What a control-protocol stream ticket opens.

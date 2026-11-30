@@ -281,6 +281,7 @@ fn byte_stream<F: Fs>(
                 Box::new(reader),
                 Vec::new(),
                 closer(out),
+                Box::new(|| {}),
             ),
             Err(fault) => {
                 let _ = writeln!(to_client, "{}", fault.message);
