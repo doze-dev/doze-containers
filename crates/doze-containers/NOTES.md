@@ -1179,3 +1179,40 @@ back afterwards.
 `create` timed straight on our socket (15 each, no CLI, no proxy): **0.14 ms with `AutoRemove`**, 8.0 ms without
 (the flush that stays for an ordinary create). The proxied split's "create request to its answer" (8.2 -> 7.3 ms)
 also counts the CLI's own image inspect before the create.
+
+## 30 Nov evening: cold start against Kiri (unfinished; stopped for the final head-to-head)
+
+`cold.py`: a cold `docker run --rm alpine:3.20 true` with the VM stopped before each run, 10 per variant, the
+daemon and helper at nice 0, one VM start per 10 s. Load 2.3 to 3.6 (17:29-18:38). Medians in ms:
+
+| variant | total | kernel booted -> agent ready | helper started | process started |
+|---|---|---|---|---|
+| base: 4 CPU, 2 GB | 304 | 186.4 | 15.4 | 3.0 |
+| + `rcupdate.rcu_expedited=1` | 303 | 181.4 | 17.3 | 3.0 |
+| + `swiotlb=noforce` | **271** | **175.4** | 18.9 | 4.0 |
+| + both | 298 (one run hung 30 min: see below) | 182.4 | 17.7 | 4.0 |
+| 2 CPU, 1 GB | 296 | 186.8 | 17.4 | 4.0 |
+| 2 CPU, 1 GB, + both | **257** | **171.1** | 18.1 | 4.0 |
+
+- Every other stage was under 1 ms: clock and list, DHCP (the cached lease), bridge and firewall, prepare.
+- The rest of the total (about 90 ms) is the CLI, create, attach, wait and removal.
+- **The kernel's boot to the agent's first answer is 60 % of a cold run.** Kiri boots with `rcupdate.rcu_expedited=1
+  swiotlb=noforce quiet loglevel=0`, 2 CPUs and 1 GiB. It does not boot from a saved state, and its DHCP runs
+  in the agent's poll loop, not before the agent answers (read in its source, not copied).
+- **Kept:** the helper boots with `swiotlb=noforce` (`vmm.swift`; the helper is rebuilt in `out/assets`). It was
+  the best single option, and Kiri uses it for the same reason: virtio devices address all memory.
+  `DOZE_VMM_CMDLINE_EXTRA` adds kernel options for experiments.
+- **Not changed, noted:**
+  - `rcu_expedited` did not help on its own here.
+  - 2 CPUs and 1 GB together with both options was the fastest (257 ms). It changes what a user's containers
+    get, so it is a decision for the owner. The balloon would make the memory size matter less; this was not
+    measured.
+  - The differences are 10 to 30 ms on runs that vary by ±40 ms at this load. They need a quiet machine.
+- **One run of the "both" variant hung for 30 minutes** (1,800,516 ms). It was not investigated: the run was
+  stopped for the head-to-head.
+- **Not done** (the owner's head-to-head needed the machine):
+  - item 2, the engine part after 20 s idle at n = 10;
+  - item 3, the first run of postgres:16 after a pull at n = 10. Layers are mounted per container with EROFS
+    `directio`, and the first mount reads through virtio-fs;
+  - item 4, the postgres peak footprint at n = 3;
+  - any overlap of the helper's start with the daemon's preparation.

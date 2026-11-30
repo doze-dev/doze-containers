@@ -84,7 +84,11 @@ cfg.cpuCount = max(1, min(Int(options["--cpus"] ?? "") ?? 2, VZVirtualMachineCon
 cfg.memorySize = UInt64(options["--memory"] ?? "") .map { $0 << 20 } ?? (2048 << 20)
 let loader = VZLinuxBootLoader(kernelURL: URL(fileURLWithPath: kernel))
 loader.initialRamdiskURL = URL(fileURLWithPath: initrd)
-loader.commandLine = "console=hvc0 rdinit=/init quiet"
+// DOZE_VMM_CMDLINE_EXTRA: kernel options added for an experiment (spikes/e0-containers/engine/cold.py).
+let cmdlineExtra = ProcessInfo.processInfo.environment["DOZE_VMM_CMDLINE_EXTRA"].map { " " + $0 } ?? ""
+// swiotlb=noforce: the VM's virtio devices address all of memory, so the kernel's bounce buffer is never used and
+// need not be set up (kernel booted to agent ready 186 -> 175 ms median of 10, cold run 304 -> 271 ms, load ~3).
+loader.commandLine = "console=hvc0 rdinit=/init quiet swiotlb=noforce" + cmdlineExtra
 cfg.bootLoader = loader
 let consoleLog = open(run + "/console.log", O_CREAT | O_WRONLY | O_TRUNC, 0o600)
 let console = VZVirtioConsoleDeviceSerialPortConfiguration()
