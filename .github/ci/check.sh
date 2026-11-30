@@ -40,6 +40,8 @@ step bun tools/check-console-catalogue.ts --lean-tree --default-tree
 # The machine test's pure parts (its safety scan of doze's privileged scripts above all); the test itself runs on a
 # real machine only (just machine-test).
 step bun test tools/machine-test
+# The route diagnostic's pure parts (its root-command allowlist above all); the run itself is by hand (just route-diag).
+step bun test tools/route-diag
 # Public docs build without broken links.
 RUSTDOCFLAGS="-D warnings" step cargo doc --workspace --exclude doze-app --no-deps
 echo "::endgroup::"
