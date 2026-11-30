@@ -143,15 +143,25 @@ impl<F: Fs> Engine<F> {
                 return Err(why);
             }
         };
-        {
-            let mut inner = self.lock();
-            if let Some(state) = inner.execs.get_mut(exec) {
-                state.running = true;
-                state.pid = pid;
-            }
+        self.exec_began(exec, pid);
+        agent.open_stream(&state.ticket)
+    }
+
+    /// An exec's process runs: it is marked running and holds the VM, unless it has ended already (its `exited`
+    /// comes right after the answer to `exec`, on another thread).
+    fn exec_began(&self, exec: &str, pid: u32) {
+        let mut inner = self.lock();
+        let ended = inner
+            .execs
+            .get(exec)
+            .is_some_and(|state| state.exit_code.is_some());
+        if let Some(state) = inner.execs.get_mut(exec) {
+            state.running = !ended;
+            state.pid = pid;
+        }
+        if !ended {
             let _ = inner.vm.hold(now_ms());
         }
-        agent.open_stream(&state.ticket)
     }
 
     /// An exit the agent reported: `true` if it was an exec's.

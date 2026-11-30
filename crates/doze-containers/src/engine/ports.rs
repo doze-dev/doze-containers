@@ -135,38 +135,26 @@ impl<F: Fs> Engine<F> {
         self.rouse(id)?;
         let agent = self.agent()?;
         // The fast road: the VM's own address, where the agent publishes the same port (its DNAT). One copy, in
-        // this process, between two TCP connections; measured 16 times the vsock road's throughput. The vsock
-        // road (`dial`) stays for a VM whose address is not known or does not answer.
-        if let Some(server) = self.connect_vm(id, host_port, woke) {
+        // this process, between two TCP connections; measured 16 times the vsock road's throughput. A container
+        // this connection has just woken may not listen yet: that one connection goes by the agent's waiting
+        // `dial`, which connects once the port listens (nothing here dials again), as does any connection to a
+        // VM whose address is not known or does not answer.
+        if !woke && let Some(server) = self.connect_vm(host_port) {
             return Self::carry_tcp(client, server, &early);
         }
         let ticket = StreamTicket(format!("d-{}-{}", std::process::id(), next_dial()));
-        let dial = || {
-            agent.call(Op::Dial {
-                container: id.to_owned(),
-                port,
-                address: None,
-                stdio: ticket.clone(),
-                protocol: None,
-                // A container this connection has just woken may not listen yet: the agent waits for its port
-                // (the answer comes on the stream connection). An agent before `wait_ms` ignores it and answers
-                // the one attempt; for it, the loop below dials again every few milliseconds.
-                wait_ms: if woke {
-                    u64::try_from(WAKE_PATIENCE.as_millis()).unwrap_or(30_000)
-                } else {
-                    0
-                },
-            })
-        };
-        // An agent without the waiting dial: the dial is made again every few milliseconds until the program
-        // listens, the container ends, or half a minute passes. A container that was awake is dialled once.
-        let begun = std::time::Instant::now();
-        let mut dialled = dial();
-        while woke && dialled.is_err() && begun.elapsed() < WAKE_PATIENCE && self.pid_of(id) != 0 {
-            std::thread::sleep(std::time::Duration::from_millis(3));
-            dialled = dial();
-        }
-        dialled?;
+        agent.call(Op::Dial {
+            container: id.to_owned(),
+            port,
+            address: None,
+            stdio: ticket.clone(),
+            protocol: None,
+            wait_ms: if woke {
+                u64::try_from(WAKE_PATIENCE.as_millis()).unwrap_or(30_000)
+            } else {
+                0
+            },
+        })?;
         self.join(&*agent, &ticket, client, &early)
     }
 
@@ -220,10 +208,8 @@ impl<F: Fs> Engine<F> {
     }
 
     /// A TCP connection to the VM's address at a published port: the agent's DNAT takes it to the container.
-    /// After a wake the program may not listen yet: a refused connection is tried again every 3 ms (a refusal
-    /// comes back at once), as the `dial` road does, until it is taken, the container ends, or half a minute
-    /// passes.
-    fn connect_vm(&self, id: &str, host_port: u16, woke: bool) -> Option<TcpStream> {
+    /// One attempt; `None` sends the connection by the `dial` road.
+    fn connect_vm(&self, host_port: u16) -> Option<TcpStream> {
         let address = self
             .lock()
             .uplink
@@ -231,21 +217,7 @@ impl<F: Fs> Engine<F> {
             .and_then(|u| u.address)
             .map(|a| a.address())?;
         let to = std::net::SocketAddr::new(address, host_port);
-        let begun = std::time::Instant::now();
-        loop {
-            match TcpStream::connect_timeout(&to, std::time::Duration::from_millis(200)) {
-                Ok(server) => return Some(server),
-                Err(e)
-                    if woke
-                        && e.kind() == std::io::ErrorKind::ConnectionRefused
-                        && begun.elapsed() < WAKE_PATIENCE
-                        && self.pid_of(id) != 0 =>
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(3));
-                }
-                Err(_) => return None,
-            }
-        }
+        TcpStream::connect_timeout(&to, std::time::Duration::from_millis(200)).ok()
     }
 
     /// Carries a connection over the fast road, both directions at once, with large buffers.

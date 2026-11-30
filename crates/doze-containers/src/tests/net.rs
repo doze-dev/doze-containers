@@ -202,7 +202,12 @@ fn a_published_port_is_carried_to_the_container_and_given_back_when_it_exits() {
     assert_eq!(calls(&world, "dial"), 1);
     world.exit(&id, 0);
     eventually("the listener is closed", || ask(port).is_err());
-    assert!(engine.may_exit());
+    // The relay's thread counts as a use of the daemon (`busy`) until it has returned, a moment after the
+    // client has seen the connection end.
+    eventually(
+        "the last relay has finished and the daemon may exit",
+        || engine.may_exit(),
+    );
 }
 
 #[test]

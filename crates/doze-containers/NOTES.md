@@ -874,3 +874,23 @@ seen working; for after 01:15, `--no-net` (bind mounts need no network).
     before answering `start` (`ends_at_once`), and a stream opened after its process ended is at its end. 50
     starts all exit; without the fix it fails. 46 tests + 1 ignored.
 - 02:38: 200 cold runs again with the fix: 0 hangs (median 259 ms, 95th 292 ms, load 2-5; the earlier run's median was 118 ms, a difference to look at).
+- 03:2x: the flaky `a_published_port_is_carried...`: may_exit waits on `busy`, which the relay's thread releases a moment after the client sees the end; the test now waits for it (6 of 6 runs pass). A woken container's connection now goes by the agent's waiting dial (`wait_ms` 30 s); the fast road is for awake ones; both 3 ms redials are gone. Assets' agent rebuilt at acc63c6e9 (03:13).
+- **5, small-file writes, measured as h2h measures them (node `fs.writeFileSync`, 1,000 x 1 KiB, 100 to a
+  directory, timed inside node by `docker exec`), 03:19, load 3.9, `--no-net`, agent acc63c6e9 (no `discard`):**
+
+  | | named volume | container layer | tmpfs (floor) |
+  |---|---|---|---|
+  | default seccomp | 6.4 ms | 6.7 ms | 4.1 ms |
+  | seccomp=unconfined | 5.4 ms | 6.4 ms | 4.3 ms |
+
+  The h2h row (33 ms against Kiri's 17 ms) is not reproduced on this build: we write 1,000 files in 6.4-6.7 ms.
+  The number does not include a container start (node times its own loop). Our seccomp filter costs at most
+  1 ms here. What was different in the dry run: the old build, the old agent, and a busy machine. To be confirmed
+  back to back with Kiri.
+- **Found and fixed on the way: an exec that ended at once could be left "running".** The agent's `exited` for an
+  exec, handled on the events thread, could come before `exec_start` marked the exec running. Then it was marked
+  running after its exit, and held the VM. Now `exec_began` marks it running only if no exit has been seen. One
+  `docker exec` hung in the run before the fix (03:16, in the container layer); none in 30 after.
+- The cold-run median in the second `lostexit.py` (259 ms) against the first (118 ms): the first run's `dzc engine
+  stop` did not always leave a stopped VM (a daemon restart between runs), so many of its "cold" runs were warm.
+  259 ms matches the calibrated wake (`wakes_in_ms` about 270 ms).
