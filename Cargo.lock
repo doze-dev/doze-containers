@@ -1553,6 +1553,7 @@ name = "aws-webhook"
 version = "0.0.0"
 dependencies = [
  "aws-core",
+ "doze-runtime",
  "p256",
  "p384",
  "p521",
