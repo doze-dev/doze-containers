@@ -43,7 +43,7 @@ doze-cli 9000000 240 0
 # written without a copy (+32 B): darwin arm64 8,001,408 B (main 3636c3d2) to 7,784,992 B (-216,416 B), packages 184 to 180 (regex,
 # regex-automata, regex-syntax and matchers leave the tree). Times CI's 1.3747 is 10,702,029 B on ubuntu x86_64, limit that plus 5% =
 # 11,237,130 B until CI's next run on main measures it; packages 180, as measured. Idle unchanged. docs/port/weight.md, "The log filter without regex".
-# 2026-11-15, data control (docs/port/data-control.md: the Data page, `doze-kafka data`, Empty and Erase): darwin arm64 8,167,424 B against
+# 2026-11-15, data control (the Data page, `doze-kafka data`, Empty and Erase): darwin arm64 8,167,424 B against
 # 8,001,424 B for main at 3636c3d2 built the same day (+166,000 B, +2.1%); times 1.3747 is 11,227,858 B on ubuntu x86_64, under this line,
 # which does not move. Packages 186: no new package (the unique names are 143 before and after); the two more lines are repeat entries,
 # `doze-fs (*)` (kafka-console now asks doze-fs for its `space` feature) and `rustix (*)` (doze-fs reaches rustix, already there by doze-os).
@@ -54,16 +54,16 @@ doze-cli 9000000 240 0
 # 10,564 to 11,048 KB on its last four runs, so main sat on the line. On Linux idle is mostly the binary's own pages: in the doze-ubuntu VM
 # (arm64, glibc) main idles at 8,360 to 8,440 KB with 780 KB anonymous, this tree at 8,492 to 8,508 KB with 776 to 792 KB anonymous, so
 # the tree costs about +80 KB, all file-backed. The line is this tree's second CI median, 11,132 KB, plus 5%.
-# 2026-11-15, KIP-890 (transaction protocol v2, docs/port/behaviours/transactions.md TX-16 to TX-25): darwin arm64 7,967,600 B (+16,560 B),
+# 2026-11-15, KIP-890 (transaction protocol v2): darwin arm64 7,967,600 B (+16,560 B),
 # 182 packages (none added), idle 7,584 KB; times 1.3747 = 10,953,060 B, plus 5% = 11,500,713 B until CI measures it.
-# 2026-11-15, OffsetForLeaderEpoch, DescribeLogDirs and client quotas (docs/port/behaviours/quotas.md: the four quotas measured and enforced as
+# 2026-11-15, OffsetForLeaderEpoch, DescribeLogDirs and client quotas (the four quotas measured and enforced as
 # Kafka does, the Access page's quota section): darwin arm64 8,366,176 B against data control's 8,167,424 B (+198,752 B, +2.4%: the quota
 # engine and its two APIs, the console's section and its words, four more APIs in the wire table and the recorder); times 1.3747 is
 # 11,500,982 B on ubuntu x86_64, under this line by 48,554 B, so the line does not move. Packages 186, no new package. Idle 7,904 KB on darwin
 # (median of three): nothing is metered or allocated while no quota is set. The margin is thin: the next growth moves the line or trims.
-# 2026-11-15, OffsetForLeaderEpoch, DescribeLogDirs and client quotas with leader epoch 0 (docs/port/behaviours/quotas.md): darwin arm64
+# 2026-11-15, OffsetForLeaderEpoch, DescribeLogDirs and client quotas with leader epoch 0: darwin arm64
 # 8,166,320 B (+198,720 B), 182 packages (none added), idle 7,776 KB; times 1.3747 = 11,226,240 B, plus 5% = 11,787,552 B until CI measures it.
-# 2026-11-15, share groups (KIP-932, docs/port/behaviours/share-groups.md), on kafka-next with KIP-890 (transactions v2). Measured back to
+# 2026-11-15, share groups (KIP-932), on kafka-next with KIP-890 (transactions v2). Measured back to
 # back with `cargo xtask weight doze-kafka` on darwin arm64: the tree before share groups (c64f4b76e) 7,984,176 B, idle 7,840 KB (samples
 # 7,856, 7,824, 7,840); with them 8,431,392 B (+447,216 B, +5.6%), idle 7,968 KB (+128 KB, +1.6%); 182 packages both (no new package).
 # The bytes are Rust code: seven APIs' messages (their codecs are linked now that they are used), their handlers, the share-partitions,
@@ -73,7 +73,7 @@ doze-cli 9000000 240 0
 # 11,880 KB.
 # 2026-11-18, share groups on main with quotas, measured: darwin arm64 8,646,672 B, 182 packages, idle 7,952 KB; times 1.3747 plus 5% =
 # 12,481,014 B until CI measures it. Idle: share groups' 11,880 KB (above main's 11,689 KB).
-# 2026-11-18, streams groups (KIP-1071, docs/port/behaviours/streams-groups.md) on kafka-streams, measured with `cargo xtask weight
+# 2026-11-18, streams groups (KIP-1071) on kafka-streams, measured with `cargo xtask weight
 # doze-kafka` on darwin arm64: 9,093,488 B (+446,816 B, +5.2%, over the 8,646,672 B just above), 182 packages (no new package), idle
 # 7,872 KB (samples 7,856, 7,952, 7,872: within the share line's noise). The bytes are Rust code: three APIs' messages (the vendored
 # codecs, patch 4), the group (topology configuration, the sticky assignor, reconciliation), its handlers, the group configs, the
@@ -165,10 +165,10 @@ doze-cli 9000000 240 0
 # 141 unique packages on darwin arm64 (name and version; 139 names, two crates at two versions), not 184. CI on ubuntu x86_64 counts 142 (one
 # more package on Linux only), and CI gates, so the package line is 142. Bytes and idle unchanged.
 doze-kafka 14060674 142 11880 --listen 127.0.0.1:{port} --data-dir {data}
-# 2026-11-14, with the schema registry too (Phase 10a, docs/port/phase10.md): 6,791,104 B on darwin arm64 (+216,800 B over the module's 6,574,304 B),
+# 2026-11-14, with the schema registry too (Phase 10a): 6,791,104 B on darwin arm64 (+216,800 B over the module's 6,574,304 B),
 # 171 packages (no third-party package), 7,248 KB idle. Times 1.36: about 9.24 MB on ubuntu x86_64, under this line (9,386,171 B), which does not move.
 # 2026-11-14, with Protobuf (Phase 10b, written here, no Protobuf crate): 6,857,840 B on darwin arm64 (+66,736 B), 171 packages (none added), 7,376 KB idle.
-# Times 1.36: about 9.33 MB, under this line, which this slice does not move (docs/port/phase10.md, "10b").
+# Times 1.36: about 9.33 MB, under this line, which this slice does not move ("10b").
 # doze-aws: measured 2026-11-12 on darwin/arm64 with SQS and its database: 2,687,088 B, 118 packages (the ones that only run at build time count: serde_derive
 # and its macro crates), 3,120 KB idle. It was 1,914,240 B and 109 packages before SQS kept its state on disk: redb is 507 KiB of the difference. The
 # byte limit is the macOS size times 1.3 (the Linux build of doze-kafka is about 1.2 times its macOS one) plus 5%; it is re-based from the first Linux CI run.

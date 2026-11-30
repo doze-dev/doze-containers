@@ -24,19 +24,13 @@ SIM_SEEDS=200 step cargo test -p kafka-storage -p kafka-meta --features kafka-st
 step cargo xtask codegen --check
 # The desktop app's look (Graphite, dark and light) is what its own tokens.css gives (apps/doze-app/themes).
 step cargo xtask themes --check
-# No file grows past the hard size limit (docs/port/PLAN.md, quality rule 1).
+# No source file grows past the hard size limit (xtask lint-size).
 step cargo xtask lint-size
 # Every parser has a fuzz target (a `// fuzz:parser` marker with no target fails).
 step cargo xtask fuzz-check
-# The Phase 8 catalogue: each SEC number defined once, none referenced without a definition, every deviation in the
-# index, every test name it quotes a real `fn` (tools/check-security-catalogue.ts).
-step bun tools/check-security-catalogue.ts
-# The same checks of the schema registry's catalogue (docs/port/behaviours/registry.md, REG-n).
-step bun tools/check-registry-catalogue.ts
-# The Phase 9 catalogue (docs/port/behaviours/console.md): each CON number defined once, none referenced without a
-# definition, every test name it quotes a real `fn`; the lean tree has no HTTP and the default tree has the console
-# (decision D1: `default = []` would take the console out and the size limits, being upper bounds, would not notice).
-step bun tools/check-console-catalogue.ts --lean-tree --default-tree
+# The lean kafka build carries no HTTP and the default build carries the console (`default = []` would take it out and
+# the size limits, being upper bounds, would not notice).
+step bun tools/check-kafka-trees.ts
 # The machine test's pure parts (its safety scan of doze's privileged scripts above all); the test itself runs on a
 # real machine only (just machine-test).
 step bun test tools/machine-test
