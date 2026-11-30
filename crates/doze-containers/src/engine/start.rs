@@ -192,9 +192,12 @@ impl<F: Fs> Engine<F> {
             docker: spec.docker,
             layer_files: Vec::new(),
         };
+        // An acknowledged create survives a power cut, except a `--rm` one's (gone once it ran; its flush was 8 ms
+        // of every `docker run --rm`).
+        let durable = !record.auto_remove;
         inner
             .store
-            .put_container(record.clone(), true)
+            .put_container(record.clone(), durable)
             .map_err(host)?;
         for name in &anonymous {
             super::volumes::remember(&mut inner, name).map_err(host)?;

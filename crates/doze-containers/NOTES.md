@@ -1129,3 +1129,53 @@ to back by the head-to-head.
   - **Road (b)** (the default driver through `/grpc` and `/session`): not worth it now, as said above.
   - The battery's four build rows are now real tests (legacy answered with buildx named, builder created, `--load`
     and run, `--output type=local`).
+
+## 30 Nov evening: the flushes on a run's path (from the idle investigation)
+
+A full flush (`write_durably`: `F_FULLFSYNC` of the file and its directory) costs about 8 ms on this Mac, a
+`sync_dir` about 4 ms (`spikes/e0-containers/idle/fullfsync.py`, README).
+
+**Taken off:**
+- **A `--rm` container's record** is written only unflushed (`<id>.run`), at create and after. Its removal needs no
+  directory flush (`Store::put_container`, `remove_container`, `soft_only`). The store's open now accepts a
+  container that exists only as a whole `<id>.run` with `auto_remove`, and removes a torn one, so it never lists a
+  half-made container. A power cut may lose only the `--rm` container.
+  - Test `a_power_cut_anywhere_in_a_removed_on_exit_run_loses_at_most_that_container`: a cut at every disk
+    operation of a run that pulls, creates an ordinary container, then creates, runs and removes a `--rm` one. The
+    store opens; it lists only "kept" or a whole "brief" (`--rm`); an acknowledged "kept" is never lost; the engine
+    pulls and creates after it. 51 tests + 1 ignored.
+- **The wake calibration** (`calibration.json`) was flushed under the engine's lock at every wake (about 8 ms on
+  each cold wake) and after each reclaim. It is now written whole without a flush (`state::write_soft`): it is a
+  measurement.
+- **The lease cache** (`uplink.json`) is written without a flush: a cache; after a power cut the next boot waits
+  for DHCP once.
+
+**Kept, because the state promises it:**
+
+| Path | Flush | Cost | Why it stays |
+|---|---|---|---|
+| `docker create`/`run` (not `--rm`) | the new record | ~8 ms | an acknowledged create survives a power cut |
+| `docker stop` | the record (`user_stopped`) | ~8 ms | after a crash, `unless-stopped`/`always` must not restart what the user stopped |
+| `docker rm` (not `--rm`) | the directory | ~4 ms | a removed container must not come back |
+| rename, update, network connect/disconnect, a service's sleep | the record | ~8 ms each | user actions whose result must survive; not on a run's path |
+| any event | `events.seq` every 4,096 events; the log's compaction every 2,048 lines | ~8 ms, amortised | event numbers never repeat across a power cut |
+
+- Without a flush already: start, exit, restart counts, exec (memory only), endpoints and published ports
+  (`net.run`).
+- A pull flushes its layers and `diffids.json`; that is not on a run's path.
+
+**Measured (17:16-17:21, load 2.8 to 3.8; daemon and helper at nice 0).** The idle investigation's instance and
+harness were used (`bench.py` and `split.py` through its proxies). "Before" is HEAD 30244aa56, built from
+`git archive`; "after" is this tree. Each was run as `target-idle`'s binaries for its run, and the original was put
+back afterwards.
+
+| `docker run --rm alpine:3.20 true` | before | after |
+|---|---|---|
+| warm, median of 10 (worst) | 38 ms (50) | **22 ms** (24) |
+| after 12 s idle, median of 10 (worst) | 102 ms (146) | **50 ms** (156; the CLI's own launch varies by tens of ms, see the idle README) |
+| engine: first connect to last byte (median) | 24.4 ms | 20.3 ms |
+| engine: start request to wait's answer (includes the removal) | 12.4 ms | 10.1 ms |
+
+`create` timed straight on our socket (15 each, no CLI, no proxy): **0.14 ms with `AutoRemove`**, 8.0 ms without
+(the flush that stays for an ordinary create). The proxied split's "create request to its answer" (8.2 -> 7.3 ms)
+also counts the CLI's own image inspect before the create.

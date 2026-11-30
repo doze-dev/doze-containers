@@ -651,3 +651,96 @@ fn a_layer_converted_again_gets_a_new_name_and_a_prepared_container_keeps_its_fi
         "and it goes with the last record that names it"
     );
 }
+
+/// A `--rm` container's record is never flushed (its create and its removal waited 12 ms for flushes): a power cut
+/// at every point of a run that creates one, runs it and removes it leaves a store that opens, lists no half-made
+/// container, and keeps every acknowledged ordinary container; only the `--rm` one may be lost (or come back
+/// whole).
+#[test]
+#[allow(clippy::too_many_lines)] // WHY: one scripted session and what must hold after a cut at each of its steps
+fn a_power_cut_anywhere_in_a_removed_on_exit_run_loses_at_most_that_container() {
+    let script = |fs: &SimFs| -> bool {
+        let world = Arc::new(World::default());
+        let Ok(engine) = crate::engine::Engine::open(
+            config(),
+            fs.clone(),
+            Arc::new(crate::testkit::FakeVmm(Arc::clone(&world))),
+            Box::new(crate::testkit::Registry::new("no")),
+        ) else {
+            return false;
+        };
+        let kept = engine.pull(IMAGE, None, &mut |_| {}).is_ok()
+            && engine
+                .create(CreateSpec {
+                    name: Some("kept".into()),
+                    image: IMAGE.into(),
+                    ..CreateSpec::default()
+                })
+                .is_ok();
+        let spec = CreateSpec {
+            name: Some("brief".into()),
+            image: IMAGE.into(),
+            auto_remove: true,
+            ..CreateSpec::default()
+        };
+        if let Ok(record) = engine.create(spec)
+            && engine.start(&record.id).is_ok()
+        {
+            {
+                world.exit(&record.id, 0);
+                // The removal comes on another thread; a stopped disk may keep it from finishing.
+                for _ in 0..100 {
+                    if engine.inspect(&record.id).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+        kept
+    };
+    let total = {
+        let fs = SimFs::new();
+        assert!(script(&fs));
+        fs.ops()
+    };
+    for stop in 0..=total {
+        let (data, names) = CUTS[(stop % 6) as usize];
+        let fs = SimFs::new();
+        fs.halt_after(stop);
+        let acknowledged = script(&fs);
+        let after = fs.power_cut(Cut {
+            data,
+            names,
+            seed: stop * 17 + 3,
+        });
+        let world = Arc::new(World::default());
+        let engine = engine(&after, &world, config());
+        for record in engine.list() {
+            assert!(
+                record.name == "kept" || (record.name == "brief" && record.auto_remove),
+                "stop {stop}: a container nobody made: {}",
+                record.name
+            );
+            assert!(
+                !record.id.is_empty() && !record.image.is_empty(),
+                "stop {stop}: a half-made record"
+            );
+        }
+        if acknowledged {
+            assert!(
+                engine.inspect("kept").is_ok(),
+                "stop {stop}: an acknowledged create was lost"
+            );
+        }
+        // And the engine goes on from there.
+        engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+        let _ = engine
+            .create(CreateSpec {
+                name: Some("after".into()),
+                image: IMAGE.into(),
+                ..CreateSpec::default()
+            })
+            .unwrap();
+    }
+}

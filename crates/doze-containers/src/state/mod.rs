@@ -3,7 +3,8 @@
 //! ```text
 //! <state>/images.json            every image that is wholly here (written whole, tmp + rename + directory flush)
 //! <state>/containers/<id>.json   one container each, as last flushed
-//! <state>/containers/<id>.run    the same container as last written, not flushed (its moves between running and exited)
+//! <state>/containers/<id>.run    the same container as last written, not flushed (its moves between running and exited);
+//!                                 for a `--rm` container, the only record: a power cut may lose it, and only it
 //! <state>/volumes.json           what the agent does not keep about volumes: labels, options, who made them
 //! <state>/networks.json          networks, in name
 //! <state>/garbage.json           containers removed while the VM slept: writable layers to release at the next wake
@@ -55,6 +56,9 @@ pub struct Store<F: Fs> {
     pub garbage: Vec<Garbage>,
     /// The event log.
     pub events: EventLog<F>,
+    /// Containers never written durably (`--rm` ones: only their unflushed `<id>.run`): their removal needs no
+    /// flush either.
+    soft_only: std::collections::BTreeSet<String>,
 }
 
 /// The network state as it is written down.
@@ -100,6 +104,20 @@ fn save<F: Fs, T: Serialize>(fs: &F, path: &Path, value: &T) -> io::Result<()> {
     write_durably(fs, path, &bytes)
 }
 
+/// Replaces a document whole without flushing it: for what may be lost to a power cut (a cache, a measurement).
+/// Staged as `<name>.part` and renamed, so a reader sees the old document or the new one, never a mix; after a
+/// power cut it may be the old one, or neither.
+///
+/// # Errors
+/// The disk refuses.
+pub fn write_soft<F: Fs>(fs: &F, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let part = path.with_extension("part");
+    let (file, _) = fs.open_or_create(&part)?;
+    file.set_len(0)?;
+    file.write_all_at(bytes, 0)?;
+    fs.rename(&part, path)
+}
+
 impl<F: Fs> Store<F> {
     /// Opens the state under `root`, making it if need be and clearing what a crash left half-written.
     ///
@@ -119,10 +137,25 @@ impl<F: Fs> Store<F> {
             .into_iter()
             .map(|e| e.name)
             .collect();
+        let mut soft_only = std::collections::BTreeSet::new();
         for name in &names {
             let path = containers_dir.join(name);
             let Some(id) = name.strip_suffix(".json") else {
-                if !name.ends_with(".run") || !names.contains(&name.replace(".run", ".json")) {
+                // A `--rm` container's only record: kept if it survived whole, else it is gone (never half-made).
+                let alone = name
+                    .strip_suffix(".run")
+                    .filter(|id| !names.contains(&format!("{id}.json")));
+                let whole = alone.and_then(|id| {
+                    read_file(&fs, &path)
+                        .ok()
+                        .flatten()
+                        .and_then(|bytes| serde_json::from_slice::<ContainerRecord>(&bytes).ok())
+                        .filter(|r| r.id == id && r.auto_remove)
+                });
+                if let Some(record) = whole {
+                    soft_only.insert(record.id.clone());
+                    containers.insert(record.id.clone(), record);
+                } else if !name.ends_with(".run") || alone.is_some() {
                     fs.remove_file(&path)?;
                 }
                 continue;
@@ -147,6 +180,7 @@ impl<F: Fs> Store<F> {
             containers,
             fs,
             root: root.to_owned(),
+            soft_only,
         })
     }
 
@@ -232,11 +266,23 @@ impl<F: Fs> Store<F> {
         let path = self.container_path(&record.id);
         let soft = path.with_extension("run");
         let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
+        let auto_remove = record.auto_remove;
         let known = self.containers.insert(record.id.clone(), record).is_some();
-        if durable || !known {
+        // A new record is flushed (an acknowledged create survives a power cut), except a `--rm` one: it is gone
+        // after it runs anyway, and a power cut may lose it. Its create waited 8 ms for the flush (two
+        // F_FULLFSYNC), and its removal 4 ms more (spikes/e0-containers/idle/README.md).
+        let id = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if durable || (!known && !auto_remove) {
             write_durably(&self.fs, &path, &bytes)?;
             self.fs.remove_file(&soft)?;
+            self.soft_only.remove(&id);
             return Ok(());
+        }
+        if !known {
+            self.soft_only.insert(id);
         }
         let tmp = path.with_extension("run.tmp");
         let (file, _) = self.fs.open_or_create(&tmp)?;
@@ -245,7 +291,7 @@ impl<F: Fs> Store<F> {
         self.fs.rename(&tmp, &soft)
     }
 
-    /// Forgets a container, durably.
+    /// Forgets a container, durably (one written only unflushed, without a flush).
     ///
     /// # Errors
     /// The disk refuses.
@@ -254,6 +300,11 @@ impl<F: Fs> Store<F> {
         let path = self.container_path(id);
         self.fs.remove_file(&path.with_extension("run"))?;
         self.fs.remove_file(&path)?;
+        // One never written durably has nothing durable to take back: a power cut before its removal reaches the
+        // disk only brings back a `--rm` container the next open may find (and then removes as it ended).
+        if self.soft_only.remove(id) {
+            return Ok(());
+        }
         self.fs.sync_dir(&self.root.join("containers"))
     }
 

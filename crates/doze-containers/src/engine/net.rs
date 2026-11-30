@@ -161,7 +161,8 @@ impl<F: Fs> Engine<F> {
         if last.address.is_some() {
             self.lock().uplink = Some(last.clone());
             if let Ok(bytes) = serde_json::to_vec(&last) {
-                let _ = doze_fs::fs::write_durably(
+                // A cache of the last lease: not flushed (a power cut only makes the next boot wait for DHCP).
+                let _ = crate::state::write_soft(
                     &self.fs,
                     &self.config.state().join("uplink.json"),
                     &bytes,

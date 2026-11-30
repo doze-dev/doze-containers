@@ -148,7 +148,8 @@ impl<F: Fs> Engine<F> {
 
     pub(crate) fn save_calibration(&self, inner: &super::Inner<F>) {
         if let Ok(bytes) = serde_json::to_vec(&inner.calibration) {
-            let _ = doze_fs::fs::write_durably(
+            // Not flushed: a measurement, and this runs under the engine's lock at every wake (a flush is 8 ms).
+            let _ = crate::state::write_soft(
                 &self.fs,
                 &self.config.state().join("calibration.json"),
                 &bytes,
