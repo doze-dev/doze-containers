@@ -313,6 +313,12 @@ pub(crate) fn run(name: &str) {
     if name == "tty" {
         return crate::ttyexec::run(&all);
     }
+    if name == "nested" {
+        return crate::agentasks::nested(&all);
+    }
+    if name == "layer-relookup" {
+        return crate::agentasks::layer_relookup(&all);
+    }
     if name == "dial-wait" {
         return crate::agentasks::dial_wait(&all);
     }

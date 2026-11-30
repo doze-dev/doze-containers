@@ -30,6 +30,16 @@ fn pids(dir: &Path, depth: u8, all: &mut Vec<u32>) {
     }
 }
 
+/// Every process in the cgroup at `cgroup` and the cgroups under it (a container may nest cgroups of its own),
+/// as the agent numbers them, each once.
+pub(crate) fn all_pids(cgroup: &Path) -> Vec<u32> {
+    let mut all = Vec::new();
+    pids(cgroup, 0, &mut all);
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
 /// The processes of the container whose cgroup is `cgroup` that the container can see itself, by process
 /// id. One that ends while it is being read is left out.
 pub(crate) fn list(cgroup: &Path) -> Vec<ProcessInfo> {

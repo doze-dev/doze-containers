@@ -272,4 +272,27 @@ impl LinuxRuntime {
             }
         }
     }
+
+    /// The cgroup an `exec` is cloned into: where the container's first process is now, as runc does it. A
+    /// container may move itself into a cgroup of its own making and enable controllers for its children in
+    /// its own cgroup (BuildKit does: `/init`, `+pids`); cgroup v2 then refuses a process in the container's
+    /// cgroup ("no internal processes": `clone3` says EBUSY), and the first process's cgroup is a leaf that
+    /// takes one. A cgroup that is not under the container's own (it cannot be, from inside its cgroup
+    /// namespace, but the agent does not take that on trust) or that is gone gives the container's own.
+    pub(super) fn exec_cgroup(&self, container: &str, init: u32) -> std::path::PathBuf {
+        let own = self.layout.cgroup(container);
+        let text = fs::read_to_string(format!("/proc/{init}/cgroup")).unwrap_or_default();
+        let place = text
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .unwrap_or_default();
+        let root = std::path::Path::new("/sys/fs/cgroup");
+        let at = root.join(place.trim_start_matches('/'));
+        let inside = at.starts_with(&own) && !place.split('/').any(|part| part == "..");
+        if inside && at.join("cgroup.procs").exists() {
+            at
+        } else {
+            own
+        }
+    }
 }

@@ -287,13 +287,16 @@ impl Runtime for LinuxRuntime {
             join_net: None,
             host: crate::binds::HostBinds::default(),
         };
-        self.launch(
-            0,
-            &self.layout.cgroup(container),
-            &config,
-            (container, &stdio.0),
-            None,
-        )
+        let cgroup = self.exec_cgroup(container, init);
+        match self.launch(0, &cgroup, &config, (container, &stdio.0), None) {
+            // The first process moved again between the look and the clone, into a cgroup that now has
+            // controllers for its children: look once more.
+            Err(fault) if fault.message.contains("Resource busy") => {
+                let again = self.exec_cgroup(container, init);
+                self.launch(0, &again, &config, (container, &stdio.0), None)
+            }
+            other => other,
+        }
     }
 
     fn signal(&mut self, pid: u32, signal: i32) -> Result<(), Fault> {
@@ -306,7 +309,8 @@ impl Runtime for LinuxRuntime {
         if signal == libc::SIGKILL && cgroupfs::kill_all(&cgroup).is_ok() {
             return Ok(());
         }
-        for pid in cgroupfs::pids(&cgroup)? {
+        // Every process of the container, in the cgroups it may have made under its own as well.
+        for pid in crate::linux::procs::all_pids(&cgroup) {
             match sys::kill(pid, signal) {
                 Ok(()) => {}
                 // It ended between the listing and the signal.

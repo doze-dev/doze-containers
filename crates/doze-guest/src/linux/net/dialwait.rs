@@ -46,7 +46,8 @@ pub(super) fn connect(to: SocketAddr, bound: Duration) -> Result<TcpStream, Faul
                 pause = (pause * 2).min(LONGEST);
             }
             Err(error) => {
-                let waited = bound.saturating_sub(deadline.saturating_duration_since(Instant::now()));
+                let waited =
+                    bound.saturating_sub(deadline.saturating_duration_since(Instant::now()));
                 let message = format!(
                     "connecting to {to}: {error} (tried {tries} times in {} ms)",
                     waited.as_millis()

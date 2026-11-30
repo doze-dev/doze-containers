@@ -27,6 +27,7 @@ mod inside;
 mod leaks;
 mod lifecycle;
 mod many;
+mod nested;
 mod netmatrix;
 mod streams;
 mod transport;

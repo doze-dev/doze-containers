@@ -33,6 +33,31 @@ fn by_serial(serial: &str) -> Result<PathBuf, Fault> {
     ))
 }
 
+/// A layer file that is not there may be one the host has just put back under the same name: the guest's
+/// kernel keeps virtio-fs's answer "no such file" for a name for about a second (the time the host's file
+/// server gives it; virtio-fs takes no mount option for it, and listing the directory does not replace it). So
+/// on a miss the kernel's cache of names it does not hold onto is dropped (`drop_caches` 2: unused dentries
+/// and inodes, the negative ones among them; no file data), and the path is looked up once more. Paid only
+/// when a layer is missing; measured in `vmtest layer-relookup`.
+fn looked_again(path: &Path) -> bool {
+    // `doze.layers=no-relookup` on the kernel's command line turns this off, for a measurement only.
+    if fs::read_to_string("/proc/cmdline")
+        .is_ok_and(|line| line.contains("doze.layers=no-relookup"))
+    {
+        return false;
+    }
+    let began = std::time::Instant::now();
+    let _ = fs::write("/proc/sys/vm/drop_caches", "2");
+    let found = fs::metadata(path).is_ok_and(|meta| meta.is_file());
+    crate::linux::log(&format!(
+        "layer {} missing; looked again after dropping cached names ({:?}): {}",
+        shown(path),
+        began.elapsed(),
+        if found { "there" } else { "still missing" }
+    ));
+    found
+}
+
 fn mount_erofs(source: &Path, at: &Path) -> Result<(), Fault> {
     fs::create_dir_all(at).map_err(|e| host(format!("making {}", shown(at)), e))?;
     let flags = MountFlags::RDONLY | MountFlags::NODEV | MountFlags::NOSUID;
@@ -43,6 +68,14 @@ fn mount_erofs(source: &Path, at: &Path) -> Result<(), Fault> {
     let mounted = match mount(source, at, "erofs", flags, direct) {
         Err(Errno::INVAL) if direct.is_some() => {
             mount(source, at, "erofs", flags, None::<&std::ffi::CStr>)
+        }
+        other => other,
+    };
+    // The file was replaced on the host under the same name and the guest still holds the old one's name:
+    // look once more (see `looked_again`) and mount again.
+    let mounted = match mounted {
+        Err(Errno::NOENT) if direct.is_some() && looked_again(source) => {
+            mount(source, at, "erofs", flags, direct)
         }
         other => other,
     };
@@ -81,6 +114,12 @@ fn layer(layout: &Layout, id: &str, index: usize, source: &LayerSource) -> Resul
                 return Err(Fault::new(
                     ErrorCode::Invalid,
                     format!("layer path {path:?} is not absolute"),
+                ));
+            }
+            if !path.exists() && !looked_again(path) {
+                return Err(Fault::new(
+                    ErrorCode::NotFound,
+                    format!("no layer at {}", shown(path)),
                 ));
             }
             if path.is_dir() {

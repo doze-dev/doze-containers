@@ -552,6 +552,36 @@ its Wi-Fi drops are looked into (docs/port/containers/HOST-NETWORK.md).
   working tree) of the agent and the crates it needs; a copy of it pointed at a directory of mine (so as not to
   touch the engine's `out/`) built HEAD (ebc0c35e9) without change: 1,428,968 bytes, initramfs 1,429,504.
 
+## `docker build`, and layers replaced on the host, 2026-11-30 (afternoon)
+
+- **An `exec` into a container that nested its cgroup.** BuildKit's entrypoint moves itself into a child cgroup
+  `/init` and turns controllers on for its children in the container's cgroup; cgroup v2 then takes no process
+  in the container's cgroup, and `clone3(CLONE_INTO_CGROUP)` of an `exec` said EBUSY. Now an `exec` is cloned
+  into the cgroup the container's first process is in, read from its `/proc/<pid>/cgroup`, as runc does; a
+  cgroup that is not under the container's own, or is gone, gives the container's own; on EBUSY it looks once
+  more. A signal to all (other than SIGKILL, which is `cgroup.kill`) now reaches the processes of nested
+  cgroups too, which it did not. `top`, `stats` and `update` were already right (recursive, or at the container's
+  cgroup). Ring b `nested::an_exec_into_a_container_that_nested_its_cgroup_goes_where_its_first_process_is`
+  (the exec runs in `0::/init`, every process is in `/init` and none in the container's cgroup, `top`, `stats`,
+  `update` of `memory.max`, a SIGTERM to all ending a nested exec); with the old placement it fails with
+  "clone3: Resource busy". Ring c `vmtest nested`, 2 checks.
+- **`docker buildx build` runs end to end** through an engine of my own (its own data and run directories
+  under `target-guest/eng`, this agent and kernel as its assets), with BuildKit from
+  `public.ecr.aws/vend/moby/buildkit:buildx-stable-1` in the `docker-container` driver: the engine author's
+  reproduction prints `exec-ok` in `0::/init`; `docker buildx create --bootstrap` and a build of a three-step
+  Dockerfile (`FROM` alpine from ECR, a `RUN`, a `COPY` from the context) with `--load` exit 0 in 3 s, the image
+  runs and prints both files; the same build again is all cached, 1 s. The builder and the image were removed.
+- **A layer file replaced on the host under the same name.** The guest's virtio-fs keeps a name's answer for
+  about a second (the host's file server sets it; virtio-fs takes no mount option for it): a layer removed and
+  made again by the host could not be mounted for 1.0 s (measured, `vmtest layer-relookup`, three runs of
+  0.98 to 1.02 s). Listing the directory does not replace the answer. Dropping the kernel's unused name cache
+  (`drop_caches` 2: unused dentries and inodes, no file data) does: on a `mount` that says ENOENT for a file
+  layer the agent drops it and mounts once more, and the layer is found 0.6 ms after it was put back. The drop
+  took 6 to 40 µs in the test VM; it is paid only on such a miss, and the next lookups of other names refill
+  the cache. **Not solved:** a layer file that a mounted layer of another container still holds open keeps the
+  old file's name for that second whatever the agent does (the name is in use and cannot be dropped). The engine
+  should give a new layer a new name rather than replace a file in place, or wait a second.
+
 ## Every unsafe block
 
 All 23 are in `src/sys/` (19 in `mod.rs`, 4 in `filters.rs`), in 17 functions. `unsafe_code` is `deny` for the

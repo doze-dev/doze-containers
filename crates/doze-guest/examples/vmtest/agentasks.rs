@@ -292,3 +292,118 @@ fn harness_env(name: &str, value: &str) {
     env.retain(|(n, _)| n != name);
     env.push((name.to_owned(), value.to_owned()));
 }
+
+/// `vmtest nested`: a privileged container moves itself into a cgroup of its own and turns controllers on for
+/// its children (BuildKit's entrypoint does); an `exec` then still runs, in that cgroup.
+pub(crate) fn nested(images: &[Image]) {
+    let [alpine, ..] = images else { panic!() };
+    let mut vm = Vm::boot(&[alpine], 512);
+    let mut t = Tally::new();
+    let request = ContainerRequest {
+        privileged: true,
+        ..shell(
+            "mkdir -p /sys/fs/cgroup/init && echo $$ > /sys/fs/cgroup/init/cgroup.procs && echo +pids > /sys/fs/cgroup/cgroup.subtree_control && echo nested; exec sleep 1000",
+        )
+    };
+    vm.prepare("nest", alpine);
+    let spec = vm.spec("nest", alpine, &request);
+    let main = vm.start("nest", spec).unwrap();
+    vm.client
+        .wait_output(&main, |o| o.stdout.ends_with(b"nested\n"))
+        .unwrap();
+    let spec = vm.spec(
+        "nest",
+        alpine,
+        &shell("echo exec-ok; cat /proc/self/cgroup"),
+    );
+    let exec = vm.exec("nest", spec);
+    let out = exec.as_ref().ok().map(|stdio| {
+        let _ = vm.client.wait_exit(stdio);
+        vm.client.stdout(stdio)
+    });
+    t.check(
+        "an exec into a container that nested its cgroup runs, in the first process's cgroup",
+        out.as_deref() == Some("exec-ok\n0::/init\n"),
+        (&out, exec.err().map(|f| f.message)),
+    );
+    let top = vm.call(Op::Top {
+        container: "nest".into(),
+    });
+    t.check(
+        "`top` still sees its process",
+        matches!(&top, Ok(Answer::Processes(all)) if all.len() == 1),
+        &top,
+    );
+    crate::scenarios::signal(&mut vm, "nest", 9, true);
+    let _ = vm.client.wait_exit(&main);
+    vm.release("nest");
+    vm.shutdown();
+    t.finish();
+}
+
+/// `vmtest layer-relookup` (with `DOZE_SHARE_LAYERS=1`): a layer file the host takes away and puts back under
+/// the same name within a moment. The guest's virtio-fs remembers "no such file" for the name for a while;
+/// with the agent's second look (a listing of the directory) the layer is found at once.
+pub(crate) fn layer_relookup(images: &[Image]) {
+    assert!(crate::shared_layers(), "run with DOZE_SHARE_LAYERS=1");
+    let [alpine, ..] = images else { panic!() };
+    let mut t = Tally::new();
+    let mut last = None;
+    for (mode, cmdline) in [
+        ("without the second look", "doze.layers=no-relookup"),
+        ("with it", ""),
+    ] {
+        harness_env("DOZE_CMDLINE", cmdline);
+        pause_before_start(&mut last);
+        let mut vm = Vm::boot(&[alpine], 512);
+        // Once with the layer in use (a container holds its file open), once with none.
+        vm.prepare("first", alpine);
+        vm.release("first");
+        // The top layer is removed on the host, the guest is asked for it (and remembers the miss), and a new
+        // file comes under the same name, as the engine does when it converts a layer again.
+        let (_, top) = alpine.layers.last().unwrap();
+        let aside = top.with_extension("aside");
+        std::fs::copy(top, &aside).unwrap();
+        std::fs::remove_file(top).unwrap();
+        let missed = vm.call(Op::Prepare {
+            container: "miss".into(),
+            layers: crate::layers_of(alpine),
+            read_only: false,
+        });
+        std::fs::copy(&aside, top).unwrap();
+        std::fs::remove_file(&aside).unwrap();
+        let began = Instant::now();
+        let mut found = None;
+        while began.elapsed() < Duration::from_secs(10) {
+            match vm.call(Op::Prepare {
+                container: "again".into(),
+                layers: crate::layers_of(alpine),
+                read_only: false,
+            }) {
+                Ok(_) => {
+                    found = Some(began.elapsed());
+                    break;
+                }
+                Err(fault) if began.elapsed() < Duration::from_millis(30) => {
+                    println!("      first try after it came back: {}", fault.message)
+                }
+                Err(_) => {}
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        println!(
+            "    {mode}: missed while away: {:?}; found again {found:?} after it was put back",
+            missed.as_ref().err().map(|f| &f.message)
+        );
+        if cmdline.is_empty() {
+            t.check(
+                "with the second look, a layer put back is found at once",
+                missed.is_err() && found.is_some_and(|d| d < Duration::from_millis(100)),
+                found,
+            );
+        }
+        vm.shutdown();
+    }
+    harness_env("DOZE_CMDLINE", "");
+    t.finish();
+}
