@@ -1,0 +1,11 @@
+{
+ "version": {
+  "version": "colima version 0.10.3",
+  "lima": "limactl version 2.2.0",
+  "docker engine": "29.5.2",
+  "source": "Homebrew (already installed)",
+  "profile": "doze-h2h: --cpu 4 --memory 2 --vm-type vz --runtime docker, default mounts (virtiofs)"
+ },
+ "started in s": 11.1,
+ "images": "pulled once before measuring"
+}

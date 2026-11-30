@@ -1,0 +1,256 @@
+{
+ "section": "1",
+ "title": "Idle",
+ "product": "colima",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-12-01 00:51:07",
+  "uptime": "0:51  up 75 days, 15:14, 10 users, load averages: 1.68 1.90 1.87",
+  "load1": 1.68,
+  "load5": 1.9,
+  "load15": 1.87,
+  "top5": [
+   [
+    14500,
+    6.0,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    1059,
+    4.0,
+    "/System/Library/PrivateFrameworks/UsageTracking.framework/Versions/A/UsageTrackingAgent"
+   ],
+   [
+    4264,
+    3.7,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    13035,
+    2.7,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ]
+  ]
+ },
+ "rows": {
+  "processes, VM stopped (count)": {
+   "n": 1,
+   "median": 0,
+   "worst": 0,
+   "best": 0,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    0
+   ],
+   "mac": {
+    "load1": 1.58,
+    "free_mb": 1595,
+    "compressor_mb": 5849,
+    "swap_used_mb": 8989,
+    "at": "00:51:17"
+   }
+  },
+  "footprint, VM stopped": {
+   "n": 1,
+   "median": 0,
+   "worst": 0,
+   "best": 0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    0
+   ],
+   "mac": {
+    "load1": 1.58,
+    "free_mb": 1595,
+    "compressor_mb": 5849,
+    "swap_used_mb": 8989,
+    "at": "00:51:17"
+   },
+   "note": "no process"
+  },
+  "VM state at 'stopped'": {
+   "value": "stopped"
+  },
+  "processes, VM up, nothing running (count)": {
+   "n": 1,
+   "median": 3,
+   "worst": 3,
+   "best": 3,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    3
+   ],
+   "mac": {
+    "load1": 2.02,
+    "free_mb": 508,
+    "compressor_mb": 5848,
+    "swap_used_mb": 8989,
+    "at": "00:52:26"
+   }
+  },
+  "footprint, VM up, nothing running, 60 s settle": {
+   "n": 1,
+   "median": 1020.0,
+   "worst": 1020.0,
+   "best": 1020.0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1020.0
+   ],
+   "mac": {
+    "load1": 2.02,
+    "free_mb": 508,
+    "compressor_mb": 5848,
+    "swap_used_mb": 8989,
+    "at": "00:52:26"
+   },
+   "note": "VM awake at measurement; lima hostagent 60.0, VM (Virtualization.framework) 958.0, ssh mux 2.0"
+  },
+  "CPU, idle 60 s (% of one core)": {
+   "n": 1,
+   "median": 0.43,
+   "worst": 0.43,
+   "best": 0.43,
+   "mad": 0.0,
+   "unit": "% core",
+   "better": "lower",
+   "runs": [
+    0.43
+   ],
+   "mac": {
+    "load1": 2.16,
+    "free_mb": 482,
+    "compressor_mb": 5848,
+    "swap_used_mb": 8989,
+    "at": "00:53:27"
+   },
+   "note": "VM awake at the end"
+  },
+  "energy impact (top POWER, idle, summed)": {
+   "n": 1,
+   "median": 0.4,
+   "worst": 0.4,
+   "best": 0.4,
+   "mad": 0.0,
+   "unit": "top power",
+   "better": "lower",
+   "runs": [
+    0.4
+   ],
+   "mac": {
+    "load1": 2.16,
+    "free_mb": 481,
+    "compressor_mb": 5848,
+    "swap_used_mb": 8989,
+    "at": "00:53:27"
+   },
+   "note": "macOS top's unitless energy-impact column"
+  },
+  "energy (powermetrics)": {
+   "unsupported": "powermetrics needs root (`powermetrics must be invoked as the superuser`)"
+  },
+  "background: default Colima (not ours) footprint": {
+   "n": 1,
+   "median": 8374.6,
+   "worst": 8374.6,
+   "best": 8374.6,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    8374.6
+   ],
+   "mac": {
+    "load1": 1.99,
+    "free_mb": 469,
+    "compressor_mb": 5848,
+    "swap_used_mb": 8989,
+    "at": "00:53:37"
+   },
+   "note": "the user's always-on Colima, running throughout"
+  },
+  "background: default Colima CPU over 10 s (% core)": {
+   "n": 1,
+   "median": 0.5,
+   "worst": 0.5,
+   "best": 0.5,
+   "mad": 0.0,
+   "unit": "% core",
+   "better": "lower",
+   "runs": [
+    0.5
+   ],
+   "mac": {
+    "load1": 1.99,
+    "free_mb": 473,
+    "compressor_mb": 5848,
+    "swap_used_mb": 8989,
+    "at": "00:53:37"
+   }
+  }
+ },
+ "seconds": 146.7,
+ "env_end": {
+  "at": "2026-12-01 00:53:37",
+  "uptime": "0:53  up 75 days, 15:16, 10 users, load averages: 1.99 1.96 1.90",
+  "load1": 1.99,
+  "load5": 1.96,
+  "load15": 1.9,
+  "top5": [
+   [
+    608,
+    4.7,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    2.7,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    44080,
+    2.7,
+    "claude"
+   ],
+   [
+    13035,
+    1.7,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

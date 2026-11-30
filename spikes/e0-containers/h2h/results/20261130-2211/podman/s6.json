@@ -1,0 +1,154 @@
+{
+ "section": "6",
+ "title": "Network between containers",
+ "product": "podman",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-12-01 03:29:02",
+  "uptime": "3:29  up 75 days, 17:52, 10 users, load averages: 1.53 2.48 2.36",
+  "load1": 1.53,
+  "load5": 2.48,
+  "load15": 2.36,
+  "top5": [
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    3.7,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    3.3,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    69877,
+    2.7,
+    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/srini/.local/share/con"
+   ],
+   [
+    13035,
+    2.3,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ]
+  ]
+ },
+ "rows": {
+  "ping round trip by name (average of 20)": {
+   "n": 0,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [],
+   "mac": {
+    "load1": 1.41,
+    "free_mb": 562,
+    "compressor_mb": 6066,
+    "swap_used_mb": 8917,
+    "at": "03:29:08"
+   },
+   "mac_start": {
+    "load1": 1.41,
+    "free_mb": 546,
+    "compressor_mb": 6066,
+    "swap_used_mb": 8917,
+    "at": "03:29:07"
+   },
+   "errors": [
+    "PING h2h-srv (10.89.0.2): 56 data bytes\nping: permission denied (are you root?)",
+    "PING h2h-srv (10.89.0.2): 56 data bytes\nping: permission denied (are you root?)",
+    "PING h2h-srv (10.89.0.2): 56 data bytes\nping: permission denied (are you root?)"
+   ],
+   "failures": 10
+  },
+  "TCP throughput, 1024 MiB container to container": {
+   "n": 10,
+   "median": 6074.648,
+   "worst": 5805.259,
+   "best": 6359.655,
+   "mad": 122.049,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    6345.183,
+    6149.325,
+    6066.641,
+    5805.259,
+    6082.656,
+    6052.345,
+    6327.262,
+    6359.655,
+    5974.15,
+    5931.049
+   ],
+   "mac": {
+    "load1": 1.41,
+    "free_mb": 467,
+    "compressor_mb": 6066,
+    "swap_used_mb": 8917,
+    "at": "03:29:10"
+   },
+   "mac_start": {
+    "load1": 1.41,
+    "free_mb": 562,
+    "compressor_mb": 6066,
+    "swap_used_mb": 8917,
+    "at": "03:29:08"
+   }
+  }
+ },
+ "seconds": 15.4,
+ "env_end": {
+  "at": "2026-12-01 03:29:20",
+  "uptime": "3:29  up 75 days, 17:52, 10 users, load averages: 1.19 2.35 2.32",
+  "load1": 1.19,
+  "load5": 2.35,
+  "load15": 2.32,
+  "top5": [
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    95779,
+    3.7,
+    "/Applications/Private Internet Access.app/Contents/MacOS/pia-daemon"
+   ],
+   [
+    580,
+    3.0,
+    "/System/Library/CoreServices/launchservicesd"
+   ],
+   [
+    69877,
+    3.0,
+    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/srini/.local/share/con"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

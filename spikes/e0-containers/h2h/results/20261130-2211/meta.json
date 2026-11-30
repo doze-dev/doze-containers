@@ -1,0 +1,23 @@
+{
+ "invocations": [
+  {
+   "at": "2026-11-30 22:11:26",
+   "argv": [
+    "--wait-idle",
+    "--refresh-assets",
+    "--allow-busy",
+    "fseventsd,WindowServer"
+   ],
+   "nice": 0
+  }
+ ],
+ "machine": {
+  "model": "Mac17,7",
+  "chip": "Apple M5 Max",
+  "cores": "18",
+  "memory bytes": "38654705664",
+  "macOS": "27.0",
+  "docker CLI": "Docker version 29.7.1, build e9452d6e78",
+  "compose": "5.4.0"
+ }
+}

@@ -1,0 +1,461 @@
+{
+ "section": "2",
+ "title": "Start",
+ "product": "kiri",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-11-30 23:36:20",
+  "uptime": "23:36  up 75 days, 13:59, 10 users, load averages: 1.90 1.82 2.00",
+  "load1": 1.9,
+  "load5": 1.82,
+  "load15": 2.0,
+  "top5": [
+   [
+    14500,
+    5.7,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    608,
+    4.7,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    95779,
+    4.0,
+    "/Applications/Private Internet Access.app/Contents/MacOS/pia-daemon"
+   ],
+   [
+    13035,
+    1.7,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ]
+  ]
+ },
+ "rows": {
+  "warm: docker run --rm alpine true": {
+   "n": 9,
+   "median": 38.245,
+   "worst": 55.774,
+   "best": 13.346,
+   "mad": 17.529,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    16.212,
+    13.346,
+    38.245,
+    14.402,
+    40.96,
+    43.838,
+    14.565,
+    45.167,
+    55.774
+   ],
+   "mac": {
+    "load1": 2.07,
+    "free_mb": 10904,
+    "compressor_mb": 5791,
+    "swap_used_mb": 9149,
+    "at": "23:36:23"
+   },
+   "mac_start": {
+    "load1": 2.07,
+    "free_mb": 11013,
+    "compressor_mb": 5791,
+    "swap_used_mb": 9149,
+    "at": "23:36:23"
+   },
+   "errors": [
+    "Cannot connect to the Docker daemon at unix:///tmp/h2h-501/front-kiri.sock. Is the docker daemon running?"
+   ],
+   "failures": 1
+  },
+  "warm: docker run --rm alpine true: CLI launch -> first connect": {
+   "n": 9,
+   "median": 9.49,
+   "worst": 10.47,
+   "best": 8.719,
+   "mad": 0.561,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    8.719,
+    9.49,
+    8.929,
+    10.416,
+    8.974,
+    9.822,
+    10.47,
+    9.478,
+    10.182
+   ],
+   "mac": {
+    "load1": 2.07,
+    "free_mb": 10904,
+    "compressor_mb": 5791,
+    "swap_used_mb": 9149,
+    "at": "23:36:23"
+   }
+  },
+  "warm: docker run --rm alpine true: engine, first connect -> last byte": {
+   "n": 9,
+   "median": 27.892,
+   "worst": 44.281,
+   "best": 2.847,
+   "mad": 16.388,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    6.247,
+    2.847,
+    27.892,
+    2.964,
+    30.707,
+    32.745,
+    3.009,
+    34.337,
+    44.281
+   ],
+   "mac": {
+    "load1": 2.07,
+    "free_mb": 10903,
+    "compressor_mb": 5791,
+    "swap_used_mb": 9149,
+    "at": "23:36:23"
+   }
+  },
+  "after 30 s idle": {
+   "n": 10,
+   "median": 31.706,
+   "worst": 34.797,
+   "best": 21.627,
+   "mad": 0.918,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    31.613,
+    33.101,
+    31.016,
+    27.219,
+    31.8,
+    34.797,
+    32.662,
+    21.627,
+    31.929,
+    30.825
+   ],
+   "mac": {
+    "load1": 1.49,
+    "free_mb": 10874,
+    "compressor_mb": 5787,
+    "swap_used_mb": 9149,
+    "at": "23:41:24"
+   },
+   "mac_start": {
+    "load1": 2.07,
+    "free_mb": 10904,
+    "compressor_mb": 5791,
+    "swap_used_mb": 9149,
+    "at": "23:36:23"
+   },
+   "note": "VM state after each run: awake, awake, awake, awake, awake, awake, awake, awake, awake, awake"
+  },
+  "after 30 s idle: CLI launch -> first connect": {
+   "n": 10,
+   "median": 23.689,
+   "worst": 24.624,
+   "best": 14.785,
+   "mad": 0.476,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    23.707,
+    24.624,
+    23.273,
+    20.442,
+    23.671,
+    24.391,
+    24.224,
+    14.785,
+    23.889,
+    23.343
+   ],
+   "mac": {
+    "load1": 1.49,
+    "free_mb": 10874,
+    "compressor_mb": 5787,
+    "swap_used_mb": 9149,
+    "at": "23:41:24"
+   }
+  },
+  "after 30 s idle: engine, first connect -> last byte": {
+   "n": 10,
+   "median": 6.139,
+   "worst": 8.505,
+   "best": 5.13,
+   "mad": 0.231,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    6.068,
+    6.437,
+    5.972,
+    5.213,
+    6.352,
+    8.505,
+    6.389,
+    5.13,
+    6.211,
+    5.93
+   ],
+   "mac": {
+    "load1": 1.49,
+    "free_mb": 10873,
+    "compressor_mb": 5787,
+    "swap_used_mb": 9149,
+    "at": "23:41:24"
+   }
+  },
+  "after 300 s idle": {
+   "n": 10,
+   "median": 439.891,
+   "worst": 513.663,
+   "best": 423.177,
+   "mad": 11.957,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    435.194,
+    423.177,
+    434.017,
+    472.326,
+    436.435,
+    426.834,
+    456.755,
+    450.748,
+    513.663,
+    443.347
+   ],
+   "mac": {
+    "load1": 2.18,
+    "free_mb": 8477,
+    "compressor_mb": 5697,
+    "swap_used_mb": 9045,
+    "at": "00:31:28"
+   },
+   "mac_start": {
+    "load1": 1.49,
+    "free_mb": 10873,
+    "compressor_mb": 5787,
+    "swap_used_mb": 9149,
+    "at": "23:41:24"
+   },
+   "note": "VM state after each run: awake, awake, awake, awake, awake, awake, awake, awake, awake, awake"
+  },
+  "after 300 s idle: CLI launch -> first connect": {
+   "n": 10,
+   "median": 23.284,
+   "worst": 26.798,
+   "best": 14.109,
+   "mad": 2.309,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    19.703,
+    14.109,
+    21.37,
+    26.798,
+    22.485,
+    17.317,
+    25.31,
+    24.083,
+    25.877,
+    24.607
+   ],
+   "mac": {
+    "load1": 2.18,
+    "free_mb": 8477,
+    "compressor_mb": 5697,
+    "swap_used_mb": 9045,
+    "at": "00:31:28"
+   }
+  },
+  "after 300 s idle: engine, first connect -> last byte": {
+   "n": 10,
+   "median": 414.146,
+   "worst": 484.623,
+   "best": 406.183,
+   "mad": 7.733,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    412.489,
+    406.183,
+    410.467,
+    444.098,
+    411.836,
+    406.642,
+    428.981,
+    423.807,
+    484.623,
+    415.802
+   ],
+   "mac": {
+    "load1": 2.18,
+    "free_mb": 8477,
+    "compressor_mb": 5697,
+    "swap_used_mb": 9045,
+    "at": "00:31:28"
+   }
+  },
+  "cold: VM stopped -> run exits": {
+   "n": 10,
+   "median": 282.838,
+   "worst": 300.232,
+   "best": 268.089,
+   "mad": 11.222,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    270.926,
+    293.371,
+    284.098,
+    292.216,
+    300.232,
+    295.35,
+    269.416,
+    281.579,
+    277.194,
+    268.089
+   ],
+   "mac": {
+    "load1": 2.33,
+    "free_mb": 8325,
+    "compressor_mb": 5697,
+    "swap_used_mb": 9045,
+    "at": "00:31:52"
+   },
+   "mac_start": {
+    "load1": 2.18,
+    "free_mb": 8474,
+    "compressor_mb": 5697,
+    "swap_used_mb": 9045,
+    "at": "00:31:29"
+   },
+   "note": "the run wakes the VM itself"
+  },
+  "cold: VM stopped -> run exits: CLI launch -> first connect": {
+   "n": 10,
+   "median": 20.657,
+   "worst": 24.049,
+   "best": 12.063,
+   "mad": 3.02,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    12.063,
+    24.049,
+    22.115,
+    19.199,
+    23.293,
+    23.149,
+    12.433,
+    15.949,
+    23.306,
+    13.606
+   ],
+   "mac": {
+    "load1": 2.33,
+    "free_mb": 8325,
+    "compressor_mb": 5697,
+    "swap_used_mb": 9045,
+    "at": "00:31:52"
+   }
+  },
+  "cold: VM stopped -> run exits: engine, first connect -> last byte": {
+   "n": 10,
+   "median": 261.913,
+   "worst": 274.866,
+   "best": 252.373,
+   "mad": 7.463,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    256.838,
+    267.374,
+    260.166,
+    270.749,
+    274.866,
+    270.184,
+    255.258,
+    263.659,
+    252.373,
+    252.804
+   ],
+   "mac": {
+    "load1": 2.33,
+    "free_mb": 8339,
+    "compressor_mb": 5697,
+    "swap_used_mb": 9045,
+    "at": "00:31:52"
+   }
+  }
+ },
+ "seconds": 3330.2,
+ "env_end": {
+  "at": "2026-12-01 00:31:53",
+  "uptime": "0:31  up 75 days, 14:55, 10 users, load averages: 2.33 1.94 1.83",
+  "load1": 2.33,
+  "load5": 1.94,
+  "load15": 1.83,
+  "top5": [
+   [
+    14500,
+    5.3,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    3.7,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    18516,
+    3.3,
+    "/usr/sbin/mDNSResponder"
+   ],
+   [
+    41395,
+    2.3,
+    "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMac"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

@@ -1,0 +1,416 @@
+{
+ "section": "8",
+ "title": "Correctness",
+ "product": "colima",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-12-01 02:03:29",
+  "uptime": "2:03  up 75 days, 16:26, 10 users, load averages: 1.78 1.94 1.81",
+  "load1": 1.78,
+  "load5": 1.94,
+  "load15": 1.81,
+  "top5": [
+   [
+    608,
+    4.3,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    3.7,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    13035,
+    2.3,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ],
+   [
+    20210,
+    1.7,
+    "./bin/worker -id W1 -drain"
+   ]
+  ]
+ },
+ "rows": {
+  "battery": {
+   "steps": {
+    "basics": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "pull": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-detached-everything": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-tty": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-stdin": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-pty-interactive": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-hardened": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-privileged": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "networks": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "exec": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "logs": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "attach": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "inspect-and-stats": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "lifecycle": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "cp": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "image-ops": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "image-ops-tag-history": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "volumes": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "events": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "build-legacy": {
+     "verdict": "FAIL",
+     "detail": " | docker build --label dev.doze.h2h=1 -t h2h-s2/legacy:1 /Users/srini/Co -> rc 1: the --mount option requires BuildKit. Refer to https://docs.docker.com/go/buildkit/ to learn how to build images with BuildKit enabled"
+    },
+    "build-buildkit-docker-driver": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "build-output-local": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "buildx-container-driver": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "registry-push": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "compose-up": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "compose-run-profile": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "compose-down": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "testcontainers": {
+     "verdict": "pass",
+     "detail": ""
+    }
+   },
+   "seconds": 73.1,
+   "tail": "ers/srini/Co -> rc 1: the --mount option requires BuildKit. Refer to https://docs.docker.com/go/buildkit/ to learn how to build images with BuildKit enabled\nbuild-buildkit-docker-driver   pass     (1 commands)\nbuild-output-local             pass     (1 commands)\nbuildx-container-driver        pass     (1 commands)\nregistry-push                  pass     (6 commands)\ncompose-up                     pass     (7 commands)\ncompose-run-profile            pass     (4 commands)\ncompose-down                   pass     (1 commands)\ntestcontainers                 pass     (1 commands)\n\nFAIL 1  pass 27  \n"
+  },
+  "S2 battery: steps passed": {
+   "n": 1,
+   "median": 27,
+   "worst": 27,
+   "best": 27,
+   "mad": 0.0,
+   "unit": "steps",
+   "better": "higher",
+   "runs": [
+    27
+   ],
+   "mac": {
+    "load1": 1.95,
+    "free_mb": 271,
+    "compressor_mb": 6205,
+    "swap_used_mb": 8941,
+    "at": "02:04:46"
+   },
+   "note": "of 28"
+  },
+  "differential": {
+   "run --rm echo": {
+    "rc": 0,
+    "out": "hi",
+    "err": "",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "exit code 3 with out and err": {
+    "rc": 3,
+    "out": "out",
+    "err": "err",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "exit 127 no such program": {
+    "rc": 127,
+    "out": "",
+    "err": "docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: exec: \"nosuchprogram\": executable file not found in $PATH\n\nRun 'docker run --help' for more information",
+    "compare": [
+     "rc"
+    ]
+   },
+   "exit 126 not executable": {
+    "rc": 126,
+    "out": "",
+    "err": "docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: exec: \"/etc/passwd\": permission denied\n\nRun 'docker run --help' for more information",
+    "compare": [
+     "rc"
+    ]
+   },
+   "exit 125 refused (--memory 1k)": {
+    "rc": 125,
+    "out": "",
+    "err": "docker: Error response from daemon: Minimum memory limit allowed is 6MB\n\nRun 'docker run --help' for more information",
+    "compare": [
+     "rc"
+    ]
+   },
+   "exit 137 killed": {
+    "rc": 0,
+    "out": "",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "stop without init: 137": {
+    "rc": 0,
+    "out": "137",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "--name conflict": {
+    "rc": 0,
+    "out": "rc=125",
+    "err": "docker: Error response from daemon: Conflict. The container name \"/h2h-ddup\" is already in use by container \"<ID>\". You have to remove (or rename) that container to be able to reuse that name.\n\nRun 'docker run --help' for more information",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "-e -w -u --entrypoint": {
+    "rc": 0,
+    "out": "1\n/tmp\n1000\n1000",
+    "err": "",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "--read-only": {
+    "rc": 0,
+    "out": "rc=1",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "--tmpfs": {
+    "rc": 0,
+    "out": "ok",
+    "err": "",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "-v named volume kept": {
+    "rc": 0,
+    "out": "kept",
+    "err": "",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "--memory --cpus in the cgroup": {
+    "rc": 0,
+    "out": "67108864\n50000 100000",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "--restart on-failure:2": {
+    "rc": 0,
+    "out": "2 exited 1",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "stdin piping": {
+    "rc": 0,
+    "out": "x",
+    "err": "",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "1 MB through stdin": {
+    "rc": 0,
+    "out": "<ID> -",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "interleaved out/err": {
+    "rc": 0,
+    "out": "o1\no2\no3",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "exec env, dir, user, exit, stdin": {
+    "rc": 0,
+    "out": "2\n/tmp\n1000\nrc=9\nhi",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "logs of a stopped container": {
+    "rc": 0,
+    "out": "one\nthree\nthree",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "what is not there": {
+    "rc": 0,
+    "out": "1\n1\n1",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   }
+  }
+ },
+ "seconds": 82.1,
+ "env_end": {
+  "at": "2026-12-01 02:04:54",
+  "uptime": "2:04  up 75 days, 16:28, 10 users, load averages: 1.79 1.87 1.78",
+  "load1": 1.79,
+  "load5": 1.87,
+  "load15": 1.78,
+  "top5": [
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    2.0,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    20210,
+    1.3,
+    "./bin/worker -id W1 -drain"
+   ],
+   [
+    67118,
+    1.3,
+    "/Applications/Ghostty.app/Contents/MacOS/ghostty"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

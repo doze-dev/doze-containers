@@ -1,0 +1,178 @@
+{
+ "section": "9",
+ "title": "Images and disk",
+ "product": "podman",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-12-01 03:34:53",
+  "uptime": "3:34  up 75 days, 17:58, 10 users, load averages: 1.71 1.97 2.14",
+  "load1": 1.71,
+  "load5": 1.97,
+  "load15": 2.14,
+  "top5": [
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    608,
+    3.7,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    680,
+    3.7,
+    "/usr/libexec/airportd"
+   ],
+   [
+    14500,
+    3.7,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    69877,
+    2.3,
+    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/srini/.local/share/con"
+   ]
+  ]
+ },
+ "rows": {
+  "pull postgres:16, cold image cache": {
+   "n": 3,
+   "median": 16986.109,
+   "worst": 17063.098,
+   "best": 16752.684,
+   "mad": 76.989,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    17063.098,
+    16752.684,
+    16986.109
+   ],
+   "mac": {
+    "load1": 2.44,
+    "free_mb": 278,
+    "compressor_mb": 6060,
+    "swap_used_mb": 8917,
+    "at": "03:35:49"
+   },
+   "note": "from public.ecr.aws: the registry and the network are in this number"
+  },
+  "first run of postgres:16 after the pull (postgres --version)": {
+   "n": 3,
+   "median": 150.158,
+   "worst": 160.405,
+   "best": 149.568,
+   "mad": 0.59,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    160.405,
+    149.568,
+    150.158
+   ],
+   "mac": {
+    "load1": 2.44,
+    "free_mb": 278,
+    "compressor_mb": 6060,
+    "swap_used_mb": 8917,
+    "at": "03:35:49"
+   }
+  },
+  "disk used on the Mac (du, allocated), images of the run present": {
+   "n": 1,
+   "median": 18983.3,
+   "worst": 18983.3,
+   "best": 18983.3,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    18983.3
+   ],
+   "mac": {
+    "load1": 2.44,
+    "free_mb": 269,
+    "compressor_mb": 6060,
+    "swap_used_mb": 8917,
+    "at": "03:35:49"
+   },
+   "note": "/Users/srini/.local/share/containers/podman/machine/libkrun/doze-h2h-arm64.raw, /Users/srini/.config/containers/podman/machine/libkrun/doze-h2h.ign, /Users/srini/.config/containers/podman/machine/libkrun/doze-h2h.lock, /Users/srini/.config/containers/podman/machine/libkrun/doze-h2h.json"
+  },
+  "install size on the Mac": {
+   "n": 1,
+   "median": 131.5,
+   "worst": 131.5,
+   "best": 131.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    131.5
+   ],
+   "mac": {
+    "load1": 2.44,
+    "free_mb": 269,
+    "compressor_mb": 6060,
+    "swap_used_mb": 8917,
+    "at": "03:35:49"
+   }
+  },
+  "docker system df": {
+   "value": "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          10        1         1.467GB   1.211GB (82%)\nContainers      1         1         32.86kB   0B (0%)\nLocal Volumes   1         1         19.73MB   0B (0%)\nBuild Cache     0         0         0B        0B"
+  }
+ },
+ "seconds": 52.2,
+ "env_end": {
+  "at": "2026-12-01 03:35:49",
+  "uptime": "3:35  up 75 days, 17:59, 10 users, load averages: 2.44 2.14 2.19",
+  "load1": 2.44,
+  "load5": 2.14,
+  "load15": 2.19,
+  "top5": [
+   [
+    75321,
+    52.0,
+    "/usr/libexec/dirhelper"
+   ],
+   [
+    69877,
+    4.3,
+    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/srini/.local/share/con"
+   ],
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    4.0,
+    "/usr/libexec/sysmond"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

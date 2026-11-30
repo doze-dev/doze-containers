@@ -1,0 +1,11 @@
+{
+ "version": {
+  "version": "podman version 6.2.1",
+  "provider": "libkrun (krunkit), Podman 6's default on macOS",
+  "deps": "krunkit 1.3.2, libkrun 1.19.8",
+  "source": "Homebrew `brew install podman` (bottle 6.2.1)",
+  "machine": "doze-h2h: --cpus 4 --memory 2048, rootless (default)"
+ },
+ "started in s": 8.6,
+ "images": "pulled once before measuring"
+}

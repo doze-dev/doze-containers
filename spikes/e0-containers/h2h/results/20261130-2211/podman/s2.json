@@ -1,0 +1,419 @@
+{
+ "section": "2",
+ "title": "Start",
+ "product": "podman",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-12-01 02:10:18",
+  "uptime": "2:10  up 75 days, 16:33, 10 users, load averages: 1.85 1.79 1.76",
+  "load1": 1.85,
+  "load5": 1.79,
+  "load15": 1.76,
+  "top5": [
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    95779,
+    3.7,
+    "/Applications/Private Internet Access.app/Contents/MacOS/pia-daemon"
+   ],
+   [
+    14500,
+    2.0,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    62689,
+    2.0,
+    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/srini/.local/share/con"
+   ]
+  ]
+ },
+ "rows": {
+  "warm: podman run --rm alpine true": {
+   "n": 10,
+   "median": 142.202,
+   "worst": 156.71,
+   "best": 129.785,
+   "mad": 4.415,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    137.995,
+    131.298,
+    129.785,
+    140.335,
+    146.826,
+    148.982,
+    156.71,
+    140.468,
+    143.936,
+    144.77
+   ],
+   "mac": {
+    "load1": 2.02,
+    "free_mb": 234,
+    "compressor_mb": 6147,
+    "swap_used_mb": 8933,
+    "at": "02:10:23"
+   },
+   "mac_start": {
+    "load1": 1.85,
+    "free_mb": 648,
+    "compressor_mb": 6147,
+    "swap_used_mb": 8933,
+    "at": "02:10:22"
+   }
+  },
+  "warm: docker CLI on the compatible socket": {
+   "n": 10,
+   "median": 117.996,
+   "worst": 130.601,
+   "best": 107.708,
+   "mad": 4.441,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    130.601,
+    122.176,
+    110.901,
+    107.708,
+    122.698,
+    119.221,
+    117.428,
+    118.245,
+    117.748,
+    109.365
+   ],
+   "mac": {
+    "load1": 2.02,
+    "free_mb": 333,
+    "compressor_mb": 6147,
+    "swap_used_mb": 8933,
+    "at": "02:10:24"
+   },
+   "mac_start": {
+    "load1": 2.02,
+    "free_mb": 234,
+    "compressor_mb": 6147,
+    "swap_used_mb": 8933,
+    "at": "02:10:23"
+   }
+  },
+  "warm: docker CLI on the compatible socket: CLI launch -> first connect": {
+   "n": 10,
+   "median": 10.003,
+   "worst": 10.414,
+   "best": 9.918,
+   "mad": 0.08,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    9.934,
+    9.918,
+    9.941,
+    10.313,
+    10.414,
+    10.196,
+    10.01,
+    9.928,
+    10.201,
+    9.996
+   ],
+   "mac": {
+    "load1": 2.02,
+    "free_mb": 333,
+    "compressor_mb": 6147,
+    "swap_used_mb": 8933,
+    "at": "02:10:24"
+   }
+  },
+  "warm: docker CLI on the compatible socket: engine, first connect -> last byte": {
+   "n": 10,
+   "median": 106.625,
+   "worst": 119.261,
+   "best": 96.142,
+   "mad": 4.292,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    119.261,
+    111.02,
+    99.692,
+    96.142,
+    110.813,
+    107.812,
+    106.152,
+    107.097,
+    106.106,
+    97.959
+   ],
+   "mac": {
+    "load1": 2.02,
+    "free_mb": 333,
+    "compressor_mb": 6147,
+    "swap_used_mb": 8933,
+    "at": "02:10:24"
+   }
+  },
+  "after 30 s idle": {
+   "n": 10,
+   "median": 198.62,
+   "worst": 220.904,
+   "best": 188.414,
+   "mad": 6.538,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    203.793,
+    193.442,
+    198.148,
+    188.414,
+    199.092,
+    190.721,
+    209.549,
+    210.168,
+    197.788,
+    220.904
+   ],
+   "mac": {
+    "load1": 2.4,
+    "free_mb": 390,
+    "compressor_mb": 6140,
+    "swap_used_mb": 8933,
+    "at": "02:15:26"
+   },
+   "mac_start": {
+    "load1": 2.02,
+    "free_mb": 333,
+    "compressor_mb": 6147,
+    "swap_used_mb": 8933,
+    "at": "02:10:24"
+   },
+   "note": "VM state after each run: awake, awake, awake, awake, awake, awake, awake, awake, awake, awake"
+  },
+  "after 300 s idle": {
+   "n": 10,
+   "median": 199.379,
+   "worst": 223.865,
+   "best": 180.908,
+   "mad": 8.354,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    214.398,
+    199.44,
+    180.908,
+    194.451,
+    196.989,
+    223.865,
+    199.317,
+    196.896,
+    211.158,
+    217.792
+   ],
+   "mac": {
+    "load1": 1.11,
+    "free_mb": 507,
+    "compressor_mb": 6081,
+    "swap_used_mb": 8917,
+    "at": "03:05:29"
+   },
+   "mac_start": {
+    "load1": 2.4,
+    "free_mb": 390,
+    "compressor_mb": 6140,
+    "swap_used_mb": 8933,
+    "at": "02:15:26"
+   },
+   "note": "VM state after each run: awake, awake, awake, awake, awake, awake, awake, awake, awake, awake"
+  },
+  "after 30 s idle, docker CLI on the compatible socket": {
+   "n": 10,
+   "median": 189.831,
+   "worst": 197.655,
+   "best": 174.521,
+   "mad": 5.639,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    192.322,
+    190.138,
+    184.18,
+    180.226,
+    192.971,
+    174.521,
+    182.091,
+    197.655,
+    189.524,
+    195.458
+   ],
+   "mac": {
+    "load1": 1.06,
+    "free_mb": 249,
+    "compressor_mb": 6081,
+    "swap_used_mb": 8917,
+    "at": "03:10:31"
+   },
+   "mac_start": {
+    "load1": 1.11,
+    "free_mb": 507,
+    "compressor_mb": 6081,
+    "swap_used_mb": 8917,
+    "at": "03:05:29"
+   },
+   "note": "VM state after each run: awake, awake, awake, awake, awake, awake, awake, awake, awake, awake"
+  },
+  "after 30 s idle, docker CLI on the compatible socket: CLI launch -> first connect": {
+   "n": 10,
+   "median": 24.869,
+   "worst": 40.598,
+   "best": 23.438,
+   "mad": 1.318,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    40.598,
+    25.187,
+    23.558,
+    24.431,
+    25.052,
+    24.686,
+    23.543,
+    23.438,
+    39.063,
+    36.905
+   ],
+   "mac": {
+    "load1": 1.06,
+    "free_mb": 249,
+    "compressor_mb": 6081,
+    "swap_used_mb": 8917,
+    "at": "03:10:31"
+   }
+  },
+  "after 30 s idle, docker CLI on the compatible socket: engine, first connect -> last byte": {
+   "n": 10,
+   "median": 157.11,
+   "worst": 172.81,
+   "best": 148.338,
+   "mad": 6.561,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    150.341,
+    163.463,
+    159.265,
+    154.391,
+    166.504,
+    148.338,
+    157.12,
+    172.81,
+    149.034,
+    157.099
+   ],
+   "mac": {
+    "load1": 1.06,
+    "free_mb": 249,
+    "compressor_mb": 6081,
+    "swap_used_mb": 8917,
+    "at": "03:10:31"
+   }
+  },
+  "cold: VM stopped -> run exits": {
+   "n": 10,
+   "median": 8547.969,
+   "worst": 9210.693,
+   "best": 8462.206,
+   "mad": 65.593,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    8549.98,
+    8545.959,
+    8502.547,
+    9210.693,
+    9190.677,
+    8509.308,
+    8519.924,
+    8462.206,
+    9152.678,
+    9193.823
+   ],
+   "mac": {
+    "load1": 1.65,
+    "free_mb": 680,
+    "compressor_mb": 6080,
+    "swap_used_mb": 8917,
+    "at": "03:12:30"
+   },
+   "mac_start": {
+    "load1": 1.06,
+    "free_mb": 249,
+    "compressor_mb": 6081,
+    "swap_used_mb": 8917,
+    "at": "03:10:31"
+   },
+   "note": "`podman machine start` then the run (the split is of the run alone)"
+  }
+ },
+ "seconds": 3729.5,
+ "env_end": {
+  "at": "2026-12-01 03:12:30",
+  "uptime": "3:12  up 75 days, 17:35, 10 users, load averages: 1.65 1.37 1.48",
+  "load1": 1.65,
+  "load5": 1.37,
+  "load15": 1.48,
+  "top5": [
+   [
+    20280,
+    23.7,
+    "/Applications/Zen.app/Contents/MacOS/plugin-container.app/Contents/MacOS/plugin-container -isForBrowser -prefs"
+   ],
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    4.0,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    69877,
+    3.7,
+    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/srini/.local/share/con"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

@@ -1,0 +1,178 @@
+{
+ "section": "9",
+ "title": "Images and disk",
+ "product": "kiri",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-12-01 00:44:33",
+  "uptime": "0:44  up 75 days, 15:07, 10 users, load averages: 2.04 1.87 1.85",
+  "load1": 2.04,
+  "load5": 1.87,
+  "load15": 1.85,
+  "top5": [
+   [
+    680,
+    6.3,
+    "/usr/libexec/airportd"
+   ],
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    585,
+    3.0,
+    "/usr/libexec/locationd"
+   ],
+   [
+    14500,
+    2.3,
+    "/usr/libexec/sysmond"
+   ]
+  ]
+ },
+ "rows": {
+  "pull postgres:16, cold image cache": {
+   "n": 3,
+   "median": 14641.113,
+   "worst": 14967.022,
+   "best": 13665.3,
+   "mad": 325.909,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    14967.022,
+    13665.3,
+    14641.113
+   ],
+   "mac": {
+    "load1": 1.98,
+    "free_mb": 439,
+    "compressor_mb": 5810,
+    "swap_used_mb": 9045,
+    "at": "00:45:19"
+   },
+   "note": "from public.ecr.aws: the registry and the network are in this number"
+  },
+  "first run of postgres:16 after the pull (postgres --version)": {
+   "n": 3,
+   "median": 44.96,
+   "worst": 63.172,
+   "best": 40.195,
+   "mad": 4.764,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    63.172,
+    40.195,
+    44.96
+   ],
+   "mac": {
+    "load1": 1.98,
+    "free_mb": 439,
+    "compressor_mb": 5810,
+    "swap_used_mb": 9045,
+    "at": "00:45:19"
+   }
+  },
+  "disk used on the Mac (du, allocated), images of the run present": {
+   "n": 1,
+   "median": 16191.4,
+   "worst": 16191.4,
+   "best": 16191.4,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    16191.4
+   ],
+   "mac": {
+    "load1": 2.1,
+    "free_mb": 444,
+    "compressor_mb": 5799,
+    "swap_used_mb": 9045,
+    "at": "00:50:19"
+   },
+   "note": "/Users/srini/Code/doze-dev/wt-cutover/spikes/e0-containers/h2h/work/kiri"
+  },
+  "install size on the Mac": {
+   "n": 1,
+   "median": 167.6,
+   "worst": 167.6,
+   "best": 167.6,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    167.6
+   ],
+   "mac": {
+    "load1": 2.1,
+    "free_mb": 444,
+    "compressor_mb": 5799,
+    "swap_used_mb": 9045,
+    "at": "00:50:19"
+   }
+  },
+  "docker system df": {
+   "value": "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          10        1         1.779GB   1.272GB (71%)\nContainers      2         0         122.9kB   122.9kB (100%)\nLocal Volumes   2         2         42.63MB   0B (0%)\nBuild Cache     0         0         0B        0B"
+  }
+ },
+ "seconds": 343.6,
+ "env_end": {
+  "at": "2026-12-01 00:50:19",
+  "uptime": "0:50  up 75 days, 15:13, 10 users, load averages: 2.10 1.98 1.89",
+  "load1": 2.1,
+  "load5": 1.98,
+  "load15": 1.89,
+  "top5": [
+   [
+    608,
+    5.7,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    3.7,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    95779,
+    3.7,
+    "/Applications/Private Internet Access.app/Contents/MacOS/pia-daemon"
+   ],
+   [
+    47139,
+    2.0,
+    "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMac"
+   ],
+   [
+    14500,
+    1.7,
+    "/usr/libexec/sysmond"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

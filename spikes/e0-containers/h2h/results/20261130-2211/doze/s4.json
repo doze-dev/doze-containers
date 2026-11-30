@@ -1,0 +1,367 @@
+{
+ "section": "4",
+ "title": "Published ports",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-11-30 23:13:49",
+  "uptime": "23:13  up 75 days, 13:37, 10 users, load averages: 1.78 1.68 1.72",
+  "load1": 1.78,
+  "load5": 1.68,
+  "load15": 1.72,
+  "top5": [
+   [
+    608,
+    4.7,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    2.7,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    20210,
+    1.7,
+    "./bin/worker -id W1 -drain"
+   ],
+   [
+    6392,
+    1.3,
+    "/System/Library/CoreServices/talagentd"
+   ]
+  ]
+ },
+ "rows": {
+  "connect to first byte (100 connections)": {
+   "n": 100,
+   "median": 0.316,
+   "worst": 0.493,
+   "best": 0.213,
+   "mad": 0.016,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.493,
+    0.367,
+    0.344,
+    0.329,
+    0.357,
+    0.33,
+    0.313,
+    0.311,
+    0.324,
+    0.337,
+    0.344,
+    0.328,
+    0.319,
+    0.322,
+    0.336,
+    0.337,
+    0.366,
+    0.365,
+    0.336,
+    0.353,
+    0.332,
+    0.338,
+    0.337,
+    0.335,
+    0.321,
+    0.343,
+    0.334,
+    0.332,
+    0.335,
+    0.325,
+    0.33,
+    0.331,
+    0.313,
+    0.32,
+    0.313,
+    0.339,
+    0.325,
+    0.313,
+    0.323,
+    0.311,
+    0.328,
+    0.327,
+    0.339,
+    0.329,
+    0.332,
+    0.321,
+    0.34,
+    0.307,
+    0.319,
+    0.314,
+    0.329,
+    0.304,
+    0.309,
+    0.313,
+    0.326,
+    0.329,
+    0.316,
+    0.321,
+    0.317,
+    0.313,
+    0.309,
+    0.326,
+    0.285,
+    0.32,
+    0.291,
+    0.306,
+    0.304,
+    0.317,
+    0.298,
+    0.29,
+    0.314,
+    0.295,
+    0.294,
+    0.3,
+    0.297,
+    0.311,
+    0.299,
+    0.283,
+    0.313,
+    0.313,
+    0.307,
+    0.236,
+    0.236,
+    0.249,
+    0.235,
+    0.22,
+    0.216,
+    0.23,
+    0.231,
+    0.227,
+    0.227,
+    0.231,
+    0.228,
+    0.23,
+    0.226,
+    0.213,
+    0.226,
+    0.213,
+    0.219,
+    0.215
+   ],
+   "mac": {
+    "load1": 1.78,
+    "free_mb": 125,
+    "compressor_mb": 4191,
+    "swap_used_mb": 9173,
+    "at": "23:13:53"
+   },
+   "mac_start": {
+    "load1": 1.78,
+    "free_mb": 129,
+    "compressor_mb": 4191,
+    "swap_used_mb": 9173,
+    "at": "23:13:53"
+   }
+  },
+  "requests/s (2000 requests, a connection each, 8 at once)": {
+   "n": 10,
+   "median": 2796.479,
+   "worst": 105.298,
+   "best": 9318.528,
+   "mad": 2667.141,
+   "unit": "req/s",
+   "better": "higher",
+   "runs": [
+    9173.828,
+    9213.934,
+    9240.626,
+    9318.528,
+    4626.054,
+    153.379,
+    105.298,
+    509.024,
+    966.904,
+    963.406
+   ],
+   "mac": {
+    "load1": 1.93,
+    "free_mb": 429,
+    "compressor_mb": 4180,
+    "swap_used_mb": 9173,
+    "at": "23:14:34"
+   },
+   "mac_start": {
+    "load1": 1.78,
+    "free_mb": 133,
+    "compressor_mb": 4191,
+    "swap_used_mb": 9173,
+    "at": "23:13:53"
+   },
+   "errors": [
+    "1 of 2000 requests failed or stalled 10 s"
+   ],
+   "failures": 1
+  },
+  "1024 MiB download through the port": {
+   "n": 10,
+   "median": 6756.025,
+   "worst": 6186.772,
+   "best": 6836.714,
+   "mad": 37.279,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    6757.315,
+    6832.893,
+    6836.714,
+    6808.361,
+    6754.736,
+    6186.772,
+    6733.802,
+    6678.437,
+    6742.31,
+    6760.424
+   ],
+   "mac": {
+    "load1": 1.93,
+    "free_mb": 335,
+    "compressor_mb": 4180,
+    "swap_used_mb": 9173,
+    "at": "23:14:36"
+   },
+   "mac_start": {
+    "load1": 1.93,
+    "free_mb": 429,
+    "compressor_mb": 4180,
+    "swap_used_mb": 9173,
+    "at": "23:14:34"
+   }
+  },
+  "first byte, container asleep (Doze only)": {
+   "n": 9,
+   "median": 25.933,
+   "worst": 32.126,
+   "best": 19.749,
+   "mad": 2.563,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    19.749,
+    24.972,
+    25.933,
+    26.847,
+    25.447,
+    32.126,
+    29.69,
+    29.804,
+    23.37
+   ],
+   "mac": {
+    "load1": 2.19,
+    "free_mb": 441,
+    "compressor_mb": 4168,
+    "swap_used_mb": 9165,
+    "at": "23:17:17"
+   },
+   "mac_start": {
+    "load1": 1.93,
+    "free_mb": 371,
+    "compressor_mb": 4179,
+    "swap_used_mb": 9173,
+    "at": "23:14:36"
+   },
+   "errors": [
+    "timeout: timed out"
+   ],
+   "failures": 1,
+   "note": "phase after each request: running, running, running, running, running, running, running, running, running"
+  },
+  "first byte, container and VM asleep (Doze only)": {
+   "n": 10,
+   "median": 188.811,
+   "worst": 199.614,
+   "best": 184.152,
+   "mad": 1.931,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    190.12,
+    184.152,
+    199.614,
+    188.725,
+    188.425,
+    186.258,
+    187.637,
+    198.456,
+    191.488,
+    188.897
+   ],
+   "mac": {
+    "load1": 2.41,
+    "free_mb": 1754,
+    "compressor_mb": 4147,
+    "swap_used_mb": 9165,
+    "at": "23:19:01"
+   },
+   "mac_start": {
+    "load1": 2.19,
+    "free_mb": 441,
+    "compressor_mb": 4168,
+    "swap_used_mb": 9165,
+    "at": "23:17:17"
+   },
+   "note": "phase after each request: running, running, running, running, running, running, running, running, running, running"
+  }
+ },
+ "seconds": 309.5,
+ "env_end": {
+  "at": "2026-11-30 23:19:02",
+  "uptime": "23:19  up 75 days, 13:42, 10 users, load averages: 2.41 2.00 1.84",
+  "load1": 2.41,
+  "load5": 2.0,
+  "load15": 1.84,
+  "top5": [
+   [
+    27983,
+    64.3,
+    "/System/Library/PrivateFrameworks/WorkflowKit.framework/XPCServices/BackgroundShortcutRunner.xpc/Contents/MacO"
+   ],
+   [
+    1104,
+    56.7,
+    "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/"
+   ],
+   [
+    97918,
+    22.7,
+    "/System/Library/PrivateFrameworks/VoiceShortcuts.framework/Versions/A/Support/siriactionsd"
+   ],
+   [
+    97249,
+    15.3,
+    "/usr/libexec/spotlightknowledged.updater -u"
+   ],
+   [
+    6421,
+    6.7,
+    "/System/Library/PrivateFrameworks/AXAssetLoader.framework/Support/axassetsd"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

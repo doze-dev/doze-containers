@@ -1,0 +1,294 @@
+{
+ "section": "4",
+ "title": "Published ports",
+ "product": "colima",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-12-01 01:54:55",
+  "uptime": "1:54  up 75 days, 16:18, 10 users, load averages: 1.93 1.50 1.47",
+  "load1": 1.93,
+  "load5": 1.5,
+  "load15": 1.47,
+  "top5": [
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    3.7,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    3.7,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    13035,
+    2.7,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ],
+   [
+    20210,
+    1.3,
+    "./bin/worker -id W1 -drain"
+   ]
+  ]
+ },
+ "rows": {
+  "connect to first byte (100 connections)": {
+   "n": 100,
+   "median": 0.466,
+   "worst": 0.711,
+   "best": 0.298,
+   "mad": 0.054,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.711,
+    0.611,
+    0.535,
+    0.534,
+    0.478,
+    0.515,
+    0.519,
+    0.518,
+    0.505,
+    0.502,
+    0.504,
+    0.495,
+    0.466,
+    0.478,
+    0.499,
+    0.493,
+    0.474,
+    0.481,
+    0.48,
+    0.492,
+    0.482,
+    0.466,
+    0.481,
+    0.444,
+    0.504,
+    0.483,
+    0.464,
+    0.47,
+    0.485,
+    0.492,
+    0.491,
+    0.482,
+    0.479,
+    0.512,
+    0.472,
+    0.49,
+    0.481,
+    0.496,
+    0.461,
+    0.492,
+    0.478,
+    0.488,
+    0.495,
+    0.468,
+    0.465,
+    0.476,
+    0.484,
+    0.509,
+    0.476,
+    0.48,
+    0.477,
+    0.477,
+    0.497,
+    0.477,
+    0.411,
+    0.38,
+    0.353,
+    0.358,
+    0.334,
+    0.349,
+    0.376,
+    0.356,
+    0.334,
+    0.368,
+    0.341,
+    0.354,
+    0.333,
+    0.314,
+    0.353,
+    0.331,
+    0.332,
+    0.332,
+    0.344,
+    0.325,
+    0.37,
+    0.334,
+    0.324,
+    0.327,
+    0.33,
+    0.342,
+    0.346,
+    0.356,
+    0.324,
+    0.369,
+    0.342,
+    0.365,
+    0.343,
+    0.317,
+    0.322,
+    0.349,
+    0.328,
+    0.337,
+    0.359,
+    0.342,
+    0.34,
+    0.333,
+    0.325,
+    0.347,
+    0.354,
+    0.298
+   ],
+   "mac": {
+    "load1": 2.02,
+    "free_mb": 139,
+    "compressor_mb": 5838,
+    "swap_used_mb": 8941,
+    "at": "01:54:59"
+   },
+   "mac_start": {
+    "load1": 2.02,
+    "free_mb": 139,
+    "compressor_mb": 5838,
+    "swap_used_mb": 8941,
+    "at": "01:54:59"
+   }
+  },
+  "requests/s (2000 requests, a connection each, 8 at once)": {
+   "n": 10,
+   "median": 8670.278,
+   "worst": 8233.03,
+   "best": 8902.614,
+   "mad": 71.298,
+   "unit": "req/s",
+   "better": "higher",
+   "runs": [
+    8734.882,
+    8651.406,
+    8613.011,
+    8233.03,
+    8902.614,
+    8633.061,
+    8749.956,
+    8689.149,
+    8592.286,
+    8852.784
+   ],
+   "mac": {
+    "load1": 2.02,
+    "free_mb": 113,
+    "compressor_mb": 5837,
+    "swap_used_mb": 8941,
+    "at": "01:55:02"
+   },
+   "mac_start": {
+    "load1": 2.02,
+    "free_mb": 139,
+    "compressor_mb": 5838,
+    "swap_used_mb": 8941,
+    "at": "01:54:59"
+   }
+  },
+  "1024 MiB download through the port": {
+   "n": 10,
+   "median": 596.863,
+   "worst": 593.644,
+   "best": 613.482,
+   "mad": 3.18,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    613.482,
+    609.972,
+    605.862,
+    600.185,
+    596.442,
+    593.723,
+    596.845,
+    594.998,
+    593.644,
+    596.882
+   ],
+   "mac": {
+    "load1": 3.23,
+    "free_mb": 232,
+    "compressor_mb": 5836,
+    "swap_used_mb": 8941,
+    "at": "01:55:20"
+   },
+   "mac_start": {
+    "load1": 2.02,
+    "free_mb": 113,
+    "compressor_mb": 5837,
+    "swap_used_mb": 8941,
+    "at": "01:55:02"
+   }
+  },
+  "first byte, container asleep (Doze only)": {
+   "unsupported": "no per-container sleep (Doze's dev.doze.sleep label)"
+  },
+  "first byte, container and VM asleep (Doze only)": {
+   "unsupported": "no per-container sleep"
+  }
+ },
+ "seconds": 21.4,
+ "env_end": {
+  "at": "2026-12-01 01:55:20",
+  "uptime": "1:55  up 75 days, 16:18, 10 users, load averages: 3.23 1.83 1.59",
+  "load1": 3.23,
+  "load5": 1.83,
+  "load15": 1.59,
+  "top5": [
+   [
+    608,
+    4.3,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    95779,
+    4.0,
+    "/Applications/Private Internet Access.app/Contents/MacOS/pia-daemon"
+   ],
+   [
+    4264,
+    3.7,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    3.3,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    13035,
+    2.0,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}
