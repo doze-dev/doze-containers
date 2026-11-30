@@ -218,12 +218,21 @@ fn count_packages(package: &str) -> Result<usize, String> {
         .output()
         .map_err(|e| format!("cargo tree: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout);
-    Ok(unique_lines(&text))
+    Ok(unique_packages(&text))
 }
 
-fn unique_lines(text: &str) -> usize {
-    let lines = text.lines().filter(|l| !l.trim().is_empty());
-    lines.collect::<BTreeSet<_>>().len()
+/// Distinct packages in `cargo tree --prefix none` output. A package is its name and version: the
+/// first two words of a line. Whole lines are not the key, because cargo marks a package it has
+/// already printed with ` (*)` (and a proc-macro with ` (proc-macro)`), so counting whole lines counted
+/// every repeat a second time (doze-kafka read 183 for its 141 packages).
+fn unique_packages(text: &str) -> usize {
+    text.lines()
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            Some((words.next()?, words.next().unwrap_or("")))
+        })
+        .collect::<BTreeSet<_>>()
+        .len()
 }
 
 /// How many times the server is started to measure idle memory. One sample moved by up to 870 KB between
@@ -386,6 +395,14 @@ mod tests {
 
     #[test]
     fn a_package_listed_twice_in_the_tree_counts_once() {
-        assert_eq!(unique_lines("a v1\nb v1\na v1\n\n"), 2);
+        assert_eq!(unique_packages("a v1\nb v1\na v1\n\n"), 2);
+    }
+
+    #[test]
+    fn a_repeat_marked_with_a_star_counts_once() {
+        let tree = "doze-kafka v0.2.0 (/src/doze-kafka)\nserde v1.0.0\nserde_derive v1.0.0 (proc-macro)\n\
+                    proc-macro2 v1.0.107\nserde v1.0.0 (*)\nproc-macro2 v1.0.107 (*)\nsyn v1.0.0\nsyn v2.0.0\n";
+        // Six distinct name-version pairs; syn at two versions is two packages.
+        assert_eq!(unique_packages(tree), 6);
     }
 }
