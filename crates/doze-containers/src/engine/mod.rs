@@ -217,6 +217,8 @@ pub(crate) struct Inner<F: Fs> {
     pub ballooning: bool,
     /// Exits that came before their start had recorded the process, by ticket ([`Engine::exited`]).
     pub early_exits: HashMap<String, (i32, bool)>,
+    /// Containers whose ports on the Mac are being let go ([`Engine::close_ports`]).
+    pub ports_closing: std::collections::HashSet<String>,
     /// What the continuous balloon lets the guest keep, in MB; `None`, all of it.
     pub balloon_mb: Option<u64>,
     /// No shrinking until then: the guest was short of memory.
@@ -272,6 +274,7 @@ impl<F: Fs> Inner<F> {
             heartbeating: false,
             ballooning: false,
             early_exits: HashMap::new(),
+            ports_closing: std::collections::HashSet::new(),
             balloon_mb: None,
             balloon_hold_off: None,
             touched: false,

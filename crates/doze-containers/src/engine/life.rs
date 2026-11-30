@@ -137,7 +137,10 @@ impl<F: Fs> Engine<F> {
             all: false,
         })?;
         self.emit_kill(&record, signal);
-        let down = |_: &super::Inner<F>, r: &ContainerRecord| !Self::is_up(r);
+        // Down, and its ports on the Mac let go: what `docker restart` binds again at once.
+        let down = |inner: &super::Inner<F>, r: &ContainerRecord| {
+            !Self::is_up(r) && !Self::holds_ports(inner, &r.id)
+        };
         if let Some((_, false)) = self.wait_until(&id, grace, down) {
             agent.call(Op::Signal {
                 container: id.clone(),

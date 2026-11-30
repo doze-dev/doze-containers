@@ -386,3 +386,28 @@ fn a_port_published_on_every_address_answers_on_ipv6_too() {
     assert_eq!(answer, b"pong");
     assert_eq!(ask(port).unwrap(), b"pong", "and on IPv4");
 }
+
+/// A restart of a container with a published port binds the port again at once: its listener must be gone first.
+/// (`docker restart -t 2` failed 9 times in 20 with "failed to bind host port": the old listener's thread had not
+/// let its socket go yet.)
+#[test]
+fn a_container_with_a_published_port_restarts_fifty_times() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, _world, engine) = up();
+    let port = free_port();
+    let id = on(
+        &engine,
+        "again",
+        NetworkMode::Bridge,
+        &format!("127.0.0.1:{port}:80"),
+        Sleep::Default,
+    );
+    for n in 0..50 {
+        engine
+            .restart(&id, Some(0))
+            .unwrap_or_else(|f| panic!("restart {n}: {}", f.message));
+        assert_eq!(ask(port).unwrap(), b"pong", "restart {n}: the port answers");
+    }
+}

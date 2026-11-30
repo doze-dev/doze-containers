@@ -1216,3 +1216,39 @@ daemon and helper at nice 0, one VM start per 10 s. Load 2.3 to 3.6 (17:29-18:38
     `directio`, and the first mount reads through virtio-fs;
   - item 4, the postgres peak footprint at n = 3;
   - any overlap of the helper's start with the daemon's preparation.
+
+## 1 Dec, 03:30-04:00: the final head-to-head's findings (partly done)
+
+- **2. Restart with a published port: FIXED.**
+  - Reproduced: `docker restart -t 2` of an nginx with `-p` failed 9 of 20 ("failed to bind host port").
+  - Cause: `stop` returned when the container was down, but its listeners were let go only after that (the exit
+    told its waiters first; the listener's thread had not dropped its socket yet).
+  - Fix: the exit lets the ports go before it tells waiters. `close_ports` waits until each listener's thread has
+    dropped its socket (`released`). `stop` waits for the ports too (`holds_ports`).
+  - Test: `a_container_with_a_published_port_restarts_fifty_times`, fake agent. It failed at restart 0 before
+    the `stop` change and passes after.
+  - Real: 50 restarts, 0 failed; the port answers 200. 52 tests + 1 ignored.
+- **1. Published ports collapse: diagnosed, not fixed (no change kept).**
+  - Reproduced with h2h's own `_rps` (`portstress.py`): 9,104, 9,111, 9,038, 9,122, then 1,916, 91, 112, 485
+    req/s, with 10 s stalls. Our descriptors (19) and threads (11) do not grow.
+  - The Mac then holds ~3,600-8,700 sockets in TIME_WAIT on the listener's address. A no-linger close at the end
+    did not remove them: the socket is already in TIME_WAIT before the close.
+  - Kiri's source names the cause: every connection over the VM's NAT network is a flow in the Mac's packet
+    filter. Its state table holds 10,000 entries and keeps each up to 90 s after close; once full, the Mac
+    drops new SYNs. Kiri sends a burst of 512, then 32 a second, over NAT, and the rest over vsock.
+  - The same budget here sent the rest by our `dial` road, which ran at only 194-197 req/s with stalls. So it was
+    reverted.
+  - Needed: a `dial` road that takes thousands of connections a second (today each connection is an agent call
+    plus a stream connection through the helper), then the NAT budget.
+- **3. Memory after a heavy workload: the balloon no longer gives memory back; not fixed.**
+  - `afterpg.py` (postgres:16 with 300,000 rows, then removed), daemon at nice 0: the footprint stayed 316 MB
+    from 0 to 120 s, VM awake.
+  - The reclaim ran ("316 MB -> 316 MB"). The guest does inflate the balloon (`nr_balloon_pages` 491,520), yet
+    the Mac's footprint does not fall.
+  - The same without `swiotlb=noforce`: 299 -> 303 MB, so not that option.
+  - On 29 Nov the same reclaim gave 250 -> 130 MB. What changed since then is the agent (now 2f5f50516: periodic
+    trim instead of `discard`, and other changes) and the data disk's use.
+  - Not found yet. A VM sleep after 60 s (Kiri's default) would bring the memory back regardless. Not changed:
+    it costs a cold start (~260 ms) for every start after 60 s idle, which is the owner's trade.
+- Not started: 4 (the engine part after 30 s idle), 5 (the first postgres run at n = 10), 6 (one sleeping-container
+  first byte timed out).

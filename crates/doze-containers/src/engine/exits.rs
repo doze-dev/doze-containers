@@ -73,13 +73,15 @@ impl<F: Fs> Engine<F> {
         if !slept {
             self.announce_exit(&mut inner, &record);
         }
-        self.changed.notify_all();
         drop(inner);
         // Its addresses are free again. Its listeners on the Mac stay while it only sleeps: a connection wakes it.
+        // Before anyone waiting on the exit is told (`docker stop`, and so `docker restart`, which binds the same
+        // ports again at once: it failed 9 times in 20 with "failed to bind host port" when told first).
         if !slept {
             self.close_ports(id);
         }
         self.net_leave(id);
+        self.changed.notify_all();
         self.schedule_vm_tick();
         if slept {
             return;

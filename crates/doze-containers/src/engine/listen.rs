@@ -20,6 +20,8 @@ pub(crate) struct Bound {
     address: SocketAddr,
     udp: bool,
     closed: Arc<AtomicBool>,
+    /// Set by the serving thread once its socket is let go.
+    released: Arc<AtomicBool>,
 }
 
 impl Bound {
@@ -44,6 +46,12 @@ impl Bound {
             let _ = UdpSocket::bind(from).and_then(|s| s.send_to(&[], wake));
         } else {
             let _ = TcpStream::connect_timeout(&wake, std::time::Duration::from_millis(200));
+        }
+        // The port is free only once the thread has dropped its socket: a restart binds it again at once
+        // (`docker restart` of a published-port container failed 9 times in 20 with "failed to bind host port").
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !self.released.load(Ordering::Acquire) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
 }
@@ -145,11 +153,18 @@ impl<F: Fs> Engine<F> {
                 }
             };
             let closed = Arc::new(AtomicBool::new(false));
-            if self.serve(id, binding, serving, Arc::clone(&closed)) {
+            let released = Arc::new(AtomicBool::new(false));
+            if self.serve(
+                id,
+                binding,
+                serving,
+                (Arc::clone(&closed), Arc::clone(&released)),
+            ) {
                 opened.push(Bound {
                     address,
                     udp,
                     closed,
+                    released,
                 });
             }
         }
@@ -165,7 +180,7 @@ impl<F: Fs> Engine<F> {
         id: &str,
         binding: &Published,
         serving: Serving,
-        closed: Arc<AtomicBool>,
+        (closed, released): (Arc<AtomicBool>, Arc<AtomicBool>),
     ) -> bool {
         let (engine, id, port, host_port) = (
             Arc::clone(self),
@@ -176,31 +191,56 @@ impl<F: Fs> Engine<F> {
         std::thread::Builder::new()
             .name("port".into())
             .stack_size(128 * 1024)
-            .spawn(move || match serving {
-                Serving::Tcp(listener, only) => {
-                    for connection in listener.incoming() {
-                        if closed.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        let Ok(connection) = connection else { continue };
-                        let to = connection.local_addr().map(|a| a.ip());
-                        if only.is_some_and(|ip| to.ok() != Some(ip)) {
-                            let _ = connection.shutdown(Shutdown::Both);
-                            continue;
-                        }
-                        engine.carry(&id, port, host_port, connection);
-                    }
-                }
-                Serving::Udp(socket) => engine.serve_udp(&id, port, &socket, &closed),
+            .spawn(move || {
+                Self::serving(&engine, &id, (port, host_port), serving, &closed);
+                released.store(true, Ordering::Release);
             })
             .is_ok()
     }
 
+    /// The loop of one bound socket, until it is closed; the socket is dropped on return.
+    fn serving(
+        engine: &Arc<Self>,
+        id: &str,
+        (port, host_port): (u16, u16),
+        serving: Serving,
+        closed: &AtomicBool,
+    ) {
+        match serving {
+            Serving::Tcp(listener, only) => {
+                for connection in listener.incoming() {
+                    if closed.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let Ok(connection) = connection else { continue };
+                    let to = connection.local_addr().map(|a| a.ip());
+                    if only.is_some_and(|ip| to.ok() != Some(ip)) {
+                        let _ = connection.shutdown(Shutdown::Both);
+                        continue;
+                    }
+                    engine.carry(id, port, host_port, connection);
+                }
+            }
+            Serving::Udp(socket) => engine.serve_udp(id, port, &socket, closed),
+        }
+    }
+
     /// Closes a container's listeners: it is no longer running to anyone.
     pub(crate) fn close_ports(&self, id: &str) {
-        let listeners = self.lock().listeners.remove(id);
+        let listeners = {
+            let mut inner = self.lock();
+            inner.ports_closing.insert(id.to_owned());
+            inner.listeners.remove(id)
+        };
         for bound in listeners.iter().flatten() {
             bound.close();
         }
+        self.lock().ports_closing.remove(id);
+        self.changed.notify_all();
+    }
+
+    /// Whether a container still holds ports on the Mac (listening, or being let go).
+    pub(crate) fn holds_ports(inner: &super::Inner<F>, id: &str) -> bool {
+        inner.listeners.contains_key(id) || inner.ports_closing.contains(id)
     }
 }
