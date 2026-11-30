@@ -44,10 +44,12 @@ def save_events(out):
 
 def run_product(name, secs, args, out):
     p = ALL[name]()
-    z = Sizes(args.dry_run)
+    z = Sizes(args.dry_run, out)
     d = os.path.join(out, name); os.makedirs(d, exist_ok=True)
     stop_all_ours(except_=name)
     if name == "doze":
+        if args.refresh_assets:
+            p.stop()     # so that the new helper, kernel and agent are the ones started
         p.prepare(refresh_assets=args.refresh_assets)
     wait_dns()
     log(f"== {name}: start")
@@ -66,8 +68,9 @@ def run_product(name, secs, args, out):
             ok_dns, waited_dns, why_dns = wait_dns()
             res["dns"] = {"ok": ok_dns, "waited_s": waited_dns, "reason": why_dns}
             if args.wait_idle:
-                ok, waited, why = wait_idle(p.pids, args.threshold, max_wait=args.idle_timeout)
-                res["idle_wait"] = {"ok": ok, "waited_s": waited, "reason": why, "threshold": args.threshold}
+                allow = [x for x in args.allow_busy.split(",") if x]
+                ok, waited, why = wait_idle(p.pids, args.threshold, max_wait=args.idle_timeout, allow=allow)
+                res["idle_wait"] = {"ok": ok, "waited_s": waited, "reason": why, "threshold": args.threshold, "allowed busy": allow}
             res["env_start"] = load_snapshot()
             log(f"-- {name} section {s} {title}: load {res['env_start']['load1']}")
             t = time.time()
@@ -108,16 +111,26 @@ def main():
     ap.add_argument("--wait-idle", action="store_true")
     ap.add_argument("--threshold", type=float, default=3.0)
     ap.add_argument("--idle-timeout", type=int, default=4 * 3600)
+    ap.add_argument("--allow-busy", default="", help="comma-separated command substrings left out of the >20%% CPU check (recorded in the report)")
     ap.add_argument("--out")
     ap.add_argument("--refresh-assets", action="store_true")
     ap.add_argument("--report-only")
     args = ap.parse_args()
     if args.report_only:
         print(report.write(args.report_only)); return
-    # the load rule: everything this starts runs at nice 10 at least
-    cur = os.nice(0)
-    if cur < 10:
-        os.nice(10 - cur)
+    # The load rule: every command that makes load runs at nice 10 (common.run); the products' daemons and VMs are
+    # started at nice 0, as a user's would be, which needs this harness itself at nice 0 (a user cannot lower it).
+    if os.nice(0) != 0:
+        log(f"WARNING: the harness runs at nice {os.nice(0)}: the products' daemons inherit it. Run it from a terminal in the foreground (zsh's BG_NICE adds 5 to background jobs).")
+    if args.wait_idle:
+        def row_gate():
+            t0 = time.time()
+            while time.time() - t0 < args.idle_timeout:
+                l1, l5, _ = os.getloadavg()
+                if l1 < args.threshold and l5 < args.threshold and dns_ok()[0]:
+                    return
+                time.sleep(10)
+        common.GATE = row_gate
     ensure_docker_config()
     out = args.out or os.path.join(H, "results", time.strftime("%Y%m%d-%H%M") + ("-dry" if args.dry_run else ""))
     os.makedirs(out, exist_ok=True)

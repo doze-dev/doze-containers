@@ -95,17 +95,26 @@ def write(out):
                 problems.append(f"{p} s{s}: DNS failing")
             if r.get("error"):
                 problems.append(f"{p} s{s}: error")
+            for k, row in (r.get("rows") or {}).items():
+                m = (row or {}).get("mac_start") if isinstance(row, dict) else None
+                if m and iw and m["load1"] >= iw["threshold"]:
+                    problems.append(f"{p} s{s} row '{k[:40]}': load {m['load1']} at its start")
     L = []
     if dry:
         L.append("# Head-to-head: DRY RUN, NOT VALID\n\nA dry run (2 runs each, small sizes) on a busy machine: it shows that every section runs, and the numbers do not count.\n")
     elif problems:
         L.append("# Head-to-head: NOT FINAL\n\nThis report is not final because: " + "; ".join(problems[:20]) + "\n")
     else:
-        L.append("# Head-to-head: final\n\nEvery section ran with the machine idle (load below the threshold at its start and end, nothing else above 20% of a core) and names resolving.\n")
+        allowed = sorted({a for v in data.values() for x in v.values() for a in (x.get("idle_wait") or {}).get("allowed busy", [])})
+        L.append("# Head-to-head: final\n\nEvery section ran with the machine idle (load below the threshold at its start and end, nothing else above 20% of a core) and names resolving."
+                 + (f" Left out of the 20% check by --allow-busy: {', '.join(allowed)}." if allowed else "") + "\n")
     m = meta.get("machine", {})
     L.append(f"Machine: {m.get('chip', '?')}, {m.get('cores', '?')} cores, {int(m.get('memory bytes', 0) or 0) >> 30} GB, macOS {m.get('macOS', '?')}; {m.get('docker CLI', '')}; Compose {m.get('compose', '')}.\n")
     L.append("Each cell: median (worst, ± median absolute deviation, n runs). Memory is macOS `footprint` of every process of the product. "
-             "Podman's start and soak rows use the `podman` CLI; every other row uses the docker CLI on each product's Docker API socket.\n")
+             "Podman's start and soak rows use the `podman` CLI; every other row uses the docker CLI on each product's Docker API socket. "
+             "Start rows through the timestamping proxy (`../idle/tsproxy.py`, about 1-2 ms) are split into the docker CLI's own launch "
+             "(launch to its first connection: the Mac's cost, the same for every product) and the engine's part (first connection to the last byte back). "
+             "Every row records the Mac's load and memory (free, compressor, swap) beside it: on a Mac short of memory that dominates after-idle timings.\n")
     # versions
     L.append("## Products\n\n| | " + " | ".join(prods) + " |\n|---|" + "---|" * len(prods))
     vers = {p: json.load(open(os.path.join(out, p, "product.json"))) if os.path.exists(os.path.join(out, p, "product.json")) else {} for p in prods}
@@ -136,6 +145,16 @@ def write(out):
                 if verdict:
                     summary.append((verdict, f"{s}. {k}", cell(rows["doze"]), cell(rows["kiri"]), tol))
         L.append("")
+        L.append("<details><summary>The Mac at each row: 1-min load at the row's start, free memory, compressor, swap in use</summary>\n")
+        L.append("| row | " + " | ".join(prods) + " |\n|---|" + "---|" * len(prods))
+        def ms_(row):
+            if not isinstance(row, dict) or "mac" not in row:
+                return "-"
+            m = row.get("mac_start") or row["mac"]
+            return f"load {m['load1']}, free {m['free_mb']} MB, compr. {m['compressor_mb'] / 1024:.1f} GB, swap {(m['swap_used_mb'] or 0) / 1024:.1f} GB ({m['at']})"
+        for k in keys:
+            L.append(f"| {k} | " + " | ".join(ms_((v.get(p, {}).get("rows") or {}).get(k)) for p in prods) + " |")
+        L.append("\n</details>\n")
         if s == "3":
             L.append("Memory after the soak: see section 7 (footprint right after, and after the idle that follows).\n")
         if s == "8":

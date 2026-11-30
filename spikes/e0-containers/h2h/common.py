@@ -34,6 +34,30 @@ _lock = threading.Lock()
 # Mac: each one is recorded with its time and kind. "requested" = the harness asked for it; "observed" = a watcher saw
 # the product's VM process appear or go (that also catches a product's own sleep and a wake caused by a `docker run`).
 VM_EVENTS = []
+QUIET = threading.Event()   # set during an idle gap before a timed run: the watcher does not poll then
+GATE = None                 # run.py sets it with --wait-idle: called before every row (load and DNS)
+
+
+def gate():
+    if GATE:
+        GATE()
+
+
+def now_ns():
+    """The clock tsproxy.py stamps with."""
+    return time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
+
+
+def mac_state():
+    """The Mac's load and memory now: free and compressor pages (vm_stat), swap in use (sysctl vm.swapusage)."""
+    out = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
+    page = int(re.search(r"page size of (\d+)", out).group(1)) if "page size" in out else 16384
+    get = lambda k: int(re.search(rf"{k}:\s+(\d+)", out).group(1)) if re.search(rf"{k}:\s+(\d+)", out) else 0
+    sw = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True).stdout
+    m = re.search(r"used = ([\d.]+)M", sw)
+    return {"load1": round(os.getloadavg()[0], 2), "free_mb": round(get("Pages free") * page / 1048576),
+            "compressor_mb": round(get("Pages occupied by compressor") * page / 1048576),
+            "swap_used_mb": round(float(m.group(1))) if m else None, "at": time.strftime("%H:%M:%S")}
 
 
 def vm_event(product, kind, source="requested", detail=""):
@@ -59,6 +83,8 @@ class VmWatcher(threading.Thread):
     def run(self):
         self.known = self.vm_pids()
         while not self.halt.wait(self.every):
+            if QUIET.is_set():
+                continue
             now = self.vm_pids()
             for pid in now - self.known:
                 vm_event(self.p.name, "VM start", "observed", f"pid {pid}")
@@ -98,11 +124,17 @@ def ensure_docker_config():
     json.dump(cfg, open(p, "w"), indent=1)
 
 
-def run(cmd, env=None, timeout=600, input=None, cwd=None):
-    """Runs cmd (a list, or a string for bash), returns (rc, out, err, seconds). Recorded while it runs."""
+def run(cmd, env=None, timeout=600, input=None, cwd=None, nice=10):
+    """Runs cmd (a list, or a string for bash), returns (rc, out, err, seconds). Recorded while it runs.
+    nice: what the command runs at (the load rule: 10 for anything that makes load; 0 for starting and stopping a
+    product, so its daemon and VM run as a user's would). The harness itself must run at nice 0 for that."""
     t = time.perf_counter()
     shell = isinstance(cmd, str)
-    p = subprocess.Popen(["bash", "-c", cmd] if shell else cmd, env=env, cwd=cwd, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+    argv = ["bash", "-c", cmd] if shell else list(cmd)
+    add = max(0, nice - os.nice(0))
+    if add:
+        argv = ["nice", "-n", str(add)] + argv
+    p = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     with _lock:
         CHILDREN.add(p.pid)
@@ -222,10 +254,11 @@ def footprint_mb(pid):
 def footprint_of(procs):
     """procs: pid -> role. Returns {total_mb, count, procs: [{pid, role, mb}]}."""
     rows = []
+    t = ps_table()
     for pid, role in sorted(procs.items()):
         mb = footprint_mb(pid)
         if mb is not None:
-            rows.append({"pid": pid, "role": role, "mb": round(mb, 1)})
+            rows.append({"pid": pid, "role": role, "mb": round(mb, 1), "nice": t.get(pid, {}).get("nice")})
     return {"total_mb": round(sum(r["mb"] for r in rows), 1), "count": len(rows), "procs": rows}
 
 
@@ -295,7 +328,7 @@ def wait_dns(max_wait=2 * 3600):
     return False, round(time.time() - t0), reason
 
 
-def wait_idle(product_pids_fn, threshold, quiet_secs=30, max_wait=4 * 3600, busy_pct=20.0):
+def wait_idle(product_pids_fn, threshold, quiet_secs=30, max_wait=4 * 3600, busy_pct=20.0, allow=()):
     """Waits until the 1- and 5-minute load are below threshold and no process other than the product's (and this
     harness) used more than busy_pct of a core over quiet_secs. Returns (ok, seconds waited, last reason)."""
     t0 = time.time(); reason = ""
@@ -308,7 +341,7 @@ def wait_idle(product_pids_fn, threshold, quiet_secs=30, max_wait=4 * 3600, busy
         mine = set(product_pids_fn()) | {os.getpid()}
         busy = []
         for pid, r in b.items():
-            if pid in a and pid not in mine:
+            if pid in a and pid not in mine and not any(x in r["cmd"] for x in allow):
                 pct = 100.0 * (r["cpu"] - a[pid]["cpu"]) / quiet_secs
                 if pct > busy_pct:
                     busy.append((pid, round(pct), r["cmd"][:80]))
@@ -323,14 +356,14 @@ def wait_idle(product_pids_fn, threshold, quiet_secs=30, max_wait=4 * 3600, busy
 def stats(xs, better="lower", unit="ms"):
     xs = [x for x in xs if x is not None]
     if not xs:
-        return {"n": 0, "unit": unit, "better": better, "runs": []}
+        return {"n": 0, "unit": unit, "better": better, "runs": [], "mac": mac_state()}
     s = sorted(xs)
     med = statistics.median(s)
     mad = statistics.median([abs(x - med) for x in s]) if len(s) >= 3 else (s[-1] - s[0]) / 2
     worst = s[-1] if better == "lower" else s[0]
     best = s[0] if better == "lower" else s[-1]
     return {"n": len(s), "median": round(med, 3), "worst": round(worst, 3), "best": round(best, 3), "mad": round(mad, 3),
-            "unit": unit, "better": better, "runs": [round(x, 3) for x in xs]}
+            "unit": unit, "better": better, "runs": [round(x, 3) for x in xs], "mac": mac_state()}
 
 
 def single(v, better="lower", unit="MB", note=""):

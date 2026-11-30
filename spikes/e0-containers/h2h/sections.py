@@ -1,6 +1,6 @@
 """The nine sections. Each takes a product and the run's sizes and returns {row: stats | unsupported | value}.
 Every container, volume and network made here is named h2h-* and labelled dev.doze.h2h=1."""
-import json, os, re, shutil, subprocess, threading, time
+import json, os, re, shutil, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from common import *
 from products import DefaultColima, Doze, Kiri
@@ -9,10 +9,12 @@ PORT = 18190   # not 18090: the engine agent's soak.py listens there on the same
 
 
 class Sizes:
-    def __init__(self, dry):
+    def __init__(self, dry, outdir=None):
         self.dry = dry
-        self.n_time = 2 if dry else 10          # timings
-        self.n_heavy = 2 if dry else 3          # heavier workloads
+        self.outdir = outdir or WORK
+        self.n_time = 2 if dry else 10          # every timing row: n >= 10 (owner, 2026-11-30)
+        self.n_heavy = 2 if dry else 10         # heavier workloads too
+        self.n_pull = 2 if dry else 3           # cold pulls of postgres:16: public.ecr.aws's anonymous rate allows few
         self.settle = 15 if dry else 60
         self.cpu_window = 15 if dry else 60
         self.idle_short = 10 if dry else 30
@@ -72,6 +74,8 @@ def timed_run(p, args, cli=None):
 
 
 def series(fn, n, better="lower", unit="ms"):
+    gate()   # the load gate, per row (run.py sets it with --wait-idle)
+    at_start = mac_state()
     xs, errs = [], []
     for _ in range(n):
         try:
@@ -84,6 +88,7 @@ def series(fn, n, better="lower", unit="ms"):
                 errs.append(err)
         xs.append(v)
     d = stats(xs, better, unit)
+    d["mac_start"] = at_start
     if errs:
         d["errors"] = errs[:3]; d["failures"] = len(errs)
     return d
@@ -131,39 +136,134 @@ def s1_idle(p, z):
 
 
 # ------------------------------------------------------------------ 2. start
+TSPROXY = os.path.join(H, "..", "idle", "tsproxy.py")
+
+
+class Front:
+    """The idle spike's timestamping proxy (../idle/tsproxy.py) in front of a product's Docker socket: the docker CLI
+    talks to it, so each run splits into the CLI's own launch (to its first connection) and the engine's part (first
+    connection to the last byte back). It adds about 1-2 ms and is in front of every product alike."""
+
+    def __init__(self, p, outdir):
+        self.p = p
+        self.sock = f"/tmp/h2h-{UID}/front-{p.name}.sock"
+        self.log = os.path.join(outdir, f"tsproxy-{p.name}.log")
+        target = p.docker_host().replace("unix://", "")
+        os.makedirs(os.path.dirname(self.sock), exist_ok=True)
+        self.proc = subprocess.Popen([sys.executable, "-I", TSPROXY, self.sock, target, self.log], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        CHILDREN.add(self.proc.pid)
+        for _ in range(100):
+            if os.path.exists(self.sock):
+                break
+            time.sleep(0.05)
+
+    def host(self):
+        return "unix://" + self.sock
+
+    def events(self, t0, t1):
+        out = []
+        try:
+            for line in open(self.log):
+                x = line.split(" ", 4)
+                if len(x) >= 4 and t0 <= int(x[0]) <= t1 + 2_000_000:
+                    out.append((int(x[0]), x[1], x[2]))
+        except OSError:
+            pass
+        return out
+
+    def split(self, t0, t1):
+        """(CLI launch -> first connection, engine: first connection -> last byte to the CLI), in ms; None if no traffic."""
+        ev = self.events(t0, t1)
+        opens = [t for t, _, e in ev if e == "open"]
+        back = [t for t, _, e in ev if e == "s>c"]
+        if not opens or not back:
+            return None, None
+        return (opens[0] - t0) / 1e6, (max(back) - opens[0]) / 1e6
+
+    def close(self):
+        killpg(self.proc.pid); CHILDREN.discard(self.proc.pid)
+
+
 def s2_start(p, z):
+    """Nothing touches the product between an idle gap and its timed run: the load gate comes before the gap, the
+    VM-process watcher pauses during it, and the VM state is read after the run."""
     r = {}
     A = IMAGES["alpine"]
     p.vm_wake(); p.wait_ready()
     rm_ours(p)
-    timed_run(p, ["--rm", A, "true"])   # discarded
-    label = "podman run" if p.name == "podman" else "docker run"
-    r[f"warm: {label} --rm alpine true"] = series(lambda: timed_run(p, ["--rm", A, "true"])[0::2], z.n_time)
-    if p.name == "podman":
-        r["warm: docker CLI on the compatible socket"] = series(lambda: timed_run(p, ["--rm", A, "true"], cli="docker")[0::2], z.n_time)
+    front = Front(p, z.outdir)
+    native = p.name != "podman"      # podman's own CLI goes over ssh, not through the socket
+    def one(via_front=True, cli=None):
+        t0 = now_ns()
+        if native or cli == "docker":
+            rc, o, e, s = p.docker(["run", "--rm", A, "true"], timeout=600, host=front.host() if via_front else None)
+        else:
+            rc, o, e, s = p.native(["run", "--rm", A, "true"], timeout=600)
+        t1 = now_ns()
+        ok = rc == 0
+        return ((t1 - t0) / 1e6 if ok else None), ("" if ok else (e or o).strip()[-200:] or f"rc {rc}"), (t0, t1)
+    def row(name, fn, n, note=""):
+        """fn() -> (ms, err, (t0, t1)). Adds the row and, through the proxy, its CLI and engine parts."""
+        gate()
+        at_start = mac_state()
+        tot, errs, cli, eng = [], [], [], []
+        for _ in range(n):
+            ms, err, (t0, t1) = fn()
+            tot.append(ms)
+            if err:
+                errs.append(err)
+            a, b = front.split(t0, t1) if ms is not None else (None, None)
+            cli.append(a); eng.append(b)
+        d = stats(tot); d["mac_start"] = at_start
+        if errs:
+            d["errors"] = errs[:3]; d["failures"] = len(errs)
+        if note:
+            d["note"] = note() if callable(note) else note
+        r[name] = d
+        if any(x is not None for x in cli):
+            r[name + ": CLI launch -> first connect"] = stats(cli)
+            r[name + ": engine, first connect -> last byte"] = stats(eng)
+    label = "podman run" if not native else "docker run"
+    one(); one()   # discarded
+    row(f"warm: {label} --rm alpine true", lambda: one(), z.n_time)
+    if not native:
+        row("warm: docker CLI on the compatible socket", lambda: one(cli="docker"), z.n_time)
+    def after(idle, cli=None):
+        def f():
+            gate()                      # before the gap, never inside it
+            QUIET.set()
+            try:
+                time.sleep(idle)
+                res = one(cli=cli)
+            finally:
+                QUIET.clear()
+            states.append(p.vm_state())   # read after the run, so it is no activity in the gap
+            return res
+        return f
     states = []
-    def after(idle):
-        time.sleep(idle); states.append(p.vm_state())
-        return timed_run(p, ["--rm", A, "true"])[0::2]
-    d = series(lambda: after(z.idle_short), z.n_time); d["note"] = "VM before each run: " + ", ".join(states); r[f"after {z.idle_short} s idle"] = d
+    row(f"after {z.idle_short} s idle", after(z.idle_short), z.n_time, lambda: "VM state after each run: " + ", ".join(states))
     states = []
-    d = series(lambda: after(z.idle_long), z.n_heavy); d["note"] = "VM before each run: " + ", ".join(states); r[f"after {z.idle_long} s idle"] = d
+    row(f"after {z.idle_long} s idle", after(z.idle_long), z.n_time, lambda: "VM state after each run: " + ", ".join(states))
+    if not native:
+        states = []
+        row(f"after {z.idle_short} s idle, docker CLI on the compatible socket", after(z.idle_short, cli="docker"), z.n_time,
+            lambda: "VM state after each run: " + ", ".join(states))
     # cold: from a stopped VM, including whatever the user must run first
     pre = p.cold_prefix()
     def cold():
         p.vm_stop(); time.sleep(2)
-        t = time.perf_counter()
+        t0 = now_ns()
         if pre:
             vm_event(p.name, "engine+VM start", detail="cold-start row: " + " ".join(pre))
-            rc, o, e, _ = run(pre, env=base_env(), timeout=600, cwd=WORK)
+            rc, o, e, _ = run(pre, env=base_env(), timeout=600, cwd=WORK, nice=0)
             if rc != 0:
-                return None, (e or o)[-200:]
-        ms, rc, err = timed_run(p, ["--rm", A, "true"])
-        return ((time.perf_counter() - t) * 1000 if ms is not None else None), (err if ms is None else "")
-    n = z.n_time if pre is None else z.n_heavy
-    d = series(cold, n)
-    d["note"] = ("`" + " ".join(pre[:3]) + "` then the run" if pre else "the run wakes the VM itself")
-    r["cold: VM stopped -> run exits"] = d
+                return None, (e or o)[-200:], (t0, now_ns())
+        ms, err, (t0b, t1) = one()
+        return ((t1 - t0) / 1e6 if ms is not None else None), err, (t0b, t1)
+    row("cold: VM stopped -> run exits", cold, z.n_time,
+        ("`" + " ".join(pre[:3]) + "` then the run (the split is of the run alone)" if pre else "the run wakes the VM itself"))
+    front.close()
     p.vm_wake(); p.wait_ready()
     return r
 
@@ -278,15 +378,23 @@ def s4_ports(p, z):
         except Exception:
             return "?"
     def asleep(vm_too):
-        time.sleep(8)
-        ph = phase()
-        if ph != "asleep":
-            return None, f"phase {ph}"
-        if vm_too:
-            p.vm_stop()
-        return first_byte_ms(PORT + 1), ""
+        # asleep by the rule (frozen after 3 s, stopped 3 s later); not checked before the request, which would touch
+        # the daemon in the gap: the phase is read after it instead (it should then be running again)
+        gate(); QUIET.set()
+        try:
+            time.sleep(10)
+            if vm_too:
+                p.vm_stop()
+            ms = first_byte_ms(PORT + 1)
+        finally:
+            QUIET.clear()
+        phases.append(phase())
+        return ms, ""
+    phases = []
     r["first byte, container asleep (Doze only)"] = series(lambda: asleep(False), z.asleep_runs)
+    r["first byte, container asleep (Doze only)"]["note"] = "phase after each request: " + ", ".join(phases); phases.clear()
     r["first byte, container and VM asleep (Doze only)"] = series(lambda: asleep(True), z.asleep_runs)
+    r["first byte, container and VM asleep (Doze only)"]["note"] = "phase after each request: " + ", ".join(phases)
     p.docker(["rm", "-f", "h2h-nginx-sleep"])
     return r
 
@@ -533,7 +641,7 @@ def s9_images(p, z):
     p.vm_wake(); p.wait_ready(); rm_ours(p)
     PG = IMAGES["postgres"]
     pulls, firsts, errs = [], [], []
-    for _ in range(z.n_heavy):
+    for _ in range(z.n_pull):
         p.docker(["rmi", "-f", PG], timeout=300)
         p.native(["image", "prune", "-f"], timeout=300)
         dns_ok_now = wait_dns()[0]

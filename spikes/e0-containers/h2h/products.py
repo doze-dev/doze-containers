@@ -37,8 +37,11 @@ class Product:
     def env(self):
         return base_env({"DOCKER_HOST": self.docker_host()})
 
-    def docker(self, args, timeout=600, input=None, cli=None):
-        return run((cli or ["docker"]) + list(args), env=self.env(), timeout=timeout, input=input)
+    def docker(self, args, timeout=600, input=None, cli=None, host=None):
+        env = self.env()
+        if host:
+            env["DOCKER_HOST"] = host
+        return run((cli or ["docker"]) + list(args), env=env, timeout=timeout, input=input)
 
     def native(self, args, timeout=600):
         """The product's own CLI (podman for Podman, docker for the rest)."""
@@ -97,17 +100,26 @@ class Doze(Product):
         return e
 
     def prepare(self, refresh_assets=False):
+        """Our copy of the assets. --refresh-assets takes the current ones: kernel and helper from engine/out/assets,
+        the agent from whichever of engine/out/initramfs.cpio and engine/out/assets/initramfs.cpio is newer, then the
+        helper is rebuilt into our copy by crates/doze-containers/vmm/build.sh if vmm.swift is newer than it."""
         os.makedirs(self.data, exist_ok=True)
-        src = os.path.join(H, "..", "engine", "out", "assets")
+        out = os.path.join(H, "..", "engine", "out")
+        src = os.path.join(out, "assets")
         if refresh_assets or not os.path.exists(os.path.join(self.assets, "doze-vmm")):
             os.makedirs(self.assets, exist_ok=True)
-            for f in ("doze-vmm", "Image", "initramfs.cpio"):
+            for f in ("doze-vmm", "Image"):
                 shutil.copy2(os.path.join(src, f), os.path.join(self.assets, f))
+            agents = [x for x in (os.path.join(out, "initramfs.cpio"), os.path.join(src, "initramfs.cpio")) if os.path.exists(x)]
+            shutil.copy2(max(agents, key=os.path.getmtime), os.path.join(self.assets, "initramfs.cpio"))
+            rc, o, e, _ = run(["sh", os.path.join(REPO, "crates", "doze-containers", "vmm", "build.sh"), self.assets], nice=10)
+            if rc != 0:
+                raise SystemExit("building the helper failed: " + (e or o)[-300:])
         if not os.path.exists(self.dzc):
             raise SystemExit(f"{self.dzc} missing: cargo build --release -p doze-containers --target-dir target-h2h -j 4")
 
     def dzc_(self, *a, timeout=120):
-        return run([self.dzc, *a], env=self.env(), timeout=timeout)
+        return run([self.dzc, *a], env=self.env(), timeout=timeout, nice=0)   # dzc starts the daemon: nice 0
 
     def status(self):
         rc, out, _, _ = self.dzc_("engine", "status")
@@ -174,7 +186,18 @@ class Doze(Product):
             if os.path.exists(p):
                 sums[f] = hashlib.sha256(open(p, "rb").read()).hexdigest()[:16]
         b = os.path.join(REPO, "target-h2h", "release", "doze-containersd")
-        return {"git": rev, "working tree has uncommitted changes in the engine crates": bool(dirty.strip()),
+        newest = lambda d: max((os.path.getmtime(os.path.join(r, f)) for r, _, fs in os.walk(d) for f in fs if f.endswith((".rs", ".swift"))), default=0)
+        ag = os.path.join(self.assets, "initramfs.cpio")
+        stale = []
+        if os.path.exists(ag) and newest(os.path.join(REPO, "crates", "doze-guest", "src")) > os.path.getmtime(ag):
+            stale.append("the agent (crates/doze-guest/src is newer than the initramfs)")
+        vm = os.path.join(self.assets, "doze-vmm")
+        if os.path.exists(vm) and newest(os.path.join(REPO, "crates", "doze-containers", "vmm")) > os.path.getmtime(vm):
+            stale.append("the helper")
+        if os.path.exists(b) and newest(os.path.join(REPO, "crates", "doze-containers", "src")) > os.path.getmtime(b):
+            stale.append("the daemon (rebuild target-h2h)")
+        return {"older than their sources": ", ".join(stale) or "none",
+                "assets dated": {f: time.strftime("%m-%d %H:%M", time.localtime(os.path.getmtime(os.path.join(self.assets, f)))) for f in ("doze-vmm", "Image", "initramfs.cpio") if os.path.exists(os.path.join(self.assets, f))},"git": rev, "working tree has uncommitted changes in the engine crates": bool(dirty.strip()),
                 "daemon built": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(b))) if os.path.exists(b) else None,
                 "assets sha256/16": sums, "guest": "4 CPUs, 2048 MiB (--cpus 4 --memory 2048)",
                 "source": "this repository; assets from spikes/e0-containers/engine/out/assets"}
@@ -306,7 +329,7 @@ class Colima(Product):
 
     def colima(self, *a, timeout=600):
         # Colima switches the Docker context on start: with DOCKER_CONFIG private, it switches ours, never the user's
-        return run(["colima", *a], env=base_env(), timeout=timeout, cwd=WORK)
+        return run(["colima", *a], env=base_env(), timeout=timeout, cwd=WORK, nice=0)
 
     def start(self):
         if self.vm_state() == "awake" and self.ready():
@@ -379,7 +402,7 @@ class Podman(Product):
         return f"unix://{self._sock}"
 
     def podman(self, *a, timeout=600):
-        return run(["podman", *a], env=base_env(), timeout=timeout)
+        return run(["podman", *a], env=base_env(), timeout=timeout, nice=0)
 
     def start(self):
         if self.vm_state() != "awake":
