@@ -273,6 +273,12 @@ calibration at install, and the real wakes after). The product never quotes the 
 The build gate becomes "not slower than the previous build on the reference machine", and the absolute limit in PLAN 4.2 is
 kept only as the line between the tiers.
 
+**Revised 30 Nov:** the slower start after 10–20 s of idle that EXPERIMENTS.md called a platform penalty was measured
+hop by hop (`spikes/e0-containers/idle/`). Most of it is the `docker` CLI's own launch on a Mac under memory pressure
+(its pages evicted within seconds), the same for every engine: after 12 s idle Doze answered in 111 ms and Kiri in
+98 ms, warm 29 and 44. It is not ours to remove and not a gap to Kiri; the cold wake of a stopped VM remains the
+platform cost this section is about.
+
 **What still deserves engineering:** the cheap things on the cold path (nothing waits on DHCP before the first container
 starts unless it needs the outside; the kernel without probes it does not need), and memory, which is the other half of the
 warm-window trade: the less a warm VM holds, the longer it can stay warm for the same cost. Not chased: tricks to make a cold

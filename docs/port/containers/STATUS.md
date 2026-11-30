@@ -42,6 +42,9 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
 
 ## Found on the way
 
+- **The "start penalty after idle" is mostly the docker CLI paging back in on a memory-starved Mac**, for every engine,
+  not a gap to Kiri (equal conditions: Doze 111 ms, Kiri 98 ms after 12 s idle; warm 29 and 44 ms).
+  `spikes/e0-containers/idle/README.md`.
 - **The owner's Mac lost its Wi-Fi gateway repeatedly on 29 Nov.** It first looked like VMs with a NAT device
   starting and stopping; a freeze with no VM of ours showed the drops continuing with no DHCP lease, pointing at DHCP
   and the router instead. Record and a one-off test worth keeping: [HOST-NETWORK.md](HOST-NETWORK.md).
