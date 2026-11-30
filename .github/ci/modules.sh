@@ -50,7 +50,7 @@ DOZE_VALKEY_BINDIR=$VALKEY8_BINDIR step cargo test -p doze-module-valkey --test 
 DOZE_MARIADB_BINDIR=$MARIADB12_BINDIR step cargo test -p doze-module-mariadb --test acceptance --no-fail-fast -- --nocapture
 DOZE_MARIADB_BINDIR=$MARIADB118_BINDIR step cargo test -p doze-module-mariadb --test acceptance --no-fail-fast -- --nocapture
 # postgres's acceptance on 16 (the oldest major the published example is promised on), then 17.
-pg=(-p doze-module-postgres --test acceptance --test wire --test declared --no-fail-fast -- --nocapture)
+pg=(-p doze-module-postgres --test acceptance --test wire --test wire_gone --test declared --no-fail-fast -- --nocapture)
 DOZE_POSTGRES_BINDIR=$POSTGRES16_BINDIR step cargo test "${pg[@]}"
 DOZE_POSTGRES_BINDIR=$POSTGRES17_BINDIR step cargo test "${pg[@]}"
 
