@@ -66,7 +66,11 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
 ## Decisions taken while building (say if any should change)
 
 Owner's decisions: **never below Kiri** on any measured row, equal is acceptable; a head-to-head against Kiri, Colima and Podman on an idle machine decides it (2026-11-29, harness in `spikes/e0-containers/h2h/`); own ext4 formatter (2026-11-29); unknown Compose keys stay a warning (2026-11-28); the cold wake is
-handled in the experience (D20, 2026-11-29); anonymous volumes as Docker has them.
+handled in the experience (D20, 2026-11-29); anonymous volumes as Docker has them. **An idle VM that holds much memory sleeps after
+60 s** (2026-12-01): more than a fresh VM plus 128 MB (about 230 MB), as Kiri sleeps every idle VM after 60 s;
+a lighter VM stays warm. Virtualization.framework gives memory back to macOS only once macOS has compressed it, so
+sleep is the only sure return; the next start after it is cold (about 220 ms; Kiri's cold start 283 ms).
+`--sleep-heavy-secs N|never`.
 
 Taken here, for the owner to confirm:
 - **Our own EROFS writer**, not a carried tool, so nothing extra ships on three platforms.

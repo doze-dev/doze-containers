@@ -1853,3 +1853,10 @@ on the same connection, a refused archive whose input is still read, the session
 **Left:** `cp` out is only ~2 % ahead of Kiri (CLI-bound); process streams (exec/attach) still go through the agent's
 socket pair (their throughput did not change, so it was left); a client that half-closes after a long quiet spell can
 still meet a missed wake-up of up to its quiet time (at most 1 s).
+
+## 1 Dec: the heavy-VM sleep is on by default
+
+The owner's decision: `sleep_heavy_ms` defaults to 60 s (`--sleep-heavy-secs never` turns it off). An idle VM that
+holds more than a fresh one plus `HEAVY_MB` sleeps after 60 s, as Kiri sleeps every idle VM after its default 60 s;
+a light VM keeps its warm window, so the after-idle start of light use stays warm. Test:
+`a_heavy_idle_vm_sleeps_after_sixty_seconds_by_default`.

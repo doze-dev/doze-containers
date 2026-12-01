@@ -126,14 +126,21 @@ fn a_heavy_idle_vm_sleeps_when_asked_and_a_light_one_stays_warm() {
 
 /// Without the setting a heavy VM keeps its warm window.
 #[test]
-fn without_the_setting_a_heavy_idle_vm_stays_warm() {
+fn with_the_setting_off_a_heavy_idle_vm_stays_warm() {
     let mut settings = config();
+    settings.sleep_heavy_ms = None;
     settings.reclaim_idle_ms = None;
     let (world, engine) = up(settings);
     memory(&world, 600, 600, 1);
     run_once(&engine, &world, "heavy");
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(world.state.lock().unwrap().stops, 0);
+}
+
+/// The default is the owner's: a heavy VM sleeps after 60 s idle.
+#[test]
+fn a_heavy_idle_vm_sleeps_after_sixty_seconds_by_default() {
+    assert_eq!(crate::config::Config::new(std::path::Path::new("/d"), std::path::Path::new("/r"), std::path::Path::new("/a")).sleep_heavy_ms, Some(60_000));
 }
 
 /// The Mac's memory pressure reaches the warm window: "warn" shortens it to a quarter, "critical" puts an idle VM

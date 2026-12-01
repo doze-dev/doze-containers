@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! doze-containersd --data DIR --run DIR --assets DIR [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--heartbeat-ms N] [--balloon-continuous]
-//!                  [--idle-exit-secs N|never] [--no-net] [--inherit]
+//!                  [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net] [--inherit]
 //! ```
 //!
 //! It listens on `RUN/engine.sock` (the control protocol) and `RUN/docker.sock` (the Docker Engine API); each
@@ -81,7 +81,8 @@ fn config(args: &[String]) -> Result<Config, String> {
         None => {}
     }
     match option(args, "--sleep-heavy-secs").as_deref() {
-        Some("never") | None => {}
+        Some("never") => config.sleep_heavy_ms = None,
+        None => {}
         Some(_) => config.sleep_heavy_ms = number("--sleep-heavy-secs")?.map(|s| s * 1000),
     }
     if let Some(ms) = number("--waking-page-ms")? {

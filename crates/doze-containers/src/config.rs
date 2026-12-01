@@ -47,8 +47,9 @@ pub struct Config {
     pub reclaim_check_ms: u64,
     /// The VM is put to sleep once nothing has run in it for this long and it still holds this much more than a
     /// fresh VM would (`HEAVY_MB` in `engine/reclaim.rs`): the only way to give a Mac with
-    /// free memory back the pages a heavy workload touched. `None` (the default) keeps the warm window as it is;
-    /// the next start after such a sleep is a cold one.
+    /// free memory back the pages a heavy workload touched. Default 60 s, as Kiri sleeps any idle VM (owner's
+    /// decision, 1 Dec: a light VM stays warm, a heavy one gives its memory back); `None` keeps the warm window as
+    /// it is. The next start after such a sleep is a cold one.
     pub sleep_heavy_ms: Option<u64>,
 }
 
@@ -75,7 +76,7 @@ impl Config {
             balloon_continuous: false,
             balloon_tick_ms: 5000,
             reclaim_check_ms: 30_000,
-            sleep_heavy_ms: None,
+            sleep_heavy_ms: Some(60_000),
         }
     }
 
