@@ -1925,3 +1925,85 @@ already the adaptive back-off. Raising it would change only lone connections pas
 dial port at the same rate and first byte (0.19 against 0.23 ms; "1 Dec, 04:05-05:35"): no material gain, and less
 margin against a collapse. Left as it is (the owner: change it only for a material difference). The engine's port
 answered after every fill (200, first byte < 1 ms).
+
+## 1 Dec, 12:15-13:00: the gaps after the rerun: disk space on the Mac, the 20,000-file copy, the half-close wake-up
+
+Own instance `/tmp/dzg-501` (data `~/.doze-engine-dev/dzg`), Kiri 0.2.2 headless in `~/.doze-engine-dev/dzg-kiri`
+(socket `/tmp/dzg-501/kiri.sock`), both 4 CPUs / 2 GiB, daemon and helper at nice 0, load under 4 before each
+measurement. Scripts in `spikes/e0-containers/gaps/`. Items 3 (start after 30 s idle) and 4 (postgres's first run)
+were dropped by the owner ("a couple of ms ... immaterial noise"); nothing was changed for them.
+
+**1. Disk used on the Mac (22.8 GB in the rerun, 2.0 GB the night before): FIXED.**
+- Cause: the agent stopped mounting with `discard` (acc63c6e9) and trimmed only every ten minutes; nothing else
+  trimmed (the engine never sends `trim`). Section 5 writes and deletes 1 GiB ~30 times; section 9 measured
+  `du` within ten minutes of it. ext4 does not reuse freed blocks in place, so the image kept every one.
+- The Mac does give the blocks back on a trim: Virtualization.framework punches holes in the sparse image
+  (`gaps/trimcost.sh`: 1 GiB written, deleted: `du` stays 1,050,544 kB for 20 s; after `fstrim` 1,816 kB; `ls -l`
+  stays 64 GiB). A trim costs 12-24 ms per GiB freed and ~1.4 ms with nothing freed (`gaps/trimcost2.sh`, in the
+  guest by node's clock).
+- `discard` measured again (one fbench pass each, volume and layer rows): no row faster, the reads after a write
+  slower (volume 38,297 -> 28,540 MiB/s), small-file rows 5-10 % slower. ext4 issues `discard`'s TRIMs inside the
+  journal commit an `fsync` waits for. Not taken.
+- Change (agent): `doze_guest::trims` (pure, tested on macOS) decides; `linux/trim.rs` runs it. A container's
+  process ending (`ended`, execs too), a container's removal (`forget`) and a volume's removal kick it; once
+  nothing was kicked for 2 s, and only if the disk's written-sector count (`/sys/dev/block/M:m/stat`) moved since
+  the last trim, it does `syncfs` (commits the journal: blocks freed by an uncommitted transaction are otherwise
+  passed over) then `FITRIM`. The ten-minute look stays for what a running process frees, with the same gate.
+  An idle VM and a `run --rm alpine true` that writes nothing cost no trim; a burst costs one trim after it.
+  No timer while idle beyond the old ten-minute look.
+- Tests: `trims::tests` x 8 (quiet time, a burst = one trim, nothing written = no trim, written-then-deleted
+  still trims, periodic, unreadable count). vmtest `volumes` with two new checks (a gigabyte deleted without a
+  `sync`; a volume holding a gigabyte removed): old agent **26 passed, 3 failed** (each still 1.05 GB after 30 s);
+  new agent **29 passed, 0 failed**, each given back in 2.1 s.
+- Section 5 (fbench, every row n = 10), then `du` of the data 10 s after, two passes each, alternated:
+  **new agent 88.5 / 90.2 MB; old agent 10,865 / 10,874 MB; Kiri 12,133 / 12,294 MB.** No row slower beyond its
+  noise (bind walk 974/949 vs 1,105/1,097 old, 1,546/1,341 Kiri; volume walk 51.0/48.1 vs 51.9/51.3, Kiri
+  46.5/132.6; layer walk 56.1/51.7 vs 56.1/56.3, Kiri 49.7/46.2; volume 1 GiB fsync write 5,980/6,193 vs
+  6,902/7,359, Kiri 3,798/5,814; layer 8,363/7,945 vs 9,208/8,058, Kiri 5,572/7,052; git status the same). The
+  volume write's dip was checked on its own (`gaps/holes.py`, n = 10 alternated): writing into trimmed holes
+  7,127 MiB/s against 6,615 into blocks still allocated: not slower; the fbench difference is the row's noise.
+- Left: a large delete by a process that keeps running (a database dropping a table) waits for the ten-minute
+  look; the engine does not ask for a trim before the VM sleeps (`engine/vm.rs`'s sleep path is being changed by the
+  save/restore work; one `trim` call there would cover it).
+
+**2. "Copy 20,000 files bind -> volume" (3,860 ms the night before, 5,130 in the rerun, Kiri 5,059): not a
+regression in our code; equal to Kiri in the same session.**
+- The h2h row is one sample. `gaps/copybench.py` runs it n times as the h2h does (guest caches dropped, a new node
+  container with the fixture bound and a new volume, `ls`, then the timed `rm -rf && cp -a` by `docker exec`).
+- A/B of the two suspects, n = 10 each, blocks of 5 on fresh VMs, order reversed in the second round
+  (`gaps/copyab.sh`): THP kernel + early write-out 3,453 ms median; THP, write-out off (`DOZE_VMM_NO_EARLY_FLUSH`)
+  3,452; kernel without THP (`out/Image-memory`) + write-out 3,449; neither 3,435. **Neither costs anything.**
+  Every variant is bimodal (~2.6 s or ~3.45 s).
+- Untrimmed garbage in the image (20 GiB written and deleted) against the same after a trim: 3,472 / 3,473 ms
+  (`gaps/garbage.sh`, n = 10 each): no effect either.
+- Against Kiri, same session, interleaved (`gaps/copyvs.sh`, n = 10): **Doze (rerun's agent) 3,469, Doze (this
+  agent) 2,658, Kiri 3,490 ms.** The fbench single samples of this session ranged 2,791-4,934 for Doze and
+  5,304-5,436 for Kiri. Kiri itself moved 5,059 -> 3,490 between sessions: the row's level follows the Mac's state,
+  and 3,860 vs 5,130 were single samples of different sessions. Nothing changed; the early write-out and THP stay
+  (their 1 GiB gains are in the table above).
+
+**5. The half-close wake-up: an event-based wait, proven, in place of the adaptive bound.**
+- Stress programs (`spikes/e0-containers/eofwake/eofwake.c`, `run.sh`; 8 threads, socket pairs and accepted Unix
+  connections, write then `shutdown(SHUT_WR)`, with and without traffic the other way, 200 ms waits, interleaved):
+  blocking `read` with `SO_RCVTIMEO` **missed 79 ends in 696,000 rounds**; `poll(POLLIN)`, `select`, kqueue
+  `EVFILT_READ` (edge and level) **missed 0 in 3,270,000**. Every miss was the end after all bytes were read, the
+  half-close landing within ~1 ms of the read going to sleep: the loss is in the blocking read's sleep.
+  (`guest-boot/eof-wakeup.c` as it was, single-threaded, gave 0 in 20,000 today: too weak to measure with.)
+- Change (`docker/mod.rs`, `Bounded`): a read of a taken-over connection waits in `poll` (rustix, safe; the
+  workspace forbids `unsafe`, and rustix's `kevent` is unsafe) for the client to be readable, then reads. One
+  safety bound of 1 s remains, only to notice a connection the server closed if no event comes (the server's own
+  `shutdown` does wake the `poll`: test below). The 4 ms .. 1 s adaptive bound is gone.
+- Tests (`tests/http.rs`): `a_clients_half_close_wakes_its_reader` (8 x 500 rounds, each end within 200 ms);
+  `a_waiting_reader_ends_when_the_server_closes` (within 200 ms of the close, 20 times); ignored stress
+  `a_clients_half_close_wakes_its_reader_under_stress` (160,000 connections): **slowest end 1.9 / 0.74 / 0.70 ms
+  in three runs**; with `DOZE_CONTAINERS_UNBOUNDED_READS=1` (a plain blocking read) it fails: rounds hang ("no end
+  within 5 s") after 880-1,188 rounds per thread.
+- Real engine (`exec_stress.py 4000 4000`, 8 at a time, this daemon and agent): 0 hangs; exec median 15.7 ms, worst
+  **38 ms**; attached runs median 29.8, worst **48 ms** (the adaptive bound's worst was 51-66 ms, the fixed bound's
+  1,017-1,044 ms).
+
+**Tests and builds.** `cargo test -p doze-containers -p doze-guest -p doze-containers-proto -p doze-dockerapi`: all
+pass. Clippy clean, host (the four crates' changes) and aarch64-unknown-linux-musl (`doze-guest`). `unsafe`
+unchanged (no new block). Agent built from the working tree (`gaps/build-agent.sh`) into `engine/out/doze-guest` and
+`engine/out/initramfs.cpio` (`out/agent.rev`); `out/assets` untouched (h2h's `prepare` takes the newer agent). No
+helper or kernel change.

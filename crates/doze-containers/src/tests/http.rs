@@ -269,3 +269,96 @@ fn a_client_that_half_closed_first_sees_the_end_when_the_server_closes() {
         reading.join().unwrap();
     }
 }
+
+/// Clients that write and then half-close at once, 8 at a time: the reader of each must see the end as soon as it
+/// is there. `rounds` per thread; a round whose end takes more than 200 ms is a missed wake-up (a blocking read
+/// left asleep sleeps to its timeout, or for ever with none). Gives the slowest round's time.
+fn half_closes_seen_at_once(rounds: usize) -> std::time::Duration {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let threads: Vec<_> = (0..8u32)
+        .map(|t| {
+            std::thread::spawn(move || {
+                let mut slowest = std::time::Duration::ZERO;
+                for round in 0..rounds {
+                    let (ours, mut client) = UnixStream::pair().unwrap();
+                    let (_to_client, mut from_client, _close) =
+                        crate::docker::split_hijacked(ours, Vec::new(), "test".into()).unwrap();
+                    // Sizes that fill the socket's buffer (the writer blocks, then writes its last piece and
+                    // half-closes just as the reader drains it: the race that loses the wake-up) and tiny ones.
+                    let size = if round % 2 == 0 {
+                        8193 + (round * 7919 + t as usize * 104_729) % 57_344
+                    } else {
+                        1 + round % 64
+                    };
+                    let writer = std::thread::spawn(move || {
+                        client.write_all(&vec![7u8; size]).unwrap();
+                        client.shutdown(std::net::Shutdown::Write).unwrap();
+                        client
+                    });
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let began = std::time::Instant::now();
+                    std::thread::spawn(move || {
+                        let mut all = Vec::new();
+                        let read = from_client.read_to_end(&mut all).map(|_| all.len());
+                        let _ = tx.send((read, began.elapsed()));
+                    });
+                    let (read, took) = rx
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap_or_else(|_| panic!("thread {t} round {round}: no end within 5 s"));
+                    assert_eq!(read.unwrap(), size);
+                    assert!(
+                        took < std::time::Duration::from_millis(200),
+                        "thread {t} round {round}: the end of {size} bytes took {took:?} (a missed wake-up)"
+                    );
+                    slowest = slowest.max(took);
+                    drop(writer.join().unwrap());
+                }
+                slowest
+            })
+        })
+        .collect();
+    threads.into_iter().map(|t| t.join().unwrap()).max().unwrap()
+}
+
+#[test]
+fn a_clients_half_close_wakes_its_reader() {
+    half_closes_seen_at_once(500);
+}
+
+/// The stress form (about 1 in 10,000 rounds lost the wake-up with a blocking read on this Mac:
+/// `spikes/e0-containers/eofwake/`). `DOZE_CONTAINERS_UNBOUNDED_READS=1` reads without the `poll` wait and fails.
+#[test]
+#[ignore = "stress: 160,000 connections, about 30 s"]
+fn a_clients_half_close_wakes_its_reader_under_stress() {
+    let slowest = half_closes_seen_at_once(20_000);
+    eprintln!("slowest end: {slowest:?}");
+}
+
+/// A reader waiting for a client that says nothing returns as soon as the server closes the connection, not at
+/// its safety bound.
+#[test]
+fn a_waiting_reader_ends_when_the_server_closes() {
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+    for _ in 0..20 {
+        let (ours, _client) = UnixStream::pair().unwrap();
+        let (_to_client, mut from_client, close) =
+            crate::docker::split_hijacked(ours, Vec::new(), "test".into()).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut sink = Vec::new();
+            let _ = tx.send(from_client.read_to_end(&mut sink).map(|_| sink.len()));
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let closed = std::time::Instant::now();
+        close();
+        let got = rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+        assert_eq!(got.unwrap(), 0);
+        assert!(
+            closed.elapsed() < std::time::Duration::from_millis(200),
+            "the reader ended {:?} after the close",
+            closed.elapsed()
+        );
+    }
+}

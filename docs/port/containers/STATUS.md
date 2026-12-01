@@ -54,7 +54,8 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
   capability can have one) is misread. Layers are read by our own reader.
 - macOS 27 sometimes does not wake a `read` on a Unix stream socket when the peer shuts down right after writing
   (reproduced in 50 lines of C with none of our code, `guest-boot/eof-wakeup.c`). The engine must never wait unbounded in
-  `read` on a Unix or vsock socket.
+  `read` on a Unix or vsock socket. `poll`, `select` and kqueue do not lose it (0 in 3.27 million rounds against 79 in
+  696,000 for the read, `spikes/e0-containers/eofwake/`): the engine waits in `poll` before it reads a client.
 - overlayfs drops `CAP_SYS_RESOURCE` from the mounter, so a container root cannot use the ext4 reserve; a full disk blocked
   new containers until the agent made their mount points through a remount with the reserve group.
 - Docker's embedded DNS server does not hold port 53 inside a container; ours did, and a container could not run its own

@@ -15,9 +15,11 @@
 //!
 //! Mount options, and why:
 //!
-//! - no `discard`: freed blocks are given back to the host by a trim of the whole file system every ten
-//!   minutes and when the engine asks (see `trim`), not one request per freed extent at the moment it is freed,
-//!   which made deleting many small files about twice as slow.
+//! - no `discard`: freed blocks are given back to the host by a trim of the whole file system two seconds
+//!   after a container's process ends, a container or a volume is removed (once that settles), every ten
+//!   minutes, and when the engine asks ([`crate::trims`], `linux/trim.rs`). `discard` sends a TRIM for every
+//!   freed extent inside the journal commit an `fsync` waits for (a 1 GiB rewrite with fsync then waits for the
+//!   holes the Mac punches), and measured no faster on any row of the head-to-head's files section.
 //! - `noinit_itable`: the kernel does not zero the inode tables in the background. The image is a sparse file
 //!   that reads as zeros where nothing was written, so they are zero already; zeroing them would write (and so
 //!   allocate on the host) a gigabyte of zeros for a 64 GiB disk.

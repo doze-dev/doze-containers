@@ -11,3 +11,4 @@ native-work/
 __pycache__/
 vz/config-*
 erofs-boot/boot
+gaps/work/

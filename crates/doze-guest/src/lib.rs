@@ -27,6 +27,7 @@
 //! - [`capmask`], [`probe`], [`netlink`], [`ids`]: capability masks, the kernel-feature probe, the one netlink
 //!   message, and the names that become paths.
 //! - [`diskfull`]: when the data disk counts as full and as having room again, and how often to look.
+//! - [`trims`]: when the agent gives the data disk's freed blocks back to the host (a trim after deletes settle).
 //! - [`binds`]: bind mounts from the host: the directories the host shares with the VM, and where a host path
 //!   is in them.
 //! - [`hostwatch`]: for the engine's side of `file-events`: which changes a host watcher reports are news and
@@ -75,6 +76,7 @@ pub mod stdcopy;
 pub mod steps;
 pub mod tar;
 pub mod translate;
+pub mod trims;
 
 #[cfg(target_os = "linux")]
 mod linux;

@@ -179,22 +179,25 @@ pub(crate) type Hijacked = (
 /// thread lets its descriptor go, and the last descriptor closing ends the connection for the client. (2,000 execs
 /// 8 at a time without the bound: 6 hung until their CLI was killed.)
 ///
-/// Nor does macOS always wake a read blocked on a Unix socket when the client half-closes its side: the end is
-/// there, and the read sleeps on to its bound (traced: a `docker exec -i` whose input was closed at once read its
-/// end only when its read timed out, 1,001 ms later; 1 in about 500 of the `-i` kinds 8 at a time). So the bound
-/// is short just after the client was heard from (when its end is likely) and grows while it is quiet:
-/// [`FIRST_BOUND`] doubling up to [`MOST_BOUND`], back to the first after each read that brings bytes. A missed
-/// wake-up costs at most about as long as the client had been quiet; a quiet client costs a wake-up a second.
+/// Nor does macOS always wake a `read` blocked on a Unix socket when the client half-closes its side: the end
+/// is there, and the read sleeps on to its timeout (traced: a `docker exec -i` whose input was closed at once read
+/// its end only when its 1 s bound expired; 1 in about 500 of the `-i` kinds 8 at a time). The loss is in the
+/// blocking read's own sleep, a race with the half-close landing just as it goes to sleep: `poll(2)` does not
+/// lose it (`spikes/e0-containers/eofwake/`: 8 threads of write-then-`shutdown(SHUT_WR)`, socket pairs and
+/// accepted connections, with and without traffic the other way: the blocking read missed 79 ends in 696,000
+/// rounds, `poll`, `select` and kqueue none in 3,270,000). So a read of the client first waits in `poll` for it
+/// to be readable, then reads what is there. [`SAFETY_BOUND`] bounds both, only so that a connection closed by
+/// the server (`done`) is seen even if no event comes.
 pub(crate) fn split_hijacked(
     stream: UnixStream,
     early: Vec<u8>,
     label: String,
 ) -> Option<Hijacked> {
     crate::streams::trace(&label, "hijacked");
-    // (`DOZE_CONTAINERS_UNBOUNDED_READS` takes the bound away: only to reproduce the hang it prevents.)
+    // (`DOZE_CONTAINERS_UNBOUNDED_READS` takes the wait and the bound away: only to reproduce the hang they prevent.)
     let bound = std::env::var_os("DOZE_CONTAINERS_UNBOUNDED_READS")
         .is_none()
-        .then_some(FIRST_BOUND);
+        .then_some(SAFETY_BOUND);
     if bound.is_some() {
         let _ = stream.set_read_timeout(bound);
     }
@@ -214,59 +217,50 @@ pub(crate) fn split_hijacked(
     Some((Box::new(Closing(stream)), Box::new(reader), close))
 }
 
-/// The first bound of a read of a taken-over connection, after the client was last heard from.
-const FIRST_BOUND: std::time::Duration = std::time::Duration::from_millis(4);
-/// The longest bound of a read of a taken-over connection.
-const MOST_BOUND: std::time::Duration = std::time::Duration::from_secs(1);
+/// The longest a read of a taken-over connection waits without an event before it looks whether the connection
+/// was closed by the server. Not what ends a wait for the client: `poll` does.
+const SAFETY_BOUND: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// A hijacked connection's reading side: a read that times out is tried again (with a longer bound) until the
-/// connection is closed, then it is the end.
+/// A hijacked connection's reading side: waits in `poll` for the client, then reads; a wait that reaches the safety
+/// bound is tried again until the connection is closed, then it is the end.
 struct Bounded {
     inner: UnixStream,
     done: Arc<std::sync::atomic::AtomicBool>,
-    /// The bound of the next read; `None` when reads are unbounded.
+    /// `None` when reads are unbounded (no wait in `poll` either).
     bound: Option<std::time::Duration>,
     label: String,
 }
 
 impl Read for Bounded {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let mut waited = false;
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
         loop {
             if self.done.load(std::sync::atomic::Ordering::Relaxed) {
                 return Ok(0);
             }
-            let began = std::time::Instant::now();
+            if let Some(bound) = self.bound {
+                let limit = Timespec {
+                    tv_sec: i64::try_from(bound.as_secs()).unwrap_or(i64::MAX),
+                    tv_nsec: i64::from(bound.subsec_nanos()),
+                };
+                let mut fds = [PollFd::new(&self.inner, PollFlags::IN)];
+                match poll(&mut fds, Some(&limit)) {
+                    // Nothing within the safety bound: look at `done` again.
+                    Ok(0) | Err(rustix::io::Errno::INTR) => continue,
+                    Ok(_) => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
             match self.inner.read(buf) {
                 Err(e)
                     if matches!(
                         e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::Interrupted
                     ) =>
                 {
-                    waited = true;
-                    if let Some(bound) = self.bound.filter(|b| *b < MOST_BOUND) {
-                        let longer = (bound * 2).min(MOST_BOUND);
-                        self.bound = Some(longer);
-                        let _ = self.inner.set_read_timeout(Some(longer));
-                    }
-                }
-                Ok(0) => {
-                    // The end there at once, after a read that timed out: that read was not woken by it.
-                    if waited && began.elapsed() < std::time::Duration::from_micros(200) {
-                        crate::streams::trace(
-                            &self.label,
-                            "the client's end was there when a read timed out (no wake-up)",
-                        );
-                    }
-                    return Ok(0);
-                }
-                Ok(n) => {
-                    if self.bound.is_some_and(|b| b > FIRST_BOUND) {
-                        self.bound = Some(FIRST_BOUND);
-                        let _ = self.inner.set_read_timeout(self.bound);
-                    }
-                    return Ok(n);
+                    crate::streams::trace(&self.label, "readable, then a read that found nothing");
                 }
                 other => return other,
             }

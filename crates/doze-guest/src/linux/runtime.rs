@@ -138,6 +138,8 @@ impl LinuxRuntime {
     }
 
     pub(crate) fn ended(&mut self, pid: u32) -> Vec<JoinHandle<()>> {
+        // What it deleted (or its container's `--rm`) is given back to the Mac once things settle.
+        crate::linux::trim::kick();
         if let Some(container) = self.first.remove(&pid) {
             self.pids.remove(&container);
             self.net.ended(&container);
@@ -369,6 +371,7 @@ impl Runtime for LinuxRuntime {
 
     fn forget(&mut self, container: &str) {
         let _ = rootfs::release(&self.layout, container);
+        crate::linux::trim::kick();
     }
 
     fn trim(&mut self) -> Result<u64, Fault> {
@@ -417,7 +420,9 @@ impl Runtime for LinuxRuntime {
     }
 
     fn volume_remove(&mut self, name: &str) -> Result<(), Fault> {
-        self.volumes.as_ref().ok_or_else(no_data_disk)?.remove(name)
+        let removed = self.volumes.as_ref().ok_or_else(no_data_disk)?.remove(name);
+        crate::linux::trim::kick();
+        removed
     }
 
     fn volume_list(&mut self, sizes: bool) -> Result<(Vec<VolumeListing>, u64, u64), Fault> {

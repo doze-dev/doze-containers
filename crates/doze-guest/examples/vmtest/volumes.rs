@@ -310,40 +310,65 @@ fn sharing_and_escapes(vm: &mut Vm, alpine: &Image, t: &mut Tally) {
     );
 }
 
+/// Waits up to 30 s for the image on the host to give back most of a gigabyte held at `full` kB; gives what it
+/// holds then and the seconds it took.
+fn given_back(image_file: &Path, full: u64) -> (u64, f64) {
+    let began = Instant::now();
+    let mut after = allocated_kb(image_file);
+    while after + 900_000 > full && began.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(250));
+        after = allocated_kb(image_file);
+    }
+    (after, began.elapsed().as_secs_f64())
+}
+
 /// Whether deleted data goes back to the host: a gigabyte written, then removed, measured with `du` on the Mac.
+/// The disk is not mounted with `discard`: the agent trims once the deletes settle (`doze_guest::trims`).
 fn discard(vm: &mut Vm, alpine: &Image, image_file: &Path, t: &mut Tally) {
     let with = |script: &str| ContainerRequest {
         mounts: vec![volume("space", "/v")],
         ..shell(script)
     };
+    let gigabyte = "dd if=/dev/urandom of=/v/gigabyte bs=1M count=1024 2>/dev/null; sync";
     let empty = allocated_kb(image_file);
-    vm.run(
-        "d-write",
-        alpine,
-        &with("dd if=/dev/urandom of=/v/gigabyte bs=1M count=1024 2>/dev/null; sync"),
-    );
+    vm.run("d-write", alpine, &with(gigabyte));
     let full = allocated_kb(image_file);
     vm.run("d-delete", alpine, &with("rm /v/gigabyte; sync"));
-    // The discards follow the journal commit that frees the blocks (every 5 s at the latest).
-    let mut after = allocated_kb(image_file);
-    let began = Instant::now();
-    while after + 900_000 > full && began.elapsed() < Duration::from_secs(30) {
-        std::thread::sleep(Duration::from_millis(500));
-        after = allocated_kb(image_file);
-    }
+    let (after, secs) = given_back(image_file, full);
     println!(
-        "    the image on the host: {empty} kB before, {full} kB with 1 GiB written, {after} kB {:.1} s after it was deleted",
-        began.elapsed().as_secs_f64()
+        "    the image on the host: {empty} kB before, {full} kB with 1 GiB written, {after} kB {secs:.1} s after it was deleted"
     );
     t.check(
         "1 GiB written shows on the host, and deleting it gives the blocks back",
         full > empty + 1_000_000 && after + 900_000 < full,
         (empty, full, after),
     );
+    // No `sync` after the delete: the blocks are held by a journal transaction not committed yet, and the trim
+    // must commit it first or pass them over.
+    vm.run("d-write2", alpine, &with(gigabyte));
+    let full = allocated_kb(image_file);
+    vm.run("d-delete2", alpine, &with("rm /v/gigabyte"));
+    let (after, secs) = given_back(image_file, full);
+    println!("    deleted without a sync: {full} kB -> {after} kB in {secs:.1} s");
+    t.check(
+        "a gigabyte deleted without a sync is given back too",
+        after + 900_000 < full,
+        (full, after),
+    );
+    // A volume removed whole.
+    vm.run("d-write3", alpine, &with(gigabyte));
+    let full = allocated_kb(image_file);
     vm.call(Op::VolumeRemove {
         name: "space".into(),
     })
     .unwrap();
+    let (after, secs) = given_back(image_file, full);
+    println!("    a volume holding 1 GiB removed: {full} kB -> {after} kB in {secs:.1} s");
+    t.check(
+        "removing a volume that holds a gigabyte gives the blocks back",
+        after + 900_000 < full,
+        (full, after),
+    );
 }
 
 fn layer_persists(vm: &mut Vm, alpine: &Image, t: &mut Tally) {

@@ -1678,3 +1678,12 @@ bridge; `changes` of 26 in 0.5 ms; an export of alpine (523 entries, 9.1 MB) in 
 - A mount point the agent makes for a volume or bind in the writable layer shows as `A` in `changes`, as it
   does in Docker; `/sbin/docker-init`'s was not compared with Docker.
 - The transfer client in `client/archive.rs` holds a whole archive in memory; the agent does not.
+
+## 2026-12-01: the trim once deletes settle
+
+The ten-minute trim left section 5 of the head-to-head's deletes on the Mac (22.8 GB in the rerun). The agent now
+trims (`syncfs`, then `FITRIM`) 2 s after the last of a run of kicks (a process of a container ended, a container
+or a volume removed) when the disk was written to since the last trim (`doze_guest::trims`, `linux/trim.rs`); the
+ten-minute look stays for running processes. `vmtest volumes`: 29/29 (new: a delete without `sync`, a volume
+removed whole), each gigabyte back on the Mac in 2.1 s; the old agent fails all three. Measurements in
+`crates/doze-containers/NOTES.md`, "1 Dec, 12:15-13:00".
