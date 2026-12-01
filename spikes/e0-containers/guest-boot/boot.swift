@@ -8,7 +8,8 @@
 //             error. It is not a channel.
 //   vsock     the guest agent listens on two vsock ports. For each, this process listens on a Unix socket in the
 //             directory $DOZE_SOCKETS: control.sock for port 10240 (the guest protocol) and streams.sock for
-//             port 10241 (one connection per process's standard streams). A connection accepted on the Unix
+//             port 10241 (one connection per process's standard streams), and dial.sock for port 10242 (the
+//             dial port of published ports, an agent that has it). A connection accepted on the Unix
 //             socket becomes a new vsock connection to the guest's port, and bytes are copied both ways until
 //             both directions have ended; the end of one direction is passed on as a half-close (shutdown of
 //             the writing side), which is how the end of a process's standard input travels.
@@ -375,6 +376,7 @@ func hostControl(at path: String) {
 if let sockets = ProcessInfo.processInfo.environment["DOZE_SOCKETS"] {
     expose(10240, at: sockets + "/control.sock")
     expose(10241, at: sockets + "/streams.sock")
+    expose(10242, at: sockets + "/dial.sock")
     if !shareSets.isEmpty { hostControl(at: sockets + "/host.sock") }
 }
 // Whoever started this process holds its standard input; when that closes (the driver ended, cleanly or not),
