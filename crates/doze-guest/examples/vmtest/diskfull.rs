@@ -187,7 +187,10 @@ fn what_a_start_takes(vm: &mut Vm, images: &[Image]) {
     .unwrap();
 }
 
-const HOG: &str = "dd if=/dev/zero of=/v/big bs=1M 2>&1 | grep -c 'No space left'; echo x > /v/more 2>&1 || echo refused; echo y > /on-the-layer 2>&1 || echo layer-refused; while :; do echo more >> /v/log 2>/dev/null; done";
+/// The hog fills its volume with 1 MiB writes, then with 4 KiB ones: with large folios in the page cache (a
+/// kernel with TRANSPARENT_HUGEPAGE), ext4 refuses a whole 1 MiB write it cannot reserve room for instead of
+/// writing part of it, so the big writes stop with up to a megabyte still free (as on any Linux 6.16+ host).
+const HOG: &str = "dd if=/dev/zero of=/v/big bs=1M 2>&1 | grep -c 'No space left'; dd if=/dev/zero of=/v/tail bs=4k 2>/dev/null; echo x > /v/more 2>&1 || echo refused; echo y > /on-the-layer 2>&1 || echo layer-refused; while :; do echo more >> /v/log 2>/dev/null; done";
 
 /// One container fills the disk and goes on trying to write; then everything else is asked to carry on.
 #[allow(clippy::too_many_lines)] // WHY: one scripted story, read top to bottom

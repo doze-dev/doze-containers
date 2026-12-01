@@ -81,6 +81,7 @@ Taken here, for the owner to confirm:
   published, until launchd holds the listening sockets.
 - **The engine names anonymous volumes** (64 hex digits); the agent keeps and removes them as Docker does.
 - **Journal size of the data disk: 64 MiB** (mke2fs's table would give 512 MiB at 64 GiB).
+- **Large folios in the guest's page cache** (`TRANSPARENT_HUGEPAGE`, madvise by default) and **an early write-out of the data disk's image** while the guest writes (`F_FLUSH_DATA` from the helper; the guest's fsync is still the framework's fsync): 1 GiB with fsync and right-after reads ahead of Kiri again (`crates/doze-containers/NOTES.md`, "1 Dec: the data disk, large files").
 
 ## Not built yet
 

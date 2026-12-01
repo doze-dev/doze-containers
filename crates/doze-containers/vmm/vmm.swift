@@ -136,6 +136,33 @@ do {
     try cfg.validate()
 } catch { fail("configuration refused: \(error)", 1) }
 
+// The data disk's writes sit in the Mac's cache until something writes them out. When the guest then asks for a
+// flush (an fsync in a container), the framework's fsync of the image waits for all of them: after a 1 GiB write
+// that was 150-200 ms of an otherwise idle disk, most of the time a large fsync took (crates/doze-containers/NOTES.md,
+// "1 Dec: the data disk, large files"). So while the guest writes, this starts the write-out early: at most every 20 ms
+// after a write, `F_FLUSH_DATA` (the start of a write-out, not a wait for it, and not a promise of anything: the
+// guest's own flush is still the framework's fsync). Woken by the file's write events only: nothing runs while the
+// disk is idle. DOZE_VMM_NO_EARLY_FLUSH=1 turns it off (to measure without it).
+let earlyFlushQueue = DispatchQueue(label: "data-disk-early-flush", qos: .utility)
+var earlyFlush: DispatchSourceFileSystemObject? = nil
+if getenv("DOZE_VMM_NO_EARLY_FLUSH") == nil {
+    let image = open(data, O_RDONLY | O_CLOEXEC)
+    if image >= 0 {
+        var pending = false
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: image, eventMask: [.write, .extend], queue: earlyFlushQueue)
+        source.setEventHandler {
+            if pending { return }
+            pending = true
+            earlyFlushQueue.asyncAfter(deadline: .now() + .milliseconds(20)) {
+                pending = false
+                _ = fcntl(image, F_FLUSH_DATA)
+            }
+        }
+        source.resume()
+        earlyFlush = source
+    }
+}
+
 final class Watch: NSObject, VZVirtualMachineDelegate {
     func guestDidStop(_ virtualMachine: VZVirtualMachine) { log("the guest powered off"); cleanup(); exit(0) }
     func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) { fail("the guest stopped: \(error)", 3) }
