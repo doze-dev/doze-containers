@@ -25,6 +25,7 @@ mod greet;
 mod hosted;
 mod hostsock;
 mod init;
+mod layers;
 mod net;
 mod nftsend;
 mod nl;
@@ -47,6 +48,15 @@ mod witness;
 use std::process::ExitCode;
 
 use doze_containers_proto::{ErrorCode, Fault};
+
+static ON_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this agent runs on a real Linux host (`--host`, as the engine on Linux starts it): the machine is
+/// somebody's, so the agent sets no clock, trims no file system, leaves host-wide switches alone and keeps its
+/// firewall to its own bridges (`hosted`).
+pub(crate) fn on_host() -> bool {
+    ON_HOST.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// One line for whoever watches the console (in the VM) or the agent's standard error (on a Linux host).
 pub(crate) fn log(message: &str) {

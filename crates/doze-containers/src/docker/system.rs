@@ -63,16 +63,52 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
     }
 }
 
+/// The kernel containers run on: the VM's (ours), or on a Linux host the host's own.
+fn kernel(hosted: bool) -> String {
+    if hosted {
+        crate::host::kernel_release()
+    } else {
+        "6.18.58".to_owned()
+    }
+}
+
+/// The architecture in Docker's words (`arm64`, `amd64`) and the kernel's (`aarch64`, `x86_64`).
+fn arch() -> (&'static str, &'static str) {
+    match std::env::consts::ARCH {
+        "x86_64" => ("amd64", "x86_64"),
+        _ => ("arm64", "aarch64"),
+    }
+}
+
+/// CPUs and memory the containers have: the VM's, or on a Linux host the host's.
+fn machine(config: &crate::config::Config) -> (u64, u64) {
+    if !config.hosted {
+        return (u64::from(config.cpus), u64::from(config.memory_mb) << 20);
+    }
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    let memory = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|m| {
+            m.lines()
+                .find_map(|l| l.strip_prefix("MemTotal:"))
+                .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+        })
+        .unwrap_or(0)
+        * 1024;
+    (cpus, memory)
+}
+
 fn version<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     let (api, min) = (VERSIONS.max.to_string(), VERSIONS.min.to_string());
-    let kernel = "6.18.58";
+    let kernel = kernel(x.engine.config.hosted);
+    let (docker_arch, _) = arch();
     x.json(200, &json!({
         "Platform": { "Name": "Doze Containers" },
         "Components": [{ "Name": "Engine", "Version": SERVER_VERSION, "Details": {
-            "ApiVersion": api, "MinAPIVersion": min, "Arch": "arm64", "Os": "linux", "KernelVersion": kernel,
+            "ApiVersion": api, "MinAPIVersion": min, "Arch": docker_arch, "Os": "linux", "KernelVersion": kernel,
             "GitCommit": "", "GoVersion": "none (Rust)", "BuildTime": "", "Experimental": "false" } }],
         "Version": SERVER_VERSION, "ApiVersion": api, "MinAPIVersion": min, "GitCommit": "", "GoVersion": "none (Rust)",
-        "Os": "linux", "Arch": "arm64", "KernelVersion": kernel, "BuildTime": "",
+        "Os": "linux", "Arch": docker_arch, "KernelVersion": kernel, "BuildTime": "",
     }))
 }
 
@@ -86,6 +122,17 @@ fn info<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     };
     let config = &x.engine.config;
     let name = std::env::var("HOSTNAME").unwrap_or_else(|_| "doze".to_owned());
+    let (cpus, memory) = machine(config);
+    let kernel_arch = if config.hosted {
+        crate::host::kernel_machine()
+    } else {
+        arch().1.to_owned()
+    };
+    let (os, warnings): (String, Vec<&str>) = if config.hosted {
+        (format!("Doze Containers on {}", crate::host::os_name()), Vec::new())
+    } else {
+        ("Doze Containers".to_owned(), vec![NETWORK_NOTE])
+    };
     x.json(200, &json!({
         "ID": "doze-containers", "Containers": containers.len(), "ContainersRunning": count("running"),
         "ContainersPaused": count("paused"), "ContainersStopped": count("exited") + count("created"),
@@ -94,17 +141,17 @@ fn info<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         "MemoryLimit": true, "SwapLimit": false, "CpuCfsPeriod": true, "CpuCfsQuota": true, "CPUShares": true, "CPUSet": true,
         "PidsLimit": true, "IPv4Forwarding": true, "Debug": false, "NFd": 0, "OomKillDisable": false, "NGoroutines": 0,
         "SystemTime": rfc3339_nanos(now_nanos()), "LoggingDriver": "doze", "CgroupDriver": "cgroupfs", "CgroupVersion": "2",
-        "NEventsListener": 0, "KernelVersion": "6.18.58", "OperatingSystem": "Doze Containers", "OSVersion": "", "OSType": "linux",
-        "Architecture": "aarch64", "IndexServerAddress": "https://index.docker.io/v1/",
+        "NEventsListener": 0, "KernelVersion": kernel(config.hosted), "OperatingSystem": os, "OSVersion": "", "OSType": "linux",
+        "Architecture": kernel_arch, "IndexServerAddress": "https://index.docker.io/v1/",
         "RegistryConfig": { "IndexConfigs": {}, "InsecureRegistryCIDRs": ["127.0.0.0/8"], "Mirrors": null },
-        "NCPU": config.cpus, "MemTotal": u64::from(config.memory_mb) << 20, "GenericResources": null,
+        "NCPU": cpus, "MemTotal": memory, "GenericResources": null,
         "DockerRootDir": config.data.display().to_string(), "HttpProxy": "", "HttpsProxy": "", "NoProxy": "", "Name": name,
         "Labels": [], "ExperimentalBuild": false, "ServerVersion": SERVER_VERSION,
         "Runtimes": { "doze": { "path": "doze-guest" } }, "DefaultRuntime": "doze",
         "Swarm": { "NodeID": "", "NodeAddr": "", "LocalNodeState": "inactive", "ControlAvailable": false, "Error": "", "RemoteManagers": null },
         "LiveRestoreEnabled": true, "Isolation": "", "InitBinary": "docker-init",
         "ContainerdCommit": { "ID": "" }, "RuncCommit": { "ID": "" }, "InitCommit": { "ID": "" },
-        "SecurityOptions": ["name=seccomp,profile=builtin", "name=cgroupns"], "Warnings": [NETWORK_NOTE],
+        "SecurityOptions": ["name=seccomp,profile=builtin", "name=cgroupns"], "Warnings": warnings,
     }))
 }
 

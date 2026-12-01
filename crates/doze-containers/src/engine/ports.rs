@@ -152,7 +152,9 @@ static BUDGET: std::sync::Mutex<Option<Budget>> = std::sync::Mutex::new(None);
 
 fn budget(act: impl FnOnce(&mut Budget, std::time::Instant) -> bool) -> bool {
     let now = std::time::Instant::now();
-    let mut held = BUDGET.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut held = BUDGET
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     act(held.get_or_insert_with(|| Budget::new(now)), now)
 }
 
@@ -162,6 +164,52 @@ fn read_again(from: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize>
         match from.read(buffer) {
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             other => return other,
+        }
+    }
+}
+
+/// One direction of a TCP connection carried to another, until it ends (the caller passes the end on). On
+/// Linux by `splice(2)` through a pipe: the bytes go from one socket's buffers to the other's inside the kernel,
+/// never through this process (a published port on a Linux host is a relay between two TCP connections of the
+/// same machine, and a copy through user space halved its throughput: h2h section 4, 1 Dec). Elsewhere, or if
+/// the kernel will not splice these, by `read` and `write`.
+fn carry_one_way(from: &TcpStream, to: &TcpStream) {
+    #[cfg(target_os = "linux")]
+    if splice_one_way(from, to).is_ok() {
+        return;
+    }
+    copy(from, to, || {});
+}
+
+/// The bytes of `from` into `to` through a pipe of up to 1 MiB, with `splice(2)`, until `from` ends. `Err` before
+/// a byte moved means "not here" (the caller copies instead); after, the connection is broken either way.
+#[cfg(target_os = "linux")]
+fn splice_one_way(from: &TcpStream, to: &TcpStream) -> std::io::Result<()> {
+    use rustix::io::Errno;
+    use rustix::pipe::{PipeFlags, SpliceFlags, fcntl_setpipe_size, pipe_with, splice};
+    let (out, into) = pipe_with(PipeFlags::CLOEXEC)?;
+    // A larger pipe moves bulk in fewer calls; a host that caps pipes lower keeps the default (64 KiB).
+    let _ = fcntl_setpipe_size(&into, COPY_MOST.min(1 << 20));
+    let mut moved = false;
+    loop {
+        let read = match splice(from, None, &into, None, COPY_MOST, SpliceFlags::MOVE) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(Errno::INTR) => continue,
+            // Not a kernel or a socket that splices: copied the old way, if nothing has moved yet.
+            Err(e) if !moved => return Err(e.into()),
+            Err(_) => return Ok(()),
+        };
+        moved = true;
+        let mut left = read;
+        while left > 0 {
+            match splice(&out, None, to, None, left, SpliceFlags::MOVE) {
+                Ok(0) => return Ok(()),
+                Ok(n) => left -= n,
+                Err(Errno::INTR) => {}
+                // The other side went away: what is in the pipe is lost with it, as with a write.
+                Err(_) => return Ok(()),
+            }
         }
     }
 }
@@ -258,6 +306,15 @@ impl<F: Fs> Engine<F> {
         };
         self.rouse(id)?;
         let agent = self.agent()?;
+        // A Linux host: the container's address is this machine's own bridge. One connection, one copy in this
+        // process, no request to the agent (as Docker's userland proxy). A container just woken may not listen
+        // yet: that connection goes by the agent's waiting `dial` below.
+        if self.config.hosted
+            && !woke
+            && let Some(server) = self.connect_container(id, port)
+        {
+            return Self::carry_tcp(client, server, &early);
+        }
         // The fast road: the VM's own address, where the agent publishes the same port (its DNAT). One copy, in
         // this process, between two TCP connections; measured 16 times the vsock road's throughput. A container
         // this connection has just woken may not listen yet: that one connection goes by the agent's waiting
@@ -356,6 +413,34 @@ impl<F: Fs> Engine<F> {
 
     /// A TCP connection to the VM's address at a published port: the agent's DNAT takes it to the container.
     /// One attempt; `None` sends the connection by the `dial` road.
+    /// A TCP connection to `port` of the container itself, at its first address that publishes that port (IPv4
+    /// first): the road on a Linux host, where containers' bridges are the host's.
+    fn connect_container(&self, id: &str, port: u16) -> Option<TcpStream> {
+        let address = {
+            let inner = self.lock();
+            let mut found: Vec<std::net::IpAddr> = inner
+                .store
+                .net
+                .state
+                .published
+                .iter()
+                .filter(|p| {
+                    p.container == id
+                        && p.container_port == port
+                        && p.protocol == doze_runspec::Protocol::Tcp
+                })
+                .map(|p| p.container_ip)
+                .collect();
+            found.sort_by_key(|a| !a.is_ipv4());
+            found.first().copied()?
+        };
+        TcpStream::connect_timeout(
+            &std::net::SocketAddr::new(address, port),
+            std::time::Duration::from_secs(2),
+        )
+        .ok()
+    }
+
     fn connect_vm(&self, host_port: u16) -> Option<TcpStream> {
         let address = self
             .lock()
@@ -399,12 +484,12 @@ impl<F: Fs> Engine<F> {
             .name("relay-up".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                copy(up_from, &up_to, || drop(up_to.shutdown(Shutdown::Write)));
+                carry_one_way(&up_from, &up_to);
+                drop(up_to.shutdown(Shutdown::Write));
             });
         let to_client = client.try_clone().map_err(io)?;
-        copy(&server, &to_client, || {
-            drop(to_client.shutdown(Shutdown::Write))
-        });
+        carry_one_way(&server, &to_client);
+        drop(to_client.shutdown(Shutdown::Write));
         if let Ok(up) = up {
             let _ = up.join();
         }
@@ -465,7 +550,10 @@ fn carry_session(client: &TcpStream, session: Handed, early: &[u8]) -> Result<()
                 whole
             });
         let Ok(up) = up else {
-            return (false, Err(fault(ErrorCode::Internal, "no thread for a published port")));
+            return (
+                false,
+                Err(fault(ErrorCode::Internal, "no thread for a published port")),
+            );
         };
         let down = frames_down(conn, client);
         if !matches!(down, Ok(true)) {
@@ -515,7 +603,10 @@ fn frames_up(client: &TcpStream, conn: &UnixStream, early: &[u8]) -> bool {
         if let Some(head) = chunk.get_mut(..4) {
             head.copy_from_slice(&header(u32::try_from(read).unwrap_or(0)));
         }
-        if out.write_all(chunk.get(..4 + read).unwrap_or_default()).is_err() {
+        if out
+            .write_all(chunk.get(..4 + read).unwrap_or_default())
+            .is_err()
+        {
             return false;
         }
         if read == 0 {
@@ -535,7 +626,10 @@ fn frames_down(conn: &UnixStream, client: &TcpStream) -> Result<bool, Fault> {
     loop {
         let read = match read_again(&mut from, &mut chunk) {
             Ok(0) | Err(_) if !answered => {
-                return Err(fault(ErrorCode::Host, "the agent closed the dial-port connection"));
+                return Err(fault(
+                    ErrorCode::Host,
+                    "the agent closed the dial-port connection",
+                ));
             }
             Ok(0) | Err(_) => return Ok(false),
             Ok(n) => n,
@@ -568,13 +662,17 @@ fn frames_down(conn: &UnixStream, client: &TcpStream) -> Result<bool, Fault> {
 fn refusal(mut from: &UnixStream, begun: &[u8]) -> Fault {
     let mut line = begun.to_vec();
     let mut byte = [0u8; 1];
-    while !line.contains(&b'\n') && line.len() < 4096 && from.read(&mut byte).is_ok_and(|n| n == 1) {
+    while !line.contains(&b'\n') && line.len() < 4096 && from.read(&mut byte).is_ok_and(|n| n == 1)
+    {
         line.push(byte[0]);
     }
     let end = line.iter().position(|b| *b == b'\n').unwrap_or(line.len());
     match doze_containers_proto::wire::decode::<Frame>(line.get(..end).unwrap_or_default()) {
         Ok(Frame::Err { fault, .. }) => fault,
-        _ => fault(ErrorCode::Host, "the agent's answer on the dial port was not one"),
+        _ => fault(
+            ErrorCode::Host,
+            "the agent's answer on the dial port was not one",
+        ),
     }
 }
 
@@ -719,7 +817,10 @@ mod tests {
 
     /// The guest end that has a line to read, of those the helper has made (kept in `ends`: a guest end
     /// dropped would close an idle connection of the pool), for up to 5 s.
-    fn with_line(ends: &mut Vec<UnixStream>, more: &std::sync::mpsc::Receiver<UnixStream>) -> UnixStream {
+    fn with_line(
+        ends: &mut Vec<UnixStream>,
+        more: &std::sync::mpsc::Receiver<UnixStream>,
+    ) -> UnixStream {
         let until = Instant::now() + Duration::from_secs(5);
         while Instant::now() < until {
             while let Ok(end) = more.try_recv() {
@@ -762,7 +863,10 @@ mod tests {
         let refilled = (0..10_000).take_while(|_| budget.take(later)).count();
         assert_eq!(refilled as f64, NAT_RATE);
         let quiet = later + Duration::from_secs(3_600);
-        assert_eq!((0..10_000).take_while(|_| budget.take(quiet)).count() as f64, NAT_BURST);
+        assert_eq!(
+            (0..10_000).take_while(|_| budget.take(quiet)).count() as f64,
+            NAT_BURST
+        );
         // A connection that was not answered may be a lost packet; two in a row pause the road, then the budget
         // is there again. An answer in between starts the count again.
         let mut budget = Budget::new(start);
@@ -782,4 +886,3 @@ mod tests {
         assert!(nat as f64 <= NAT_BURST + NAT_RATE * 60.0 + 1.0, "{nat}");
     }
 }
-

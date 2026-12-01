@@ -37,7 +37,9 @@ RUN_KINDS = {
     "run-code": (["docker", "run", "--rm", IMG, "sh", "-c", "echo x; exit 4"], None, 4, b"x\n"),
 }
 sh = lambda *a: subprocess.run(list(a), capture_output=True, text=True)
-daemon = sh("pgrep", "-f", "doze-containers[d] .*--run " + env["DOZE_CONTAINERS_RUN"] + "( |$)").stdout.split()[0]
+LINUX = sys.platform.startswith("linux")
+daemon = (sh("pgrep", "-f", "doze-containers[d]( |$)") if LINUX else
+          sh("pgrep", "-f", "doze-containers[d] .*--run " + env["DOZE_CONTAINERS_RUN"] + "( |$)")).stdout.split()[0]
 lock = threading.Lock()
 counts = {k: [0, 0, 0] for k in list(EXEC_KINDS) + list(RUN_KINDS)}
 hangs = []; times = {"exec": [], "run": []}
@@ -45,9 +47,19 @@ hangs = []; times = {"exec": [], "run": []}
 
 def evidence(n, kind, argv, started):
     d = os.path.join(hangs_dir, str(n)); os.makedirs(d, exist_ok=True)
-    subprocess.run(["sample", daemon, "3", "-file", os.path.join(d, "sample.txt")], capture_output=True)
-    open(os.path.join(d, "lsof.txt"), "w").write(sh("lsof", "-p", daemon).stdout)
-    log = open(env["DOZE_CONTAINERS_RUN"] + "/daemon.log", errors="replace").read().splitlines()
+    if LINUX:
+        # Each thread's kernel stack and state (`sample` is macOS's), and the descriptors.
+        stacks = []
+        for t in os.listdir(f"/proc/{daemon}/task"):
+            stacks.append(f"-- {t} {open(f'/proc/{daemon}/task/{t}/comm').read().strip()}\n" + open(f"/proc/{daemon}/task/{t}/stack").read() if os.path.exists(f"/proc/{daemon}/task/{t}/stack") else t)
+        open(os.path.join(d, "sample.txt"), "w").write("\n".join(stacks))
+        open(os.path.join(d, "lsof.txt"), "w").write("\n".join(f"{fd} {os.readlink(f'/proc/{daemon}/fd/{fd}')}" for fd in os.listdir(f"/proc/{daemon}/fd")))
+        log_path = env["DOZE_CONTAINERS_RUN"] + "/daemon.log"
+        log = (open(log_path, errors="replace").read() if os.path.exists(log_path) else sh("journalctl", "-u", "doze-containers", "-n", "2000", "--no-pager").stdout).splitlines()
+    else:
+        subprocess.run(["sample", daemon, "3", "-file", os.path.join(d, "sample.txt")], capture_output=True)
+        open(os.path.join(d, "lsof.txt"), "w").write(sh("lsof", "-p", daemon).stdout)
+        log = open(env["DOZE_CONTAINERS_RUN"] + "/daemon.log", errors="replace").read().splitlines()
     open(os.path.join(d, "trace.txt"), "w").write("\n".join(l for l in log[-600:] if l.startswith("stream ")))
     open(os.path.join(d, "top.txt"), "w").write(sh("docker", "top", C).stdout + sh("docker", "ps", "-a").stdout)
     open(os.path.join(d, "what.txt"), "w").write(f"{kind} {argv} started {started} at {time.strftime('%H:%M:%S')}\n")

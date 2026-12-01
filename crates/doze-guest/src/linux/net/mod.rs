@@ -109,16 +109,29 @@ impl Net {
         // Frames switched by a bridge are not the firewall's: containers of one network talk at layer 2. A
         // host kernel with br_netfilter loaded would send them through the IP rules; the VM's kernel has no
         // such thing, and on a Linux host these (per namespace) are switched off where they exist.
-        for table in ["iptables", "ip6tables", "arptables"] {
-            let path = format!("/proc/sys/net/bridge/bridge-nf-call-{table}");
-            if std::path::Path::new(&path).exists() {
-                let _ = std::fs::write(&path, "0");
+        //
+        // On a real host both are the host's: the bridge netfilter calls are other programs' switches (Docker and
+        // Kubernetes turn them on), and IPv6 forwarding on stops the host taking router advertisements, so its
+        // own IPv6 addresses would lapse. The firewall's host shape lets switched frames through when br_netfilter
+        // sends them its way (`crate::nft`). IPv4 forwarding is turned on, as Docker does.
+        let on_host = crate::linux::on_host();
+        if !on_host {
+            for table in ["iptables", "ip6tables", "arptables"] {
+                let path = format!("/proc/sys/net/bridge/bridge-nf-call-{table}");
+                if std::path::Path::new(&path).exists() {
+                    let _ = std::fs::write(&path, "0");
+                }
             }
         }
-        for (key, value) in [
-            ("net.ipv4.ip_forward", "1"),
-            ("net.ipv6.conf.all.forwarding", "1"),
-        ] {
+        let switches: &[(&str, &str)] = if on_host {
+            &[("net.ipv4.ip_forward", "1")]
+        } else {
+            &[
+                ("net.ipv4.ip_forward", "1"),
+                ("net.ipv6.conf.all.forwarding", "1"),
+            ]
+        };
+        for &(key, value) in switches {
             if let Err(why) = sysctl(key, value) {
                 log(&format!("cannot set {key}: {why}"));
             }
@@ -265,9 +278,8 @@ impl Net {
             return;
         };
         for address in &interface.addresses {
-            let _ = rtnl.call(|seq| {
-                rtnl::set_neighbour(seq, bridge, address.address(), interface.mac.0)
-            });
+            let _ = rtnl
+                .call(|seq| rtnl::set_neighbour(seq, bridge, address.address(), interface.mac.0));
         }
     }
 

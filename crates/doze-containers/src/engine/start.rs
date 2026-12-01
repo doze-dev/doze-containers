@@ -235,6 +235,19 @@ impl<F: Fs> Engine<F> {
         self.start_locked(&id, false)
     }
 
+    /// `DOZE_CONTAINERS_STAGES=1`: every start's stages go to the log, not only a cold one's (measurements).
+    fn begin_stages(&self) {
+        if std::env::var_os("DOZE_CONTAINERS_STAGES").is_some() {
+            let mut stages = self
+                .stages
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if stages.is_empty() {
+                stages.push(("start", Instant::now()));
+            }
+        }
+    }
+
     /// The start itself, with the container's lock held. `by_policy` is a restart or a wake from sleep: the
     /// user's stop is then not forgotten by it.
     pub(crate) fn start_locked(
@@ -243,6 +256,7 @@ impl<F: Fs> Engine<F> {
         by_policy: bool,
     ) -> Result<ContainerRecord, Fault> {
         let gone = || fault(ErrorCode::NotFound, format!("No such container: {id}"));
+        self.begin_stages();
         let (record, image) = {
             let inner = self.lock();
             let record = inner.store.containers.get(id).cloned().ok_or_else(gone)?;
@@ -462,6 +476,16 @@ impl<F: Fs> Engine<F> {
         Ok((record, generation))
     }
 
+    /// A layer file as the agent finds it: on the VM's layer share, or on a Linux host at its own path.
+    pub(crate) fn layer_source(&self, file: &str) -> LayerSource {
+        let path = if self.config.hosted {
+            self.config.layers().join(file).display().to_string()
+        } else {
+            format!("/layers/{file}")
+        };
+        LayerSource::File { path }
+    }
+
     /// The container's root in the guest (its layers mounted, its writable layer made), if the agent does not hold
     /// it already: before a start, and before `docker cp` into a container that was created and never started.
     pub(crate) fn prepare_root(
@@ -478,12 +502,7 @@ impl<F: Fs> Engine<F> {
             .iter()
             .map(crate::state::LayerRecord::file_name)
             .collect();
-        let layers = files
-            .iter()
-            .map(|f| LayerSource::File {
-                path: format!("/layers/{f}"),
-            })
-            .collect();
+        let layers = files.iter().map(|f| self.layer_source(f)).collect();
         // Recorded before the guest is asked: from now on these files stay on the Mac while the record does.
         {
             let mut inner = self.lock();
@@ -515,6 +534,7 @@ impl<F: Fs> Engine<F> {
         self.prepare_root(agent, record, image)?;
         self.stage("root prepared (layers mounted)");
         self.guest_volumes(agent, &record.request)?;
+        self.stage("volumes ready");
         let generation = self.lock().runtime.get(id).map_or(0, |r| r.generation) + 1;
         let ticket = Self::ticket_for(id, generation);
         let op = Op::Start {

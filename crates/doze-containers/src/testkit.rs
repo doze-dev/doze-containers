@@ -82,6 +82,10 @@ pub struct State {
     pub volumes: Vec<String>,
     /// The bridges the agent was told to make.
     pub networks: Vec<String>,
+    /// The layer paths of every `prepare`, in order.
+    pub layers: Vec<String>,
+    /// The last `start` request, as its wire JSON.
+    pub last_start: Option<serde_json::Value>,
     events: Option<Sender<AgentEvent>>,
     missed: Vec<Event>,
     held: BTreeMap<String, Held>,
@@ -406,7 +410,17 @@ impl Agent for FakeAgent {
             .as_str()
             .unwrap()
             .to_owned();
-        state.calls.push(name);
+        state.calls.push(name.clone());
+        if name == "start" {
+            state.last_start = serde_json::to_value(&op).ok();
+        }
+        if let Op::Prepare { layers, .. } = &op {
+            for layer in layers {
+                if let doze_containers_proto::guest::LayerSource::File { path } = layer {
+                    state.layers.push(path.clone());
+                }
+            }
+        }
         match op {
             Op::Prepare { container, .. } => {
                 state

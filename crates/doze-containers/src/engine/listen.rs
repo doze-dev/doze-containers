@@ -22,12 +22,22 @@ pub(crate) struct Bound {
     closed: Arc<AtomicBool>,
     /// Set by the serving thread once its socket is let go.
     released: Arc<AtomicBool>,
+    /// Another descriptor of the same socket, to wake the serving thread by shutting it down.
+    socket: Option<socket2::Socket>,
 }
 
 impl Bound {
     /// Ends the serving loop: the flag is set and a connection (or datagram) of our own wakes the thread to see it.
     fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
+        // On Linux a shutdown of the socket wakes a thread blocked in its `accept` (EINVAL) or `recv`, whatever
+        // the network does with a connection to the port. The connection of our own below may never reach the
+        // socket on a Linux host: the kernel's translation of published ports sends 127.0.0.1:PORT straight to
+        // the container (the listener then stayed, and the next `docker run -p` of the port failed with "address
+        // already in use": found 1 Dec by spikes/e0-containers/linux/ports.sh).
+        if let Some(socket) = &self.socket {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
         let wake = match self.address.ip() {
             IpAddr::V4(ip) if ip.is_unspecified() => {
                 SocketAddr::new(Ipv4Addr::LOCALHOST.into(), self.address.port())
@@ -154,6 +164,10 @@ impl<F: Fs> Engine<F> {
             };
             let closed = Arc::new(AtomicBool::new(false));
             let released = Arc::new(AtomicBool::new(false));
+            let socket = match &serving {
+                Serving::Tcp(listener, _) => listener.try_clone().ok().map(socket2::Socket::from),
+                Serving::Udp(socket) => socket.try_clone().ok().map(socket2::Socket::from),
+            };
             if self.serve(
                 id,
                 binding,
@@ -165,6 +179,7 @@ impl<F: Fs> Engine<F> {
                     udp,
                     closed,
                     released,
+                    socket,
                 });
             }
         }

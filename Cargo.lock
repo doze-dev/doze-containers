@@ -2933,6 +2933,7 @@ dependencies = [
  "doze-oci",
  "doze-registry",
  "doze-runspec",
+ "flate2",
  "notify",
  "proptest",
  "rustix",
@@ -3125,6 +3126,7 @@ name = "doze-guest"
 version = "0.0.0"
 dependencies = [
  "doze-containers-proto",
+ "doze-fs",
  "doze-oci",
  "doze-runspec",
  "libc",

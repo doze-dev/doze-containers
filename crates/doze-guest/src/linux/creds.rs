@@ -167,12 +167,12 @@ fn system_call_filter(plan: &RunPlan) -> Result<Option<Vec<u8>>, ChildError> {
         return Ok(None);
     }
     let what = "building the seccomp filter";
-    let arch =
-        Arch::host().ok_or_else(|| ChildError::other(what, "no profile for this architecture"))?;
-    let release = rustix::system::uname()
-        .release()
-        .to_string_lossy()
-        .into_owned();
+    let uname = rustix::system::uname();
+    // The kernel's architecture, not this binary's (`Arch::of_machine` says why).
+    let arch = Arch::of_machine(&uname.machine().to_string_lossy())
+        .or_else(Arch::host)
+        .ok_or_else(|| ChildError::other(what, "no profile for this architecture"))?;
+    let release = uname.release().to_string_lossy().into_owned();
     let context = Context {
         arch,
         capabilities: plan

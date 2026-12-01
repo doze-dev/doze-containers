@@ -10,6 +10,7 @@
 //! dzc engine status|wake|stop
 //! dzc launch -- COMMAND...     runs COMMAND with DOCKER_HOST set to the engine's Docker socket
 //! dzc launch --docker-socket   starts the engine if it is not running and prints its Docker socket as DOCKER_HOST takes it
+//! dzc doctor [--json PATH|-]   (Linux) the host, its kernel, the engine and their last errors; needs no root
 //! ```
 //!
 //! The directories come from `DOZE_CONTAINERS_DATA`, `DOZE_CONTAINERS_RUN` and `DOZE_CONTAINERS_ASSETS`. If no
@@ -17,6 +18,7 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)] // WHY: a command-line tool's output
 
 mod args;
+mod doctor;
 mod io;
 
 use std::path::PathBuf;
@@ -38,15 +40,19 @@ struct Dirs {
 }
 
 fn dirs() -> Result<Dirs, String> {
-    let dir = |name: &str| {
+    // On Linux the engine's directories have defaults (`host::default_dirs`); on macOS they are always said.
+    let defaults = doze_containers::host::default_dirs();
+    let dir = |name: &str, default: &PathBuf| {
         std::env::var(name)
             .map(PathBuf::from)
-            .map_err(|_| format!("${name} is not set"))
+            .ok()
+            .or_else(|| cfg!(target_os = "linux").then(|| default.clone()))
+            .ok_or_else(|| format!("${name} is not set"))
     };
     Ok(Dirs {
-        data: dir("DOZE_CONTAINERS_DATA")?,
-        run: dir("DOZE_CONTAINERS_RUN")?,
-        assets: dir("DOZE_CONTAINERS_ASSETS")?,
+        data: dir("DOZE_CONTAINERS_DATA", &defaults.0)?,
+        run: dir("DOZE_CONTAINERS_RUN", &defaults.1)?,
+        assets: dir("DOZE_CONTAINERS_ASSETS", &defaults.2)?,
     })
 }
 
@@ -55,6 +61,10 @@ fn dirs() -> Result<Dirs, String> {
 fn connect(dirs: &Dirs) -> Result<Client, String> {
     let socket = dirs.run.join("engine.sock");
     if let Ok(client) = Client::connect(&socket) {
+        return Ok(client);
+    }
+    // Under systemd's socket activation there is one socket, the Docker one, and it speaks both protocols.
+    if let Ok(client) = Client::connect(&dirs.run.join("docker.sock")) {
         return Ok(client);
     }
     let daemon = std::env::current_exe()
@@ -472,7 +482,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((name, rest)) = args.split_first() else {
         eprintln!(
-            "usage: dzc pull|images|rmi|run|create|start|stop|kill|rm|ps|inspect|logs|exec|events|df|volume|engine|launch ..."
+            "usage: dzc doctor|pull|images|rmi|run|create|start|stop|kill|rm|ps|inspect|logs|exec|events|df|volume|engine|launch ..."
         );
         return ExitCode::from(64);
     };
@@ -483,6 +493,15 @@ fn main() -> ExitCode {
             return ExitCode::from(64);
         }
     };
+    if name == "doctor" {
+        return match doctor::doctor(&dirs.run, &dirs.data, rest) {
+            Ok(code) => ExitCode::from(code),
+            Err(why) => {
+                eprintln!("dzc: {why}");
+                ExitCode::from(125)
+            }
+        };
+    }
     if name == "launch" && rest.first().is_some_and(|a| a == "--docker-socket") {
         // `export DOCKER_HOST=$(dzc launch --docker-socket)`: the daemon is made to answer, then its Docker
         // socket is printed in the form DOCKER_HOST takes.

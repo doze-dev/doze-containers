@@ -1,0 +1,183 @@
+{
+ "section": "9",
+ "title": "Images and disk",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-01 18:46:51",
+  "uptime": "18:46:51 up  2:17,  1 user,  load average: 0.07, 0.17, 0.10",
+  "load1": 0.07,
+  "load5": 0.17,
+  "load15": 0.1,
+  "top5": [
+   [
+    2772,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "rows": {
+  "pull postgres:16, cold image cache": {
+   "n": 3,
+   "median": 16312.784,
+   "worst": 16648.163,
+   "best": 15400.177,
+   "mad": 335.379,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    16648.163,
+    15400.177,
+    16312.784
+   ],
+   "mac": {
+    "load1": 0.3,
+    "free_mb": 2127,
+    "available_mb": 3265,
+    "cached_mb": 1235,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:47:43"
+   },
+   "note": "from public.ecr.aws: the registry and the network are in this number"
+  },
+  "first run of postgres:16 after the pull (postgres --version)": {
+   "n": 3,
+   "median": 54.5,
+   "worst": 56.27,
+   "best": 42.946,
+   "mad": 1.77,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    42.946,
+    56.27,
+    54.5
+   ],
+   "mac": {
+    "load1": 0.3,
+    "free_mb": 2127,
+    "available_mb": 3265,
+    "cached_mb": 1235,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:47:43"
+   }
+  },
+  "disk used on the host (du, allocated), images of the run present": {
+   "n": 1,
+   "median": 2149.2,
+   "worst": 2149.2,
+   "best": 2149.2,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    2149.2
+   ],
+   "mac": {
+    "load1": 0.3,
+    "free_mb": 2129,
+    "available_mb": 3268,
+    "cached_mb": 1235,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:47:43"
+   },
+   "note": "/var/lib/doze-containers"
+  },
+  "install size on the host": {
+   "n": 1,
+   "median": 8.5,
+   "worst": 8.5,
+   "best": 8.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    8.5
+   ],
+   "mac": {
+    "load1": 0.3,
+    "free_mb": 2129,
+    "available_mb": 3268,
+    "cached_mb": 1235,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:47:43"
+   }
+  },
+  "docker system df": {
+   "value": "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          13        1         2.006GB   1.651GB (82%)\nContainers      1         1         0B        0B\nLocal Volumes   5         1         244.4MB   222.3MB (90%)\nBuild Cache     0         0         0B        0B"
+  }
+ },
+ "seconds": 48.7,
+ "env_end": {
+  "at": "2026-12-01 18:47:43",
+  "uptime": "18:47:43 up  2:18,  1 user,  load average: 0.30, 0.21, 0.11",
+  "load1": 0.3,
+  "load5": 0.21,
+  "load15": 0.11,
+  "top5": [
+   [
+    2772,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    506492,
+    0.3,
+    "[kworker/1:2-events]"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

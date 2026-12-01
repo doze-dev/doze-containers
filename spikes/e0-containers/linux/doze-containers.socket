@@ -1,0 +1,12 @@
+[Unit]
+Description=Doze Containers engine socket (the Docker API and the engine's own protocol, on one socket)
+
+[Socket]
+ListenStream=/run/doze-containers/docker.sock
+SocketMode=0660
+SocketGroup=@GROUP@
+DirectoryMode=0755
+Accept=no
+
+[Install]
+WantedBy=sockets.target

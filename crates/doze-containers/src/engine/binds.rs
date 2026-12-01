@@ -98,6 +98,10 @@ impl<F: Fs> Engine<F> {
         agent: &Arc<dyn Agent>,
         request: &ContainerRequest,
     ) -> Result<(), Fault> {
+        // On a Linux host a bind's source is the agent's own path: nothing to share, nothing to watch.
+        if self.config.hosted {
+            return Ok(());
+        }
         let sources: Vec<String> = request
             .mounts
             .iter()

@@ -64,6 +64,20 @@ impl Arch {
         }
     }
 
+    /// The architecture a kernel calls itself by (`uname -m`), if it is one of the two.
+    ///
+    /// The filter must be made for the KERNEL's architecture, not this binary's: a filter sees a system call
+    /// as the kernel numbers it. Under a translator (Rosetta in a Linux VM on a Mac) an x86-64 agent on an
+    /// arm64 kernel starts arm64 programs, and x86-64 programs whose calls the kernel sees as arm64 calls too.
+    #[must_use]
+    pub fn of_machine(machine: &str) -> Option<Self> {
+        match machine {
+            "aarch64" | "arm64" => Some(Self::Aarch64),
+            "x86_64" | "amd64" => Some(Self::X86_64),
+            _ => None,
+        }
+    }
+
     /// The kernel's `AUDIT_ARCH_*` number, which every system call's record carries.
     #[must_use]
     pub fn audit(self) -> u32 {

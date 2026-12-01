@@ -183,3 +183,14 @@ fn every_comparison_by_hand() {
     assert_eq!(call("openat", NONE), RET_ALLOW);
     assert_eq!(call("mount", NONE), EPERM);
 }
+
+/// The filter's architecture is the kernel's own name for itself, whatever this binary was built for: an x86-64
+/// agent under Rosetta on an arm64 kernel must make arm64 filters (or every container it starts is killed).
+#[test]
+fn the_filters_architecture_comes_from_the_kernels_name() {
+    use super::Arch;
+    assert_eq!(Arch::of_machine("aarch64"), Some(Arch::Aarch64));
+    assert_eq!(Arch::of_machine("arm64"), Some(Arch::Aarch64));
+    assert_eq!(Arch::of_machine("x86_64"), Some(Arch::X86_64));
+    assert_eq!(Arch::of_machine("riscv64"), None);
+}

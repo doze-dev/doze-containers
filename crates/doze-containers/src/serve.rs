@@ -19,6 +19,7 @@ pub fn connection<F: Fs>(engine: &Arc<Engine<F>>, mut stream: UnixStream) {
         .name("client".into())
         .stack_size(512 * 1024)
         .spawn(move || {
+            engine.wait_resumed(std::time::Duration::from_secs(30));
             let mut first = [0u8; 1];
             if matches!(stream.read(&mut first), Ok(1)) {
                 if first == *b"{" {

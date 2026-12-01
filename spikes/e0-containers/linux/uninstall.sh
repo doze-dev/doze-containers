@@ -1,0 +1,40 @@
+#!/bin/sh
+# uninstall.sh [--prefix DIR] [--purge]: stops the engine (its containers end), removes the binaries and the units.
+# --purge also removes /var/lib/doze-containers (images, volumes, containers' layers and logs).
+set -eu
+prefix=/usr/local; purge=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --prefix) prefix=$2; shift 2 ;;
+    --purge) purge=1; shift ;;
+    *) echo "uninstall.sh: unknown option $1" >&2; exit 64 ;;
+  esac
+done
+[ "$(id -u)" = 0 ] || { echo "uninstall.sh: run as root" >&2; exit 1; }
+lib="$prefix/lib/doze-containers"
+if [ -S /run/doze-containers/engine.sock ] && [ -x "$lib/dzc" ]; then "$lib/dzc" engine stop >/dev/null 2>&1 || true; fi
+if [ -d /run/systemd/system ]; then
+  systemctl disable --now doze-containers.socket doze-containers.service 2>/dev/null || true
+  rm -f /etc/systemd/system/doze-containers.service /etc/systemd/system/doze-containers.socket
+  systemctl daemon-reload
+fi
+pkill -x doze-containersd 2>/dev/null || true
+# The agent, if a daemon left one with containers: shutting it down ends them and removes its bridges and table.
+if [ -f /run/doze-containers/agent/agent.lock ]; then
+  pid=$(cat /run/doze-containers/agent/agent.lock 2>/dev/null || true); [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+fi
+[ -f /sys/fs/cgroup/doze-containers/cgroup.kill ] && echo 1 > /sys/fs/cgroup/doze-containers/cgroup.kill || true
+rmdir /sys/fs/cgroup/doze-containers/* /sys/fs/cgroup/doze-containers 2>/dev/null || true
+# The rules the engine added to another program's forward chain (Docker's DOCKER-USER, or FORWARD under ufw).
+if command -v iptables >/dev/null; then
+  for chain in DOCKER-USER FORWARD; do
+    while iptables -w -D "$chain" -i dz+ -j ACCEPT 2>/dev/null; do :; done
+    while iptables -w -D "$chain" -o dz+ -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null; do :; done
+    while iptables -w -D "$chain" -o dz+ -m conntrack --ctstate DNAT -j ACCEPT 2>/dev/null; do :; done
+  done
+fi
+command -v nft >/dev/null && nft delete table inet doze_containers 2>/dev/null || true
+for i in $(ls /sys/class/net); do case "$i" in dzc0|dz-*) ip link delete "$i" 2>/dev/null || true;; esac; done
+rm -rf "$lib" "$prefix/bin/dzc" /run/doze-containers
+[ "$purge" = 1 ] && rm -rf /var/lib/doze-containers
+echo "removed"

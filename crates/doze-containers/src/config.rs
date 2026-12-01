@@ -51,6 +51,10 @@ pub struct Config {
     /// decision, 1 Dec: a light VM stays warm, a heavy one gives its memory back); `None` keeps the warm window as
     /// it is. The next start after such a sleep is a cold one.
     pub sleep_heavy_ms: Option<u64>,
+    /// A Linux host, with no VM: the agent runs on the host's kernel (`hostagent`), and the engine names host
+    /// paths, keeps its networks off the host's and Docker's, and carries published ports to the containers'
+    /// addresses. The VM's memory measures (reclaim, the heavy-VM sleep) do not apply.
+    pub hosted: bool,
 }
 
 impl Config {
@@ -77,6 +81,19 @@ impl Config {
             balloon_tick_ms: 5000,
             reclaim_check_ms: 30_000,
             sleep_heavy_ms: Some(60_000),
+            hosted: false,
+        }
+    }
+
+    /// The defaults of an engine on a Linux host (`hosted`): no VM memory to reclaim or put to sleep.
+    #[must_use]
+    pub fn hosted(data: &Path, run: &Path, assets: &Path) -> Self {
+        Self {
+            hosted: true,
+            reclaim_idle_ms: None,
+            sleep_heavy_ms: None,
+            balloon_continuous: false,
+            ..Self::new(data, run, assets)
         }
     }
 

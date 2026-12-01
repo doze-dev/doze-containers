@@ -29,6 +29,7 @@ mod lifecycle;
 mod many;
 mod nested;
 mod netmatrix;
+mod onhost;
 mod streams;
 mod transport;
 mod ttyexec;

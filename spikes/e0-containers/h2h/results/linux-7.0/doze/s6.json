@@ -1,0 +1,168 @@
+{
+ "section": "6",
+ "title": "Network between containers",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-01 18:41:28",
+  "uptime": "18:41:28 up  2:12,  1 user,  load average: 0.43, 0.23, 0.09",
+  "load1": 0.43,
+  "load5": 0.23,
+  "load15": 0.09,
+  "top5": [
+   [
+    48,
+    0.3,
+    "[kcompactd0]"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "rows": {
+  "ping round trip by name (average of 20)": {
+   "n": 10,
+   "median": 0.127,
+   "worst": 0.141,
+   "best": 0.109,
+   "mad": 0.006,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.12,
+    0.114,
+    0.13,
+    0.124,
+    0.109,
+    0.141,
+    0.126,
+    0.133,
+    0.132,
+    0.128
+   ],
+   "mac": {
+    "load1": 0.2,
+    "free_mb": 2780,
+    "available_mb": 3296,
+    "cached_mb": 436,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:42:13"
+   },
+   "mac_start": {
+    "load1": 0.39,
+    "free_mb": 2747,
+    "available_mb": 3263,
+    "cached_mb": 436,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:41:33"
+   }
+  },
+  "TCP throughput, 1024 MiB container to container": {
+   "n": 10,
+   "median": 6700.929,
+   "worst": 6475.119,
+   "best": 6824.574,
+   "mad": 32.137,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    6757.795,
+    6698.596,
+    6570.563,
+    6716.566,
+    6824.574,
+    6700.578,
+    6672.786,
+    6737.06,
+    6701.28,
+    6475.119
+   ],
+   "mac": {
+    "load1": 0.35,
+    "free_mb": 2731,
+    "available_mb": 3248,
+    "cached_mb": 437,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:42:15"
+   },
+   "mac_start": {
+    "load1": 0.2,
+    "free_mb": 2792,
+    "available_mb": 3308,
+    "cached_mb": 436,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:42:13"
+   }
+  }
+ },
+ "seconds": 43.6,
+ "env_end": {
+  "at": "2026-12-01 18:42:15",
+  "uptime": "18:42:15 up  2:12,  1 user,  load average: 0.35, 0.23, 0.10",
+  "load1": 0.35,
+  "load5": 0.23,
+  "load15": 0.1,
+  "top5": [
+   [
+    510183,
+    0.3,
+    "[kworker/0:3-events]"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

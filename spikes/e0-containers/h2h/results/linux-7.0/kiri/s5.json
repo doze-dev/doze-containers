@@ -1,0 +1,708 @@
+{
+ "section": "5",
+ "title": "Files",
+ "product": "kiri",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-01 19:29:21",
+  "uptime": "19:29:21 up  2:59,  1 user,  load average: 0.03, 0.07, 0.02",
+  "load1": 0.03,
+  "load5": 0.07,
+  "load15": 0.02,
+  "top5": [
+   [
+    2772,
+    2.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "rows": {
+  "copy 20,000 files bind -> volume (once)": {
+   "n": 1,
+   "median": 1361.608,
+   "worst": 1361.608,
+   "best": 1361.608,
+   "mad": 0.0,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    1361.608
+   ],
+   "mac": {
+    "load1": 0.11,
+    "free_mb": 2729,
+    "available_mb": 3281,
+    "cached_mb": 565,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:26"
+   }
+  },
+  "bind mount: stat walk of 20,000 files": {
+   "n": 10,
+   "median": 68.171,
+   "worst": 71.142,
+   "best": 67.882,
+   "mad": 0.267,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    70.62,
+    68.054,
+    67.882,
+    70.348,
+    68.196,
+    71.142,
+    68.097,
+    68.747,
+    67.926,
+    68.146
+   ],
+   "mac": {
+    "load1": 0.11,
+    "free_mb": 2320,
+    "available_mb": 3137,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:28"
+   }
+  },
+  "bind mount: read 20,000 files": {
+   "n": 10,
+   "median": 75.651,
+   "worst": 76.87,
+   "best": 74.326,
+   "mad": 0.95,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    76.775,
+    75.362,
+    75.347,
+    74.326,
+    76.568,
+    74.667,
+    76.822,
+    75.699,
+    75.603,
+    76.87
+   ],
+   "mac": {
+    "load1": 0.11,
+    "free_mb": 2320,
+    "available_mb": 3137,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:28"
+   }
+  },
+  "bind mount: write 5,000 small files": {
+   "n": 10,
+   "median": 40.503,
+   "worst": 42.717,
+   "best": 39.493,
+   "mad": 0.834,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    40.822,
+    39.674,
+    41.342,
+    39.549,
+    40.184,
+    39.493,
+    39.97,
+    41.261,
+    42.717,
+    41.834
+   ],
+   "mac": {
+    "load1": 0.11,
+    "free_mb": 2353,
+    "available_mb": 3177,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:29"
+   },
+   "mac_start": {
+    "load1": 0.11,
+    "free_mb": 2321,
+    "available_mb": 3138,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:28"
+   }
+  },
+  "bind mount: 1024 MiB sequential write (fsync)": {
+   "n": 10,
+   "median": 6825.309,
+   "worst": 2596.73,
+   "best": 10682.054,
+   "mad": 3004.773,
+   "unit": "MiB/s",
+   "better": "higher",
+   "runs": [
+    2596.73,
+    3950.024,
+    10682.054,
+    8025.606,
+    10281.335,
+    4155.892,
+    9959.571,
+    10226.994,
+    4929.605,
+    5625.011
+   ],
+   "mac": {
+    "load1": 0.26,
+    "free_mb": 2321,
+    "available_mb": 3143,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:31"
+   }
+  },
+  "bind mount: 1024 MiB sequential read (just written: may be cached)": {
+   "n": 10,
+   "median": 33896.452,
+   "worst": 33362.716,
+   "best": 34065.881,
+   "mad": 53.918,
+   "unit": "MiB/s",
+   "better": "higher",
+   "runs": [
+    33362.716,
+    34014.44,
+    33873.371,
+    33773.52,
+    33893.459,
+    33824.793,
+    33932.629,
+    33899.444,
+    34065.881,
+    33902.016
+   ],
+   "mac": {
+    "load1": 0.26,
+    "free_mb": 2321,
+    "available_mb": 3143,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:31"
+   }
+  },
+  "named volume: stat walk of 20,000 files": {
+   "n": 10,
+   "median": 69.631,
+   "worst": 71.055,
+   "best": 68.251,
+   "mad": 0.844,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    70.497,
+    68.251,
+    69.458,
+    71.055,
+    70.156,
+    68.42,
+    69.803,
+    70.287,
+    68.808,
+    68.713
+   ],
+   "mac": {
+    "load1": 0.26,
+    "free_mb": 2258,
+    "available_mb": 3079,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:33"
+   }
+  },
+  "named volume: read 20,000 files": {
+   "n": 10,
+   "median": 75.767,
+   "worst": 77.416,
+   "best": 73.825,
+   "mad": 0.717,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    75.718,
+    74.295,
+    74.813,
+    77.416,
+    76.279,
+    74.845,
+    73.825,
+    76.265,
+    75.817,
+    76.053
+   ],
+   "mac": {
+    "load1": 0.26,
+    "free_mb": 2258,
+    "available_mb": 3079,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:33"
+   }
+  },
+  "named volume: write 5,000 small files": {
+   "n": 10,
+   "median": 39.506,
+   "worst": 40.913,
+   "best": 38.702,
+   "mad": 0.31,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    40.282,
+    39.378,
+    39.837,
+    39.216,
+    40.913,
+    39.714,
+    39.173,
+    38.702,
+    39.482,
+    39.53
+   ],
+   "mac": {
+    "load1": 0.26,
+    "free_mb": 2306,
+    "available_mb": 3129,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:34"
+   },
+   "mac_start": {
+    "load1": 0.26,
+    "free_mb": 2258,
+    "available_mb": 3080,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:33"
+   }
+  },
+  "named volume: 1024 MiB sequential write (fsync)": {
+   "n": 10,
+   "median": 8507.861,
+   "worst": 4390.828,
+   "best": 10876.097,
+   "mad": 2270.888,
+   "unit": "MiB/s",
+   "better": "higher",
+   "runs": [
+    5315.551,
+    4390.828,
+    7451.956,
+    10711.82,
+    10696.048,
+    9563.765,
+    10876.097,
+    4687.697,
+    10845.677,
+    6784.429
+   ],
+   "mac": {
+    "load1": 0.32,
+    "free_mb": 2294,
+    "available_mb": 3117,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:36"
+   }
+  },
+  "named volume: 1024 MiB sequential read (just written: may be cached)": {
+   "n": 10,
+   "median": 33877.318,
+   "worst": 33788.751,
+   "best": 33987.722,
+   "mad": 67.14,
+   "unit": "MiB/s",
+   "better": "higher",
+   "runs": [
+    33806.971,
+    33983.256,
+    33959.214,
+    33834.292,
+    33987.722,
+    33872.905,
+    33881.731,
+    33788.751,
+    33941.252,
+    33870.43
+   ],
+   "mac": {
+    "load1": 0.32,
+    "free_mb": 2294,
+    "available_mb": 3117,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:36"
+   }
+  },
+  "container layer: stat walk of 20,000 files": {
+   "n": 10,
+   "median": 73.942,
+   "worst": 78.496,
+   "best": 72.734,
+   "mad": 0.654,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    78.496,
+    76.291,
+    74.948,
+    73.159,
+    72.734,
+    74.09,
+    73.793,
+    73.416,
+    74.323,
+    73.428
+   ],
+   "mac": {
+    "load1": 0.32,
+    "free_mb": 2297,
+    "available_mb": 3120,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:38"
+   }
+  },
+  "container layer: read 20,000 files": {
+   "n": 10,
+   "median": 83.521,
+   "worst": 90.282,
+   "best": 82.385,
+   "mad": 0.408,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    90.282,
+    82.822,
+    83.196,
+    82.385,
+    83.255,
+    84.011,
+    83.807,
+    83.428,
+    86.817,
+    83.613
+   ],
+   "mac": {
+    "load1": 0.32,
+    "free_mb": 2297,
+    "available_mb": 3120,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:38"
+   }
+  },
+  "container layer: write 5,000 small files": {
+   "n": 10,
+   "median": 50.449,
+   "worst": 51.667,
+   "best": 49.837,
+   "mad": 0.378,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    51.667,
+    50.115,
+    50.07,
+    51.383,
+    50.641,
+    49.837,
+    50.667,
+    50.257,
+    50.944,
+    50.071
+   ],
+   "mac": {
+    "load1": 0.32,
+    "free_mb": 2341,
+    "available_mb": 3165,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:39"
+   },
+   "mac_start": {
+    "load1": 0.32,
+    "free_mb": 2297,
+    "available_mb": 3120,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:38"
+   }
+  },
+  "container layer: 1024 MiB sequential write (fsync)": {
+   "n": 10,
+   "median": 6961.251,
+   "worst": 4485.991,
+   "best": 11203.971,
+   "mad": 2272.442,
+   "unit": "MiB/s",
+   "better": "higher",
+   "runs": [
+    8027.575,
+    4485.991,
+    4988.406,
+    4891.627,
+    10341.323,
+    10444.796,
+    11203.971,
+    5894.928,
+    10348.822,
+    5111.356
+   ],
+   "mac": {
+    "load1": 0.38,
+    "free_mb": 2333,
+    "available_mb": 3157,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:42"
+   }
+  },
+  "container layer: 1024 MiB sequential read (just written: may be cached)": {
+   "n": 10,
+   "median": 33933.661,
+   "worst": 33455.868,
+   "best": 33982.036,
+   "mad": 40.32,
+   "unit": "MiB/s",
+   "better": "higher",
+   "runs": [
+    33965.925,
+    33982.036,
+    33856.619,
+    33926.212,
+    33455.868,
+    33844.962,
+    33843.518,
+    33941.11,
+    33960.623,
+    33950.02
+   ],
+   "mac": {
+    "load1": 0.38,
+    "free_mb": 2333,
+    "available_mb": 3157,
+    "cached_mb": 736,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:42"
+   }
+  },
+  "bind mount: git status, 15,000 files": {
+   "n": 10,
+   "median": 10.982,
+   "worst": 16.194,
+   "best": 10.356,
+   "mad": 0.375,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    16.194,
+    11.544,
+    10.952,
+    10.407,
+    11.004,
+    10.627,
+    10.96,
+    11.378,
+    11.314,
+    10.356
+   ],
+   "mac": {
+    "load1": 0.38,
+    "free_mb": 2208,
+    "available_mb": 3176,
+    "cached_mb": 850,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:43"
+   },
+   "mac_start": {
+    "load1": 0.38,
+    "free_mb": 2254,
+    "available_mb": 3215,
+    "cached_mb": 845,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:43"
+   },
+   "note": "the first run refreshes the index (stat data differ from the host's)"
+  },
+  "named volume: git status, 15,000 files": {
+   "n": 10,
+   "median": 11.88,
+   "worst": 58.552,
+   "best": 10.16,
+   "mad": 0.516,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    58.552,
+    12.092,
+    11.944,
+    11.163,
+    12.196,
+    10.813,
+    11.78,
+    10.16,
+    11.816,
+    12.729
+   ],
+   "mac": {
+    "load1": 0.38,
+    "free_mb": 2170,
+    "available_mb": 3138,
+    "cached_mb": 850,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:43"
+   },
+   "mac_start": {
+    "load1": 0.38,
+    "free_mb": 2208,
+    "available_mb": 3176,
+    "cached_mb": 850,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:43"
+   },
+   "note": "the first run refreshes the index (stat data differ from the host's)"
+  },
+  "container layer: git status, 15,000 files": {
+   "n": 10,
+   "median": 11.534,
+   "worst": 63.713,
+   "best": 10.86,
+   "mad": 0.355,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    63.713,
+    11.294,
+    11.665,
+    11.893,
+    10.86,
+    11.184,
+    11.402,
+    11.247,
+    11.951,
+    12.367
+   ],
+   "mac": {
+    "load1": 0.38,
+    "free_mb": 2154,
+    "available_mb": 3122,
+    "cached_mb": 850,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:44"
+   },
+   "mac_start": {
+    "load1": 0.38,
+    "free_mb": 2170,
+    "available_mb": 3138,
+    "cached_mb": 850,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:29:43"
+   },
+   "note": "the first run refreshes the index (stat data differ from the host's)"
+  }
+ },
+ "seconds": 19.3,
+ "env_end": {
+  "at": "2026-12-01 19:29:44",
+  "uptime": "19:29:44 up  3:00,  1 user,  load average: 0.38, 0.15, 0.05",
+  "load1": 0.38,
+  "load5": 0.15,
+  "load15": 0.05,
+  "top5": [
+   [
+    529434,
+    9.0,
+    "/opt/kiri-h2h/kiri-init"
+   ],
+   [
+    570703,
+    2.0,
+    "[kworker/u16:0-events_power_efficient]"
+   ],
+   [
+    2772,
+    1.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    528446,
+    1.0,
+    "[kworker/u16:6-writeback]"
+   ],
+   [
+    595,
+    0.3,
+    "[jbd2/vda1-8]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

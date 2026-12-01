@@ -142,7 +142,11 @@ impl<F: Fs> Engine<F> {
             let mut written = false;
             for name in anonymous {
                 if free.contains(name) {
-                    written |= inner.store.volumes.remove(name).is_some_and(|v| !v.ephemeral);
+                    written |= inner
+                        .store
+                        .volumes
+                        .remove(name)
+                        .is_some_and(|v| !v.ephemeral);
                 } else if let Some(kept) = inner.store.volumes.get_mut(name) {
                     written |= std::mem::take(&mut kept.ephemeral);
                 }
@@ -160,13 +164,7 @@ impl<F: Fs> Engine<F> {
             return;
         }
         for item in &garbage {
-            let layers = item
-                .layers
-                .iter()
-                .map(|l| doze_containers_proto::guest::LayerSource::File {
-                    path: format!("/layers/{l}"),
-                })
-                .collect();
+            let layers = item.layers.iter().map(|l| self.layer_source(l)).collect();
             let _ = agent.call(Op::Prepare {
                 container: item.id.clone(),
                 layers,

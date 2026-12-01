@@ -118,7 +118,14 @@ impl<F: Fs> Engine<F> {
                         state: "fetched",
                         bytes: 0,
                     });
+                    let converting = std::time::Instant::now();
                     converter.layer(&digest, progress);
+                    if crate::util::tracing() {
+                        crate::util::trace(
+                            format_args!("pull fetched and converted {}", digest.hex().get(..12).unwrap_or_default()),
+                            converting,
+                        );
+                    }
                 }
             },
         );

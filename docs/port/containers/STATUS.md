@@ -100,6 +100,34 @@ Taken here, for the owner to confirm:
 | The registry inside the engine, `docker build` (BuildKit), UDP and IPv6 port relays, the wake event, the waking page, calibration | in progress in `doze-containers` (pass 3) |
 | Returning a warm VM's memory to macOS (balloon, free-page reporting) | in progress; a warm VM grew to 405 MB in the soak and keeps it |
 | Hooking into Doze: launchd/systemd socket activation, `.doze` names, the app's pages, the CLI | after doze-kafka, doze-app and doze-aws wrap up; facts for it in `crates/doze-containers/NOTES.md` |
-| Linux host (no VM) and Windows (WSL 2) | need the machines; `spikes/e0-containers/{LINUX,WINDOWS}.md` |
+| Linux host (no VM) | **built and tested in Lima VMs** (section below); not yet: a real x86-64 host, Fedora/SELinux, the 6.8 head-to-head |
+| Windows (WSL 2) | the Linux engine is its base (section below); WSL itself not run: `spikes/e0-containers/WINDOWS.md` |
 | The ECS, ECR, ELBv2 and Lambda container faces in doze-aws | after the engine is hooked in |
 | Fuzz targets in CI | CI changes are outside the rule above; property tests cover the parsers for now |
+
+## Linux host (1 Dec)
+
+The engine runs on Linux with no VM: `doze-containersd` (root) starts the agent (`doze-guest --host`) on the host's
+kernel, behind the same `Vmm` trait (`hostagent.rs`). Static builds for aarch64 and x86_64 (musl), a tarball per arch
+with install and uninstall scripts and systemd socket activation, `DOCKER_HOST=unix:///run/doze-containers/docker.sock`;
+`dzc doctor` for any host. How each VM piece maps, the refusals, the doctor, and what was found:
+`crates/doze-containers/NOTES.md` ("Linux host"); the agent's host mode: `crates/doze-guest/NOTES.md`
+("on a real Linux host"); build, install, test and every result: `spikes/e0-containers/linux/README.md`.
+
+| | kernel 7.0 | kernel 6.8 |
+|---|---|---|
+| layers | file-backed EROFS | EROFS through loop devices |
+| battery | 27 pass, 1 n/a | 27 pass, 1 n/a |
+| differential against dockerd | 52 of 54 | 52 of 54 |
+| exec/attach and ports stress | 0 wrong, 0 hung; 10.7-11.6k req/s flat | 0 wrong, 0 hung; 10.5-11.7k req/s flat |
+| the engine's life (binds, sleep, daemon and agent kills, power cut, idle exit) | all pass | all pass (after a takeover race was fixed) |
+| agent ring b | 57 of 58 (a 7.0 disk-full behaviour, not the host mode) | not run |
+| head-to-head (n = 10) | against Kiri 20 WORSE, 12 better, 35 equal; against dockerd 2 WORSE (ports), 40 better | not run |
+
+Decisions taken here, for the owner: networks on 10.208.0.0/12 and 10.224.0.0/12 (`dzc0`, `dz-<id>`), off Docker's
+and Podman's ranges; published IPv4 ports by the kernel's translation in a table of our own (`route_localnet` on our
+bridges only, loopback to containers dropped), the daemon's relay for IPv6, sleeping containers and kernels without
+`nft_fib_ipv4`; three rules in Docker's `DOCKER-USER` (or `FORWARD`) with the host's `iptables` when another program's
+forward policy drops; layer mounts kept 10 minutes after their last container; an idle daemon stops the agent with
+it; restart policies start with the agent (the first use after a boot), not at boot. Open against Kiri: see the
+linux README (start, memory of the engine's processes, pull, postgres's first run after a pull).

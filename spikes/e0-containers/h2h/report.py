@@ -1,10 +1,12 @@
 """REPORT.md from a results folder: one table per section with a column per product, the load at measurement, VM
-starts and stops, and "Doze against Kiri" with WORSE rows first."""
+starts and stops, and "Doze against Kiri" with WORSE rows first (and "Doze against dockerd" when dockerd, a Linux
+host's product, has results)."""
 import glob, json, os
 from collections import Counter
 
-ORDER = ["doze", "kiri", "colima", "podman"]
-SKIP_SUMMARY = ("background", "VM state", "docker system df", "install size", "copy 20,000")
+ORDER = ["doze", "kiri", "colima", "podman", "dockerd"]
+SKIP_SUMMARY = ("background", "VM state", "agent state", "docker system df", "install size", "copy 20,000")
+RIVALS = (("kiri", "Kiri"), ("dockerd", "dockerd"))   # "Doze against ...": Kiri always, dockerd when it has results
 EXACT_UNITS = ("processes", "runs", "containers", "steps")
 
 
@@ -109,8 +111,19 @@ def write(out):
         L.append("# Head-to-head: final\n\nEvery section ran with the machine idle (load below the threshold at its start and end, nothing else above 20% of a core) and names resolving."
                  + (f" Left out of the 20% check by --allow-busy: {', '.join(allowed)}." if allowed else "") + "\n")
     m = meta.get("machine", {})
-    L.append(f"Machine: {m.get('chip', '?')}, {m.get('cores', '?')} cores, {int(m.get('memory bytes', 0) or 0) >> 30} GB, macOS {m.get('macOS', '?')}; {m.get('docker CLI', '')}; Compose {m.get('compose', '')}.\n")
-    L.append("Each cell: median (worst, ± median absolute deviation, n runs). Memory is macOS `footprint` of every process of the product. "
+    linux = m.get("platform") == "linux"
+    if linux:
+        L.append(f"Machine (Linux host): {m.get('chip', '?')}, {m.get('cores', '?')} cores, {int(m.get('memory bytes', 0) or 0) >> 30} GB, {m.get('OS', '?')}, kernel {m.get('kernel', '?')} ({m.get('arch', '')}, {m.get('virtualization', '') or 'virtualization ?'}); {m.get('docker CLI', '')}; Compose {m.get('compose', '')}.\n")
+        L.append("Each cell: median (worst, ± median absolute deviation, n runs). Memory on Linux: PSS of the product's processes "
+                 "(/proc/<pid>/smaps_rollup; Doze: daemon and agent; dockerd: dockerd, containerd, shims, docker-proxy; Kiri: kiri, kiri-init) "
+                 "plus memory.current of its containers' cgroups; each memory row's note gives the split. The agent (doze-guest, kiri-init) "
+                 "stands for the VM: 'agent stopped' is `dzc engine stop` (Doze), Kiri's sleep; dockerd never sleeps. CPU is utime+stime "
+                 "from /proc/<pid>/stat. Every row uses the docker CLI on each product's Docker API socket. Start rows through the timestamping "
+                 "proxy (`../idle/tsproxy.py` on CLOCK_MONOTONIC, about 1-2 ms) are split into the docker CLI's own launch and the engine's part "
+                 "(first connection to the last byte back). Every row records the host's load and memory (/proc/meminfo) beside it.\n")
+    else:
+        L.append(f"Machine: {m.get('chip', '?')}, {m.get('cores', '?')} cores, {int(m.get('memory bytes', 0) or 0) >> 30} GB, macOS {m.get('macOS', '?')}; {m.get('docker CLI', '')}; Compose {m.get('compose', '')}.\n")
+        L.append("Each cell: median (worst, ± median absolute deviation, n runs). Memory is macOS `footprint` of every process of the product. "
              "Podman's start and soak rows use the `podman` CLI; every other row uses the docker CLI on each product's Docker API socket. "
              "Start rows through the timestamping proxy (`../idle/tsproxy.py`, about 1-2 ms) are split into the docker CLI's own launch "
              "(launch to its first connection: the Mac's cost, the same for every product) and the engine's part (first connection to the last byte back). "
@@ -120,8 +133,8 @@ def write(out):
     vers = {p: json.load(open(os.path.join(out, p, "product.json"))) if os.path.exists(os.path.join(out, p, "product.json")) else {} for p in prods}
     L.append("| version | " + " | ".join("; ".join(f"{k}: {v}" for k, v in vers[p].get("version", {}).items())[:400].replace("|", "/") for p in prods) + " |\n")
     head_len = len(L)
-    # summary rows collected while writing tables
-    summary = []
+    # summary rows collected while writing tables, per rival
+    summaries = {r: [] for r, _ in RIVALS}
     for s in sorted(data, key=int):
         v = data[s]
         title = SECTIONS[s][0]
@@ -141,16 +154,22 @@ def write(out):
             rows = {p: (v.get(p, {}).get("rows") or {}).get(k) for p in prods}
             L.append(f"| {k} | " + " | ".join(cell(rows[p]).replace("|", "/") for p in prods) + " |")
             if not any(x in k for x in SKIP_SUMMARY):
-                verdict, tol = compare(rows.get("doze"), rows.get("kiri"))
-                if verdict:
-                    summary.append((verdict, f"{s}. {k}", cell(rows["doze"]), cell(rows["kiri"]), tol))
+                for rv, summary in summaries.items():
+                    verdict, tol = compare(rows.get("doze"), rows.get(rv))
+                    if verdict:
+                        summary.append((verdict, f"{s}. {k}", cell(rows["doze"]), cell(rows[rv]), tol))
         L.append("")
-        L.append("<details><summary>The Mac at each row: 1-min load at the row's start, free memory, compressor, swap in use</summary>\n")
+        if linux:
+            L.append("<details><summary>The host at each row: 1-min load at the row's start, free and available memory, page cache, swap in use</summary>\n")
+        else:
+            L.append("<details><summary>The Mac at each row: 1-min load at the row's start, free memory, compressor, swap in use</summary>\n")
         L.append("| row | " + " | ".join(prods) + " |\n|---|" + "---|" * len(prods))
         def ms_(row):
             if not isinstance(row, dict) or "mac" not in row:
                 return "-"
             m = row.get("mac_start") or row["mac"]
+            if "available_mb" in m:
+                return f"load {m['load1']}, free {m['free_mb']} MB, available {m['available_mb']} MB, cached {m['cached_mb'] / 1024:.1f} GB, swap {(m['swap_used_mb'] or 0) / 1024:.1f} GB ({m['at']})"
             return f"load {m['load1']}, free {m['free_mb']} MB, compr. {m['compressor_mb'] / 1024:.1f} GB, swap {(m['swap_used_mb'] or 0) / 1024:.1f} GB ({m['at']})"
         for k in keys:
             L.append(f"| {k} | " + " | ".join(ms_((v.get(p, {}).get("rows") or {}).get(k)) for p in prods) + " |")
@@ -158,19 +177,28 @@ def write(out):
         if s == "3":
             L.append("Memory after the soak: see section 7 (footprint right after, and after the idle that follows).\n")
         if s == "8":
-            L += battery_tables(v, prods, summary)
-    # Doze against Kiri
+            L += battery_tables(v, prods, summaries)
+    # Doze against Kiri (always), and against dockerd (when it has results)
     rank = {"WORSE": 0, "Doze only": 3, "equal": 2, "better": 1}
-    summary.sort(key=lambda x: rank.get(x[0], 9))
-    L.insert(head_len, "## Doze against Kiri\n\nEqual means within the noise: twice the larger median absolute deviation of the two, at least 5% (10% for single "
-                "measurements; exact for counts). WORSE rows first.\n\n| verdict | row | Doze | Kiri | tolerance |\n|---|---|---|---|---|\n" +
-             "\n".join(f"| {a} | {b} | {c[:110]} | {d[:110]} | {e} |" for a, b, c, d, e in summary) + "\n")
+    for rv, label in reversed(RIVALS):
+        if rv != "kiri" and rv not in prods:
+            continue
+        summary = summaries[rv]
+        summary.sort(key=lambda x: rank.get(x[0], 9))
+        L.insert(head_len, f"## Doze against {label}\n\nEqual means within the noise: twice the larger median absolute deviation of the two, at least 5% (10% for single "
+                    f"measurements; exact for counts). WORSE rows first.\n\n| verdict | row | Doze | {label} | tolerance |\n|---|---|---|---|---|\n" +
+                 "\n".join(f"| {a} | {b} | {c[:110]} | {d[:110]} | {e} |" for a, b, c, d, e in summary) + "\n")
     # VM starts and stops
     evp = os.path.join(out, "vm_events.json")
     ev = json.load(open(evp)) if os.path.exists(evp) else []
     c = Counter((e["product"], e["source"], e["kind"]) for e in ev)
-    L.append("## VM starts and stops caused by this run\n\nStarting and stopping VMs reconfigures the Mac's network. 'requested' = the harness asked; "
-             "'observed' = the product's VM process appeared or went (includes a product's own idle sleep and a wake by `docker run`). Times in `vm_events.json`.\n")
+    if linux:
+        L.append("## Engine and agent starts and stops caused by this run\n\n'requested' = the harness asked; 'observed' = the product's agent "
+                 "process (doze-guest, kiri-init) appeared or went (includes a product's own idle sleep and a wake by `docker run`); dockerd has no agent, "
+                 "so only its requested starts and stops. 'VM' in the columns means the agent. Times in `vm_events.json`.\n")
+    else:
+        L.append("## VM starts and stops caused by this run\n\nStarting and stopping VMs reconfigures the Mac's network. 'requested' = the harness asked; "
+                 "'observed' = the product's VM process appeared or went (includes a product's own idle sleep and a wake by `docker run`). Times in `vm_events.json`.\n")
     L.append("| product | requested | observed VM starts | observed VM stops |\n|---|---|---|---|")
     for p in prods:
         req = ", ".join(f"{k} {n}" for (pp, src, k), n in sorted(c.items()) if pp == p and src == "requested")
@@ -183,7 +211,7 @@ def write(out):
     return os.path.join(out, "REPORT.md")
 
 
-def battery_tables(v, prods, summary):
+def battery_tables(v, prods, summaries):
     L = ["### The S2 battery, per step\n", "| step | " + " | ".join(prods) + " |", "|---|" + "---|" * len(prods)]
     steps = []
     for p in prods:
@@ -197,12 +225,18 @@ def battery_tables(v, prods, summary):
             cells.append("-" if not x else (x["verdict"] + (": " + x["detail"][:90] if x["verdict"] != "pass" and x["detail"] else "")).replace("|", "/"))
         L.append(f"| {st} | " + " | ".join(cells) + " |")
         d = ((v.get("doze", {}).get("rows") or {}).get("battery", {}).get("steps") or {}).get(st)
-        k = ((v.get("kiri", {}).get("rows") or {}).get("battery", {}).get("steps") or {}).get(st)
-        if d and k and d["verdict"] != k["verdict"] and "pass" in (d["verdict"], k["verdict"]):
-            summary.append(("WORSE" if k["verdict"] == "pass" else "better", f"8. battery step {st}", d["verdict"], k["verdict"], ""))
+        for rv, summary in summaries.items():
+            k = ((v.get(rv, {}).get("rows") or {}).get("battery", {}).get("steps") or {}).get(st)
+            if d and k and d["verdict"] != k["verdict"] and "pass" in (d["verdict"], k["verdict"]):
+                summary.append(("WORSE" if k["verdict"] == "pass" else "better", f"8. battery step {st}", d["verdict"], k["verdict"], ""))
     L.append("")
     ref = (v.get("colima", {}).get("rows") or {}).get("differential")
-    L.append("### Differential: 20 docker CLI commands, against Colima's Moby\n")
+    if not ref and (v.get("dockerd", {}).get("rows") or {}).get("differential"):
+        # a Linux host: the distribution's dockerd is Moby itself
+        ref = v["dockerd"]["rows"]["differential"]
+        L.append("### Differential: 20 docker CLI commands, against dockerd (Moby, the host's Docker)\n")
+    else:
+        L.append("### Differential: 20 docker CLI commands, against Colima's Moby\n")
     if not ref:
         L.append("(Colima has not run: no reference yet.)\n")
         return L
@@ -221,7 +255,8 @@ def battery_tables(v, prods, summary):
                 cells.append(f"DIFF({','.join(bad)}): rc {x['rc']}; " + (x["out"] if "out" in bad else x["err"])[:70].replace("|", "/").replace("\n", " / "))
         L.append(f"| {case} | " + " | ".join(cells) + " |")
     L.append("| **same as Moby** | " + " | ".join(f"{same[p]} of {len(ref)}" for p in prods) + " |\n")
-    if "doze" in prods and "kiri" in prods:
-        a, b = same["doze"], same["kiri"]
-        summary.append(("equal" if a == b else ("better" if a > b else "WORSE"), "8. differential: cases the same as Moby", str(a), str(b), "exact"))
+    for rv, summary in summaries.items():
+        if "doze" in prods and rv in prods and rv != "dockerd":   # dockerd is the reference itself
+            a, b = same["doze"], same[rv]
+            summary.append(("equal" if a == b else ("better" if a > b else "WORSE"), "8. differential: cases the same as Moby", str(a), str(b), "exact"))
     return L

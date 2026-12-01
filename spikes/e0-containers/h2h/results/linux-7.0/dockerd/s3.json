@@ -1,0 +1,306 @@
+{
+ "section": "3",
+ "title": "Memory over a workload",
+ "product": "dockerd",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "caches": "page cache dropped at the section's start (sync; drop_caches=3)",
+ "env_start": {
+  "at": "2026-12-01 20:09:11",
+  "uptime": "20:09:11 up  3:39,  1 user,  load average: 0.00, 0.00, 0.00",
+  "load1": 0.0,
+  "load5": 0.0,
+  "load15": 0.0,
+  "top5": [
+   [
+    30,
+    0.3,
+    "[ksoftirqd/2]"
+   ],
+   [
+    2772,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "rows": {
+  "memory before (engine up, nothing running)": {
+   "n": 1,
+   "median": 182.0,
+   "worst": 182.0,
+   "best": 182.0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    182.0
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 3094,
+    "available_mb": 3220,
+    "cached_mb": 255,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:09:14"
+   },
+   "note": "engine processes 182.0 MB (containerd 75.9, dockerd 106.1), containers 0 MB (0 cgroups)"
+  },
+  "workload time (1,000,000 rows: create, index, query)": {
+   "n": 10,
+   "median": 1828.833,
+   "worst": 1908.791,
+   "best": 1806.379,
+   "mad": 15.362,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    1908.791,
+    1831.767,
+    1836.574,
+    1870.922,
+    1825.899,
+    1806.379,
+    1850.026,
+    1816.213,
+    1810.73,
+    1818.671
+   ],
+   "mac": {
+    "load1": 0.43,
+    "free_mb": 1600,
+    "available_mb": 3121,
+    "cached_mb": 1678,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:09:33"
+   }
+  },
+  "memory, highest while the workload ran": {
+   "n": 10,
+   "median": 1399.45,
+   "worst": 1638.5,
+   "best": 730.9,
+   "mad": 238.7,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    730.9,
+    897.2,
+    1045.8,
+    1193.8,
+    1325.0,
+    1473.9,
+    1622.2,
+    1638.5,
+    1637.9,
+    1638.4
+   ],
+   "mac": {
+    "load1": 0.43,
+    "free_mb": 1600,
+    "available_mb": 3121,
+    "cached_mb": 1678,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:09:33"
+   },
+   "note": "the highest: engine processes 196.7 MB (containerd 76.9, dockerd 108.4, shim 11.4), containers 1441.8 MB (1 cgroups)"
+  },
+  "memory, postgres idle after the workload": {
+   "n": 1,
+   "median": 1637.6,
+   "worst": 1637.6,
+   "best": 1637.6,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1637.6
+   ],
+   "mac": {
+    "load1": 0.43,
+    "free_mb": 1600,
+    "available_mb": 3121,
+    "cached_mb": 1678,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:09:33"
+   },
+   "note": "engine processes 196.8 MB (containerd 76.9, dockerd 108.4, shim 11.5), containers 1440.8 MB (1 cgroups)"
+  },
+  "memory 0 s after the container was removed": {
+   "n": 1,
+   "median": 185.5,
+   "worst": 185.5,
+   "best": 185.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    185.5
+   ],
+   "mac": {
+    "load1": 0.43,
+    "free_mb": 2873,
+    "available_mb": 3228,
+    "cached_mb": 476,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:09:33"
+   },
+   "note": "agent awake (never sleeps); engine processes 185.5 MB (containerd 77.0, dockerd 108.5), containers 0 MB (0 cgroups)"
+  },
+  "memory 15 s after the container was removed": {
+   "n": 1,
+   "median": 185.5,
+   "worst": 185.5,
+   "best": 185.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    185.5
+   ],
+   "mac": {
+    "load1": 0.33,
+    "free_mb": 2873,
+    "available_mb": 3233,
+    "cached_mb": 481,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:09:48"
+   },
+   "note": "agent awake (never sleeps); engine processes 185.5 MB (containerd 77.0, dockerd 108.5), containers 0 MB (0 cgroups)"
+  },
+  "memory 30 s after the container was removed": {
+   "n": 1,
+   "median": 185.5,
+   "worst": 185.5,
+   "best": 185.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    185.5
+   ],
+   "mac": {
+    "load1": 0.26,
+    "free_mb": 2873,
+    "available_mb": 3233,
+    "cached_mb": 481,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:10:03"
+   },
+   "note": "agent awake (never sleeps); engine processes 185.5 MB (containerd 77.0, dockerd 108.5), containers 0 MB (0 cgroups)"
+  },
+  "memory 60 s after the container was removed": {
+   "n": 1,
+   "median": 185.6,
+   "worst": 185.6,
+   "best": 185.6,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    185.6
+   ],
+   "mac": {
+    "load1": 0.15,
+    "free_mb": 2871,
+    "available_mb": 3233,
+    "cached_mb": 482,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:10:33"
+   },
+   "note": "agent awake (never sleeps); engine processes 185.6 MB (containerd 77.1, dockerd 108.5), containers 0 MB (0 cgroups)"
+  },
+  "memory 120 s after the container was removed": {
+   "n": 1,
+   "median": 181.2,
+   "worst": 181.2,
+   "best": 181.2,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    181.2
+   ],
+   "mac": {
+    "load1": 0.06,
+    "free_mb": 2902,
+    "available_mb": 3263,
+    "cached_mb": 482,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:11:33"
+   },
+   "note": "agent awake (never sleeps); engine processes 181.2 MB (containerd 76.3, dockerd 104.9), containers 0 MB (0 cgroups)"
+  }
+ },
+ "seconds": 139.3,
+ "env_end": {
+  "at": "2026-12-01 20:11:33",
+  "uptime": "20:11:33 up  3:42,  1 user,  load average: 0.06, 0.06, 0.02",
+  "load1": 0.06,
+  "load5": 0.06,
+  "load15": 0.02,
+  "top5": [
+   [
+    2772,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

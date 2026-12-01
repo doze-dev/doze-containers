@@ -10,6 +10,11 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 export CARGO_TARGET_DIR="${DOZE_GUEST_TARGET:-$repo/target-guest}"
+# Inside a Linux test VM (spikes/e0-containers/linux/README.md) the binaries are cross-built on the Mac first and
+# named here: DOZE_GUEST_TESTS (the test executables, space-separated) and DOZE_GUEST_MKDISK; nothing is built.
+if [ -n "${DOZE_GUEST_TESTS:-}" ]; then
+  tests=$DOZE_GUEST_TESTS; mkdisk=$DOZE_GUEST_MKDISK
+else
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/host: //p')/bin/rust-lld"
 tests=$(cd "$repo" && cargo test -q -p doze-guest --target aarch64-unknown-linux-musl --no-run --message-format=json \
   | python3 -c 'import json,sys
@@ -22,6 +27,7 @@ for line in sys.stdin:
 # makes them with real mke2fs instead, as a cross-check).
 (cd "$repo" && cargo build -q --release -p doze-ext4 --example mkdisk --target aarch64-unknown-linux-musl)
 mkdisk="$CARGO_TARGET_DIR/aarch64-unknown-linux-musl/release/examples/mkdisk"
+fi
 name="doze-guest-test-$$"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT INT TERM
 # The network scenarios recorded from Docker (doze-runspec's oracle), for the test that replays them.

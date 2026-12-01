@@ -1,0 +1,14 @@
+[Unit]
+Description=Doze Containers engine
+Requires=doze-containers.socket
+After=network-online.target
+
+[Service]
+# The listening socket arrives on standard input (--inherit); the daemon binds nothing itself, and exits when idle.
+ExecStart=@LIB@/doze-containersd --inherit
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+# The agent (and so the running containers) outlives a daemon that exited idle: only the daemon itself is the unit's.
+KillMode=process
+Restart=on-failure

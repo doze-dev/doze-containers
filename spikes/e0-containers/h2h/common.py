@@ -4,6 +4,11 @@ Memory is macOS `footprint` of every process of a product (never `ps` RSS: it un
 change in each process's CPU time (`ps -o time`) over a window, as a percentage of one core.
 """
 import ctypes, json, os, re, signal, socket, statistics, subprocess, threading, time
+import sys
+
+# On a Linux host the macOS helpers below are replaced at the end of this file (see linuxhost.py); on a Mac nothing
+# here changes.
+LINUX = sys.platform.startswith("linux")
 
 H = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(H, "..", "..", ".."))
@@ -402,3 +407,70 @@ def wait_http(port, secs=60):
         except Exception:
             time.sleep(0.2)
     return False
+
+
+# ------------------------------------------------------------------ a Linux host: the macOS helpers replaced
+# Every function above that calls ps_table, mac_state or now_ns looks the name up when it runs, so rebinding them here
+# is enough (cpu_window, top_cpu, wait_idle, stats work unchanged). Memory is PSS here, plus the containers' cgroups
+# (products_linux.memory_of); there is no `footprint`, `lsof` VM matching or responsibility on Linux.
+if LINUX:
+    import linuxhost
+
+    def _repo():
+        """The repository: $H2H_REPO, else the one this folder is in, else the read-only mount of the Mac's."""
+        cands = [os.environ.get("H2H_REPO", ""), REPO, "/Users/srini/Code/doze-dev/wt-cutover", "/Users/srini/Code/doze-dev/doze-rs"]
+        for c in cands:
+            if c and os.path.isdir(os.path.join(c, "spikes", "e0-containers")):
+                return c
+        return REPO
+
+    REPO = _repo()
+    DOCKER_CONFIG = "/root/h2h-dockercfg"   # the harness runs as root: never /root/.docker
+
+    def now_ns():
+        """The clock tsproxy.py stamps with on Linux (sections.Front runs it with CLOCK_UPTIME_RAW mapped to this)."""
+        return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+
+    def mac_state():
+        """The host's load and memory now (/proc/meminfo); the name stays so that every caller is unchanged."""
+        return linuxhost.host_state()
+
+    def ps_table():
+        """pid -> dict(ppid, nice, cpu seconds, command, comm, exe), from /proc."""
+        return linuxhost.proc_table()
+
+    def footprint_of(procs):
+        """procs: pid -> role. PSS of each (no `footprint` on Linux). Returns {total_mb, count, procs: [{pid, role, mb}]}."""
+        rows = []
+        t = ps_table()
+        for pid, role in sorted(procs.items()):
+            mb = linuxhost.pss_mb(pid)
+            if mb is not None:
+                rows.append({"pid": pid, "role": role, "mb": round(mb, 1), "nice": t.get(pid, {}).get("nice")})
+        return {"total_mb": round(sum(r["mb"] for r in rows), 1), "count": len(rows), "procs": rows}
+
+    def vz_pids_with(marker_dirs, table=None):
+        return []
+
+    def _agent_pids(self):
+        """Linux: the VM's counterpart is the product's agent (doze-guest, kiri-init); dockerd has none."""
+        try:
+            return set(self.p.agent_pids())
+        except Exception:
+            return self.known or set()
+
+    VmWatcher.vm_pids = _agent_pids
+
+    def ensure_docker_config():
+        os.makedirs(DOCKER_CONFIG, exist_ok=True)
+        p = os.path.join(DOCKER_CONFIG, "config.json")
+        cfg = {}
+        if os.path.exists(p):
+            try:
+                cfg = json.load(open(p))
+            except Exception:
+                cfg = {}
+        cfg.setdefault("auths", {})
+        # the distribution's plugin directories (compose, buildx) are searched by default
+        cfg.pop("cliPluginsExtraDirs", None)
+        json.dump(cfg, open(p, "w"), indent=1)

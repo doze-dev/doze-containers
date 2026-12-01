@@ -296,8 +296,8 @@ fn read_frames(mut reader: BufReader<UnixStream>, waiting: &Waiting, events: &Se
     let _ = events.send(AgentEvent::Gone);
 }
 
-impl Agent for AgentLink {
-    fn call(&self, op: Op) -> Result<Answer, Fault> {
+impl AgentLink {
+    fn call_untraced(&self, op: Op) -> Result<Answer, Fault> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let line = wire::encode(&Request { id, op })?;
         let (tx, rx) = mpsc::channel();
@@ -319,6 +319,23 @@ impl Agent for AgentLink {
         }
         rx.recv()
             .unwrap_or_else(|_| Err(gone("before it answered")))
+    }
+}
+
+impl Agent for AgentLink {
+    fn call(&self, op: Op) -> Result<Answer, Fault> {
+        let began = std::time::Instant::now();
+        let name = crate::util::tracing().then(|| {
+            serde_json::to_value(&op)
+                .ok()
+                .and_then(|v| v.get("op").and_then(|o| o.as_str().map(str::to_owned)))
+                .unwrap_or_default()
+        });
+        let answer = self.call_untraced(op);
+        if let Some(name) = name {
+            crate::util::trace(format_args!("agent {name}"), began);
+        }
+        answer
     }
 
     /// A session on the agent's dial port when the agent takes them and a connection is had in time (framed:

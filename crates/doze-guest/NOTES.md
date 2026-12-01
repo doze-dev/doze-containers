@@ -1687,3 +1687,44 @@ or a volume removed) when the disk was written to since the last trim (`doze_gue
 ten-minute look stays for running processes. `vmtest volumes`: 29/29 (new: a delete without `sync`, a volume
 removed whole), each gigabyte back on the Mac in 2.1 s; the old agent fails all three. Measurements in
 `crates/doze-containers/NOTES.md`, "1 Dec, 12:15-13:00".
+
+## 2026-12-01: on a real Linux host (`--host`)
+
+The engine on Linux starts the agent as `doze-guest --listen RUN/agent --host --lock RUN/agent/agent.lock --state
+RUN/agent/state --cgroup /sys/fs/cgroup/doze-containers --data DATA/host [--layer-mounts file|loop]`. Without
+`--host` the hosted mode is what it was (ring b's privileged container stands for the VM). With it
+(`linux::on_host`, `linux/hosted.rs`):
+
+- **A mount namespace of its own**, made first while the process has one thread (`sys::unshare_mounts`, the one new
+  `unsafe` call besides the loop ioctls), with `/` made receive-only (`MS_SLAVE|MS_REC`): host mounts (a disk plugged
+  in later) reach containers' binds; the container roots and layer mounts never show in the host's table and go
+  with the agent.
+- **`--lock`**: an exclusive `flock` held for the agent's life, how the engine knows it lives (`hostagent.rs`).
+- **Leftovers**: a killed agent's container cgroups are killed and removed at start; a bridge it left is made again.
+- **No clock, no trim, no host-wide switch**: `set-clock` is accepted and ignored; `trim` is `unsupported` and no trim
+  thread runs; the bridge netfilter calls and IPv6 forwarding are left as the host has them (IPv4 forwarding is
+  turned on, as Docker does).
+- **Firewall, host shape** (`nft::ruleset_host`, table `inet doze_containers`; module documentation and tests in
+  `nft/tests_host.rs`): judges only what enters or crosses the agent's bridges; forward policy accept; same-bridge
+  traffic accepted first (br_netfilter hosts); masquerade by "not leaving by its own bridge"; a container's packets
+  to 127/8 dropped. **Published ports** (`nft::ports_host`, table `ip doze_containers_ports`): DNAT for IPv4 by
+  `fib daddr type local` (or the published address) in prerouting and output, masquerade for the host's loopback
+  and for hairpin. A kernel that refuses it (no `nft_fib_ipv4`) is said once and the engine's relay carries
+  everything; an `ip` table and not `inet` because the `inet` fib expression needs `nft_fib_ipv6`, which WSL 2 lacks.
+  Each bridge gets `route_localnet=1` (its own switch only).
+- **Layers from files** (`linux/layers.rs`): one mount per layer file (by path, device and inode) shared by every
+  container, kept `LINGER` (10 min) after its last one with its page cache, let go when the file is removed or
+  replaced (next look, or a 60 s sweep) and at shutdown. File-backed where the kernel takes it; on `ENOTBLK` through a
+  loop device (`sys::loop_free`, `sys::loop_configure`: `LOOP_CONFIGURE`, read-only, direct I/O falling back to
+  cached on `EINVAL`, autoclear, `EBUSY` asked again up to 32 times). `DOZE_LAYERS_CACHED=1` mounts without
+  `directio`, for measurements only.
+- **Seccomp by the kernel's architecture** (`seccomp::Arch::of_machine`, from `uname`), not the binary's.
+
+New `unsafe` (all in `src/sys/host.rs`, each with its SAFETY line): `unshare(CLONE_NEWNS)`, `LOOP_CTL_GET_FREE`,
+`LOOP_CONFIGURE` (structure sizes checked by a test against the kernel's: 232 and 304 bytes).
+
+Tests: `tests/linux/onhost.rs` (ring b, with `--host`): the clock, trim and host switches left alone; the firewall's
+own table with masquerade by bridge, no DNAT, policies accept, gone with the agent; a layer file mounted once for
+two containers, kept for a third, never in the host's mount table, let go when removed; a bridge a killed agent left
+made again. Pure: `nft/tests_host.rs` (7), `seccomp` (1). `tests/linux` gained `doze-fs` as a dev-dependency (the
+EROFS writer writes through it).

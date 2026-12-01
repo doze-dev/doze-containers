@@ -28,11 +28,20 @@ impl<F: Fs> Engine<F> {
             ));
         }
         request.id = crate::util::random_hex(32).map_err(host)?;
+        // On a Linux host: the engine's own bridge names and ranges, and none the host routes already.
+        let (pools, routes) = if self.config.hosted {
+            request
+                .options
+                .entry(doze_runspec::net::OPT_BRIDGE_NAME.to_owned())
+                .or_insert_with(|| super::hosted::bridge_for(&request.id));
+            (super::hosted::host_pools(), crate::host::routes())
+        } else {
+            (default_pools(), Vec::new())
+        };
         let mut inner = self.lock();
-        let pools = default_pools();
         let ipam = IpamState {
             networks: &[],
-            host_routes: &[],
+            host_routes: &routes,
             pools: &pools,
             ipv6_pool: "fd12:3456:789a::/48".parse().ok(),
         };

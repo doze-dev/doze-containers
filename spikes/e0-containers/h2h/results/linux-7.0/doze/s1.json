@@ -1,0 +1,216 @@
+{
+ "section": "1",
+ "title": "Idle",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "caches": "page cache dropped at the section's start (sync; drop_caches=3)",
+ "env_start": {
+  "at": "2026-12-01 18:04:34",
+  "uptime": "18:04:34 up  1:35,  1 user,  load average: 0.28, 0.28, 0.18",
+  "load1": 0.28,
+  "load5": 0.28,
+  "load15": 0.18,
+  "top5": [
+   [
+    2772,
+    0.7,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "rows": {
+  "processes, agent stopped (count)": {
+   "n": 1,
+   "median": 1,
+   "worst": 1,
+   "best": 1,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    1
+   ],
+   "mac": {
+    "load1": 0.26,
+    "free_mb": 3354,
+    "available_mb": 3369,
+    "cached_mb": 142,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:04:42"
+   },
+   "note": "daemon 504712"
+  },
+  "memory, agent stopped": {
+   "n": 1,
+   "median": 6.0,
+   "worst": 6.0,
+   "best": 6.0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    6.0
+   ],
+   "mac": {
+    "load1": 0.26,
+    "free_mb": 3354,
+    "available_mb": 3369,
+    "cached_mb": 142,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:04:42"
+   },
+   "note": "engine processes 6.0 MB (daemon 6.0), containers 0 MB (0 cgroups)"
+  },
+  "agent state at 'stopped'": {
+   "value": "asleep"
+  },
+  "processes, engine up, nothing running (count)": {
+   "n": 1,
+   "median": 2,
+   "worst": 2,
+   "best": 2,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    2
+   ],
+   "mac": {
+    "load1": 0.09,
+    "free_mb": 3370,
+    "available_mb": 3387,
+    "cached_mb": 143,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:05:42"
+   },
+   "note": "daemon 504712, agent 504879"
+  },
+  "memory, engine up, nothing running, 60 s settle": {
+   "n": 1,
+   "median": 7.7,
+   "worst": 7.7,
+   "best": 7.7,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    7.7
+   ],
+   "mac": {
+    "load1": 0.09,
+    "free_mb": 3370,
+    "available_mb": 3387,
+    "cached_mb": 143,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:05:42"
+   },
+   "note": "agent awake at measurement; engine processes 7.7 MB (daemon 6.1, agent 1.6), containers 0 MB (0 cgroups)"
+  },
+  "CPU, idle 60 s (% of one core)": {
+   "n": 1,
+   "median": 0.03,
+   "worst": 0.03,
+   "best": 0.03,
+   "mad": 0.0,
+   "unit": "% core",
+   "better": "lower",
+   "runs": [
+    0.03
+   ],
+   "mac": {
+    "load1": 0.09,
+    "free_mb": 3354,
+    "available_mb": 3382,
+    "cached_mb": 154,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:06:42"
+   },
+   "note": "utime+stime from /proc/<pid>/stat of the engine's processes; agent awake at the end"
+  },
+  "energy impact (top POWER, idle, summed)": {
+   "unsupported": "not applicable on Linux"
+  },
+  "energy (powermetrics)": {
+   "unsupported": "not applicable on Linux"
+  },
+  "background: default Colima (not ours) memory": {
+   "unsupported": "not on Linux"
+  },
+  "background: default Colima CPU over 10 s (% core)": {
+   "unsupported": "not on Linux"
+  }
+ },
+ "seconds": 125.2,
+ "env_end": {
+  "at": "2026-12-01 18:06:42",
+  "uptime": "18:06:42 up  1:37,  1 user,  load average: 0.09, 0.20, 0.16",
+  "load1": 0.09,
+  "load5": 0.2,
+  "load15": 0.16,
+  "top5": [
+   [
+    2772,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

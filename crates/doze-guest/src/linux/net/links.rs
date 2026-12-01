@@ -45,8 +45,32 @@ pub(super) fn bridge(rtnl: &mut Rtnl, spec: &NetworkSpec) -> io::Result<u32> {
         mac: Some(random_mac()),
         ..Change::default()
     };
-    rtnl.call(|seq| rtnl::new_bridge(seq, &spec.bridge, &settings))?;
+    let made = rtnl.call(|seq| rtnl::new_bridge(seq, &spec.bridge, &settings));
+    match made {
+        // On a host, a bridge of this name that this agent does not hold is one a killed agent left (bridges are
+        // the host's, and outlive the process that made them; the engine names them, `dzc0` and `dz-...`): it is
+        // taken down and made afresh. In the VM nothing outlives the agent, and the error stands.
+        Err(e) if e.raw_os_error() == Some(17) && crate::linux::on_host() => {
+            let stale = index_of(rtnl, &spec.bridge)?;
+            rtnl.call(|seq| rtnl::del_link(seq, stale))?;
+            crate::linux::log(&format!(
+                "the bridge {} was left by an agent before this one: made again",
+                spec.bridge
+            ));
+            rtnl.call(|seq| rtnl::new_bridge(seq, &spec.bridge, &settings))?;
+        }
+        other => other?,
+    }
     let index = index_of(rtnl, &spec.bridge)?;
+    // On a host: the host's own 127.0.0.1 reaches a published port through the kernel's translation, which
+    // routes a loopback source out of this bridge (masqueraded on the way: `nft::ports_host`). Only this
+    // bridge's switch; the firewall's guard drops whatever a container addresses to 127/8.
+    if crate::linux::on_host() {
+        let _ = std::fs::write(
+            format!("/proc/sys/net/ipv4/conf/{}/route_localnet", spec.bridge),
+            "1",
+        );
+    }
     let finish = |rtnl: &mut Rtnl| {
         for address in &spec.addresses {
             rtnl.call(|seq| rtnl::new_address(seq, index, address.address(), address.prefix()))?;

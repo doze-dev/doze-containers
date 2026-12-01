@@ -588,3 +588,30 @@ fn an_exec_that_just_ended_is_still_known_among_hundreds() {
         );
     }
 }
+
+/// A daemon that came back serves no request before it has taken up what the last one left: a request in that
+/// first moment (socket activation starts the daemon for it) found containers the agent still ran not taken over
+/// yet, and `docker exec` of one answered 409 "is not running" (seen on Linux, 1 Dec).
+#[test]
+fn a_request_waits_until_the_engine_has_taken_up_what_the_last_daemon_left() {
+    use std::io::{Read, Write};
+    let (fs, world) = (doze_fs::sim::SimFs::new(), std::sync::Arc::new(crate::testkit::World::default()));
+    let engine = crate::testkit::engine(&fs, &world, crate::testkit::config());
+    engine.hold_until_resumed();
+    let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+    crate::serve::connection(&engine, server);
+    client
+        .write_all(b"GET /_ping HTTP/1.1\r\nHost: d\r\n\r\n")
+        .unwrap();
+    client
+        .set_read_timeout(Some(std::time::Duration::from_millis(300)))
+        .unwrap();
+    let mut buffer = [0u8; 256];
+    assert!(client.read(&mut buffer).is_err(), "answered before the engine resumed");
+    engine.resume();
+    client
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let n = client.read(&mut buffer).unwrap();
+    assert!(buffer[..n].starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&buffer[..n]));
+}

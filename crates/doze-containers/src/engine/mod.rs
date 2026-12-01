@@ -14,9 +14,10 @@ mod exec;
 mod exits;
 mod files;
 mod health;
+mod hosted;
+pub use hosted::{HOST_BRIDGE, HOST_BRIDGE_PREFIX};
 pub mod hub;
 mod images;
-mod rmi;
 pub mod life;
 mod listen;
 pub mod net;
@@ -26,6 +27,7 @@ mod push;
 mod reclaim;
 mod reconcile;
 mod remove;
+mod rmi;
 mod saveload;
 mod sleep;
 mod start;
@@ -60,8 +62,8 @@ use crate::vmm::Vmm;
 pub use exec::ExecView;
 pub use hub::Hub;
 pub use images::PullEvent;
-pub use rmi::BuildCachePrune;
 pub use push::PushEvent;
+pub use rmi::BuildCachePrune;
 pub use timers::Timers;
 
 /// What this machine's wakes cost, measured on it (UX section 8, point 5): kept in `calibration.json`.
@@ -243,6 +245,8 @@ pub(crate) struct Inner<F: Fs> {
     pub policy_sent: Option<doze_runspec::net::Policy>,
     /// What the VM's own interface got from the Mac.
     pub uplink: Option<doze_containers_proto::guest::UplinkInfo>,
+    /// `Config::hosted`, where the plans are made.
+    pub hosted: bool,
     /// The listeners on the Mac of each container's published ports.
     pub listeners: HashMap<String, Vec<listen::Bound>>,
 }
@@ -253,6 +257,7 @@ impl<F: Fs> Inner<F> {
             store,
             vm,
             agent: None,
+            hosted: false,
             step: None,
             problem: None,
             runtime: HashMap::new(),
@@ -310,6 +315,8 @@ pub struct Engine<F: Fs> {
     pub(crate) timers: Arc<Timers>,
     pub(crate) inner: Mutex<Inner<F>>,
     pub(crate) changed: Condvar,
+    /// Whether requests may be served: false from `hold_until_resumed` until `resume` has ended.
+    resumed: std::sync::atomic::AtomicBool,
     pub(crate) waking: Mutex<()>,
     /// The stages of the wake in progress and when each ended: written to the daemon's log by the start that
     /// caused it, so that where a cold start's time goes is known.
@@ -360,6 +367,12 @@ impl<F: Fs> Engine<F> {
         clear_staging(&fs, &config.layers())?;
         settle(&mut store, blobs, &config.layers(), None)?;
         volumes::default_networks(&mut store)?;
+        // On a Linux host the default bridge is moved off Docker's name and range, once.
+        if config.hosted
+            && hosted::localize_default_bridge(&mut store.net.state, &crate::host::routes())
+        {
+            store.save_net(true)?;
+        }
         let bridge_id = store
             .networks
             .get("bridge")
@@ -388,8 +401,12 @@ impl<F: Fs> Engine<F> {
             transport,
             upload: std::sync::OnceLock::new(),
             timers: Timers::start(),
-            inner: Mutex::new(Inner::new(store, vm, calibration)),
+            inner: Mutex::new(Inner {
+                hosted: config.hosted,
+                ..Inner::new(store, vm, calibration)
+            }),
             changed: Condvar::new(),
+            resumed: std::sync::atomic::AtomicBool::new(true),
             waking: Mutex::new(()),
             stages: Mutex::new(Vec::new()),
             watch: Mutex::new(watch::Watch::default()),
@@ -410,6 +427,39 @@ impl<F: Fs> Engine<F> {
     /// The blob store: the engine's and the registry's, one instance.
     pub(crate) fn blobs(&self) -> &BlobStore<F> {
         self.registry.blobs()
+    }
+
+    /// From now until [`Engine::resume`] has ended, a request waits before it is served
+    /// ([`Engine::wait_resumed`]). A daemon calls it before it listens: a request that came in the first moment
+    /// of a daemon that came back (socket activation starts it for that request) found containers the agent
+    /// still runs not yet taken over, and `docker exec` of one answered "is not running" (409), seen on Linux.
+    pub fn hold_until_resumed(&self) {
+        self.resumed
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Waits until the engine has taken up what a daemon before it left (at most `most`).
+    pub fn wait_resumed(&self, most: std::time::Duration) {
+        if self.resumed.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let until = Instant::now() + most;
+        let mut inner = self.lock();
+        while !self.resumed.load(std::sync::atomic::Ordering::Acquire) && Instant::now() < until {
+            inner = self
+                .changed
+                .wait_timeout(inner, std::time::Duration::from_millis(50))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// `resume` has ended: requests are served.
+    pub(crate) fn resumed(&self) {
+        self.resumed
+            .store(true, std::sync::atomic::Ordering::Release);
+        let _inner = self.lock();
+        self.changed.notify_all();
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, Inner<F>> {

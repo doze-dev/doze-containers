@@ -127,7 +127,10 @@ fn open_sockets() -> io::Result<(UdpSocket, TcpListener)> {
         accept: true,
         rules,
     };
+    // In the container's own network namespace, so the VM's table name is no other program's.
     let ruleset = Ruleset {
+        table: crate::nft::TABLE,
+        ipv4_only: false,
         uplink: String::new(),
         sets: Vec::new(),
         chains: vec![chain],

@@ -463,3 +463,68 @@ fn a_container_with_a_published_port_restarts_fifty_times() {
         assert_eq!(ask(port).unwrap(), b"pong", "restart {n}: the port answers");
     }
 }
+
+/// Moby's refusal, in its words: a container that joins the network namespace of one that is not running.
+#[test]
+fn joining_the_network_of_a_container_that_is_not_running_is_refused_in_mobys_words() {
+    let (_, world, engine) = up();
+    let id = on(&engine, "ns", NetworkMode::Bridge, "", Sleep::Default);
+    world.exit(&id, 127);
+    eventually("the first container has exited", || {
+        engine.lock().store.containers.get(&id).is_some_and(|c| c.phase == crate::state::Phase::Exited)
+    });
+    let spec = CreateSpec {
+        name: Some("joiner".into()),
+        image: IMAGE.into(),
+        request: ContainerRequest {
+            network_mode: NetworkMode::Container("ns".into()),
+            ..ContainerRequest::default()
+        },
+        ..CreateSpec::default()
+    };
+    let joiner = engine.create(spec).unwrap().id;
+    let refused = engine.start(&joiner).unwrap_err();
+    assert_eq!(
+        refused.message,
+        "cannot join network namespace of a non running container: container ns is exited"
+    );
+    assert_eq!(refused.code, ErrorCode::Conflict);
+}
+
+/// A Linux host (`Config::hosted`): the default bridge is the engine's own (`dzc0`, 10.208.0.0/16) and so is a
+/// new network's bridge (`dz-...`, 10.x), the agent gets the layers' host paths, and `host.docker.internal` is
+/// the host at the default bridge's gateway, not a VM's router.
+#[test]
+fn on_a_linux_host_networks_layers_and_the_host_gateway_are_the_hosts_own() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let mut config = crate::config::Config::hosted(
+        std::path::Path::new("/data"),
+        std::path::Path::new("/run"),
+        std::path::Path::new("/assets"),
+    );
+    config.idle_exit_ms = Some(0);
+    let engine = crate::testkit::engine(&fs, &world, config);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let network = engine
+        .network_create(NetworkRequest {
+            name: "mine".into(),
+            ..NetworkRequest::default()
+        })
+        .unwrap();
+    assert!(network.bridge_name().starts_with("dz-"), "{}", network.bridge_name());
+    let subnet = network.ipv4.as_ref().unwrap().subnet.to_string();
+    assert!(subnet.starts_with("10.2"), "{subnet}");
+    let id = on(&engine, "web", NetworkMode::Bridge, "", Sleep::Default);
+    let (endpoints, _) = engine.net_of(&id);
+    assert!(endpoints[0].ipv4.unwrap().to_string().starts_with("10.208."), "{endpoints:?}");
+    let state = world.state.lock().unwrap();
+    assert!(
+        state.layers.iter().all(|l| l.starts_with("/data/layers/")),
+        "{:?}",
+        state.layers
+    );
+    assert!(state.networks.iter().any(|n| n == "bridge"));
+    let start = state.last_start.as_ref().unwrap().to_string();
+    assert!(start.contains("host.docker.internal") && start.contains("10.208.0.1"), "{start}");
+    assert!(!start.contains("docker0"));
+}

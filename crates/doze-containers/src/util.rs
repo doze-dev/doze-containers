@@ -98,6 +98,32 @@ pub fn copy_pipelined(
     })
 }
 
+/// `DOZE_CONTAINERS_TRACE=1`: one line per Docker API request and per agent request on standard error, with
+/// microseconds since the daemon started and how long each took. For measurements of where a run's time goes.
+pub fn trace(what: std::fmt::Arguments<'_>, began: std::time::Instant) {
+    static ON: std::sync::OnceLock<Option<std::time::Instant>> = std::sync::OnceLock::new();
+    let Some(epoch) = ON.get_or_init(|| {
+        std::env::var_os("DOZE_CONTAINERS_TRACE").map(|_| std::time::Instant::now())
+    }) else {
+        return;
+    };
+    #[allow(clippy::print_stderr)] // WHY: a measurement's trace goes to the daemon's log
+    {
+        eprintln!(
+            "trace {:>10} us +{:>6} us {what}",
+            began.saturating_duration_since(*epoch).as_micros(),
+            began.elapsed().as_micros()
+        );
+    }
+}
+
+/// Whether `trace` writes anything (so a caller can skip formatting).
+#[must_use]
+pub fn tracing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("DOZE_CONTAINERS_TRACE").is_some())
+}
+
 /// Milliseconds since the Unix epoch.
 #[must_use]
 pub fn now_ms() -> u64 {

@@ -56,11 +56,18 @@ fn network_json(network: &Network, created_ms: u64, on: &[Endpoint]) -> Value {
             (e.container.clone(), entry)
         })
         .collect();
+    // The bridge name a Linux host's engine gave a network itself (`dz-` and its id) is not the user's option.
+    let mut options = network.options.clone();
+    if options.get(doze_runspec::net::OPT_BRIDGE_NAME).is_some_and(|name| {
+        *name == format!("{}{}", crate::engine::HOST_BRIDGE_PREFIX, network.id.chars().take(12).collect::<String>())
+    }) {
+        options.remove(doze_runspec::net::OPT_BRIDGE_NAME);
+    }
     json!({
         "Name": network.name, "Id": network.id, "Created": rfc3339_ms(created_ms), "Scope": "local", "Driver": "bridge",
         "EnableIPv4": network.ipv4.is_some(), "EnableIPv6": network.enable_ipv6, "IPAM": { "Driver": "default", "Config": config },
         "Internal": network.internal, "Attachable": network.attachable, "Ingress": false, "ConfigFrom": { "Network": "" }, "ConfigOnly": false,
-        "Containers": containers, "Options": network.options, "Labels": network.labels,
+        "Containers": containers, "Options": options, "Labels": network.labels,
     })
 }
 

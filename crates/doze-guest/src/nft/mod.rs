@@ -54,6 +54,14 @@
 //! subnet, answering ARP for it, or sending any source it likes to a neighbour on its own bridge (layer 2 again);
 //! those need a filter on each bridge port, which is not built.
 //!
+//! **On a Linux host** ([`ruleset_host`], table `doze_containers`) the machine is not the agent's, so the rules are
+//! about its own bridges and nothing else: no input rule about the host's interfaces, a forward chain whose
+//! policy is accept (other programs' forwarding goes on as it was) with drops only for what enters or crosses
+//! the agent's bridges, masquerade by "not leaving by its own bridge" (any uplink, a VPN, a second card), and no
+//! address translation of published ports (the engine listens on the host and connects to the container). With
+//! `br_netfilter` loaded the host's IP hooks also see frames switched within one bridge; a rule per bridge lets
+//! those through first.
+//!
 //! The table is never deleted and made again: a change is one batch that keeps the table and its six chains,
 //! flushes each chain and each set, and adds the new elements and rules. The kernel commits a batch as one
 //! generation change, so every packet sees the old rules or the new ones, never none and never half; and since
@@ -70,6 +78,8 @@ mod tests_batch;
 #[cfg(test)]
 mod tests_eval;
 #[cfg(test)]
+mod tests_host;
+#[cfg(test)]
 mod tests_support;
 
 use std::net::IpAddr;
@@ -77,12 +87,20 @@ use std::net::IpAddr;
 use doze_runspec::net::Cidr;
 use serde::{Deserialize, Serialize};
 
-pub use batch::{batch, messages, remove_batch};
+pub use batch::{batch, messages, remove_batch, remove_family_batch, remove_table_batch};
 pub use eval::{Entry, Wire, evaluate};
-pub use rules::ruleset;
+pub use rules::{ports_host, ruleset, ruleset_host};
 
-/// The table's name. Its family is `inet`.
+/// The table's name in the VM. Its family is `inet`.
 pub const TABLE: &str = "doze";
+
+/// The table's name on a Linux host ([`ruleset_host`]): a name no other program's table has.
+pub const HOST_TABLE: &str = "doze_containers";
+
+/// The table of published ports on a Linux host ([`ports_host`]), family `ip`: address translation by the kernel
+/// for IPv4. Its own table and family because "is this address the host's own" is `fib daddr type local`, and in
+/// an `inet` table that expression needs the IPv6 half too, which WSL 2's kernel lacks (`nft_fib_ipv6`).
+pub const PORTS_TABLE: &str = "doze_containers_ports";
 
 /// Where this firewall and `doze_runspec::net::allowed` deliberately differ. The test of [`evaluate`] against
 /// `allowed` leaves out exactly these packets.
@@ -198,6 +216,8 @@ pub enum Match {
     IifNot(String),
     /// `oifname "x"`.
     Oif(String),
+    /// `oifname != "x"`.
+    OifNot(String),
     /// `iifname @set`.
     IifIn(SetName),
     /// `oifname @set`.
@@ -214,6 +234,10 @@ pub enum Match {
     Daddr(IpAddr),
     /// The destination address is in the set.
     DaddrIn(SetName),
+    /// The destination address is inside the prefix.
+    DaddrNet(Cidr),
+    /// `fib daddr type local`: the destination is an address of this machine, whichever (IPv4 tables only).
+    DaddrLocal,
     /// `th dport N`.
     Dport(u16),
     /// `ct state established,related`.
@@ -279,7 +303,11 @@ pub struct Chain {
 /// The whole firewall as data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ruleset {
-    /// The uplink's name.
+    /// The table the rules live in: [`TABLE`] in the VM, [`HOST_TABLE`] or [`PORTS_TABLE`] on a Linux host.
+    pub table: &'static str,
+    /// The table's family: `inet` (both), or `ip` (IPv4 only, [`PORTS_TABLE`]).
+    pub ipv4_only: bool,
+    /// The uplink's name. (On a Linux host no rule names it: the evaluator takes it as "the outside".)
     pub uplink: String,
     /// The sets.
     pub sets: Vec<Set>,

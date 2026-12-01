@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 use doze_runspec::net::Cidr;
 
-use super::wire::{ACK, APPEND, Bytes, CREATE, INET, REG_1, REG_2, REQUEST, SUBSYSTEM};
+use super::wire::{ACK, APPEND, Bytes, CREATE, INET, IPV4, REG_1, REG_2, REQUEST, SUBSYSTEM};
 use super::{Action, Chain, Elements, Family, Hook, Match, Rule, Ruleset, Set, TABLE};
 
 const BATCH_BEGIN: u16 = 0x10;
@@ -23,6 +23,8 @@ const NEW_ELEMENTS: u16 = 12;
 const DEL_ELEMENTS: u16 = 14;
 /// nft's number for the type "interface name".
 const IFNAME: u32 = 41;
+/// `RTN_LOCAL`: the address type `fib` gives for an address of this machine.
+const RTN_LOCAL: u32 = 2;
 /// `IFNAMSIZ`: an interface name in a register is this long, padded with zeros.
 const NAME_LENGTH: usize = 16;
 
@@ -30,6 +32,8 @@ const NAME_LENGTH: usize = 16;
 struct Writer {
     bytes: Bytes,
     seq: u32,
+    /// `NFPROTO_INET` or `NFPROTO_IPV4`.
+    family: u8,
 }
 
 impl Writer {
@@ -42,7 +46,7 @@ impl Writer {
     fn message(&mut self, kind: u16, flags: u16, inside: impl FnOnce(&mut Bytes)) {
         let kind = (SUBSYSTEM << 8) | kind;
         self.bytes
-            .message(kind, REQUEST | ACK | flags, self.seq, (INET, 0), inside);
+            .message(kind, REQUEST | ACK | flags, self.seq, (self.family, 0), inside);
         self.seq = self.seq.wrapping_add(1);
     }
 }
@@ -101,9 +105,9 @@ fn condition(to: &mut Bytes, condition: &Match) {
             to.meta(IIFNAME);
             to.compare(matches!(condition, Match::IifNot(_)), &name_bytes(name));
         }
-        Match::Oif(name) => {
+        Match::Oif(name) | Match::OifNot(name) => {
             to.meta(OIFNAME);
-            to.compare(false, &name_bytes(name));
+            to.compare(matches!(condition, Match::OifNot(_)), &name_bytes(name));
         }
         Match::IifIn(set) | Match::OifIn(set) => {
             to.meta(if matches!(condition, Match::IifIn(_)) {
@@ -127,6 +131,18 @@ fn condition(to: &mut Bytes, condition: &Match) {
         Match::Daddr(address) => {
             load_address(to, address.is_ipv4(), false);
             to.compare(false, &address_bytes(*address));
+        }
+        Match::DaddrNet(net) => {
+            load_address(to, net.is_ipv4(), false);
+            let whole = if net.is_ipv4() { 32 } else { 128 };
+            if net.prefix() < whole {
+                to.mask(&mask_bytes(net));
+            }
+            to.compare(false, &address_bytes(net.network().address()));
+        }
+        Match::DaddrLocal => {
+            to.fib_daddr_type();
+            to.compare(false, &RTN_LOCAL.to_ne_bytes());
         }
         Match::DaddrIn(set) => {
             load_address(
@@ -154,8 +170,8 @@ fn condition(to: &mut Bytes, condition: &Match) {
     }
 }
 
-fn rule(to: &mut Bytes, chain: &str, rule: &Rule) {
-    to.attr_str(1, TABLE); // NFTA_RULE_TABLE
+fn rule(to: &mut Bytes, table: &str, chain: &str, rule: &Rule) {
+    to.attr_str(1, table); // NFTA_RULE_TABLE
     to.attr_str(2, chain); // NFTA_RULE_CHAIN
     to.nested(4, |list| {
         for one in &rule.matches {
@@ -174,7 +190,7 @@ fn rule(to: &mut Bytes, chain: &str, rule: &Rule) {
     });
 }
 
-fn chain(to: &mut Bytes, chain: &Chain) {
+fn chain(to: &mut Bytes, table: &str, chain: &Chain) {
     let hook = match chain.hook {
         Hook::Prerouting => 0,
         Hook::Input => 1,
@@ -182,7 +198,7 @@ fn chain(to: &mut Bytes, chain: &Chain) {
         Hook::Output => 3,
         Hook::Postrouting => 4,
     };
-    to.attr_str(1, TABLE); // NFTA_CHAIN_TABLE
+    to.attr_str(1, table); // NFTA_CHAIN_TABLE
     to.attr_str(3, chain.name); // NFTA_CHAIN_NAME
     to.nested(4, |h| {
         h.attr_u32(1, hook); // NFTA_HOOK_HOOKNUM
@@ -212,11 +228,11 @@ fn keys(set: &Set) -> (u32, usize, Vec<Vec<u8>>) {
     }
 }
 
-fn set(to: &mut Writer, set: &Set, id: u32) {
+fn set(to: &mut Writer, table: &str, set: &Set, id: u32) {
     let (kind, length, elements) = keys(set);
     let name = set.name.as_str();
     to.message(NEW_SET, CREATE, |m| {
-        m.attr_str(1, TABLE); // NFTA_SET_TABLE
+        m.attr_str(1, table); // NFTA_SET_TABLE
         m.attr_str(2, name); // NFTA_SET_NAME
         m.attr_u32(3, 0); // NFTA_SET_FLAGS: a plain set
         m.attr_u32(4, kind); // NFTA_SET_KEY_TYPE
@@ -229,7 +245,7 @@ fn set(to: &mut Writer, set: &Set, id: u32) {
         }
     });
     let named = |m: &mut Bytes| {
-        m.attr_str(1, TABLE); // NFTA_SET_ELEM_LIST_TABLE
+        m.attr_str(1, table); // NFTA_SET_ELEM_LIST_TABLE
         m.attr_str(2, name); // NFTA_SET_ELEM_LIST_SET
     };
     // Without a list of elements this is "every element".
@@ -255,40 +271,57 @@ pub fn batch(rules: &Ruleset, seq: u32) -> Vec<u8> {
     let mut to = Writer {
         bytes: Bytes::default(),
         seq,
+        family: if rules.ipv4_only { IPV4 } else { INET },
     };
+    let table = rules.table;
     to.edge(BATCH_BEGIN);
-    to.message(NEW_TABLE, CREATE, |m| m.attr_str(1, TABLE));
+    to.message(NEW_TABLE, CREATE, |m| m.attr_str(1, table));
     for one in &rules.chains {
-        to.message(NEW_CHAIN, CREATE, |m| chain(m, one));
+        to.message(NEW_CHAIN, CREATE, |m| chain(m, table, one));
     }
     for one in &rules.chains {
         // A rule deletion that names no rule deletes every rule of the chain.
         to.message(DEL_RULE, 0, |m| {
-            m.attr_str(1, TABLE);
+            m.attr_str(1, table);
             m.attr_str(2, one.name);
         });
     }
     for (id, one) in (1..).zip(&rules.sets) {
-        set(&mut to, one, id);
+        set(&mut to, table, one, id);
     }
     for one in &rules.chains {
         for each in &one.rules {
-            to.message(NEW_RULE, CREATE | APPEND, |m| rule(m, one.name, each));
+            to.message(NEW_RULE, CREATE | APPEND, |m| {
+                rule(m, table, one.name, each)
+            });
         }
     }
     to.edge(BATCH_END);
     to.bytes.0
 }
 
-/// One batch that removes the table and everything in it. The kernel refuses it when there is no table.
+/// One batch that removes the VM's table and everything in it. The kernel refuses it when there is no table.
 #[must_use]
 pub fn remove_batch(seq: u32) -> Vec<u8> {
+    remove_table_batch(TABLE, seq)
+}
+
+/// One batch that removes the `inet` table `table` and everything in it.
+#[must_use]
+pub fn remove_table_batch(table: &str, seq: u32) -> Vec<u8> {
+    remove_family_batch(table, false, seq)
+}
+
+/// One batch that removes the table `table` of the `ip` family (`ipv4_only`) or the `inet` one.
+#[must_use]
+pub fn remove_family_batch(table: &str, ipv4_only: bool, seq: u32) -> Vec<u8> {
     let mut to = Writer {
         bytes: Bytes::default(),
         seq,
+        family: if ipv4_only { IPV4 } else { INET },
     };
     to.edge(BATCH_BEGIN);
-    to.message(DEL_TABLE, 0, |m| m.attr_str(1, TABLE));
+    to.message(DEL_TABLE, 0, |m| m.attr_str(1, table));
     to.edge(BATCH_END);
     to.bytes.0
 }

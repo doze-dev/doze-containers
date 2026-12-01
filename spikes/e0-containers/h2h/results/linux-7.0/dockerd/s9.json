@@ -1,0 +1,183 @@
+{
+ "section": "9",
+ "title": "Images and disk",
+ "product": "dockerd",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-01 20:19:22",
+  "uptime": "20:19:22 up  3:49,  1 user,  load average: 0.21, 0.37, 0.20",
+  "load1": 0.21,
+  "load5": 0.37,
+  "load15": 0.2,
+  "top5": [
+   [
+    2772,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "rows": {
+  "pull postgres:16, cold image cache": {
+   "n": 3,
+   "median": 18902.499,
+   "worst": 19071.991,
+   "best": 18850.68,
+   "mad": 51.82,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    18850.68,
+    19071.991,
+    18902.499
+   ],
+   "mac": {
+    "load1": 0.34,
+    "free_mb": 1658,
+    "available_mb": 3010,
+    "cached_mb": 1413,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:20:23"
+   },
+   "note": "from public.ecr.aws: the registry and the network are in this number"
+  },
+  "first run of postgres:16 after the pull (postgres --version)": {
+   "n": 3,
+   "median": 194.242,
+   "worst": 196.228,
+   "best": 181.593,
+   "mad": 1.986,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    181.593,
+    196.228,
+    194.242
+   ],
+   "mac": {
+    "load1": 0.34,
+    "free_mb": 1658,
+    "available_mb": 3010,
+    "cached_mb": 1413,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:20:23"
+   }
+  },
+  "disk used on the host (du, allocated), images of the run present": {
+   "n": 1,
+   "median": 1996.3,
+   "worst": 1996.3,
+   "best": 1996.3,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1996.3
+   ],
+   "mac": {
+    "load1": 0.34,
+    "free_mb": 1624,
+    "available_mb": 3011,
+    "cached_mb": 1413,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:20:23"
+   },
+   "note": "/var/lib/docker, /var/lib/containerd"
+  },
+  "install size on the host": {
+   "n": 1,
+   "median": 140.2,
+   "worst": 140.2,
+   "best": 140.2,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    140.2
+   ],
+   "mac": {
+    "load1": 0.34,
+    "free_mb": 1624,
+    "available_mb": 3011,
+    "cached_mb": 1413,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "20:20:23"
+   }
+  },
+  "docker system df": {
+   "value": "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          11        0         2.089GB   4.672MB (0%)\nContainers      0         0         0B        0B\nLocal Volumes   0         0         0B        0B\nBuild Cache     7         0         10.74MB   16.38kB"
+  }
+ },
+ "seconds": 58.3,
+ "env_end": {
+  "at": "2026-12-01 20:20:23",
+  "uptime": "20:20:23 up  3:51,  1 user,  load average: 0.34, 0.37, 0.21",
+  "load1": 0.34,
+  "load5": 0.38,
+  "load15": 0.21,
+  "top5": [
+   [
+    1,
+    0.3,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    15,
+    0.3,
+    "[rcu_preempt]"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

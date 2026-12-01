@@ -358,7 +358,8 @@ impl<F: Fs> Engine<F> {
 
     /// `Config::sleep_heavy_ms`: once the VM has been idle that long, a heavy one sleeps.
     fn schedule_heavy_sleep(self: &Arc<Self>) {
-        let (Some(after), Some(deadline)) = (self.config.sleep_heavy_ms, self.lock().vm.deadline()) else {
+        let (Some(after), Some(deadline)) = (self.config.sleep_heavy_ms, self.lock().vm.deadline())
+        else {
             return;
         };
         let engine = Arc::clone(self);
@@ -533,6 +534,11 @@ impl<F: Fs> Engine<F> {
     /// At daemon start: if a VM is still running from a daemon before, take it up (which reconciles); if none
     /// is, nothing that the state says runs does, and restart policies say what starts with the engine.
     pub fn resume(self: &Arc<Self>) {
+        self.resume_state();
+        self.resumed();
+    }
+
+    fn resume_state(self: &Arc<Self>) {
         // Sleeping containers are running to their clients: their published ports are listened on again, and a
         // connection wakes them. A `--rm` container whose daemon died before it could be removed is removed.
         let (sleepers, finished): (Vec<_>, Vec<_>) = {
@@ -592,7 +598,7 @@ impl<F: Fs> Engine<F> {
     /// A VM that holds something (a running container), or whose warm window is "never", is left with no
     /// deadline: the next daemon takes it over. One not up yet gets a whole window from now. Never "now": a
     /// deadline is not a way to stop a VM (stopping is done by a daemon that is connected).
-    pub fn hand_over(&self) {
+    pub fn hand_over(self: &Arc<Self>) {
         let (deadline, window, holds, connected) = {
             let inner = self.lock();
             (
@@ -603,6 +609,13 @@ impl<F: Fs> Engine<F> {
             )
         };
         if !connected || holds > 0 {
+            return;
+        }
+        // No helper keeps a deadline on a Linux host: an agent with nothing running stops with the daemon (it would
+        // be the engine's only process left; a new one starts in milliseconds). One that holds containers stays,
+        // and the next daemon takes it over.
+        if self.config.hosted {
+            let _ = self.stop_vm();
             return;
         }
         let at = deadline.or_else(|| window.map(|w| now_ms().saturating_add(w)));
@@ -635,10 +648,19 @@ mod tests {
     fn the_clock_is_set_again_only_when_the_mac_slept_or_its_clock_moved() {
         let s = Duration::from_secs;
         assert!(!clock_stale(s(30), Some(s(30))), "30 s idle, no sleep");
-        assert!(!clock_stale(s(300), Some(s(300) + Duration::from_millis(200))), "5 min, a little jitter");
+        assert!(
+            !clock_stale(s(300), Some(s(300) + Duration::from_millis(200))),
+            "5 min, a little jitter"
+        );
         assert!(clock_stale(s(30), Some(s(3630))), "the Mac slept an hour");
-        assert!(clock_stale(s(30), Some(s(20))), "the Mac's clock was stepped back");
-        assert!(clock_stale(s(30), None), "the wall clock went back past the setting");
+        assert!(
+            clock_stale(s(30), Some(s(20))),
+            "the Mac's clock was stepped back"
+        );
+        assert!(
+            clock_stale(s(30), None),
+            "the wall clock went back past the setting"
+        );
         assert!(clock_stale(s(601), Some(s(601))), "set ten minutes ago");
     }
 }

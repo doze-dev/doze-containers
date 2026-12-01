@@ -2007,3 +2007,172 @@ pass. Clippy clean, host (the four crates' changes) and aarch64-unknown-linux-mu
 unchanged (no new block). Agent built from the working tree (`gaps/build-agent.sh`) into `engine/out/doze-guest` and
 `engine/out/initramfs.cpio` (`out/agent.rev`); `out/assets` untouched (h2h's `prepare` takes the newer agent). No
 helper or kernel change.
+
+## Linux host (1 Dec): the engine with no VM
+
+The same daemon on Linux runs the agent on the host's kernel. `doze-containersd` (root) starts `doze-guest --host`
+as a child in its own process group, and everything above the `Vmm` trait is the code macOS runs. Built, installed
+and tested in Lima VMs on this Mac (Ubuntu 26.04, kernel 7.0; Ubuntu 24.04, kernel 6.8, standing in for WSL's
+6.6); how to build, install and test is in `spikes/e0-containers/linux/README.md`.
+
+### How each part of the VM maps on a Linux host
+
+| On macOS (the VM) | On a Linux host | Where |
+|---|---|---|
+| `doze-vmm` helper, `vmm.lock` | the agent as a root child (`setsid`-like process group), holding `RUN/agent/agent.lock` itself (`--lock`); found again by a daemon that comes back, as the helper is | `src/hostagent.rs` |
+| vsock control and stream ports behind the helper; framed sessions; the dial port; the handover of the control connection | `RUN/agent/control.sock` and `streams.sock` (`--listen`), plain Unix sockets. Linux keeps a half-close on a Unix socket, so no framed sessions and no dial port; `AgentLink` finds no `vsock.sock` beside them and uses them as they are | `hostagent.rs`, unchanged `agent.rs` |
+| VM sleep (shutdown) and wake (boot) | "sleep" is the agent shutting down (its containers end, its bridges and tables go); "wake" is a new agent, a few ms. The warm window applies unchanged | `HostAgent::stop` |
+| the helper keeps the warm deadline when the daemon exits | no process stays for it: a daemon that exits idle with nothing running stops the agent with it (zero processes while idle); one that holds containers leaves the agent and the next daemon takes it over | `engine/vm.rs` `hand_over` |
+| per-container sleep (freeze, then stop) | the same, on the host's cgroups | unchanged |
+| the data disk (ext4 image, `doze-ext4`) | `DATA/host/` on the host's own file system: writable layers (`containers/`) and volumes (`volumes/`). No image, no FITRIM (the host trims its own: `fstrim.timer`) | agent `--data`, `--host` |
+| the layers share at `/layers` (virtio-fs) | the layers directory itself: the engine names host paths (`Engine::layer_source`) | `engine/start.rs` |
+| EROFS layer files, file-backed | file-backed where the kernel can (`EROFS_FS_BACKED_BY_FILE`), else through a loop device (`LOOP_CONFIGURE`, read-only, direct I/O, autoclear). Decided by the kernel's answer: the daemon mounts a tiny EROFS image on the data directory's file system at start (`host::probe_layer_mounts`) and passes `--layer-mounts file|loop`; the agent still falls back on `ENOTBLK`. One mount per layer file shared by every container that stacks it, kept 10 minutes after its last container (with its page cache), let go when the file is removed or replaced | agent `linux/layers.rs` |
+| bind mounts from the Mac (virtio-fs shares, FSEvents) | the host's paths, bound directly; no shares, no watcher (inotify works natively) | `engine/binds.rs` |
+| the engine's socket in a container | unchanged (the agent's relay socket) | |
+| Rosetta | none: an arm64 host runs arm64 images; amd64 images would need the host's own binfmt (not built) | |
+| `set-clock` | ignored by an agent on a host: the host keeps its time | agent runtime |
+| the VM's DHCP lease (router, resolvers) | no lease: resolvers from the host (`/etc/resolv.conf`, or systemd-resolved's upstreams when it names only its stub; Google's when none, as Docker); `host.docker.internal` / `host-gateway` = the default bridge's gateway | `host::resolvers`, `engine/net.rs` |
+| networks: `docker0` 172.17/16 and `br-<id>` | `dzc0` and `dz-<12 of the id>`; 10.208.0.0/12 in /16s (default bridge: the first a host route does not overlap), then 10.224.0.0/12 in /20s; new networks skip host routes. Neither Docker (172.17-31, 192.168) nor Podman (10.88-89) uses these | `engine/hosted.rs`, `net_ops.rs` |
+| nftables table `inet doze` (input drop from the uplink, forward policy drop) | `inet doze_containers`, host shape: the forward policy is accept and only traffic entering or crossing our bridges is judged (own-bridge traffic accepted first, for br_netfilter hosts), masquerade by "not leaving by its own bridge", input drops only what internal networks send | agent `nft/rules.rs` `ruleset_host` |
+| published ports: DNAT at the VM's address + the daemon's relay on the Mac | the kernel's translation in `ip doze_containers_ports` (`fib daddr type local` or the published address; prerouting and output; 127.0.0.1 through `route_localnet` on our bridges only, with a masquerade back; the guard drops what a container addresses to 127/8). The daemon still listens on every port and relays (splice) what the table does not take: IPv6, containers with a sleep rule (a connection must reach the engine to wake them), kernels that refuse the table | `nft::ports_host`, `engine/net.rs` `firewall`, `engine/ports.rs` |
+| host-wide switches the VM's agent sets | on a host only `ip_forward=1` (as Docker). The bridge netfilter calls and IPv6 forwarding are the host's (IPv6 forwarding would stop the host taking router advertisements) | agent `net/mod.rs` |
+| another firewall | Docker (and ufw) leave iptables' `FORWARD` at policy drop, which wins over our accept: three rules with the host's `iptables` in `DOCKER-USER` (or `FORWARD` without Docker), for `dz+` only: leaving our bridges, replies back, and connections the kernel translated in. `uninstall.sh` removes them | `host::foreign` |
+| the agent's mounts | in a mount namespace of its own (`unshare`, receive-only propagation): the host's mount table shows none, and they go with the agent | agent `hosted.rs` |
+| an agent that crashed | the next one ends its containers' cgroups and makes again the bridges it left | agent `hosted.rs`, `net/links.rs` |
+| `engine.status` footprint | the agent's RSS plus its containers' `memory.current` | `HostAgent::status` |
+
+### Refusals and the doctor
+
+The daemon refuses to start, naming each missing piece and pointing at `dzc doctor`: not root; no cgroup v2 at
+`/sys/fs/cgroup`, or without the memory or pids controller or the freezer; no overlayfs, EROFS, nftables (with NAT,
+masquerade, conntrack), veth, bridge, network/pid/cgroup namespaces, seccomp or cgroup BPF. A feature is "missing"
+only when the kernel's configuration or module list says so; when neither is readable it is "unknown" and the agent's
+own `not-ready` names what it lacks. What a boot of a kernel has is checked once and kept in `RUN/host.json` (keyed by
+`boot_id` and the release): about 9 ms of each socket-activated start otherwise.
+
+`dzc doctor [--json PATH|-]` (no root needed) prints and writes: the OS, kernel and architecture, `/proc/version`,
+WSL (version, distro, interop, systemd), the kernel options that matter (from `/proc/config.gz` or `/boot`), every
+check above with where its answer came from, the cgroup controllers, how layer files are mounted (probed when root,
+else the daemon's own finding), the network as it meets other programs (our bridges, Docker's socket and `docker0`,
+`ip_forward`, bridge netfilter, routes, the containers' resolvers, iptables' `FORWARD` when root), the engine's status
+(without starting it), the agent, and the last error lines of `daemon.log` and `agent.log`.
+
+### Found on the way (each with a test)
+
+- **File-backed EROFS is refused from tmpfs**: the kernel mounts a file only from a file system that reads pages
+  (ext4, xfs, btrfs) and answers `ENOTBLK` on tmpfs as an old kernel does for any file. The first probe ran in RUN
+  (tmpfs) and reported "loop devices" on 7.0; it now runs on the data directory's file system.
+- **The seccomp filter must be built for the kernel's architecture**, not the agent binary's (`Arch::of_machine`): an
+  x86-64 agent under Rosetta on an arm64 kernel would kill every container.
+- **`/proc/net/route` prints each address as a number in the machine's byte order**: read as little-endian on
+  purpose it gave 0.5.168.192 for 192.168.5.0 (`host::parse_routes`, test).
+- **A listener woken by a connection to itself never wakes once the kernel translates 127.0.0.1:PORT**: `docker rm`
+  then `docker run -p` of the port failed "address already in use". Listeners are woken by a shutdown of the socket
+  (Linux wakes a blocked `accept`/`recv`). `linux/ports.sh` runs it ten times per address kind.
+- **A killed agent leaves its bridges** (they are the host's): the next one made `dzc0` with "File exists". It takes
+  a bridge of that name down and makes it again (ring b test `on_a_host_a_bridge_a_killed_agent_left_is_made_again`).
+- **Docker's `FORWARD` drop** (above): seen on a fresh Ubuntu with `docker.io` installed and stopped.
+- `docker info`/`version` said arm64 and kernel 6.18.58 everywhere: now the build's architecture and, on a host, the
+  host's kernel, CPUs and memory.
+- `--network container:X` of a stopped X: Moby's words (`cannot join network namespace of a non running container:
+  container X is exited`), refused before anything is made (test).
+- systemd-networkd logs "Foreign process doze-guest changed sysctl .../eth0/disable_ipv6": it watches sysctl writes by
+  name across namespaces, and the agent's write is the container's own `eth0`. The host's `eth0` is untouched
+  (checked: 0). Harmless; not changed.
+
+### Measurement notes
+
+- **Memory on a Linux host** is PSS of the product's processes plus `memory.current` of its containers' cgroups.
+  A page is charged to the cgroup that first touches it: an engine that unpacks layers at pull time (Kiri, Docker)
+  has their cache charged to its own service and a container reading them is charged nothing, while EROFS pages are
+  charged to the container that reads them. Measured, postgres:16 after a 100,000-row workload: warm caches Kiri
+  109 MB, Doze 135 MB; from an empty page cache Kiri 174 MB, Doze 135 MB. The Linux head-to-head drops the page cache
+  at the start of each memory section.
+- **Disk on a Linux host**: Kiri's agent keeps unpacked layers in `/var/lib/kiri`, outside its store; h2h counts both
+  now. Our compressed blobs cannot be dropped and regenerated: a recompressed gzip blob does not reproduce the
+  pulled digest, which push and save need. Compressed EROFS (lz4) would shrink the layers: not built.
+
+### The start on a Linux host, per hop (1 Dec, evening)
+
+`DOZE_CONTAINERS_TRACE=1` (a measurement switch, `util::trace`) writes one line per Docker API request and per
+agent request with its start (µs since the daemon started) and its length; `spikes/e0-containers/linux/trace-run.sh`
+runs `docker run --rm alpine true` under it. On Linux 6.8, warm, before:
+
+| hop | ms |
+|---|---|
+| `create` | 0.18 |
+| agent `prepare` (the shared layer mount is kept) | 0.18 |
+| agent `start` (cgroup, device filter, clone3, the child's setup to `started`) | 2.5-3.6 |
+| agent `release` (answered before `wait?condition=removed` is) | **3.8-4.1** |
+| the Docker API around them (attach, wait, start; the CLI's own requests) | the rest |
+
+`release` was the overlayfs unmount: `umount2` of the container's root took **6.4 ms** under strace. Unmounting an
+overlayfs syncs the whole file system under its upper layer (`ovl_sync_fs`: a journal commit of the host's ext4),
+whatever the container wrote. Moby unmounts lazily for the same reason. On a host the agent now answers `release`
+at once and takes the root down on a thread of its own. A `prepare` of the same id and the agent's shutdown wait for
+it; its mounts are in the agent's own namespace, which goes with the agent if it dies first
+(`linux/rootfs.rs`, `release`). After: `release` **0.18-0.28 ms**; the run's wall time 16-18 ms -> **10-12.6 ms**
+(n = 8, 6.8). The n = 10 rows are in the head-to-head below.
+
+**A request that came before the takeover**: after a daemon was stopped with a container running, the first
+`docker exec` (whose connection socket activation had started the new daemon for) answered **409 "Container ... is
+not running"**. The container's process was not yet taken over from the agent (`resume` runs on its own thread).
+Requests now wait until `resume` has ended (`Engine::hold_until_resumed`, `wait_resumed`; the daemon holds them
+before it listens). Test: `a_request_waits_until_the_engine_has_taken_up_what_the_last_daemon_left` (fails
+without the gate: "answered before the engine resumed"). Seen by `linux/scenarios.sh` on 6.8 every time, on 7.0
+never: a race of a few ms.
+
+### The pull (postgres:16 from public.ecr.aws, 1 Dec, evening)
+
+`spikes/e0-containers/linux/pullfloor.py` fetches the same layers with 4 connections, largest first, and throws the
+bytes away: the link's floor at that moment, about 15.2-16.1 s here (10.3-10.8 MB/s, 1.4-1.6 s of it the token and
+manifests). `pullrow.sh` runs the engine's pull right after the floor, n = 3. The engine already fetches as Kiri
+does: 4 workers, the largest layer first, conversion in layer order as each becomes whole. Its trace
+(`pull fetched and converted`) shows where the time over the floor goes. The largest layer (0f040d12b715,
+about 100 MB) is fetched last, and its conversion runs after its last byte: **0.79-0.83 s** on the tail, nothing
+else in parallel. The other layers convert while it downloads.
+
+- gzip through `zlib-rs` (pure Rust, already in the lock through another crate) in place of `miniz_oxide`
+  (`doze-oci`): that layer's conversion **0.79-0.83 s -> 0.66-0.67 s**; all conversion 1.2-1.4 s -> 1.0-1.1 s.
+  Layer digests are unchanged (doze-oci's tests).
+- Engine pull against the floor measured just before it: 15.6 / 17.1 s against 15.5 / 15.2 before; 15.4 / 16.4 s
+  against 16.1 / 15.5 after. The link moves by ±0.5 s from one run to the next, more than the engine's tail does.
+  Products measured at different hours (the head-to-head runs them one after another) can differ by 2 s for the
+  link alone.
+- Not built: converting the last layer while it downloads. The EROFS builder needs the lower layers' directory
+  index, which the largest-first order does not have when that layer starts. It would remove the remaining
+  ~0.65 s.
+
+### Handover (1 Dec, 21:10): what is done, what is not, how to go on
+
+Done and tested: everything in this section and in `spikes/e0-containers/linux/README.md` ("Results"). The tree
+passes `cargo test` for doze-containers, doze-guest, doze-containers-proto and doze-dockerapi on the Mac, and clippy
+for those and doze-oci on the host and both musl targets. Both Lima VMs are stopped, not deleted, set up as the
+README says; reuse them.
+
+Not done, in the order the coordinator gave:
+1. **Kill tests on 6.8** beyond `scenarios.sh` (which passes there): the power cut was run on 7.0 only.
+2. **The start gap against Kiri**, re-measured at n = 10 on 7.0 and 6.8 after the `release` fix (`h2h` section 2;
+   `trace-run.sh` for the hops). What is left after it: agent `start` 2.5-3.6 ms warm and 5.8 after 30 s idle, and
+   the CLI's own gaps after idle. Not traced further.
+3. **The pull gap**: measure Kiri beside the floor too (`pullrow.sh unix:///run/kiri-h2h/kiri.sock` with Kiri
+   started as `products_linux.py` does), then decide on converting the last layer while it downloads (above). Run the
+   macOS pull row after the gzip change (`h2h/run.py --product doze --section 9`, own instance, nice 0); the macOS
+   tests pass with it.
+4. **The 6.8 head-to-head** (`cd ~/e0/h2h && sudo H2H_S2=~/e0/s2 python3 run.py --wait-idle --idle-short --product
+   doze,kiri,dockerd --out results/linux-old` in `dzlin-old`) and the 7.0 one again with the fixes.
+5. Fedora (SELinux, newest nftables): not started.
+6. Smaller: ring b's disk-full test on 7.0 (README); `dzc doctor | head` panics on the broken pipe (println!);
+   `docker ps` once showed a no-restart container running after a power cut (not reproduced); the memory of the
+   engine's processes against Kiri (daemon 6 MB PSS against 4).
+
+**For Windows (WSL 2).** The engine for it is this Linux engine, in a WSL distro of our own (as Kiri does). Already
+taken care of: 6.6-class kernels (loop-device layers, found by probing, not by version); the published-port table
+in an `ip`-family table, because WSL's kernel lacks `nft_fib_ipv6`, and the relay where the table is refused; WSL
+detection in `dzc doctor` (version, distro, interop, systemd); running without systemd (`install.sh --no-systemd`,
+the daemon by hand). Still needed: our own distro image, and starting it and the daemon from Windows (`wsl.exe -d`
+or a service); `DOCKER_HOST` for Windows clients (a named pipe or TCP relay to the distro's socket, since WSL's
+localhost forwarding does not carry Unix sockets); published ports reached from Windows (WSL forwards a listening
+TCP port on localhost; a kernel-translated port has no listener of its own and needs checking under mirrored and
+NAT networking); bind mounts of `C:` through 9P (slow: warn, as on macOS); WSL's own idle shutdown of the VM
+(`vmIdleTimeout`) against the warm window; a run on a real WSL kernel 6.6 of everything in the linux README.

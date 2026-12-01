@@ -7,6 +7,9 @@
 One product at a time: the others of ours are stopped first (never the user's default Colima). Results go to
 results/<timestamp>/<product>/<section>.json and REPORT.md is rewritten from every JSON in the folder, so products can
 be run in separate invocations into the same --out.
+
+On a Linux host (as root): products doze, kiri, dockerd (products_linux.py; host helpers in linuxhost.py); also
+  [--runs N] (repetitions of every timing row) [--idle-short] (section 2's long idle gap 120 s, not 300 s), on both.
 """
 import argparse, json, os, signal, sys, time, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -17,6 +20,10 @@ from sections import SECTIONS, Sizes, rm_ours, pull_all
 import report
 
 ORDER = ["doze", "kiri", "colima", "podman"]
+if LINUX:
+    # A Linux host: Doze, Kiri's Linux engine and the distribution's dockerd (products_linux.py), as root
+    from products_linux import ALL
+    ORDER = ["doze", "kiri", "dockerd"]
 
 
 def stop_all_ours(except_=None):
@@ -25,7 +32,7 @@ def stop_all_ours(except_=None):
             continue
         p = ALL[name]()
         try:
-            if p.procs():
+            if (p.active() if LINUX else p.procs()):
                 log(f"stopping {name} (ours) so that one product runs at a time")
                 p.stop()
         except Exception as e:
@@ -44,7 +51,7 @@ def save_events(out):
 
 def run_product(name, secs, args, out):
     p = ALL[name]()
-    z = Sizes(args.dry_run, out)
+    z = Sizes(args.dry_run, out, runs=args.runs, idle_long=120 if args.idle_short else None)
     d = os.path.join(out, name); os.makedirs(d, exist_ok=True)
     stop_all_ours(except_=name)
     if name == "doze":
@@ -71,6 +78,16 @@ def run_product(name, secs, args, out):
                 allow = [x for x in args.allow_busy.split(",") if x]
                 ok, waited, why = wait_idle(p.pids, args.threshold, max_wait=args.idle_timeout, allow=allow)
                 res["idle_wait"] = {"ok": ok, "waited_s": waited, "reason": why, "threshold": args.threshold, "allowed busy": allow}
+            if common.LINUX and s in ("1", "3", "7"):
+                # The memory sections start from an empty page cache. A page is charged to the cgroup that first
+                # touched it (Documentation/admin-guide/cgroup-v2.rst, "Memory Ownership"): an engine that unpacked
+                # an image's files at pull time has them charged to its own service, and a container reading them
+                # later is charged nothing, while an engine that reads layers through EROFS charges the container.
+                # Measured 1 Dec: postgres:16 after its workload 109 MB under Kiri and 135 MB under Doze with warm
+                # caches; 174 MB and 135 MB from an empty cache. Dropping it before each memory section measures
+                # every product from the same start.
+                subprocess.run(["sync"]); open("/proc/sys/vm/drop_caches", "w").write("3\n")
+                res["caches"] = "page cache dropped at the section's start (sync; drop_caches=3)"
             res["env_start"] = load_snapshot()
             log(f"-- {name} section {s} {title}: load {res['env_start']['load1']}")
             t = time.time()
@@ -106,7 +123,7 @@ def run_product(name, secs, args, out):
 def main():
     ap = argparse.ArgumentParser()
     # The competition is Kiri only for now (owner, 1 Dec); colima and podman can still be named.
-    ap.add_argument("--product", default="doze,kiri")
+    ap.add_argument("--product", default="doze,kiri,dockerd" if LINUX else "doze,kiri")
     ap.add_argument("--section", default="1,2,3,4,5,6,7,8,9")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--wait-idle", action="store_true")
@@ -116,11 +133,15 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--refresh-assets", action="store_true")
     ap.add_argument("--report-only")
+    ap.add_argument("--runs", type=int, help="repetitions of every timing row (default 10; cold pulls at most this)")
+    ap.add_argument("--idle-short", action="store_true", help="section 2's long idle gap 120 s instead of 300 s (the row's name says which)")
     args = ap.parse_args()
     if args.report_only:
         print(report.write(args.report_only)); return
     # The load rule: every command that makes load runs at nice 10 (common.run); the products' daemons and VMs are
     # started at nice 0, as a user's would be, which needs this harness itself at nice 0 (a user cannot lower it).
+    if LINUX and os.geteuid() != 0:
+        raise SystemExit("on Linux the harness runs as root (sudo python3 run.py ...): it starts and stops systemd units and reads /proc")
     if os.nice(0) != 0:
         log(f"WARNING: the harness runs at nice {os.nice(0)}: the products' daemons inherit it. Run it from a terminal in the foreground (zsh's BG_NICE adds 5 to background jobs).")
     if args.wait_idle:
@@ -137,10 +158,13 @@ def main():
     os.makedirs(out, exist_ok=True)
     meta_path = os.path.join(out, "meta.json")
     meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {"invocations": []}
-    meta["machine"] = {k: subprocess.run(c, capture_output=True, text=True).stdout.strip() for k, c in {
-        "model": ["sysctl", "-n", "hw.model"], "chip": ["sysctl", "-n", "machdep.cpu.brand_string"], "cores": ["sysctl", "-n", "hw.ncpu"],
-        "memory bytes": ["sysctl", "-n", "hw.memsize"], "macOS": ["sw_vers", "-productVersion"], "docker CLI": ["docker", "--version"],
-        "compose": ["docker", "compose", "version", "--short"]}.items()}
+    if LINUX:
+        meta["machine"] = linuxhost.machine()
+    else:
+        meta["machine"] = {k: subprocess.run(c, capture_output=True, text=True).stdout.strip() for k, c in {
+            "model": ["sysctl", "-n", "hw.model"], "chip": ["sysctl", "-n", "machdep.cpu.brand_string"], "cores": ["sysctl", "-n", "hw.ncpu"],
+            "memory bytes": ["sysctl", "-n", "hw.memsize"], "macOS": ["sw_vers", "-productVersion"], "docker CLI": ["docker", "--version"],
+            "compose": ["docker", "compose", "version", "--short"]}.items()}
     meta["invocations"].append({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "argv": sys.argv[1:], "nice": os.nice(0)})
     json.dump(meta, open(meta_path, "w"), indent=1)
 

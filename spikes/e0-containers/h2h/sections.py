@@ -4,12 +4,24 @@ import json, os, re, shutil, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from common import *
 from products import DefaultColima, Doze, Kiri
+if LINUX:
+    from products_linux import memory_of
 
 PORT = 18190   # not 18090: the engine agent's soak.py listens there on the same Mac
 
 
 class Sizes:
-    def __init__(self, dry, outdir=None):
+    def __init__(self, dry, outdir=None, runs=None, idle_long=None):
+        """runs (--runs N): the repetition count of every timing row instead of 10 (cold pulls: at most N);
+        idle_long (--idle-short): the long idle gap of section 2 instead of 300 s (the row's name says which)."""
+        self._init(dry, outdir)
+        if runs:
+            self.n_time = self.n_heavy = self.asleep_runs = runs
+            self.n_pull = min(self.n_pull, runs)
+        if idle_long:
+            self.idle_long = idle_long
+
+    def _init(self, dry, outdir):
         self.dry = dry
         self.outdir = outdir or WORK
         self.n_time = 2 if dry else 10          # every timing row: n >= 10 (owner, 2026-11-30)
@@ -60,7 +72,15 @@ def pull_all(p, names=None):
 
 
 def fp(p):
+    if LINUX:
+        return memory_of(p)   # PSS of the product's processes + memory.current of its containers' cgroups
     return footprint_of(p.procs())
+
+
+def lx_mem(p, note=""):
+    """Linux: a memory row with the split (engine processes, containers) in its note."""
+    f = memory_of(p)
+    return single(f["total_mb"], note=(note + "; " if note else "") + f["split"])
 
 
 def run_cmd(p, *args):
@@ -95,7 +115,34 @@ def series(fn, n, better="lower", unit="ms"):
 
 
 # ------------------------------------------------------------------ 1. idle
+def s1_idle_linux(p, z):
+    """Section 1 on a Linux host: the same rows (renamed by linux_rows), memory as PSS + cgroups, CPU from /proc;
+    no energy column, no powermetrics, no default Colima."""
+    r = {}
+    rm_ours(p)
+    p.vm_stop(); time.sleep(5)
+    f = fp(p)
+    never = "" if getattr(p, "has_agent", True) else "never sleeps: nothing was stopped; "
+    r["processes, VM stopped (count)"] = single(f["count"], unit="processes", note=never + ", ".join(f"{x['role']} {x['pid']}" for x in f["procs"]))
+    r["footprint, VM stopped"] = single(f["total_mb"], note=never + f["split"])
+    r["VM state at 'stopped'"] = {"value": p.vm_state()}
+    p.vm_wake(); p.wait_ready()
+    time.sleep(z.settle)
+    state = p.vm_state(); f = fp(p)
+    r["processes, VM up, nothing running (count)"] = single(f["count"], unit="processes", note=", ".join(f"{x['role']} {x['pid']}" for x in f["procs"]))
+    r[f"footprint, VM up, nothing running, {z.settle} s settle"] = single(f["total_mb"], note=f"agent {state} at measurement; " + f["split"])
+    pct, wall = cpu_window(p.pids, z.cpu_window)
+    r[f"CPU, idle {z.cpu_window} s (% of one core)"] = single(pct, unit="% core", note=f"utime+stime from /proc/<pid>/stat of the engine's processes; agent {p.vm_state()} at the end")
+    r["energy impact (top POWER, idle, summed)"] = unsupported("not applicable on Linux")
+    r["energy (powermetrics)"] = unsupported("not applicable on Linux")
+    r["background: default Colima (not ours) footprint"] = unsupported("not on Linux")
+    r["background: default Colima CPU over 10 s (% core)"] = unsupported("not on Linux")
+    return r
+
+
 def s1_idle(p, z):
+    if LINUX:
+        return s1_idle_linux(p, z)
     r = {}
     rm_ours(p)
     p.vm_stop(); time.sleep(5)
@@ -150,7 +197,14 @@ class Front:
         self.log = os.path.join(outdir, f"tsproxy-{p.name}.log")
         target = p.docker_host().replace("unix://", "")
         os.makedirs(os.path.dirname(self.sock), exist_ok=True)
-        self.proc = subprocess.Popen([sys.executable, "-I", TSPROXY, self.sock, target, self.log], stdin=subprocess.DEVNULL,
+        argv = [sys.executable, "-I", TSPROXY, self.sock, target, self.log]
+        if LINUX:
+            # tsproxy.py is plain Python over Unix sockets; only its clock (CLOCK_UPTIME_RAW) is macOS's: it runs
+            # unchanged with that name bound to CLOCK_MONOTONIC, the clock common.now_ns reads on Linux
+            boot = ("import sys, time, runpy; time.CLOCK_UPTIME_RAW = time.CLOCK_MONOTONIC; sys.argv[0] = sys.argv[1]; "
+                    "del sys.argv[1]; runpy.run_path(sys.argv[0], run_name='__main__')")
+            argv = [sys.executable, "-I", "-c", boot, TSPROXY, self.sock, target, self.log]
+        self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         CHILDREN.add(self.proc.pid)
         for _ in range(100):
@@ -261,8 +315,24 @@ def s2_start(p, z):
                 return None, (e or o)[-200:], (t0, now_ns())
         ms, err, (t0b, t1) = one()
         return ((t1 - t0) / 1e6 if ms is not None else None), err, (t0b, t1)
-    row("cold: VM stopped -> run exits", cold, z.n_time,
-        ("`" + " ".join(pre[:3]) + "` then the run (the split is of the run alone)" if pre else "the run wakes the VM itself"))
+    if LINUX and not getattr(p, "has_agent", True):
+        r["cold: VM stopped -> run exits"] = unsupported("never sleeps: no agent to stop (see 'cold: service stopped')")
+    else:
+        row("cold: VM stopped -> run exits", cold, z.n_time,
+            ("`" + " ".join(pre[:3]) + "` then the run (the split is of the run alone)" if pre else "the run wakes the VM itself"))
+    if LINUX:
+        # every process of the product stopped; timed from what a user's first command meets (socket activation for
+        # Doze and dockerd; Kiri's daemon started by hand, timed, before the run)
+        def cold_service():
+            p.cold_service_stop(); time.sleep(2)
+            t0 = now_ns()
+            ok, err = p.cold_service_start()
+            if not ok:
+                return None, err, (t0, now_ns())
+            ms, err, (t0b, t1) = one()
+            return ((t1 - t0) / 1e6 if ms is not None else None), err, (t0b, t1)
+        row("cold: service stopped -> run exits", cold_service, z.n_time, p.cold_service_note + " (the split is of the run alone)")
+        p.wait_ready()
     front.close()
     p.vm_wake(); p.wait_ready()
     return r
@@ -276,7 +346,7 @@ create index on t(s); analyze t; select count(*), count(distinct substr(s,1,3)) 
 def s3_memory(p, z):
     r = {}
     p.vm_wake(); p.wait_ready(); rm_ours(p)
-    r["footprint before (VM up, nothing running)"] = single(fp(p)["total_mb"])
+    r["footprint before (VM up, nothing running)"] = lx_mem(p) if LINUX else single(fp(p)["total_mb"])
     rc, o, e, _ = p.docker(["run", "-d", "--name", "h2h-pg", "--label", LABEL, "-e", "POSTGRES_PASSWORD=x", IMAGES["postgres"]])
     if rc != 0:
         return {"postgres": unsupported("could not start postgres:16: " + e[-200:])}
@@ -289,23 +359,34 @@ def s3_memory(p, z):
     if not ok:
         return {"postgres": unsupported("postgres:16 did not accept connections in 120 s")}
     peaks, times = [], []
+    splits = {}   # Linux: total -> its split, for the highest sample's note
     for _ in range(z.n_heavy):
         samples = []; halt = threading.Event()
         def sampler():
             while not halt.wait(2):
-                samples.append(fp(p)["total_mb"])
+                f = fp(p); samples.append(f["total_mb"])
+                if LINUX:
+                    splits[f["total_mb"]] = f["split"]
         th = threading.Thread(target=sampler); th.start()
         rc, o, e, s = p.docker(["exec", "h2h-pg", "psql", "-h", "127.0.0.1", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", PG_SQL.format(n=z.pg_rows)], timeout=1200)
         halt.set(); th.join()
-        samples.append(fp(p)["total_mb"])
+        f = fp(p); samples.append(f["total_mb"])
+        if LINUX:
+            splits[f["total_mb"]] = f["split"]
         times.append(s * 1000 if rc == 0 else None); peaks.append(max(samples))
     r[f"workload time ({z.pg_rows:,} rows: create, index, query)"] = stats(times)
     r["footprint, highest while the workload ran"] = stats(peaks, unit="MB")
-    r["footprint, postgres idle after the workload"] = single(fp(p)["total_mb"])
+    if LINUX and peaks:
+        r["footprint, highest while the workload ran"]["note"] = "the highest: " + splits.get(max(peaks), "")
+    r["footprint, postgres idle after the workload"] = lx_mem(p) if LINUX else single(fp(p)["total_mb"])
     p.docker(["rm", "-f", "-v", "h2h-pg"])
     t0 = time.time()
     for at in z.after_rm:
         time.sleep(max(0, t0 + at - time.time()))
+        if LINUX:
+            f = fp(p)
+            r[f"footprint {at} s after the container was removed"] = single(f["total_mb"], note=f"agent {p.vm_state()}; " + f["split"])
+            continue
         r[f"footprint {at} s after the container was removed"] = single(fp(p)["total_mb"], note=f"VM {p.vm_state()}")
     return r
 
@@ -415,7 +496,7 @@ NPK, PER = 2500, 8   # 20,000 files
 
 
 def make_fixtures():
-    base = os.path.join(WORK, "files")
+    base = "/var/tmp/h2h-files" if LINUX else os.path.join(WORK, "files")   # Linux: a host directory, not the home
     tree, repo = os.path.join(base, "tree"), os.path.join(base, "repo")
     if not os.path.exists(os.path.join(tree, ".done")):
         shutil.rmtree(tree, ignore_errors=True)
@@ -451,7 +532,7 @@ def s5_files(p, z):
     ex = lambda *cmd, t=1800: p.docker(["exec", "h2h-files", *cmd], timeout=t)
     rc, o, e, _ = ex("sh", "-c", "ls /b/tree/node_modules | wc -l")
     if rc != 0 or int((o.strip() or "0")) < NPK:
-        r["bind mount"] = unsupported("the bind mount does not show the Mac's tree: " + (o + e).strip()[-160:])
+        r["bind mount"] = unsupported(("the bind mount does not show the host's tree: " if LINUX else "the bind mount does not show the Mac's tree: ") + (o + e).strip()[-160:])
     t = time.perf_counter(); ex("sh", "-c", "rm -rf /v/tree && cp -a /b/tree /v/tree"); r["copy 20,000 files bind -> volume (once)"] = single((time.perf_counter() - t) * 1000, unit="ms")
     ex("sh", "-c", "rm -rf /l && mkdir -p /l && cp -a /v/tree /l/tree")
     places = [("bind mount", "/b"), ("named volume", "/v"), ("container layer", "/l")]
@@ -498,6 +579,8 @@ def s5_files(p, z):
                 except Exception:
                     return None, (e or o)[-200:]
             d = series(gs, z.n_heavy); d["note"] = "the first run refreshes the index (stat data differ from the Mac's)"
+            if LINUX:
+                d["note"] = "the first run refreshes the index (stat data differ from the host's)"
             r[f"{where}: git status, 15,000 files"] = d
         p.docker(["rm", "-f", "h2h-git"])
     else:
@@ -540,7 +623,7 @@ def s6_network(p, z):
 def s7_soak(p, z):
     r = {}
     p.vm_wake(); p.wait_ready(); rm_ours(p)
-    r["footprint before"] = single(fp(p)["total_mb"])
+    r["footprint before"] = lx_mem(p) if LINUX else single(fp(p)["total_mb"])
     def one(_):
         rc, o, e, s = p.native(["run", "--rm", "--label", LABEL, IMAGES["alpine"], "true"], timeout=300)
         return s * 1000, rc, (e or o).strip()[-150:]
@@ -553,9 +636,13 @@ def s7_soak(p, z):
     r[f"{z.soak_runs} runs, 8 at once: time per run"] = stats(ok)
     r["failures"] = single(len(errs), unit="runs", note="; ".join(sorted(set(errs)))[:300])
     r["runs per second"] = single(round(z.soak_runs / wall, 2), "higher", "runs/s")
-    r["footprint right after"] = single(fp(p)["total_mb"])
+    r["footprint right after"] = lx_mem(p) if LINUX else single(fp(p)["total_mb"])
     time.sleep(z.soak_idle)
-    r[f"footprint after {z.soak_idle} s idle"] = single(fp(p)["total_mb"], note=f"VM {p.vm_state()}")
+    if LINUX:
+        f = fp(p)
+        r[f"footprint after {z.soak_idle} s idle"] = single(f["total_mb"], note=f"agent {p.vm_state()}; " + f["split"])
+    else:
+        r[f"footprint after {z.soak_idle} s idle"] = single(fp(p)["total_mb"], note=f"VM {p.vm_state()}")
     rc, o, _, _ = p.docker(["ps", "-aq", "--filter", f"label={LABEL}"])
     r["containers left over"] = single(len(o.split()), unit="containers")
     return r
@@ -596,7 +683,10 @@ def s8_correctness(p, z):
     r = {}
     p.vm_wake(); p.wait_ready(); rm_ours(p)
     out = os.path.join(WORK, f"battery-{p.name}.tsv")
-    rc, o, e, s = run(["bash", os.path.join(H, "battery.sh"), p.docker_host(), out], env=p.env(), timeout=3600)
+    env = p.env()
+    if LINUX:
+        env["H2H_S2"] = os.path.join(REPO, "spikes", "e0-containers", "s2")   # ../s2 is not copied beside ~/e0/h2h
+    rc, o, e, s = run(["bash", os.path.join(H, "battery.sh"), p.docker_host(), out], env=env, timeout=3600)
     steps = {}
     if os.path.exists(out):
         for line in open(out):
@@ -616,6 +706,13 @@ def s8_correctness(p, z):
 
 
 # ------------------------------------------------------------------ 9. images and disk
+def _same_fs(path, top):
+    try:
+        return os.lstat(path).st_dev == os.lstat(top).st_dev
+    except OSError:
+        return False
+
+
 def du_mb(paths):
     """Space allocated on the Mac's disk (st_blocks, so sparse disk images count what they hold), hard links once."""
     seen, tot = set(), 0
@@ -625,6 +722,10 @@ def du_mb(paths):
         if not os.path.isdir(top):
             st = os.lstat(top); tot += st.st_blocks * 512; continue
         for root, dirs, files in os.walk(top):
+            if LINUX:
+                # one file system, as `du -x`: a container's overlay or a layer mounted under the data directory is not
+                # counted twice (its files are counted where they are stored)
+                dirs[:] = [d for d in dirs if _same_fs(os.path.join(root, d), top)]
             for f in files + dirs:
                 try:
                     st = os.lstat(os.path.join(root, f))
@@ -667,3 +768,20 @@ def s9_images(p, z):
 SECTIONS = {"1": ("Idle", s1_idle), "2": ("Start", s2_start), "3": ("Memory over a workload", s3_memory),
             "4": ("Published ports", s4_ports), "5": ("Files", s5_files), "6": ("Network between containers", s6_network),
             "7": ("Soak", s7_soak), "8": ("Correctness", s8_correctness), "9": ("Images and disk", s9_images)}
+
+if LINUX:
+    # The rows' names on a Linux host: memory is PSS + cgroups, not `footprint`; the agent stands for the VM
+    LINUX_NAMES = (("VM state", "agent state"), ("footprint", "memory"), ("VM up", "engine up"),
+                   ("VM stopped", "agent stopped"), ("VM asleep", "agent asleep"), ("on the Mac", "on the host"))
+
+    def linux_rows(fn):
+        def f(p, z):
+            out = {}
+            for k, v in fn(p, z).items():
+                for a, b in LINUX_NAMES:
+                    k = k.replace(a, b)
+                out[k] = v
+            return out
+        return f
+
+    SECTIONS = {k: (t, linux_rows(fn)) for k, (t, fn) in SECTIONS.items()}

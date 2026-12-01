@@ -77,8 +77,15 @@ pub(crate) fn plan_of<F: Fs>(
         .hostname
         .clone()
         .unwrap_or_else(|| id.chars().take(12).collect());
-    // The Mac, as a container sees it: the VM's own router, reached through the VM's masquerade.
-    let mac: Vec<IpAddr> = uplink.router.into_iter().collect();
+    // The Mac, as a container sees it: the VM's own router, reached through the VM's masquerade. On a Linux host,
+    // the host itself at the default bridge's address.
+    let mac: Vec<IpAddr> = if inner.hosted {
+        super::hosted::host_gateway(&inner.store.net.state)
+            .into_iter()
+            .collect()
+    } else {
+        uplink.router.into_iter().collect()
+    };
     let mut extra_hosts = request.extra_hosts.clone();
     let named = extra_hosts
         .iter()
@@ -111,6 +118,15 @@ impl<F: Fs> Engine<F> {
     fn uplink(self: &Arc<Self>, agent: &Arc<dyn Agent>) -> UplinkInfo {
         if let Some(known) = self.lock().uplink.clone() {
             return known;
+        }
+        // A Linux host has no lease: its resolvers are read from it, as Docker reads them.
+        if self.config.hosted {
+            let info = UplinkInfo {
+                resolvers: crate::host::resolvers(),
+                ..UplinkInfo::default()
+            };
+            self.lock().uplink = Some(info.clone());
+            return info;
         }
         // The lease of the last boot, if there was one: the Mac gives the same router and resolvers every time,
         // so a container is started with those at once and the real lease is looked at when it comes. Only the
@@ -186,7 +202,9 @@ impl<F: Fs> Engine<F> {
             return Ok(());
         }
         static SENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _one = SENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = SENDING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let wanted = {
             let inner = self.lock();
             let own: Vec<IpAddr> = inner
@@ -198,7 +216,20 @@ impl<F: Fs> Engine<F> {
             // in the guest it is published on every address. The VM's address is reachable from this Mac alone
             // (Virtualization.framework's NAT), and the Mac's listener keeps the binding the client asked for.
             let mut state = inner.store.net.state.clone();
-            for published in &mut state.published {
+            if self.config.hosted {
+                // On a Linux host the agent's table translates published ports in the kernel. A container that
+                // may sleep keeps the engine's relay: a connection must reach the engine to wake it (and a
+                // frozen container would hold one it never answers).
+                let sleepers: Vec<&String> = inner
+                    .store
+                    .containers
+                    .values()
+                    .filter(|c| !matches!(c.sleep, doze_containers_proto::control::Sleep::Default))
+                    .map(|c| &c.id)
+                    .collect();
+                state.published.retain(|p| !sleepers.contains(&&p.container));
+            }
+            for published in state.published.iter_mut().filter(|_| !self.config.hosted) {
                 if published.host_ip.is_loopback() {
                     published.host_ip = if published.host_ip.is_ipv4() {
                         std::net::Ipv4Addr::UNSPECIFIED.into()
@@ -272,6 +303,10 @@ impl<F: Fs> Engine<F> {
                     format!("network {name} not found"),
                 ));
             };
+            // A firewall another program started since the agent did (Docker's first start) is let through too.
+            if self.config.hosted {
+                crate::hostagent::let_through();
+            }
             match agent.call(Op::NetworkCreate(spec)) {
                 Ok(_) => {}
                 Err(f) if f.code == ErrorCode::Unchanged => {}
@@ -295,7 +330,7 @@ impl<F: Fs> Engine<F> {
         self.stage("uplink lease known (DHCP)");
         let mut request = record.request.clone();
         if let NetworkMode::Container(other) = &request.network_mode {
-            request.network_mode = NetworkMode::Container(self.resolve(other)?);
+            request.network_mode = NetworkMode::Container(self.joinable(other)?);
         }
         let random = crate::util::random_hex(6)
             .ok()
@@ -354,6 +389,26 @@ impl<F: Fs> Engine<F> {
         self.refresh_names(agent, &record.id);
         self.stage("bridge made, firewall sent");
         Ok(plan)
+    }
+
+    /// The id of the container whose network namespace `other` names, refused in Moby's words unless it runs.
+    fn joinable(&self, other: &str) -> Result<String, Fault> {
+        let id = self.resolve(other)?;
+        let state = self.lock().store.containers.get(&id).map(|c| {
+            (
+                c.name.trim_start_matches('/').to_owned(),
+                crate::docker::inspect::state_word(c),
+            )
+        });
+        if let Some((name, word)) = state.filter(|(_, w)| !matches!(*w, "running" | "paused")) {
+            return Err(fault(
+                ErrorCode::Conflict,
+                format!(
+                    "cannot join network namespace of a non running container: container {name} is {word}"
+                ),
+            ));
+        }
+        Ok(id)
     }
 
     /// A container's process ended: its addresses and ports are free again, and nobody finds it by name.

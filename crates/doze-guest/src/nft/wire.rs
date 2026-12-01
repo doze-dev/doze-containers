@@ -19,6 +19,8 @@ const NESTED: u16 = 0x8000;
 pub(super) const SUBSYSTEM: u16 = 10;
 /// `NFPROTO_INET`.
 pub(super) const INET: u8 = 1;
+/// `NFPROTO_IPV4`.
+pub(super) const IPV4: u8 = 2;
 /// The 16-byte register nft itself uses first.
 pub(super) const REG_1: u32 = 1;
 /// The second.
@@ -132,6 +134,16 @@ impl Bytes {
             e.attr_u32(2, base);
             e.attr_u32(3, offset);
             e.attr_u32(4, length);
+        });
+    }
+
+    /// `fib daddr type`: loads the address type of the packet's destination (`RTN_*`, host order) into register
+    /// 1.
+    pub(super) fn fib_daddr_type(&mut self) {
+        self.expression("fib", |e| {
+            e.attr_u32(1, REG_1); // NFTA_FIB_DREG
+            e.attr_u32(2, 3); // NFTA_FIB_RESULT: NFT_FIB_RESULT_ADDRTYPE
+            e.attr_u32(3, 2); // NFTA_FIB_FLAGS: NFTA_FIB_F_DADDR
         });
     }
 

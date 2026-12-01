@@ -72,6 +72,7 @@ impl<'a> Flow<'a> {
             // `iifname != "x"` on a packet with no input interface compares against an empty name: true.
             Match::IifNot(name) => self.iif != Some(name.as_str()),
             Match::Oif(name) => self.oif == Some(name.as_str()),
+            Match::OifNot(name) => self.oif != Some(name.as_str()),
             Match::IifIn(set) => self.in_set(*set, None, self.iif),
             Match::OifIn(set) => self.in_set(*set, None, self.oif),
             Match::Family(family) => Family::of(self.to) == *family,
@@ -80,6 +81,8 @@ impl<'a> Flow<'a> {
             Match::SaddrNot(prefix) => !prefix.contains(self.source),
             Match::Daddr(address) => self.to == *address,
             Match::DaddrIn(set) => self.in_set(*set, Some(self.to), None),
+            Match::DaddrNet(prefix) => prefix.contains(self.to),
+            Match::DaddrLocal => self.is_local(),
             Match::Dport(port) => self.port == Some(*port),
             // The first packet of a flow is new.
             Match::Established => false,

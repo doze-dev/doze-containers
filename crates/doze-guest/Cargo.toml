@@ -52,6 +52,8 @@ proptest = "1"
 tempfile = "3"
 # Image configs for the VM test's ProcessSpecs (examples/vmtest.rs reads doze-oci's fixtures).
 doze-oci = { path = "../doze-oci" }
+# The host-mode tests write an EROFS layer file with doze-oci's converter, which writes through doze-fs.
+doze-fs = { path = "../doze-fs" }
 
 [[bin]]
 name = "doze-guest"

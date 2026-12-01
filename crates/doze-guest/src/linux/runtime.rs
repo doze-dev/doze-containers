@@ -346,6 +346,10 @@ impl Runtime for LinuxRuntime {
     }
 
     fn set_clock(&mut self, unix_nanos: u64) -> Result<(), Fault> {
+        // A host keeps its own time (NTP, the user's settings): the engine's clock is the same clock.
+        if crate::linux::on_host() {
+            return Ok(());
+        }
         let time = Timespec {
             tv_sec: i64::try_from(unix_nanos / 1_000_000_000).unwrap_or(i64::MAX),
             tv_nsec: i64::try_from(unix_nanos % 1_000_000_000).unwrap_or(0),
@@ -375,6 +379,12 @@ impl Runtime for LinuxRuntime {
     }
 
     fn trim(&mut self) -> Result<u64, Fault> {
+        if crate::linux::on_host() {
+            return Err(Fault::new(
+                ErrorCode::Unsupported,
+                "on a Linux host the data directory is on the host's own file system, which the host trims",
+            ));
+        }
         match &self.layout.data {
             Some(data) => crate::linux::trim::now(data),
             None => Err(Fault::new(
@@ -452,6 +462,7 @@ impl Runtime for LinuxRuntime {
             pause();
         }
         self.net.shutdown();
+        rootfs::wait_released(None);
         for container in fs::read_dir(self.layout.state.join("c"))
             .into_iter()
             .flatten()
@@ -461,6 +472,8 @@ impl Runtime for LinuxRuntime {
                 let _ = rootfs::take_down(&self.layout, id);
             }
         }
+        // The layer mounts kept for the next container of an image go too (on a host; none in the VM).
+        crate::linux::layers::release_all();
         rustix::fs::sync();
         Ok(())
     }

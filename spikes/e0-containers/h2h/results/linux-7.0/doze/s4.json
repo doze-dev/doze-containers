@@ -1,0 +1,377 @@
+{
+ "section": "4",
+ "title": "Published ports",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-01 18:36:32",
+  "uptime": "18:36:32 up  2:07,  1 user,  load average: 0.09, 0.07, 0.02",
+  "load1": 0.09,
+  "load5": 0.07,
+  "load15": 0.02,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-sync_wq]"
+   ]
+  ]
+ },
+ "rows": {
+  "connect to first byte (100 connections)": {
+   "n": 100,
+   "median": 0.044,
+   "worst": 0.115,
+   "best": 0.035,
+   "mad": 0.003,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.115,
+    0.041,
+    0.067,
+    0.068,
+    0.055,
+    0.079,
+    0.044,
+    0.051,
+    0.044,
+    0.047,
+    0.041,
+    0.046,
+    0.041,
+    0.047,
+    0.05,
+    0.05,
+    0.052,
+    0.046,
+    0.042,
+    0.044,
+    0.042,
+    0.047,
+    0.043,
+    0.046,
+    0.041,
+    0.045,
+    0.041,
+    0.045,
+    0.044,
+    0.039,
+    0.061,
+    0.042,
+    0.047,
+    0.04,
+    0.038,
+    0.045,
+    0.041,
+    0.045,
+    0.041,
+    0.046,
+    0.042,
+    0.045,
+    0.042,
+    0.045,
+    0.041,
+    0.045,
+    0.06,
+    0.037,
+    0.045,
+    0.04,
+    0.044,
+    0.066,
+    0.061,
+    0.06,
+    0.06,
+    0.048,
+    0.038,
+    0.048,
+    0.043,
+    0.05,
+    0.042,
+    0.047,
+    0.042,
+    0.041,
+    0.038,
+    0.041,
+    0.035,
+    0.04,
+    0.038,
+    0.039,
+    0.045,
+    0.041,
+    0.045,
+    0.048,
+    0.037,
+    0.044,
+    0.041,
+    0.045,
+    0.041,
+    0.04,
+    0.038,
+    0.039,
+    0.047,
+    0.04,
+    0.045,
+    0.04,
+    0.045,
+    0.039,
+    0.047,
+    0.039,
+    0.045,
+    0.039,
+    0.044,
+    0.04,
+    0.047,
+    0.041,
+    0.046,
+    0.041,
+    0.045,
+    0.041
+   ],
+   "mac": {
+    "load1": 0.08,
+    "free_mb": 2057,
+    "available_mb": 3296,
+    "cached_mb": 1349,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:35"
+   },
+   "mac_start": {
+    "load1": 0.08,
+    "free_mb": 2057,
+    "available_mb": 3296,
+    "cached_mb": 1349,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:35"
+   }
+  },
+  "requests/s (2000 requests, a connection each, 8 at once)": {
+   "n": 10,
+   "median": 15418.414,
+   "worst": 14653.081,
+   "best": 16234.134,
+   "mad": 354.67,
+   "unit": "req/s",
+   "better": "higher",
+   "runs": [
+    14949.878,
+    15127.932,
+    15242.045,
+    15837.273,
+    15630.618,
+    15448.107,
+    14653.081,
+    15388.72,
+    16234.134,
+    15972.655
+   ],
+   "mac": {
+    "load1": 0.08,
+    "free_mb": 2039,
+    "available_mb": 3281,
+    "cached_mb": 1351,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:36"
+   },
+   "mac_start": {
+    "load1": 0.08,
+    "free_mb": 2057,
+    "available_mb": 3296,
+    "cached_mb": 1349,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:35"
+   }
+  },
+  "1024 MiB download through the port": {
+   "n": 10,
+   "median": 18299.817,
+   "worst": 18001.556,
+   "best": 18475.029,
+   "mad": 114.301,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    18001.556,
+    18338.077,
+    18311.273,
+    18410.473,
+    18300.714,
+    18181.871,
+    18038.981,
+    18475.029,
+    18109.463,
+    18298.92
+   ],
+   "mac": {
+    "load1": 0.08,
+    "free_mb": 2039,
+    "available_mb": 3283,
+    "cached_mb": 1354,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:37"
+   },
+   "mac_start": {
+    "load1": 0.08,
+    "free_mb": 2039,
+    "available_mb": 3281,
+    "cached_mb": 1351,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:36"
+   }
+  },
+  "first byte, container asleep (Doze only)": {
+   "n": 10,
+   "median": 29.835,
+   "worst": 34.542,
+   "best": 23.852,
+   "mad": 2.525,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    26.387,
+    33.882,
+    31.29,
+    28.234,
+    30.131,
+    30.336,
+    23.852,
+    29.539,
+    24.993,
+    34.542
+   ],
+   "mac": {
+    "load1": 0.26,
+    "free_mb": 3116,
+    "available_mb": 3325,
+    "cached_mb": 329,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:38:18"
+   },
+   "mac_start": {
+    "load1": 0.08,
+    "free_mb": 3084,
+    "available_mb": 3292,
+    "cached_mb": 328,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:37"
+   },
+   "note": "phase after each request: running, running, running, running, running, running, running, running, running, running"
+  },
+  "first byte, container and agent asleep (Doze only)": {
+   "n": 10,
+   "median": 35.836,
+   "worst": 38.846,
+   "best": 29.354,
+   "mad": 2.611,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    36.955,
+    30.101,
+    38.19,
+    38.705,
+    29.354,
+    36.301,
+    32.592,
+    33.608,
+    35.371,
+    38.846
+   ],
+   "mac": {
+    "load1": 0.27,
+    "free_mb": 3206,
+    "available_mb": 3313,
+    "cached_mb": 227,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:39:59"
+   },
+   "mac_start": {
+    "load1": 0.26,
+    "free_mb": 3116,
+    "available_mb": 3325,
+    "cached_mb": 329,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:38:18"
+   },
+   "note": "phase after each request: running, running, running, running, running, running, running, running, running, running"
+  }
+ },
+ "seconds": 204.3,
+ "env_end": {
+  "at": "2026-12-01 18:39:59",
+  "uptime": "18:39:59 up  2:10,  1 user,  load average: 0.27, 0.14, 0.05",
+  "load1": 0.27,
+  "load5": 0.14,
+  "load15": 0.05,
+  "top5": [
+   [
+    508057,
+    0.3,
+    "/usr/local/lib/doze-containers/doze-containersd --inherit --idle-exit-secs never"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=44"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

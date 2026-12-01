@@ -330,7 +330,14 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
             begun: false,
             extra: Vec::new(),
         };
+        let began = std::time::Instant::now();
         let outcome = answer(&mut exchange);
+        if crate::util::tracing() {
+            crate::util::trace(
+                format_args!("http {} {}", exchange.head.method, exchange.head.target),
+                began,
+            );
+        }
         if let Err(error) = outcome {
             if !exchange.begun {
                 match error.body() {

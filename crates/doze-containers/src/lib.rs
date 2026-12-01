@@ -11,6 +11,8 @@ pub mod docker;
 pub mod engine;
 pub mod framed;
 pub mod handover;
+pub mod host;
+pub mod hostagent;
 pub mod logs;
 pub mod registry;
 pub mod serve;

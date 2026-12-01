@@ -1,8 +1,10 @@
 //! `prepare` and `release`: a container's root, made from its layers and taken apart again.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use doze_containers_proto::guest::LayerSource;
 use doze_containers_proto::{ErrorCode, Fault};
@@ -81,6 +83,8 @@ fn mount_erofs(source: &Path, at: &Path) -> Result<(), Fault> {
     };
     match mounted {
         Ok(()) => Ok(()),
+        // A kernel without file-backed EROFS: through a loop device (`linux::layers`).
+        Err(Errno::NOTBLK) if source.is_file() => crate::linux::layers::mount_file(source, at),
         Err(Errno::NOTBLK) => Err(Fault::new(
             ErrorCode::Unsupported,
             format!(
@@ -124,6 +128,10 @@ fn layer(layout: &Layout, id: &str, index: usize, source: &LayerSource) -> Resul
             }
             if path.is_dir() {
                 return Ok(path.to_path_buf());
+            }
+            // On a host, one mount of each layer file for every container that stacks it.
+            if crate::linux::on_host() {
+                return crate::linux::layers::acquire(&layout.state, id, path);
             }
             mount_erofs(path, &at)?;
             Ok(at)
@@ -223,6 +231,7 @@ pub(crate) fn prepare(
     layers: &[LayerSource],
     read_only: bool,
 ) -> Result<Stack, Fault> {
+    wait_released(Some(id));
     if layout.container(id).exists() {
         // Left by an agent that died: the engine tells a new agent everything again. The mounts are made
         // afresh; a writable layer on the data disk is kept, which is the point of it.
@@ -266,9 +275,62 @@ fn forget(layout: &Layout, id: &str) -> Result<(), Fault> {
 }
 
 /// Undoes `prepare` for good: the mounts, and the writable layer on the data disk.
+///
+/// On a host this is done on a thread of its own, after the answer: unmounting a container's overlayfs syncs the
+/// whole file system under its upper layer (`ovl_sync_fs`, a journal commit of the host's ext4: 6.4 ms of the
+/// 9.6 ms a `docker run --rm` spent in `release`, traced 1 Dec on Linux 6.8), and nothing of a released
+/// container is used again. Its process is gone; its mounts are the agent's own namespace's, which goes with the
+/// agent if it dies before they are down; a `prepare` of the same id, and the agent's shutdown, wait for it.
 pub(crate) fn release(layout: &Layout, id: &str) -> Result<(), Fault> {
-    take_down(layout, id)?;
-    forget(layout, id)
+    if !crate::linux::on_host() {
+        take_down(layout, id)?;
+        return forget(layout, id);
+    }
+    let (leaving, gone) = &LEAVING;
+    {
+        let mut held = leaving.lock().unwrap_or_else(PoisonError::into_inner);
+        while held.contains(id) {
+            held = gone.wait(held).unwrap_or_else(PoisonError::into_inner);
+        }
+        held.insert(id.to_owned());
+    }
+    let (mine, owned) = (layout.clone(), id.to_owned());
+    let spawned = std::thread::Builder::new()
+        .name("release".into())
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            if let Err(fault) = take_down(&mine, &owned).and_then(|()| forget(&mine, &owned)) {
+                crate::linux::log(&format!("releasing {owned}: {}", fault.message));
+            }
+            left(&owned);
+        });
+    if spawned.is_err() {
+        left(id);
+        take_down(layout, id)?;
+        return forget(layout, id);
+    }
+    Ok(())
+}
+
+/// Containers whose release runs on its own thread (on a host), and the signal that one has ended.
+static LEAVING: (Mutex<BTreeSet<String>>, Condvar) = (Mutex::new(BTreeSet::new()), Condvar::new());
+
+fn left(id: &str) {
+    let (leaving, gone) = &LEAVING;
+    leaving
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(id);
+    gone.notify_all();
+}
+
+/// Waits until `id` (or, with `None`, every container) is released on its thread.
+pub(crate) fn wait_released(id: Option<&str>) {
+    let (leaving, gone) = &LEAVING;
+    let mut held = leaving.lock().unwrap_or_else(PoisonError::into_inner);
+    while id.map_or(!held.is_empty(), |id| held.contains(id)) {
+        held = gone.wait(held).unwrap_or_else(PoisonError::into_inner);
+    }
 }
 
 /// Unmounts and removes the mounts and directories `prepare` made in the agent's state directory. Nothing is
@@ -277,10 +339,13 @@ pub(crate) fn release(layout: &Layout, id: &str) -> Result<(), Fault> {
 pub(crate) fn take_down(layout: &Layout, id: &str) -> Result<(), Fault> {
     let base = layout.container(id);
     if !base.exists() {
+        crate::linux::layers::release(id);
         return Ok(());
     }
     unmount_if_mounted(&layout.root(id))?;
     remove_dir(&layout.root(id))?;
+    // The root is down: the shared layer mounts it stacked are let go of (on a host; nothing in the VM).
+    crate::linux::layers::release(id);
     unmount_if_mounted(&layout.writable(id))?;
     remove_dir(&layout.writable(id))?;
     let layers = base.join("l");
