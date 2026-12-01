@@ -171,6 +171,16 @@ fn stream(conn: Conn, handlers: &Handlers) {
     serve_stream(conn, ticket, handlers);
 }
 
+/// The agent's hello on a stream connection.
+fn stream_greeting() -> Hello {
+    Hello {
+        proto: GUEST_PROTO,
+        peer: "agent".to_owned(),
+        version: String::new(),
+        stream: None,
+    }
+}
+
 /// A stream connection whose hello has been read (on the stream port, or a stream session's handler end): the
 /// process its ticket names, or a refusal in one line.
 fn serve_stream(conn: Conn, ticket: Result<StreamTicket, Fault>, handlers: &Handlers) {
@@ -180,13 +190,7 @@ fn serve_stream(conn: Conn, ticket: Result<StreamTicket, Fault>, handlers: &Hand
         sockets,
         transfers,
     } = handlers;
-    let hello = Hello {
-        proto: GUEST_PROTO,
-        peer: "agent".to_owned(),
-        version: String::new(),
-        stream: None,
-    };
-    let greeting = wire::encode(&hello).unwrap_or_default();
+    let greeting = wire::encode(&stream_greeting()).unwrap_or_default();
     // A connection dialled into a container is not a process's stream: it is copied both ways as it is.
     if let Ok(ticket) = &ticket
         && dials.holds(&ticket.0)
@@ -242,9 +246,15 @@ fn serve_stream(conn: Conn, ticket: Result<StreamTicket, Fault>, handlers: &Hand
 /// Takes stream connections (and dial-port ones) for as long as there are any, each on a thread of its own.
 fn accept_streams((mut streams, dial): (Listener, Option<Listener>), handlers: Handlers) {
     if let Some(port) = dial {
-        let serving = handlers.clone();
-        let sessions: Arc<crate::linux::net::Streams> =
-            Arc::new(move |conn, ticket| serve_stream(conn, ticket, &serving));
+        let (serving, transfers) = (handlers.clone(), handlers.transfers.clone());
+        let greeting = wire::encode(&stream_greeting()).unwrap_or_default();
+        let sessions = Arc::new(crate::linux::net::Streams {
+            paired: Box::new(move |conn, ticket| serve_stream(conn, ticket, &serving)),
+            direct: Box::new(move |ticket, framed, under| {
+                transfers.holds(&ticket.0)
+                    && transfers.serve_over(&ticket.0, framed, under, &greeting)
+            }),
+        });
         accept_dials(port, handlers.dials.clone(), sessions);
     }
     std::thread::spawn(move || {

@@ -363,6 +363,45 @@ fn starts_across_a_warm_vm_deadline_left_by_the_last_daemon_all_work() {
     }
 }
 
+/// `dzc engine stop` after the daemon exited idle: the client starts a new daemon, whose `resume` may not have
+/// taken over the VM the last one left warm. That VM (and so its helper) is stopped all the same, and a `resume`
+/// that comes after the stop does not boot it again. Before, the stop answered at once and the VM ran on.
+#[test]
+fn engine_stop_after_the_daemon_exited_idle_stops_the_vm_it_left_warm() {
+    let (fs, world, engine) = up();
+    let id = made(&engine, "short", RestartPolicy::No);
+    engine.start(&id).unwrap();
+    world.exit(&id, 0);
+    eventually("it has ended", || phase(&engine, &id) == Phase::Exited);
+    let leave = |engine: Arc<Engine<SimFs>>| {
+        engine.hand_over();
+        crate::agent::Agent::close(&*engine.agent().unwrap());
+        drop(engine);
+        let state = world.state.lock().unwrap();
+        assert!(state.vm_up && state.deadline.is_some(), "a warm VM with its deadline");
+    };
+    leave(engine);
+    // The stop before `resume` has run.
+    let engine = crate::testkit::engine(&fs.process_restart(), &world, config());
+    engine.stop_engine().unwrap();
+    assert!(!world.state.lock().unwrap().vm_up, "the VM left warm is stopped");
+    engine.resume();
+    let state = world.state.lock().unwrap();
+    assert!(!state.vm_up && state.boots == 1, "and not booted again by `resume`");
+    drop(state);
+    // Again, with `resume` under way at the same time as the stop.
+    engine.agent().unwrap();
+    leave(engine);
+    let engine = crate::testkit::engine(&fs.process_restart(), &world, config());
+    let resuming = Arc::clone(&engine);
+    let resume = std::thread::spawn(move || resuming.resume());
+    engine.stop_engine().unwrap();
+    resume.join().unwrap();
+    let state = world.state.lock().unwrap();
+    assert!(!state.vm_up, "the VM is stopped whichever came first");
+    assert_eq!(state.boots, 2, "only the explicit wake booted one");
+}
+
 /// A file changed on the Mac under a directory a running container binds is told to the agent (`file-events`).
 #[test]
 #[ignore = "real FSEvents: its first report took 2 to 15 s on this busy Mac (fseventsd near 90 % CPU); run with --ignored"]

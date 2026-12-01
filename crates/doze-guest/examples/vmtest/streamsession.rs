@@ -84,6 +84,86 @@ fn exec(vm: &mut Vm, image: &Image, request: &doze_runspec::ContainerRequest) ->
     stdio
 }
 
+/// One file as a ustar archive: its 512-byte header, the data padded to 512, and the end (two empty blocks).
+fn tar_of(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut head = [0u8; 512];
+    head[..name.len()].copy_from_slice(name.as_bytes());
+    head[100..108].copy_from_slice(b"0000644\0");
+    head[108..116].copy_from_slice(b"0000000\0");
+    head[116..124].copy_from_slice(b"0000000\0");
+    head[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+    head[136..148].copy_from_slice(b"00000000000\0");
+    head[156] = b'0';
+    head[257..263].copy_from_slice(b"ustar\0");
+    head[263..265].copy_from_slice(b"00");
+    head[148..156].copy_from_slice(b"        ");
+    let sum: u32 = head.iter().map(|b| u32::from(*b)).sum();
+    head[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    let mut tar = head.to_vec();
+    tar.extend_from_slice(data);
+    tar.resize(tar.len().div_ceil(512) * 512 + 1024, 0);
+    tar
+}
+
+/// Archives through sessions (served straight on the frames by the agent, no socket pair): a 3 MB file in,
+/// read back out, a refused archive whose input is still read to its end, and the connection whole after each.
+fn archives(vm: &mut Vm, conn: &mut UnixStream, t: &mut Tally) {
+    let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 253) as u8).collect();
+    let tar = tar_of("big.bin", &data);
+    let put = vm.ticket();
+    vm.call(Op::ArchivePut {
+        container: "box".into(),
+        path: "/tmp".into(),
+        stdio: put.clone(),
+        no_overwrite_dir_non_dir: false,
+        chown: None,
+    })
+    .unwrap_or_else(|f| panic!("archive-put: {}", f.message));
+    let pieces: Vec<&[u8]> = tar.chunks(100_000).collect();
+    let got = session(conn, &put, &pieces);
+    t.check(
+        "an archive in, as a session: the agent's hello, then its `ok` line, and the session ends whole",
+        got.as_ref().is_ok_and(|(first, rest)| {
+            wire::decode::<Hello>(first.as_bytes()).is_ok()
+                && matches!(wire::decode::<Frame>(rest.strip_suffix(b"\n").unwrap_or(rest)), Ok(Frame::Ok { .. }))
+        }),
+        got.as_ref().map(|(f, r)| (f.clone(), String::from_utf8_lossy(r).into_owned())),
+    );
+    let get = vm.ticket();
+    let found = vm.call(Op::ArchiveGet {
+        container: "box".into(),
+        path: "/tmp/big.bin".into(),
+        stdio: get.clone(),
+    });
+    let got = session(conn, &get, &[]);
+    t.check(
+        "on the same connection, the file out again whole in its archive",
+        found.is_ok()
+            && got.as_ref().is_ok_and(|(_, rest)| {
+                rest.len() >= 512 + data.len() && rest[512..512 + data.len()] == data[..]
+            }),
+        got.as_ref().map(|(f, r)| (f.clone(), r.len())),
+    );
+    let bad = vm.ticket();
+    vm.call(Op::ArchivePut {
+        container: "box".into(),
+        path: "/tmp".into(),
+        stdio: bad.clone(),
+        no_overwrite_dir_non_dir: false,
+        chown: None,
+    })
+    .unwrap_or_else(|f| panic!("archive-put: {}", f.message));
+    let junk = vec![7u8; 2_000_000];
+    let got = session(conn, &bad, &[&junk]);
+    t.check(
+        "a refused archive: its `err` line after all of its input, and the session still whole",
+        got.as_ref().is_ok_and(|(_, rest)| {
+            matches!(wire::decode::<Frame>(rest.strip_suffix(b"\n").unwrap_or(rest)), Ok(Frame::Err { .. }))
+        }),
+        got.as_ref().map(|(f, r)| (f.clone(), String::from_utf8_lossy(r).into_owned())),
+    );
+}
+
 /// `vmtest stream-sessions`.
 pub(crate) fn run(images: &[Image]) {
     let [alpine, ..] = images else { panic!() };
@@ -129,6 +209,8 @@ pub(crate) fn run(images: &[Image]) {
             .is_ok_and(|(first, rest)| opened(first) && unframed(rest) == b"one two\n"),
         &got,
     );
+
+    archives(&mut vm, &mut conn, &mut t);
 
     let refused = session(&mut conn, &StreamTicket("t-none".into()), &[]);
     t.check(

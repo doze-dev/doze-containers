@@ -123,7 +123,8 @@ impl<F: Fs> Engine<F> {
                 format!("the archive could not be sent: {e}"),
             )
         };
-        std::io::copy(archive, &mut stream).map_err(io)?;
+        // Read from the client and written to the agent at once, in large pieces (large frames).
+        crate::util::copy_pipelined(archive, &mut stream, 256 * 1024, 4).map_err(io)?;
         stream.close_write();
         // One line back: `ok` or `err` with id 0. Read byte by byte, bounded: a peer that never answers must not
         // hold this thread for ever (macOS does not always wake a read when the peer shuts down).

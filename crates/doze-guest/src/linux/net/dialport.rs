@@ -25,6 +25,7 @@ use crate::link::{dial_opening, stream_session as stream_session_line};
 use crate::linux::conn::Conn;
 use crate::linux::net::dial::Dials;
 use crate::linux::net::dialwait;
+use crate::session::Framed;
 
 /// How long connecting to the container's port may take.
 const CONNECT: Duration = Duration::from_secs(5);
@@ -78,19 +79,35 @@ fn refuse(conn: &Conn, fault: Fault) {
     conn.close();
 }
 
-/// What serves a stream session's stream: given the handler's end of the session's socket pair, as a stream
-/// connection whose hello has been read, and the ticket (or why it is refused).
-pub(crate) type Streams = dyn Fn(Conn, Result<StreamTicket, Fault>) + Send + Sync;
+/// Serves a stream straight on a session's frames, with the connection under them; whether it did.
+pub(crate) type Direct = dyn Fn(&StreamTicket, &Framed<'_, Conn>, &Conn) -> bool + Send + Sync;
 
-/// One stream session (`guest::STREAM_SESSIONS`): the stream's handler is given one end of a socket pair, on a
-/// thread of its own (it may block for the stream's life), and the session's frames are carried to and from the
-/// other end. What was read past the engine's end frame, if the session ended whole.
+/// What serves a stream session's stream.
+pub(crate) struct Streams {
+    /// Given the handler's end of the session's socket pair, as a stream connection whose hello has been read,
+    /// and the ticket (or why it is refused).
+    pub(crate) paired: Box<dyn Fn(Conn, Result<StreamTicket, Fault>) + Send + Sync>,
+    /// Serves the stream straight on the session's frames (with the connection under them, to cut it short),
+    /// if its handler can take frames (an archive): whether it did.
+    pub(crate) direct: Box<Direct>,
+}
+
+/// One stream session (`guest::STREAM_SESSIONS`): served straight on its frames when its handler can (an
+/// archive); otherwise the stream's handler is given one end of a socket pair, on a thread of its own (it may
+/// block for the stream's life), and the session's frames are carried to and from the other end. What was read
+/// past the engine's end frame, if the session ended whole.
 fn stream_session(
     conn: &Conn,
     rest: &[u8],
     ticket: Result<StreamTicket, Fault>,
     streams: &Arc<Streams>,
 ) -> Option<Vec<u8>> {
+    if let Ok(ticket) = &ticket {
+        let framed = Framed::new(conn, rest);
+        if (streams.direct)(ticket, &framed, conn) {
+            return framed.finish();
+        }
+    }
     let (local, theirs) = UnixStream::pair().ok()?;
     // Room for a frame's worth each way, so that bulk (an archive) moves in large pieces.
     for end in [&local, &theirs] {
@@ -101,7 +118,7 @@ fn stream_session(
     let streams = Arc::clone(streams);
     std::thread::Builder::new()
         .name("session".into())
-        .spawn(move || streams(handler, ticket))
+        .spawn(move || (streams.paired)(handler, ticket))
         .ok()?;
     crate::session::relay(conn, rest, &local)
 }

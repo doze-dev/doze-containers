@@ -1722,3 +1722,134 @@ refused ticket inside a whole session, 3 MB after it, 64 sessions on 8 connectio
 
 **Left:** cp throughput above; the helper's bridge and the old `dial` road remain for older agents; the rmi-by-id
 conflict wording; the 1 s outlier seen in every build (worst of 10,000 execs or runs ~1,020 ms, both roads).
+
+
+## 1 Dec, 08:05-08:45: "the memory under the guest is slower" (the storage pass's "Left"): not so; the gap is Kiri's balloon
+
+Own instance `/tmp/dzl-501` (data `~/.doze-engine-dev/dzl`, assets a copy of `out/assets`), Kiri 0.2.2 headless in
+`~/.doze-engine-dev/dzl-kiri`, both 4 CPUs / 2 GiB, load 2.7-3.6. Tools in `~/.doze-engine-dev/dzl-work/`: `memlat.c`
+(static aarch64 pointer chase: random lines, one line per 4 KiB page for the TLB, sequential; MADV_HUGEPAGE or not),
+`qb.py` (the layer's small-file rows plus ten busybox `find`s, Doze and Kiri alternated), `wr.py`, `ab.sh`.
+
+**The memory is the same.** C pointer chase in a container, Doze / Kiri, same session: 1 MB 4.6 / 4.8 ns, 4 MB 8.6 /
+8.6, 64 MB 88.0 / 86.4, 256 MB 117.2 / 117.9; one line per 4 KiB page (TLB) 16 MB 17.6 / 18.0, 64 MB 23.1 / 24.4,
+128 MB 28.9 / 29.4; 256 MB with huge pages 107.7 / 108.4; sequential 1.45 / 1.44. The 64 MB chase in node that was
+75-83 against 64-73 ns is the THP policy (Kiri `always`, ours `madvise`) and V8's arena landing on huge pages or not
+(bimodal in both VMs: 45 or 104 ns with `madvise`, 32 or 98 with `always`); the h2h's rows do not change with it.
+
+**The cause of the small-file gap: Kiri's balloon throws the guest's caches away, and the tree is read back compact.**
+Kiri keeps its guest at what the containers use plus 256 MB (`engine.rs`, `start_balloon`, every second, shrinking in
+256 MB steps). In section 5 that evicts the trees: its first layer walk takes 285 ms (disk), and the nine after are
+47-50 ms because the dentries, inodes and page cache were just allocated in walk order. Ours keep the objects where
+`cp -a` made them (interleaved with the bind and volume trees' own), 51-55 ms. Shown three ways:
+- Kiri with `KIRI_NO_BALLOON=1`, fbench volume+layer twice, alternated with Doze: layer walk 51.9 / 57.7, read
+  56.3 / 63.4, write 31.6 / 35.1 against Doze 52.1 / 53.2, 57.9 / 59.2, 33.9 / 34.2: equal; its volume rows then keep
+  their cache too (47.8-49.6 against 154 with its balloon).
+- In our VM, the fbench-made tree (`cp -a` bind -> volume -> layer) walks 52.7 ms; after `drop_caches` and one
+  re-read: **46.2 ms** (read 57.6 -> 52.2), Kiri's number. A node-made tree in the same VM: 48.9 -> 48.0.
+- `qb.py` with Kiri's balloon off, six runs of n = 6-10: walk 48.1-49.7 against 48.1-49.3, find 296-301 against 290-298.
+
+The price of Kiri's way is the volume rows (154 / 635 ms against our 48 / 52) and every re-read after a squeeze;
+not copied.
+
+**Looked at and not the cause (each measured):** the helper not disclaiming (VM responsible to the terminal as Kiri's
+is): no change; the balloon squeezing our guest to 640 MB after the tree was made: no change (the objects do not
+move); THP `always` against `madvise` in either VM: rows the same; `rodata=noalias` (the guest's linear map in blocks
+instead of 4 KiB pages; the CPU is not on 6.18's BBML2 list, so `rodata=full` maps it page by page): no gain in four
+alternated fbench runs (54.1, 53.0 against 51.9, 54.2), not kept; memory, CPUs and the balloon device are configured as
+Kiri's (`apple.rs`); kernels: same 6.18.58, both PREEMPT_VOLUNTARY and HZ 250 (Kiri's by default), no KPTI (meltdown not
+affected), the same mitigations, no `init_on_*`; Kiri has more (LRU_GEN, ZSWAP, BLK_CGROUP, BPF_JIT), nothing that
+should be faster for these rows (seccomp's allow cache skips the filter for these calls either way).
+
+**Same-session section 5 (Kiri with its balloon, as the h2h; one fbench each, 08:20-08:24), Doze / Kiri:** copy
+5,344.8 / 3,946.6; bind walk 893.4 / 1,265.8, read 2,393.4 / 2,808.2, write 1,105.9 / 1,106.8, seq write 2,418.5 /
+2,246.9 MiB/s, seq read 4,490.2 / 4,189.5; volume walk 48.3 / 154.5, read 52.4 / 635.3, write 26.3 / 26.8, seq write
+4,884.0 / 4,920.3, seq read 38,668 / 38,149; layer walk 52.7 / 48.4, read 58.3 / 57.1, write 32.5 / 31.0, seq write
+7,169.1 / 4,696.8, seq read 36,564 / 38,224; git status bind 183.1 / 200.3, volume 8.36 / 8.36, layer 9.38 / 9.89.
+No code, kernel, agent or helper changed by this pass.
+
+
+## 1 Dec, 08:10-10:45: `docker cp` faster again, the helper `engine stop` left running, the ~1 s worst case
+
+Own instance `/tmp/dzc-501` (data `~/.doze-engine-dev/dzc`), daemon and helper at nice 0, load under 4 before each
+round. Builds compared: "old" = 936f5b985 (its daemon, and the agent then in `out/assets`); "new" = this tree. Kernel
+and helper the same in both (`out/assets` as of 07:43). The Mac went to sleep (maintenance and "dark wake thermal
+emergency" sleeps, `pmset -g log`) several times during the session; rows hit by one are said so.
+
+**1. `docker cp` regression: fixed, and faster than before the sessions.**
+- Agent: an archive (`archive-get`, `archive-put`, `export`, `changes`' lines) that comes as a stream session is
+  served straight on the dial-port connection's frames (`session::Framed`: reads in place into the handler's buffer
+  after the header, writes header and payload in one `writev`, the end frame as the half-close; `finish` reads the
+  engine's frames to its end frame and gives back what came after it, so the connection carries the next session).
+  No socket pair, no relay thread. `archive::Pipe` lets the transfer run over a `Conn` (stream port) or a `Framed`;
+  `Transfers::serve_over`; `dialport::Streams` now has `paired` (the relay, every other stream) and `direct`.
+- Engine: `cp` in reads the client's body in filled 256 KiB pieces and writes them to the agent on a thread of its own
+  (`util::copy_pipelined`, 4 in flight). Filled pieces on one thread were slower (0.78 s): reading the client and
+  writing the agent each take about as long. `cp` out and `export` read up to 1 MiB at once (`util::copy_bulk`, was
+  `io::copy`'s 8 KiB), and a chunk of the HTTP answer is written with one `writev` (head, data, end; no copy). The
+  HTTP reader fills 64 KiB at a time straight into its buffer (was 16 KiB through the stack).
+- Tried and not kept: a read-ahead thread in the agent for `put` (0.47-0.50 against 0.43-0.45 s: the extra copy
+  costs more than the overlap gives); 1 MiB frames and pieces (no change).
+- 256 MiB, s, n = 10 rounds alternating old/new, each round on a fresh VM (`bulk.py`, medians [range]):
+
+| | old | new |
+|---|---|---|
+| `docker cp` in | 0.552 [0.512-0.599] | **0.447** [0.429-0.485] |
+| `docker cp` out | 0.418 [0.403-0.438] | **0.371** [0.359-0.446] |
+| `docker exec c cat` (out) | 0.270 [0.259-0.543] | 0.267 [0.259-0.283] |
+| `docker exec -i c sh -c 'cat >/dev/null'` (in) | 0.528 [0.502-0.589] | 0.532 [0.500-0.550] |
+| `docker run --rm alpine head -c 256M /dev/zero` (attach out) | 0.775 [0.723-0.834] | 0.750 [0.695-0.812] |
+| `docker run --rm -i alpine sh -c 'cat >/dev/null'` (attach in) | 0.548 [0.530-0.578] | 0.547 [0.500-0.597] |
+
+  (This session's "old" cp rows are slower than the 0.48 / 0.42 quoted before; the new ones beat both.)
+- Against Kiri 0.2.2 (headless, own HOME/data/socket, 4 CPUs 2 GiB), interleaved round by round, n = 10:
+  `cp` in Doze 0.446 [0.437-0.464], Kiri 0.468 [0.464-0.484]; `cp` out Doze 0.374 [0.360-0.394], Kiri 0.381
+  [0.367-0.452]. Ahead on both; on `cp` out only by ~2 %, where the docker CLI's own untar and write on the Mac is
+  most of the time (exec `cat` of the same 256 MiB is 0.27 s).
+- Correctness on the real engine: a tree of 300 files, a link and 20 MB copied in and out, `diff -r` equal; missing
+  path and missing directory give Docker's errors; `cp` into and out of a stopped container; 5 copies in and out at
+  once; daemon fds 34 after.
+
+**2. `dzc engine stop` after the daemon exited idle left the helper (and VM) running: fixed.** Reproduced: daemon
+with `--idle-exit-secs 3` exits; `dzc engine stop` starts a new daemon whose `resume` had not yet taken the VM over
+(the answer said `"vm": "waking"`), so the policy had nothing to stop, then `resume` took the VM over and took its
+deadline away. Now `stop_engine` takes over a VM a daemon before it left running (`Engine::take_over_vm`: under the
+wake's lock, and only if one runs; never boots one) and stops it as usual (its containers, then the guest); if its
+agent cannot be reached the helper is stopped anyway (`vmm.stop`, KILL after the grace). `resume` takes the VM over
+the same way, so a `resume` after the stop does not boot it again. Real: helper gone 0.2 s after `dzc engine stop`.
+Test `tests::life::engine_stop_after_the_daemon_exited_idle_stops_the_vm_it_left_warm` (stop before `resume`, and
+with `resume` at the same time); fails on the old code. `engine/restart.sh` also stops its own run directory's helper
+(SIGTERM, its graceful stop; KILL after 8 s), for an older `dzc`.
+
+**3. The ~1 s worst case: a missed wake-up of a read of the client, now bounded short.** Traced
+(`DOZE_CONTAINERS_TRACE_STREAMS`, `stress.py` = `exec_stress.py` printing each command over 200 ms): every slow one
+(8 in 4,000, each 1,016-1,044 ms) was an `-i` kind (`exec -i` with input or closed input, `run -i`, `run -i` closed).
+In each, the `exec-in` thread logged "client's input ended" exactly when its 1 s read bound expired (hijacked at
+.481, input end and output end both at +1,001 ms): the client's half-close was there, but macOS had not woken the
+read blocked on the Unix socket. The bound (`docker/mod.rs`, `Bounded`) is now adaptive: 4 ms after the client was
+last heard from, doubling while it is quiet up to 1 s, back to 4 ms after each read that brings bytes. A missed
+wake-up then costs about as long as the client had been quiet; a quiet client still costs one wake-up a second. The
+trace says "the client's end was there when a read timed out (no wake-up)" when it happens: 4 in 4,000 with the fix.
+No hang brought back (the bound still never goes away).
+
+| `stress.py 10000 10000`, 8 at a time | median | 99th | worst |
+|---|---|---|---|
+| old, 2,000 + 2,000 | exec 15.5, run 30.6 ms | 22.7 / 45.8 | **1,017 / 1,044 ms** |
+| new, exec, 10,000 (four runs) | 16.0 / 16.2 / 16.0 / 15.9 ms | 24.8 / 24.2 / 23.7 / 23.5 | **64 / 51 / 56 / 55 ms** |
+| new, run, 10,000 (four runs) | 30.5 / 29.2 / 30.7 / 30.3 ms | 49.0 / 45.1 / 54.6 / 44.6 | each run had 8 at once stalled by a Mac sleep (43 s; 229 s and 933 s; 43 s; 916 s; `pmset -g log`); in the last, apart from those, worst **66 ms** (the worst: 62 65 66, then one of 317 ms started the instant the Mac woke); in the others nothing else over 200 ms |
+
+0 hangs throughout. The Mac's sleeps happened even under `caffeinate -i` ("Dark Wake Thermal Emergency").
+
+**Tests.** `cargo test -p doze-containers -p doze-guest -p doze-containers-proto -p doze-dockerapi`: 489 passed, 0
+failed (new: `session::tests` x 3 for `Framed`, `util` pipelined copy, the `engine stop` test). Clippy clean, host and
+aarch64-linux-musl. VM tests with this tree's agent and harness (`DOZE_OUT` a copy: `boot` built from the tree's
+`boot.swift`, `out/assets/Image`): `stream-sessions` 9/9 (new: a 3 MB archive in through a session, out again whole
+on the same connection, a refused archive whose input is still read, the session whole after each), `dial-port` 8/8,
+`streams` 7/7, `tty` 5/5, `quick-exit` 6/6, `transport` 23/23.
+
+**Assets:** agent rebuilt from the working tree into `out/assets/initramfs.cpio`, `out/initramfs.cpio`,
+`out/doze-guest` (`out/agent.rev`). Helper and kernel not touched (`vmm.swift` unchanged by this pass).
+
+**Left:** `cp` out is only ~2 % ahead of Kiri (CLI-bound); process streams (exec/attach) still go through the agent's
+socket pair (their throughput did not change, so it was left); a client that half-closes after a long quiet spell can
+still meet a missed wake-up of up to its quiet time (at most 1 s).

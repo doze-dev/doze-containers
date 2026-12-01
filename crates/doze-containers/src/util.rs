@@ -3,6 +3,101 @@
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Copies `from` to `to` to its end through one buffer of `piece` bytes, for bulk (an archive out of a
+/// container): each read is written as it comes, but a read may bring a whole frame of the agent's, where
+/// `io::copy` takes 8 KiB at a time (and so sends a client as many chunks).
+///
+/// # Errors
+/// `from`'s or `to`'s.
+pub fn copy_bulk(
+    from: &mut dyn Read,
+    to: &mut dyn std::io::Write,
+    piece: usize,
+) -> std::io::Result<u64> {
+    let mut buffer = vec![0u8; piece.max(1)];
+    let mut copied = 0u64;
+    loop {
+        let have = match from.read(&mut buffer) {
+            Ok(0) => return Ok(copied),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        to.write_all(buffer.get(..have).unwrap_or_default())?;
+        copied += have as u64;
+    }
+}
+
+/// Copies `from` to `to` to its end in pieces of `piece` bytes, each filled as far as `from` gives before it is
+/// written (large frames to the agent from a client's body that comes 64 KiB at a time), with the writes on a
+/// thread of their own: the next piece is read while the last is written (`depth` pieces at most in flight).
+/// For an archive sent to the agent, where reading the client and writing the agent each take about as long:
+/// filled pieces written on the same thread were slower than 8 KiB writes (256 MiB `docker cp` in: 0.78 s
+/// against 0.48 s), pipelined they are faster (0.43 s).
+///
+/// # Errors
+/// `from`'s or `to`'s.
+pub fn copy_pipelined(
+    from: &mut dyn Read,
+    to: &mut (dyn std::io::Write + Send),
+    piece: usize,
+    depth: usize,
+) -> std::io::Result<u64> {
+    use std::sync::mpsc;
+    std::thread::scope(|scope| {
+        // Made here, so that a return from this closure drops the sender and the writer ends.
+        let (full_tx, full_rx) = mpsc::sync_channel::<(Vec<u8>, usize)>(depth.max(1));
+        let (free_tx, free_rx) = mpsc::channel::<Vec<u8>>();
+        let writer = std::thread::Builder::new()
+            .name("bulk-write".into())
+            .stack_size(128 * 1024)
+            .spawn_scoped(scope, move || -> std::io::Result<()> {
+                for (buffer, have) in full_rx {
+                    to.write_all(buffer.get(..have).unwrap_or_default())?;
+                    let _ = free_tx.send(buffer);
+                }
+                Ok(())
+            })?;
+        let mut copied = 0u64;
+        let mut made = 0;
+        let read = loop {
+            let mut buffer = match free_rx.try_recv() {
+                Ok(buffer) => buffer,
+                Err(_) if made <= depth => {
+                    made += 1;
+                    vec![0u8; piece.max(1)]
+                }
+                // All are in flight: wait for one (none comes back if the writer failed).
+                Err(_) => match free_rx.recv() {
+                    Ok(buffer) => buffer,
+                    Err(_) => break Ok(()),
+                },
+            };
+            let mut have = 0;
+            while have < buffer.len() {
+                match from.read(buffer.get_mut(have..).unwrap_or_default()) {
+                    Ok(0) => break,
+                    Ok(n) => have += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            if have == 0 {
+                break Ok(());
+            }
+            copied += have as u64;
+            if full_tx.send((buffer, have)).is_err() {
+                break Ok(());
+            }
+        };
+        drop(full_tx);
+        let wrote = writer
+            .join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("the writing thread failed")));
+        read.and(wrote).map(|()| copied)
+    })
+}
+
 /// Milliseconds since the Unix epoch.
 #[must_use]
 pub fn now_ms() -> u64 {
@@ -124,6 +219,48 @@ pub fn made_up_name(id: &str, attempt: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reader that gives at most `most` bytes a read.
+    struct Dribble<'a>(&'a [u8], usize);
+
+    impl Read for Dribble<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.len().min(out.len()).min(self.1);
+            out[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    /// A writer that keeps what it is given in pieces, and fails after `fails_after` bytes.
+    struct Pieces(Vec<usize>, Vec<u8>, usize);
+
+    impl std::io::Write for Pieces {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.1.len() + data.len() > self.2 {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.0.push(data.len());
+            self.1.extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_pipelined_copy_writes_filled_pieces_in_order_and_ends_on_a_failed_write() {
+        let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        let mut to = Pieces(Vec::new(), Vec::new(), usize::MAX);
+        let copied =
+            copy_pipelined(&mut Dribble(&data, 65_536), &mut to, 256 * 1024, 4).unwrap();
+        assert_eq!(copied, data.len() as u64);
+        assert_eq!(to.1, data);
+        assert!(to.0[..to.0.len() - 1].iter().all(|n| *n == 256 * 1024), "{:?}", to.0);
+        let mut failing = Pieces(Vec::new(), Vec::new(), 600 * 1024);
+        assert!(copy_pipelined(&mut Dribble(&data, 65_536), &mut failing, 256 * 1024, 4).is_err());
+    }
 
     #[test]
     fn times_are_written_as_docker_writes_them() {

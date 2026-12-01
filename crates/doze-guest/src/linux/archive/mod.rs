@@ -57,7 +57,42 @@ struct Inner {
 #[derive(Clone, Default)]
 pub(crate) struct Transfers(Arc<(Mutex<Inner>, Condvar)>);
 
-struct ToConn<'a>(&'a Conn);
+/// What a transfer goes over: a stream connection (or a stream session's end of its socket pair), or a stream
+/// session's frames taken straight off the dial-port connection ([`crate::session::Framed`]).
+pub(crate) trait Pipe {
+    /// What the engine sent; 0 at its end.
+    fn read(&self, buffer: &mut [u8]) -> io::Result<usize>;
+    /// Writes all of `bytes`.
+    fn write_all(&self, bytes: &[u8]) -> io::Result<()>;
+    /// The end of what this side sends.
+    fn close_write(&self);
+}
+
+impl Pipe for Conn {
+    fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        Conn::read(self, buffer)
+    }
+    fn write_all(&self, bytes: &[u8]) -> io::Result<()> {
+        Conn::write_all(self, bytes)
+    }
+    fn close_write(&self) {
+        Conn::close_write(self);
+    }
+}
+
+impl Pipe for crate::session::Framed<'_, Conn> {
+    fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        crate::session::Framed::read(self, buffer)
+    }
+    fn write_all(&self, bytes: &[u8]) -> io::Result<()> {
+        crate::session::Framed::write_all(self, bytes)
+    }
+    fn close_write(&self) {
+        crate::session::Framed::close_write(self);
+    }
+}
+
+struct ToConn<'a>(&'a dyn Pipe);
 
 impl io::Write for ToConn<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -69,7 +104,7 @@ impl io::Write for ToConn<'_> {
 }
 
 /// Reads and throws away what the engine still sends, to the end of its side of the connection.
-fn drain(conn: &Conn) {
+fn drain(conn: &dyn Pipe) {
     let mut buffer = vec![0u8; 64 * 1024];
     while conn.read(&mut buffer).is_ok_and(|read| read > 0) {}
 }
@@ -115,17 +150,33 @@ impl Transfers {
     /// The engine came with `ticket`: after `greeting`, the archive goes over `conn`. Returns `false` (and
     /// leaves `conn` alone) if nothing waits under the ticket. Blocks until the transfer is over.
     pub(crate) fn serve(&self, ticket: &str, conn: &Conn, greeting: &[u8]) -> bool {
+        let served = self.serve_over(ticket, conn, conn, greeting);
+        if served {
+            conn.close();
+        }
+        served
+    }
+
+    /// As [`Transfers::serve`], over `pipe`; `under` is the connection it is carried on, which is closed both
+    /// ways to cut the transfer short (`release`, the engine gone). `under` is left open: the caller ends the
+    /// stream.
+    pub(crate) fn serve_over(
+        &self,
+        ticket: &str,
+        pipe: &dyn Pipe,
+        under: &Conn,
+        greeting: &[u8],
+    ) -> bool {
         let Some((job, container, _)) = self.lock().waiting.remove(ticket) else {
             return false;
         };
-        let Ok(held) = conn.try_clone() else {
+        let Ok(held) = under.try_clone() else {
             return true;
         };
         self.lock().live.push((ticket.to_owned(), container, held));
-        if conn.write_all(greeting).is_ok() {
-            carry(&job, conn);
+        if pipe.write_all(greeting).is_ok() {
+            carry(&job, pipe);
         }
-        conn.close();
         // What the job held of the container is let go before anyone waiting for that is told.
         drop(job);
         self.lock().live.retain(|(live, _, _)| live != ticket);
@@ -158,7 +209,7 @@ impl Transfers {
 }
 
 /// One transfer, on the connection the engine opened for it.
-fn carry(job: &Job, conn: &Conn) {
+fn carry(job: &Job, conn: &dyn Pipe) {
     match job {
         Job::Get(job) => {
             // An archive that could not be finished is one without its end marker.

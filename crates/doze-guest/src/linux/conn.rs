@@ -87,6 +87,11 @@ impl crate::session::Wire for Conn {
     fn write_all(&self, bytes: &[u8]) -> io::Result<()> {
         Conn::write_all(self, bytes)
     }
+    fn write_two(&self, head: &[u8], payload: &[u8]) -> io::Result<()> {
+        crate::session::write_two_with(head, payload, |parts| {
+            rustix::io::writev(&self.0, parts).map_err(io::Error::from)
+        })
+    }
     fn close(&self) {
         Conn::close(self);
     }

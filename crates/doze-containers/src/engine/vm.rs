@@ -38,6 +38,17 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// `wake-failed` with the reason.
     pub fn agent(self: &Arc<Self>) -> Result<Arc<dyn Agent>, Fault> {
+        self.agent_of(false)
+    }
+
+    /// Takes over the VM a daemon before this one left running (warm, or holding containers), if there is one:
+    /// whether this daemon now has its agent. Never starts a VM: whether one runs is looked at under the wake's
+    /// lock, so a VM stopped meanwhile (`engine stop` from a client that came first) is not booted again.
+    pub(crate) fn take_over_vm(self: &Arc<Self>) -> bool {
+        self.agent_of(true).is_ok()
+    }
+
+    fn agent_of(self: &Arc<Self>, only_running: bool) -> Result<Arc<dyn Agent>, Fault> {
         if let Some(agent) = self.lock().agent.clone() {
             return Ok(agent);
         }
@@ -47,6 +58,9 @@ impl<F: Fs> Engine<F> {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(agent) = self.lock().agent.clone() {
             return Ok(agent);
+        }
+        if only_running && !self.vmm.running() {
+            return Err(fault(ErrorCode::WakeFailed, "no VM runs to take over"));
         }
         {
             let mut inner = self.lock();
@@ -420,6 +434,14 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// A container that would not stop, or a VM that would not.
     pub fn stop_engine(self: &Arc<Self>) -> Result<EngineView, Fault> {
+        // A VM the last daemon left running (it exited idle and left the VM its warm window) is this one's to
+        // stop: taken over first, so its containers are stopped and the guest shut down as usual. Before, a
+        // daemon started just for `dzc engine stop` had not taken it over yet and stopped nothing.
+        let adopted = self.take_over_vm();
+        if !adopted && self.vmm.running() {
+            // Its agent could not be reached: the helper is stopped anyway (and killed if it will not go).
+            self.stop_vm()?;
+        }
         let running: Vec<String> = {
             let inner = self.lock();
             let up = |c: &&crate::state::ContainerRecord| {
@@ -540,8 +562,7 @@ impl<F: Fs> Engine<F> {
         for id in finished {
             let _ = self.remove(&id, true, true);
         }
-        if self.vmm.running() {
-            let _ = self.agent();
+        if self.take_over_vm() {
             return;
         }
         {

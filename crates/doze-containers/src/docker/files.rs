@@ -53,7 +53,7 @@ fn archive<F: Fs>(
     let header = stat_header(&stat);
     x.extra = vec![("X-Docker-Container-Path-Stat", header)];
     x.stream("application/x-tar", |out, _| {
-        std::io::copy(&mut stream, out).map(|_| ())
+        crate::util::copy_bulk(&mut stream, out, 1 << 20).map(|_| ())
     });
     Ok(())
 }
@@ -134,7 +134,7 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
         Route::ContainerExport { id } => {
             let mut stream = x.engine.export(&id).map_err(api_error)?;
             x.stream("application/x-tar", |out, _| {
-                std::io::copy(&mut stream, out).map(|_| ())
+                crate::util::copy_bulk(&mut stream, out, 1 << 20).map(|_| ())
             });
             Ok(())
         }

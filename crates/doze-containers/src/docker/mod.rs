@@ -175,9 +175,16 @@ pub(crate) type Hijacked = (
 ///
 /// macOS does not send the end to a client that has already half-closed its side when the connection is shut down
 /// while another descriptor of it is open (`shutdown` fails with ENOTCONN and the peer reads nothing). So no read
-/// of the client blocks without a bound: each waits at most a second, and once the connection is closed (`done`)
-/// the reader gives the end, its thread lets its descriptor go, and the last descriptor closing ends the
-/// connection for the client. (2,000 execs 8 at a time without the bound: 6 hung until their CLI was killed.)
+/// of the client blocks without a bound, and once the connection is closed (`done`) the reader gives the end, its
+/// thread lets its descriptor go, and the last descriptor closing ends the connection for the client. (2,000 execs
+/// 8 at a time without the bound: 6 hung until their CLI was killed.)
+///
+/// Nor does macOS always wake a read blocked on a Unix socket when the client half-closes its side: the end is
+/// there, and the read sleeps on to its bound (traced: a `docker exec -i` whose input was closed at once read its
+/// end only when its read timed out, 1,001 ms later; 1 in about 500 of the `-i` kinds 8 at a time). So the bound
+/// is short just after the client was heard from (when its end is likely) and grows while it is quiet:
+/// [`FIRST_BOUND`] doubling up to [`MOST_BOUND`], back to the first after each read that brings bytes. A missed
+/// wake-up costs at most about as long as the client had been quiet; a quiet client costs a wake-up a second.
 pub(crate) fn split_hijacked(
     stream: UnixStream,
     early: Vec<u8>,
@@ -185,13 +192,18 @@ pub(crate) fn split_hijacked(
 ) -> Option<Hijacked> {
     crate::streams::trace(&label, "hijacked");
     // (`DOZE_CONTAINERS_UNBOUNDED_READS` takes the bound away: only to reproduce the hang it prevents.)
-    if std::env::var_os("DOZE_CONTAINERS_UNBOUNDED_READS").is_none() {
-        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+    let bound = std::env::var_os("DOZE_CONTAINERS_UNBOUNDED_READS")
+        .is_none()
+        .then_some(FIRST_BOUND);
+    if bound.is_some() {
+        let _ = stream.set_read_timeout(bound);
     }
     let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let reader = std::io::Cursor::new(early).chain(Bounded {
         inner: stream.try_clone().ok()?,
         done: Arc::clone(&done),
+        bound,
+        label: label.clone(),
     });
     let closing = stream.try_clone().ok()?;
     let close: crate::streams::Closer = Box::new(move || {
@@ -202,25 +214,60 @@ pub(crate) fn split_hijacked(
     Some((Box::new(Closing(stream)), Box::new(reader), close))
 }
 
-/// A hijacked connection's reading side: a read that times out is tried again until the connection is closed,
-/// then it is the end.
+/// The first bound of a read of a taken-over connection, after the client was last heard from.
+const FIRST_BOUND: std::time::Duration = std::time::Duration::from_millis(4);
+/// The longest bound of a read of a taken-over connection.
+const MOST_BOUND: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// A hijacked connection's reading side: a read that times out is tried again (with a longer bound) until the
+/// connection is closed, then it is the end.
 struct Bounded {
     inner: UnixStream,
     done: Arc<std::sync::atomic::AtomicBool>,
+    /// The bound of the next read; `None` when reads are unbounded.
+    bound: Option<std::time::Duration>,
+    label: String,
 }
 
 impl Read for Bounded {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut waited = false;
         loop {
             if self.done.load(std::sync::atomic::Ordering::Relaxed) {
                 return Ok(0);
             }
+            let began = std::time::Instant::now();
             match self.inner.read(buf) {
                 Err(e)
                     if matches!(
                         e.kind(),
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) => {}
+                    ) =>
+                {
+                    waited = true;
+                    if let Some(bound) = self.bound.filter(|b| *b < MOST_BOUND) {
+                        let longer = (bound * 2).min(MOST_BOUND);
+                        self.bound = Some(longer);
+                        let _ = self.inner.set_read_timeout(Some(longer));
+                    }
+                }
+                Ok(0) => {
+                    // The end there at once, after a read that timed out: that read was not woken by it.
+                    if waited && began.elapsed() < std::time::Duration::from_micros(200) {
+                        crate::streams::trace(
+                            &self.label,
+                            "the client's end was there when a read timed out (no wake-up)",
+                        );
+                    }
+                    return Ok(0);
+                }
+                Ok(n) => {
+                    if self.bound.is_some_and(|b| b > FIRST_BOUND) {
+                        self.bound = Some(FIRST_BOUND);
+                        let _ = self.inner.set_read_timeout(self.bound);
+                    }
+                    return Ok(n);
+                }
                 other => return other,
             }
         }

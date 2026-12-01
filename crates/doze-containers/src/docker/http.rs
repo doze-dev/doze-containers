@@ -237,11 +237,14 @@ impl<S: Read + Write> Conn<S> {
     }
 
     fn fill(&mut self) -> io::Result<usize> {
-        let mut chunk = [0u8; 16 * 1024];
-        let n = self.stream.read(&mut chunk)?;
-        self.pending
-            .extend_from_slice(chunk.get(..n).unwrap_or_default());
-        Ok(n)
+        // Straight into what is held, 64 KiB at most (a body streamed through comes in fewer, larger reads).
+        let had = self.pending.len();
+        self.pending.resize(had + 64 * 1024, 0);
+        let read = self
+            .stream
+            .read(self.pending.get_mut(had..).unwrap_or_default());
+        self.pending.truncate(had + read.as_ref().map_or(0, |n| *n));
+        read
     }
 
     /// The next request; `None` when the client has closed the connection between requests.
@@ -494,10 +497,22 @@ impl<S: Write> Write for Chunked<'_, S> {
         if data.is_empty() {
             return Ok(0);
         }
-        let mut chunk = format!("{:x}\r\n", data.len()).into_bytes();
-        chunk.extend_from_slice(data);
-        chunk.extend_from_slice(b"\r\n");
-        self.stream.write_all(&chunk)?;
+        // The chunk's head, its data and its end in one call where the stream can, with no copy of the data.
+        let head = format!("{:x}\r\n", data.len()).into_bytes();
+        let mut parts = [
+            io::IoSlice::new(&head),
+            io::IoSlice::new(data),
+            io::IoSlice::new(b"\r\n"),
+        ];
+        let mut left = &mut parts[..];
+        while !left.is_empty() {
+            match self.stream.write_vectored(left) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => io::IoSlice::advance_slices(&mut left, n),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
         Ok(data.len())
     }
 
