@@ -1,0 +1,287 @@
+{
+ "section": "3",
+ "title": "Memory over a workload",
+ "product": "kiri",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-12-01 15:30:01",
+  "uptime": "15:30  up 76 days,  5:53, 10 users, load averages: 2.25 2.06 1.92",
+  "load1": 2.25,
+  "load5": 2.06,
+  "load15": 1.92,
+  "top5": [
+   [
+    608,
+    5.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    3.7,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    13035,
+    3.0,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ],
+   [
+    14500,
+    2.7,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    20193,
+    2.0,
+    "/Applications/Zen.app/Contents/MacOS/plugin-container.app/Contents/MacOS/plugin-container -isForBrowser -prefs"
+   ]
+  ]
+ },
+ "rows": {
+  "footprint before (VM up, nothing running)": {
+   "n": 1,
+   "median": 129.1,
+   "worst": 129.1,
+   "best": 129.1,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    129.1
+   ],
+   "mac": {
+    "load1": 2.07,
+    "free_mb": 9313,
+    "compressor_mb": 6978,
+    "swap_used_mb": 8256,
+    "at": "15:30:04"
+   }
+  },
+  "workload time (1,000,000 rows: create, index, query)": {
+   "n": 10,
+   "median": 1618.406,
+   "worst": 1785.9,
+   "best": 1560.963,
+   "mad": 18.742,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    1737.565,
+    1736.426,
+    1602.562,
+    1621.346,
+    1560.963,
+    1785.9,
+    1638.726,
+    1601.242,
+    1615.466,
+    1608.595
+   ],
+   "mac": {
+    "load1": 1.91,
+    "free_mb": 5525,
+    "compressor_mb": 6978,
+    "swap_used_mb": 8256,
+    "at": "15:30:22"
+   }
+  },
+  "footprint, highest while the workload ran": {
+   "n": 10,
+   "median": 1274.85,
+   "worst": 1609.4,
+   "best": 396.3,
+   "mad": 242.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    396.3,
+    705.4,
+    1028.4,
+    1262.4,
+    1268.3,
+    1281.4,
+    1467.4,
+    1512.4,
+    1595.4,
+    1609.4
+   ],
+   "mac": {
+    "load1": 1.91,
+    "free_mb": 5525,
+    "compressor_mb": 6978,
+    "swap_used_mb": 8256,
+    "at": "15:30:22"
+   }
+  },
+  "footprint, postgres idle after the workload": {
+   "n": 1,
+   "median": 1609.4,
+   "worst": 1609.4,
+   "best": 1609.4,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1609.4
+   ],
+   "mac": {
+    "load1": 1.91,
+    "free_mb": 5525,
+    "compressor_mb": 6978,
+    "swap_used_mb": 8256,
+    "at": "15:30:22"
+   }
+  },
+  "footprint 0 s after the container was removed": {
+   "n": 1,
+   "median": 1609.4,
+   "worst": 1609.4,
+   "best": 1609.4,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1609.4
+   ],
+   "mac": {
+    "load1": 1.91,
+    "free_mb": 5540,
+    "compressor_mb": 6978,
+    "swap_used_mb": 8256,
+    "at": "15:30:22"
+   },
+   "note": "VM awake"
+  },
+  "footprint 15 s after the container was removed": {
+   "n": 1,
+   "median": 1608.4,
+   "worst": 1608.4,
+   "best": 1608.4,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1608.4
+   ],
+   "mac": {
+    "load1": 1.93,
+    "free_mb": 5545,
+    "compressor_mb": 6978,
+    "swap_used_mb": 8256,
+    "at": "15:30:37"
+   },
+   "note": "VM awake"
+  },
+  "footprint 30 s after the container was removed": {
+   "n": 1,
+   "median": 1608.4,
+   "worst": 1608.4,
+   "best": 1608.4,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1608.4
+   ],
+   "mac": {
+    "load1": 1.81,
+    "free_mb": 5538,
+    "compressor_mb": 6978,
+    "swap_used_mb": 8256,
+    "at": "15:30:52"
+   },
+   "note": "VM awake"
+  },
+  "footprint 60 s after the container was removed": {
+   "n": 1,
+   "median": 1608.4,
+   "worst": 1608.4,
+   "best": 1608.4,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1608.4
+   ],
+   "mac": {
+    "load1": 1.86,
+    "free_mb": 5396,
+    "compressor_mb": 6978,
+    "swap_used_mb": 8256,
+    "at": "15:31:22"
+   },
+   "note": "VM awake"
+  },
+  "footprint 120 s after the container was removed": {
+   "n": 1,
+   "median": 1609.4,
+   "worst": 1609.4,
+   "best": 1609.4,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1609.4
+   ],
+   "mac": {
+    "load1": 1.93,
+    "free_mb": 5475,
+    "compressor_mb": 6978,
+    "swap_used_mb": 8256,
+    "at": "15:32:22"
+   },
+   "note": "VM awake"
+  }
+ },
+ "seconds": 138.5,
+ "env_end": {
+  "at": "2026-12-01 15:32:22",
+  "uptime": "15:32  up 76 days,  5:55, 10 users, load averages: 1.93 1.94 1.88",
+  "load1": 1.93,
+  "load5": 1.94,
+  "load15": 1.88,
+  "top5": [
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    3.7,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    2.7,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    13035,
+    2.3,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ],
+   [
+    44080,
+    2.0,
+    "claude"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

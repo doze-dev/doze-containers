@@ -1,0 +1,163 @@
+{
+ "section": "6",
+ "title": "Network between containers",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-12-01 14:24:10",
+  "uptime": "14:24  up 76 days,  4:47, 10 users, load averages: 2.09 2.78 2.48",
+  "load1": 2.09,
+  "load5": 2.78,
+  "load15": 2.48,
+  "top5": [
+   [
+    608,
+    5.7,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    75377,
+    4.7,
+    "/usr/sbin/coreaudiod"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    1056,
+    1.7,
+    "/System/Library/PrivateFrameworks/IDS.framework/identityservicesd.app/Contents/MacOS/identityservicesd"
+   ],
+   [
+    13035,
+    1.7,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ]
+  ]
+ },
+ "rows": {
+  "ping round trip by name (average of 20)": {
+   "n": 10,
+   "median": 0.091,
+   "worst": 0.099,
+   "best": 0.086,
+   "mad": 0.002,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.099,
+    0.094,
+    0.091,
+    0.089,
+    0.091,
+    0.093,
+    0.091,
+    0.088,
+    0.086,
+    0.092
+   ],
+   "mac": {
+    "load1": 1.93,
+    "free_mb": 10101,
+    "compressor_mb": 7391,
+    "swap_used_mb": 8272,
+    "at": "14:24:54"
+   },
+   "mac_start": {
+    "load1": 2.0,
+    "free_mb": 10043,
+    "compressor_mb": 7394,
+    "swap_used_mb": 8272,
+    "at": "14:24:15"
+   }
+  },
+  "TCP throughput, 1024 MiB container to container": {
+   "n": 10,
+   "median": 8656.312,
+   "worst": 8110.532,
+   "best": 8762.515,
+   "mad": 86.749,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    8110.532,
+    8449.196,
+    8126.645,
+    8686.909,
+    8648.212,
+    8723.606,
+    8687.606,
+    8762.515,
+    8664.411,
+    8404.328
+   ],
+   "mac": {
+    "load1": 1.93,
+    "free_mb": 10130,
+    "compressor_mb": 7391,
+    "swap_used_mb": 8272,
+    "at": "14:24:56"
+   },
+   "mac_start": {
+    "load1": 1.93,
+    "free_mb": 10101,
+    "compressor_mb": 7391,
+    "swap_used_mb": 8272,
+    "at": "14:24:55"
+   }
+  }
+ },
+ "seconds": 43.6,
+ "env_end": {
+  "at": "2026-12-01 14:24:56",
+  "uptime": "14:24  up 76 days,  4:48, 10 users, load averages: 1.93 2.64 2.44",
+  "load1": 1.93,
+  "load5": 2.64,
+  "load15": 2.44,
+  "top5": [
+   [
+    608,
+    4.3,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    13035,
+    2.7,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ],
+   [
+    14500,
+    2.7,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    20210,
+    1.7,
+    "./bin/worker -id W1 -drain"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

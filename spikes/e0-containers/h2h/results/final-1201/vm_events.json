@@ -1,0 +1,626 @@
+[
+ {
+  "t": "2026-12-01 13:12:37",
+  "epoch": 1796110957.4,
+  "product": "doze",
+  "kind": "engine+VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 13:13:02",
+  "epoch": 1796110982.9,
+  "product": "doze",
+  "kind": "engine+VM start",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 13:13:05",
+  "epoch": 1796110985.0,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 71370"
+ },
+ {
+  "t": "2026-12-01 13:13:36",
+  "epoch": 1796111016.5,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 13:13:38",
+  "epoch": 1796111018.1,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 71370"
+ },
+ {
+  "t": "2026-12-01 13:13:41",
+  "epoch": 1796111021.9,
+  "product": "doze",
+  "kind": "VM wake",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 13:13:42",
+  "epoch": 1796111022.2,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 71521"
+ },
+ {
+  "t": "2026-12-01 14:11:31",
+  "epoch": 1796114491.1,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:11:32",
+  "epoch": 1796114492.5,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 71521"
+ },
+ {
+  "t": "2026-12-01 14:11:33",
+  "epoch": 1796114493.7,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:11:36",
+  "epoch": 1796114496.1,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:11:38",
+  "epoch": 1796114498.6,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:11:38",
+  "epoch": 1796114498.7,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 75552"
+ },
+ {
+  "t": "2026-12-01 14:11:40",
+  "epoch": 1796114500.8,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 75552"
+ },
+ {
+  "t": "2026-12-01 14:11:41",
+  "epoch": 1796114501.0,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:11:43",
+  "epoch": 1796114503.5,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:11:45",
+  "epoch": 1796114505.9,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:11:48",
+  "epoch": 1796114508.4,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:11:50",
+  "epoch": 1796114510.8,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:11:53",
+  "epoch": 1796114513.2,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 75646"
+ },
+ {
+  "t": "2026-12-01 14:11:53",
+  "epoch": 1796114513.3,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:11:55",
+  "epoch": 1796114515.2,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 75646"
+ },
+ {
+  "t": "2026-12-01 14:11:57",
+  "epoch": 1796114517.3,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 75666"
+ },
+ {
+  "t": "2026-12-01 14:13:50",
+  "epoch": 1796114630.8,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 75666"
+ },
+ {
+  "t": "2026-12-01 14:15:26",
+  "epoch": 1796114726.9,
+  "product": "doze",
+  "kind": "VM wake",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:15:27",
+  "epoch": 1796114727.8,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 76452"
+ },
+ {
+  "t": "2026-12-01 14:17:21",
+  "epoch": 1796114841.9,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:17:32",
+  "epoch": 1796114852.5,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:17:42",
+  "epoch": 1796114862.9,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:17:53",
+  "epoch": 1796114873.4,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:17:54",
+  "epoch": 1796114874.4,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 76692"
+ },
+ {
+  "t": "2026-12-01 14:17:54",
+  "epoch": 1796114874.4,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 76452"
+ },
+ {
+  "t": "2026-12-01 14:18:13",
+  "epoch": 1796114893.9,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:18:24",
+  "epoch": 1796114904.4,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:18:34",
+  "epoch": 1796114914.9,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:18:36",
+  "epoch": 1796114916.9,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 76779"
+ },
+ {
+  "t": "2026-12-01 14:18:36",
+  "epoch": 1796114916.9,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 76692"
+ },
+ {
+  "t": "2026-12-01 14:19:05",
+  "epoch": 1796114945.4,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:19:15",
+  "epoch": 1796114955.9,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:19:26",
+  "epoch": 1796114966.4,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:19:27",
+  "epoch": 1796114967.6,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 76901"
+ },
+ {
+  "t": "2026-12-01 14:19:27",
+  "epoch": 1796114967.6,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 76779"
+ },
+ {
+  "t": "2026-12-01 14:26:34",
+  "epoch": 1796115394.8,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 76901"
+ },
+ {
+  "t": "2026-12-01 14:28:10",
+  "epoch": 1796115490.5,
+  "product": "doze",
+  "kind": "VM wake",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:28:11",
+  "epoch": 1796115491.8,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 78970"
+ },
+ {
+  "t": "2026-12-01 14:30:27",
+  "epoch": 1796115627.5,
+  "product": "doze",
+  "kind": "engine+VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:30:28",
+  "epoch": 1796115628.2,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 78970"
+ },
+ {
+  "t": "2026-12-01 14:30:31",
+  "epoch": 1796115631.2,
+  "product": "kiri",
+  "kind": "engine+VM start",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:30:33",
+  "epoch": 1796115633.4,
+  "product": "kiri",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 79775"
+ },
+ {
+  "t": "2026-12-01 14:31:04",
+  "epoch": 1796115664.8,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:31:06",
+  "epoch": 1796115666.5,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 79775"
+ },
+ {
+  "t": "2026-12-01 14:31:10",
+  "epoch": 1796115670.1,
+  "product": "kiri",
+  "kind": "VM wake",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 14:31:10",
+  "epoch": 1796115670.6,
+  "product": "kiri",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 79927"
+ },
+ {
+  "t": "2026-12-01 15:24:02",
+  "epoch": 1796118842.9,
+  "product": "kiri",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 83718"
+ },
+ {
+  "t": "2026-12-01 15:24:02",
+  "epoch": 1796118842.9,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 79927"
+ },
+ {
+  "t": "2026-12-01 15:29:03",
+  "epoch": 1796119143.4,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:29:03",
+  "epoch": 1796119143.6,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 83718"
+ },
+ {
+  "t": "2026-12-01 15:29:05",
+  "epoch": 1796119145.6,
+  "product": "kiri",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 84057"
+ },
+ {
+  "t": "2026-12-01 15:29:05",
+  "epoch": 1796119145.8,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:29:07",
+  "epoch": 1796119147.7,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 84057"
+ },
+ {
+  "t": "2026-12-01 15:29:08",
+  "epoch": 1796119148.2,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:29:10",
+  "epoch": 1796119150.5,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:29:12",
+  "epoch": 1796119152.9,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:29:15",
+  "epoch": 1796119155.3,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:29:17",
+  "epoch": 1796119157.7,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:29:20",
+  "epoch": 1796119160.1,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:29:20",
+  "epoch": 1796119160.1,
+  "product": "kiri",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 84136"
+ },
+ {
+  "t": "2026-12-01 15:29:22",
+  "epoch": 1796119162.2,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 84136"
+ },
+ {
+  "t": "2026-12-01 15:29:22",
+  "epoch": 1796119162.5,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:29:24",
+  "epoch": 1796119164.9,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:29:28",
+  "epoch": 1796119168.4,
+  "product": "kiri",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 84178"
+ },
+ {
+  "t": "2026-12-01 15:41:14",
+  "epoch": 1796119874.1,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 84178"
+ },
+ {
+  "t": "2026-12-01 15:42:47",
+  "epoch": 1796119967.8,
+  "product": "kiri",
+  "kind": "VM wake",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:42:49",
+  "epoch": 1796119969.1,
+  "product": "kiri",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 87271"
+ },
+ {
+  "t": "2026-12-01 15:50:03",
+  "epoch": 1796120403.9,
+  "product": "kiri",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 88917"
+ },
+ {
+  "t": "2026-12-01 15:50:03",
+  "epoch": 1796120403.9,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 87271"
+ },
+ {
+  "t": "2026-12-01 15:50:06",
+  "epoch": 1796120406.9,
+  "product": "kiri",
+  "kind": "engine+VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 15:50:08",
+  "epoch": 1796120408.0,
+  "product": "kiri",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 88917"
+ }
+]

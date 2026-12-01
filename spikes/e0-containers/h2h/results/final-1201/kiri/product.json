@@ -1,0 +1,10 @@
+{
+ "version": {
+  "version": "0.2.2",
+  "source": "https://github.com/libracoder/kiri/releases/tag/v0.2.2 via `brew install --cask libracoder/kiri/kiri`",
+  "dmg sha256": "0f0ed39fc08f971c33ead60371c9d58768d993a853407e136f63f62a7edc9864",
+  "run as": "headless `kiri daemon` with its own HOME, KIRI_DATA_DIR and KIRI_SOCKET; KIRI_CPUS=4 KIRI_MEMORY_MIB=2048; idle sleep its default (60 s)"
+ },
+ "started in s": 0.3,
+ "images": "pulled once before measuring"
+}

@@ -1,0 +1,360 @@
+{
+ "section": "4",
+ "title": "Published ports",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": [
+   "fseventsd",
+   "WindowServer"
+  ]
+ },
+ "env_start": {
+  "at": "2026-12-01 14:15:23",
+  "uptime": "14:15  up 76 days,  4:38, 10 users, load averages: 1.84 2.24 2.05",
+  "load1": 1.84,
+  "load5": 2.24,
+  "load15": 2.05,
+  "top5": [
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    3.7,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    14500,
+    2.7,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    13035,
+    2.0,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ],
+   [
+    20210,
+    1.3,
+    "./bin/worker -id W1 -drain"
+   ]
+  ]
+ },
+ "rows": {
+  "connect to first byte (100 connections)": {
+   "n": 100,
+   "median": 0.316,
+   "worst": 0.582,
+   "best": 0.215,
+   "mad": 0.02,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.582,
+    0.404,
+    0.386,
+    0.394,
+    0.39,
+    0.374,
+    0.363,
+    0.379,
+    0.397,
+    0.367,
+    0.369,
+    0.413,
+    0.364,
+    0.369,
+    0.344,
+    0.309,
+    0.315,
+    0.302,
+    0.301,
+    0.312,
+    0.323,
+    0.324,
+    0.316,
+    0.31,
+    0.316,
+    0.328,
+    0.347,
+    0.326,
+    0.32,
+    0.337,
+    0.334,
+    0.336,
+    0.32,
+    0.336,
+    0.325,
+    0.332,
+    0.323,
+    0.346,
+    0.336,
+    0.316,
+    0.334,
+    0.32,
+    0.333,
+    0.309,
+    0.326,
+    0.312,
+    0.333,
+    0.315,
+    0.341,
+    0.338,
+    0.323,
+    0.323,
+    0.321,
+    0.324,
+    0.318,
+    0.326,
+    0.318,
+    0.314,
+    0.319,
+    0.304,
+    0.31,
+    0.322,
+    0.299,
+    0.297,
+    0.296,
+    0.301,
+    0.298,
+    0.304,
+    0.295,
+    0.296,
+    0.292,
+    0.31,
+    0.301,
+    0.29,
+    0.295,
+    0.293,
+    0.305,
+    0.298,
+    0.272,
+    0.243,
+    0.245,
+    0.245,
+    0.219,
+    0.228,
+    0.223,
+    0.222,
+    0.227,
+    0.22,
+    0.228,
+    0.23,
+    0.221,
+    0.231,
+    0.226,
+    0.226,
+    0.227,
+    0.236,
+    0.241,
+    0.215,
+    0.218,
+    0.219
+   ],
+   "mac": {
+    "load1": 1.84,
+    "free_mb": 5778,
+    "compressor_mb": 7200,
+    "swap_used_mb": 8272,
+    "at": "14:15:27"
+   },
+   "mac_start": {
+    "load1": 1.84,
+    "free_mb": 5780,
+    "compressor_mb": 7200,
+    "swap_used_mb": 8272,
+    "at": "14:15:27"
+   }
+  },
+  "requests/s (2000 requests, a connection each, 8 at once)": {
+   "n": 10,
+   "median": 9785.009,
+   "worst": 8948.002,
+   "best": 9985.309,
+   "mad": 115.682,
+   "unit": "req/s",
+   "better": "higher",
+   "runs": [
+    8948.002,
+    9985.309,
+    9715.655,
+    9906.407,
+    9919.194,
+    9374.91,
+    9727.697,
+    9816.045,
+    9753.972,
+    9894.975
+   ],
+   "mac": {
+    "load1": 2.98,
+    "free_mb": 5384,
+    "compressor_mb": 7200,
+    "swap_used_mb": 8272,
+    "at": "14:15:29"
+   },
+   "mac_start": {
+    "load1": 1.84,
+    "free_mb": 5778,
+    "compressor_mb": 7200,
+    "swap_used_mb": 8272,
+    "at": "14:15:27"
+   }
+  },
+  "1024 MiB download through the port": {
+   "n": 10,
+   "median": 8436.155,
+   "worst": 7892.909,
+   "best": 8684.254,
+   "mad": 195.776,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    8213.771,
+    7892.909,
+    8299.521,
+    8684.254,
+    8542.325,
+    8214.326,
+    8605.878,
+    8664.303,
+    8454.793,
+    8417.516
+   ],
+   "mac": {
+    "load1": 2.98,
+    "free_mb": 5394,
+    "compressor_mb": 7200,
+    "swap_used_mb": 8272,
+    "at": "14:15:31"
+   },
+   "mac_start": {
+    "load1": 2.98,
+    "free_mb": 5384,
+    "compressor_mb": 7200,
+    "swap_used_mb": 8272,
+    "at": "14:15:29"
+   }
+  },
+  "first byte, container asleep (Doze only)": {
+   "n": 10,
+   "median": 25.379,
+   "worst": 28.888,
+   "best": 23.143,
+   "mad": 0.543,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    28.244,
+    28.888,
+    24.715,
+    25.293,
+    25.47,
+    24.76,
+    25.464,
+    25.196,
+    23.143,
+    25.846
+   ],
+   "mac": {
+    "load1": 2.45,
+    "free_mb": 6398,
+    "compressor_mb": 7198,
+    "swap_used_mb": 8272,
+    "at": "14:17:11"
+   },
+   "mac_start": {
+    "load1": 2.98,
+    "free_mb": 5394,
+    "compressor_mb": 7200,
+    "swap_used_mb": 8272,
+    "at": "14:15:31"
+   },
+   "note": "phase after each request: running, running, running, running, running, running, running, running, running, running"
+  },
+  "first byte, container and VM asleep (Doze only)": {
+   "n": 10,
+   "median": 192.367,
+   "worst": 198.665,
+   "best": 185.913,
+   "mad": 2.569,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    195.448,
+    192.957,
+    185.913,
+    194.423,
+    195.603,
+    191.535,
+    198.665,
+    191.777,
+    187.115,
+    191.366
+   ],
+   "mac": {
+    "load1": 2.39,
+    "free_mb": 7764,
+    "compressor_mb": 7189,
+    "swap_used_mb": 8272,
+    "at": "14:19:26"
+   },
+   "mac_start": {
+    "load1": 2.45,
+    "free_mb": 6398,
+    "compressor_mb": 7198,
+    "swap_used_mb": 8272,
+    "at": "14:17:11"
+   },
+   "note": "phase after each request: running, running, running, running, running, running, running, running, running, running"
+  }
+ },
+ "seconds": 240.1,
+ "env_end": {
+  "at": "2026-12-01 14:19:26",
+  "uptime": "14:19  up 76 days,  4:42, 10 users, load averages: 2.39 2.48 2.21",
+  "load1": 2.39,
+  "load5": 2.48,
+  "load15": 2.21,
+  "top5": [
+   [
+    608,
+    4.0,
+    "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"
+   ],
+   [
+    4264,
+    4.0,
+    "/Applications/Amphetamine.app/Contents/MacOS/Amphetamine"
+   ],
+   [
+    13035,
+    2.3,
+    "/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor"
+   ],
+   [
+    14500,
+    2.0,
+    "/usr/libexec/sysmond"
+   ],
+   [
+    18516,
+    2.0,
+    "/usr/sbin/mDNSResponder"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}
