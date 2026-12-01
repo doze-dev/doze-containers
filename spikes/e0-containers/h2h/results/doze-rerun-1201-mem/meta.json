@@ -1,0 +1,28 @@
+{
+ "invocations": [
+  {
+   "at": "2026-12-01 12:05:41",
+   "argv": [
+    "--wait-idle",
+    "--allow-busy",
+    "fseventsd,WindowServer",
+    "--product",
+    "doze",
+    "--section",
+    "3,7",
+    "--out",
+    "spikes/e0-containers/h2h/results/doze-rerun-1201-mem"
+   ],
+   "nice": 0
+  }
+ ],
+ "machine": {
+  "model": "Mac17,7",
+  "chip": "Apple M5 Max",
+  "cores": "18",
+  "memory bytes": "38654705664",
+  "macOS": "27.0",
+  "docker CLI": "Docker version 29.7.1, build e9452d6e78",
+  "compose": "5.4.0"
+ }
+}

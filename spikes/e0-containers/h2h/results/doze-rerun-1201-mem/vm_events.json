@@ -1,0 +1,58 @@
+[
+ {
+  "t": "2026-12-01 12:05:41",
+  "epoch": 1796106941.9,
+  "product": "doze",
+  "kind": "engine+VM start",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 12:05:44",
+  "epoch": 1796106944.0,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 44258"
+ },
+ {
+  "t": "2026-12-01 12:09:36",
+  "epoch": 1796107176.9,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 44258"
+ },
+ {
+  "t": "2026-12-01 12:11:11",
+  "epoch": 1796107271.6,
+  "product": "doze",
+  "kind": "VM wake",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 12:11:11",
+  "epoch": 1796107271.9,
+  "product": "doze",
+  "kind": "VM start",
+  "source": "observed",
+  "detail": "pid 45375"
+ },
+ {
+  "t": "2026-12-01 12:13:16",
+  "epoch": 1796107396.3,
+  "product": "doze",
+  "kind": "engine+VM stop",
+  "source": "requested",
+  "detail": ""
+ },
+ {
+  "t": "2026-12-01 12:13:17",
+  "epoch": 1796107397.9,
+  "product": "doze",
+  "kind": "VM stop",
+  "source": "observed",
+  "detail": "pid 45375"
+ }
+]

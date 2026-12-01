@@ -1,0 +1,22 @@
+{
+ "version": {
+  "older than their sources": "none",
+  "assets dated": {
+   "doze-vmm": "12-01 07:43",
+   "Image": "12-01 07:43",
+   "initramfs.cpio": "12-01 10:44"
+  },
+  "git": "5e07bb998",
+  "working tree has uncommitted changes in the engine crates": false,
+  "daemon built": "2026-12-01 10:48",
+  "assets sha256/16": {
+   "doze-vmm": "78892b43666e2eed",
+   "Image": "f1574419e6f436b9",
+   "initramfs.cpio": "37b8320edad36b35"
+  },
+  "guest": "4 CPUs, 2048 MiB (--cpus 4 --memory 2048)",
+  "source": "this repository; assets from spikes/e0-containers/engine/out/assets"
+ },
+ "started in s": 0.3,
+ "images": "pulled once before measuring"
+}
