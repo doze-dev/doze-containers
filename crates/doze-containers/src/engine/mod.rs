@@ -10,6 +10,8 @@ pub use commit::CommitSpec;
 mod binds;
 mod commit;
 mod convert;
+#[cfg(test)]
+pub(crate) use convert::STREAMED;
 mod exec;
 mod exits;
 mod files;

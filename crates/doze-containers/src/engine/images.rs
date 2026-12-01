@@ -88,10 +88,13 @@ impl<F: Fs> Engine<F> {
         {
             return Ok(held);
         }
+        let streams = self.streams();
         let mut converter = self.converter()?;
+        converter.streams = Some(&streams);
         let began = std::time::Instant::now();
         let via = Via(&*self.transport);
-        let pulled = Puller::new(&via, self.blobs()).pull_parallel(
+        let mut puller = Puller::new(&via, self.blobs()).with_tap(&streams);
+        let pulled = puller.pull_parallel(
             &parsed,
             &platform,
             self.config.pull_workers,
@@ -130,16 +133,26 @@ impl<F: Fs> Engine<F> {
             },
         );
         let pulled = pulled.map_err(|e| pull_fault(&e))?;
-        eprintln!(
-            "pull {reference}: {:.1} s in all, {:.1} s of it converting ({} workers)",
-            began.elapsed().as_secs_f64(),
-            converter.spent.as_secs_f64(),
-            self.config.pull_workers
-        );
+        self.log_pull(reference, began, &converter);
         if let Some(why) = converter.failed {
             return Err(why);
         }
         self.pulled(reference, &parsed, pulled, converter.done, None)
+    }
+
+    fn log_pull(&self, reference: &str, began: std::time::Instant, converter: &Converter<'_, F>) {
+        eprintln!(
+            "pull {reference}: {:.1} s in all, {:.1} s of it converting after a download ({} workers, {} layer(s) converted as they downloaded)",
+            began.elapsed().as_secs_f64(),
+            converter.spent.as_secs_f64(),
+            self.config.pull_workers,
+            converter.streamed
+        );
+    }
+
+    /// What converts a pull's largest layer while it downloads.
+    fn streams(&self) -> super::convert::Streams<F> {
+        super::convert::Streams::new(self.fs.clone(), self.config.layers(), self.config.stream_min_bytes)
     }
 
     /// A converter that knows which layers were converted before.
@@ -155,6 +168,8 @@ impl<F: Fs> Engine<F> {
             dirs: None,
             failed: None,
             spent: std::time::Duration::ZERO,
+            streams: None,
+            streamed: 0,
         })
     }
 

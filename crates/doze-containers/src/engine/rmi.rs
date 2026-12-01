@@ -9,7 +9,7 @@ use doze_oci::{Digest, Reference};
 
 use super::{Engine, Inner, fault, host};
 use crate::build::classic::{is_intermediate, only_intermediate};
-use crate::state::images::{find, settle};
+use crate::state::images::{find, same_id, settle};
 use crate::state::{DockerEvent, ImageRecord, What};
 
 /// What `docker builder prune` asked for: see [`Engine::prune_build_cache`].
@@ -188,6 +188,17 @@ impl<F: Fs> Engine<F> {
             .parse::<Reference>()
             .map(|r| r.to_string())
             .unwrap_or_default();
+        let by_name = image.references.iter().any(|r| *r == full || r == name)
+            || image.digest.to_string() == name;
+        let others: Vec<Digest> = same_id(&inner.store.images, &image)
+            .into_iter()
+            .map(|i| i.digest.clone())
+            .collect();
+        if !by_name && !others.is_empty() {
+            drop(inner);
+            drop(_one);
+            return self.remove_shared_id(&image, others, force, prune);
+        }
         let visible: Vec<String> = image
             .references
             .iter()
@@ -223,6 +234,31 @@ impl<F: Fs> Engine<F> {
         self.deleted(&mut inner, &deleted, false)?;
         for (deleted, what) in &happened {
             self.announce(&mut inner, if *deleted { "delete" } else { "untag" }, what);
+        }
+        Ok(happened)
+    }
+
+    /// An image id that names records from several repositories (one config pulled from each): Docker refuses
+    /// without force, and with it deletes the image under each of them.
+    fn remove_shared_id(
+        &self,
+        image: &ImageRecord,
+        others: Vec<Digest>,
+        force: bool,
+        prune: bool,
+    ) -> Result<Vec<(bool, String)>, Fault> {
+        if !force {
+            return Err(fault(
+                ErrorCode::Conflict,
+                format!(
+                    "conflict: unable to delete {} (must be forced) - image is referenced in multiple repositories",
+                    image.config.hex().get(..12).unwrap_or(image.config.hex())
+                ),
+            ));
+        }
+        let mut happened = Vec::new();
+        for digest in std::iter::once(image.digest.clone()).chain(others) {
+            happened.extend(self.remove_image_pruning(&digest.to_string(), force, prune)?);
         }
         Ok(happened)
     }

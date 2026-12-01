@@ -241,5 +241,57 @@ pub fn find<'a>(images: &'a [ImageRecord], name: &str) -> Option<&'a ImageRecord
         .iter()
         .filter(|i| i.config.hex().starts_with(hex) || i.digest.hex().starts_with(hex));
     let first = matches.next()?;
-    matches.next().is_none().then_some(first)
+    // Records of one image id (the same config pulled from two repositories, each with its own manifest) are one
+    // image to Docker: its id resolves to it.
+    matches.all(|i| i.config == first.config).then_some(first)
+}
+
+/// The other records an id-prefix `name` also means: those sharing `image`'s config (one image id), not `image`.
+#[must_use]
+pub fn same_id<'a>(images: &'a [ImageRecord], image: &ImageRecord) -> Vec<&'a ImageRecord> {
+    images
+        .iter()
+        .filter(|i| i.config == image.config && i.digest != image.digest)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use doze_oci::{Digest, Platform};
+
+    use super::{ImageRecord, find, same_id};
+
+    fn record(manifest: &[u8], config: &[u8], reference: &str) -> ImageRecord {
+        ImageRecord {
+            digest: Digest::of(manifest),
+            top: Digest::of(manifest),
+            config: Digest::of(config),
+            platform: Platform::new("linux", "arm64", ""),
+            references: vec![reference.to_owned()],
+            layers: Vec::new(),
+            pulled_ms: 0,
+            parent: None,
+        }
+    }
+
+    /// The same image pulled from two repositories (each with its own manifest): its id, or a prefix of it, names
+    /// the image, as Docker's `docker image inspect <id>` does; seen as "No such image" for nginx:alpine pulled from
+    /// both `public.ecr.aws/nginx` and `public.ecr.aws/docker/library`.
+    #[test]
+    fn an_image_id_shared_by_records_of_two_repositories_resolves() {
+        let images = vec![
+            record(b"m1", b"config", "a.test/one/nginx:alpine"),
+            record(b"m2", b"config", "a.test/two/nginx:alpine"),
+            record(b"m3", b"other", "a.test/three/x:1"),
+        ];
+        let id = images[0].config.hex()[..12].to_owned();
+        let found = find(&images, &id).expect("the id resolves");
+        assert_eq!(found.config, images[0].config);
+        assert_eq!(
+            same_id(&images, found).len(),
+            1,
+            "and the other record of that id is known"
+        );
+        assert!(find(&images, &images[1].config.to_string()).is_some());
+    }
 }

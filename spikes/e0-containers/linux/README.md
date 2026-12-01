@@ -89,7 +89,14 @@ differential, both stress tests, `ports.sh`, `scenarios.sh`, one after another),
 paths and their numbers), `scenarios.sh` (binds, volumes, sleep, daemon stop/kill with containers kept, agent kill,
 engine stop leaves nothing, idle exit), `trace-run.sh [N] [IDLE]` (a run's hops: `DOZE_CONTAINERS_TRACE=1`),
 `pgmem.sh` (postgres memory by kind), `firstrun.sh` (postgres's first run after a pull), `pullfloor.py` /
-`pullrow.sh` (the pull beside the link's floor).
+`pullrow.sh` (the pull beside the link's floor), `pullcompare.sh [N] [PRODUCTS]` (Doze, Doze without streaming
+conversion and Kiri pulling postgres:16 cold, alternating, each beside the floor of the same minute),
+`killtests.sh [ROUNDS] [OPS] [TARGETS]` (SIGKILL of the daemon or the agent during pulls, runs, builds and volume
+writes, with the consistency checks after each), `powercut.sh VM [ROUNDS]` (on the Mac; `powercut-vm.sh` is its
+side in the VM: `limactl stop -f` during writes, then the checks after the boot), `trace-hops.py` (the trace of
+`trace-run.sh` split per run and hop; the agent's own steps of `start` are in `agent.log` under the same switch),
+`diskfull-probe.sh` (ext4's reserve under overlayfs, without the engine). The macOS pull row:
+`../engine/pullcompare-mac.sh`.
 
 ## Results (1 Dec)
 

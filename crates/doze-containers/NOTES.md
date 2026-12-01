@@ -2176,3 +2176,140 @@ localhost forwarding does not carry Unix sockets); published ports reached from 
 TCP port on localhost; a kernel-translated port has no listener of its own and needs checking under mirrored and
 NAT networking); bind mounts of `C:` through 9P (slow: warn, as on macOS); WSL's own idle shutdown of the VM
 (`vmIdleTimeout`) against the warm window; a run on a real WSL kernel 6.6 of everything in the linux README.
+
+## Linux host, second session (1-2 Dec): kills, power cuts, the start and the pull against Kiri
+
+### Kills and power cuts on kernel 6.8 (`dzlin-old`)
+
+`spikes/e0-containers/linux/killtests.sh [ROUNDS] [OPS] [TARGETS]` (in the VM, as root): SIGKILL of the daemon or
+the agent at a random moment during a pull (node:22-alpine, removed first), a burst of runs (4 clients, each
+`run -d` with a volume, `run --rm`, `rm -f`), a build (24 MB of random data, 200 files; odd rounds the classic
+builder, even ones BuildKit through buildx `--load`) and a volume writer (each record acknowledged only after
+`sync FILE`), 20 rounds per operation and target. After each kill: the engine answers again by itself (socket
+activation); every listed container and image inspects; a pulled image is listed and runs or is absent; a built
+tag is the build's whole result (its last step's file) or absent; every blob written since the round began hashes
+to its name; every acknowledged record is in the volume, whole and in order; the operation works again. At the
+end `dzc engine stop` must leave nothing (agent, cgroups, mounts, bridges, table, loop devices).
+`powercut.sh VM [ROUNDS]` (on the Mac, with `powercut-vm.sh` in the VM): `limactl stop -f` (the VM's process
+killed) during a pull, a classic build, a container writing to its own layer and two volume writers (one
+acknowledging over ssh, so an ack the Mac holds was durable in the VM), then a boot and the same checks over every
+blob in the store.
+
+| | daemon killed | agent killed |
+|---|---|---|
+| pulls (20 + 20) | 20 pass (image absent each time: the kill stopped the pull) | 20 pass (listed: the agent is not in a pull) |
+| runs | 20 pass | 20 pass |
+| builds | 20 pass | 19 pass, 1 fail (below) |
+| volume writes | 20 pass (up to 1,100 records written after the last ack seen; all acked ones there) | 20 pass |
+| power cut (5) | 5 pass: all acked records (up to 8,943) there each time, all 98 blobs hash to their names, the cut pull and build absent (cut at 3 s) or whole (6-8 s), no staged file left | |
+
+Found and fixed on the way:
+- **A container still running at `engine stop` left its cgroup on a host** (and any cgroup it made under its own,
+  as BuildKit's entrypoint makes `init`): the agent's shutdown killed every container cgroup and waited for them to
+  empty but never removed them (in the VM they go with it). Now removed (`linux/runtime.rs` `shutdown`).
+  `scenarios.sh` section 6 now stops the engine with two containers running, one with a cgroup of its own; before
+  the fix 2 cgroups were left, after it 0.
+- **`docker image inspect <id>` said "No such image" for nginx:alpine pulled from two repositories**
+  (`public.ecr.aws/nginx/nginx` and `public.ecr.aws/docker/library/nginx`): one config, two manifests, so two
+  records, and a prefix of the id matched both. Records of one config are one image id to Docker: it resolves
+  (`state::images::find`); `docker rmi <id>` of such an image refuses without `-f` ("image is referenced in multiple
+  repositories", Moby's words) and deletes it under each repository with it. Test
+  `an_image_id_shared_by_records_of_two_repositories_resolves` (fails before: `None`).
+- **systemd's start limit**: the first run killed the daemon 6 times in 9 s (the run rounds were short); systemd
+  starts a unit at most 5 times in 10 s (`StartLimitBurst`, `StartLimitIntervalSec` defaults), then fails it and
+  its socket (`service-start-limit-hit`), and the engine stays down until `systemctl reset-failed
+  doze-containers.socket`. That is systemd's crash-loop guard and Docker's own unit is stricter (3 in 60 s); the
+  unit is left as it is and the test kills at least 3 s apart.
+- The one build failure: after the agent was killed, BuildKit's container (buildx's docker-container builder) had
+  died with it, and the next `docker buildx build --load` failed ("buildkitd.sock: connect: connection refused",
+  then "error reading server preface: EOF"). By hand right after, `docker stop` of the builder and a build failed 2
+  of 3 times (`failed to receive status ... EOF`), then 0 of 9 (stop or `dzc engine stop` before each); dockerd 0
+  of 4 with the same sequence. Not reproduced since; not explained. buildx starts the builder, waits until
+  `buildctl debug workers` exits 0 (exec inspect after the stream ends; the engine already holds the end until the
+  exit code is known), then dials `buildctl dial-stdio` through an exec.
+
+### The start, per hop, after the `release` fix (6.8, n = 10, `trace-run.sh` + `trace-hops.py`)
+
+The agent now times its own steps of `start` under the same switch (`DOZE_CONTAINERS_TRACE`, inherited from the
+daemon; `linux::trace`, one line per start in `agent.log`). `docker run --rm alpine true`, kernel 6.8:
+
+| | warm | after 30 s idle |
+|---|---|---|
+| wall time of the CLI (its own launch included) | 11.8-17.0 ms (one 22) | 17.7-33.7 ms |
+| the engine's span: `create` received -> `wait` answered | **6.4 ms** median | **7.1-13.5 ms** |
+| `create` | 0.16 ms | 0.26 ms |
+| agent `prepare` (layer mounts kept) | 0.16 ms | 0.26-0.40 ms |
+| agent `start` | 2.5-3.6 ms | 3.4-5.9 ms |
+| agent `release` | 0.13 ms | 0.12 ms |
+
+Inside the agent's `start` (warm / after idle, µs): cgroup 55 / 140, device program 90 / 190, files and volumes
+30 / 45, pipes 22 / 50, `clone3` 200-600 / 500-630, the network (veth into the namespace, addresses, routes, the
+bridge's neighbour entry) 400-690 / 630-3000, **the child's own setup to its program's `execve` 1.1-2.5 ms /
+1.9-2.9 ms** (the second `execve`, of the agent's own binary, its configuration read, about 25 mounts as runc
+makes them, seccomp, then the program's `execve`). After an idle every step is about twice as slow, the kernel's
+own calls included (cgroup `mkdir` 55 -> 140 µs): cold caches and vCPUs, not anything of ours that idles (the
+daemon's idle reclaim is the VM balloon's and does nothing on a host).
+
+What could still go: the child's `execve` of the agent (about 0.3-0.5 ms): Kiri's agent is single-threaded and
+clones without it; ours has threads, and a clone of a threaded process may do almost nothing before an `execve`
+(`sys::spawn`). A single-threaded spawner forked early (a zygote) would save it; not built, under the owner's
+"a few ms is noise". The head-to-head below is what decides.
+
+### The pull: the largest layer converted while it downloads
+
+**Built** (`engine/convert.rs` `Streams`, doze-oci `LayerTap`/`TapSink`, `read_erofs` + `ReadErofs::finish`). The
+largest layer of a pull (at least 16 MiB, `Config::stream_min_bytes`, `--stream-min-mb`) is fetched first and ends
+last; its conversion after its last byte was the pull's tail. Now its bytes go, as they arrive, both into the blob
+store (hashed and staged as before) and to a thread that reads the layer into an EROFS image. EROFS needs the layers
+below for one thing only: the metadata of the directories this layer implies (a parent it does not name takes the
+lower layers' owner and mode). The tree now marks those as implied and fills them in at the end
+(`Tree::resolve`), so the whole layer is read before the layers below are converted, and the rest (resolve, inodes,
+directories, flush) is done when the converter reaches it in layer order.
+
+Safety, as for any layer: the puller says a stream is complete only after the blob matched its digest and size and
+is in the store; the converter takes the streamed image only for a layer reported fetched; it is staged under the
+`.convert-` name the engine clears at start and renamed into place as any other; a failed or abandoned attempt (a
+connection cut and tried again, a digest mismatch, a pull that failed, a layer converted before) removes its file,
+and a streamed conversion that failed is done again from the stored blob. At most 16 MiB of a download wait for
+the converting thread; past it the download waits. The cost: during the download the largest layer's conversion
+memory (its tree and file tails up to doze-oci's budget) is held beside the in-order conversion's.
+
+Tests: doze-oci `a_layer_read_before_its_lower_layers_are_known_comes_out_the_same` (byte for byte, the lower
+layer's directory metadata and a whiteout included, and the same index after); doze-containers `tests/stream.rs`:
+a two-layer gzip image streamed and not streamed gives the same layer files; a download cut short is tried again
+and nothing of the cut one is used or left; bytes that do not match their digest give no image and leave nothing.
+On 6.8, `killtests.sh 20 pull daemon` with it: 20 pass (13 absent, 7 listed); the power cuts above ran with it.
+
+**Measured** (6.8, `pullcompare.sh 3 "doze kiri doze-nostream"`, postgres:16 from public.ecr.aws, each pull right
+after the link's floor of the same minute, the order turning each round; floor 15.1-17.1 s):
+
+| | pull, median | over the floor, each round | median |
+|---|---|---|---|
+| Doze, streamed | 15.04 s | -0.34, -0.45, -0.21 s | **-0.34 s** |
+| Doze, not streamed | 16.19 s | +0.67, -1.19 (a slow floor), +0.92 s | **+0.67 s** |
+| Kiri 0.2.2 | 14.23 s | -0.22, -1.04, -0.86 s | **-0.86 s** |
+
+Streaming takes about 1 s off (material: kept). With it, the tail after the largest layer's last byte is 46 ms (its
+finish and flush) plus 8 ms for the small layers above it (`DOZE_CONTAINERS_TRACE`); a flush of 100-300 MB on this
+disk is 1-34 ms. Kiri still ends about 0.5 s further under the floor, within the link's spread at n = 3 (its own
+rounds span 0.8 s): its download itself is that much faster, not a tail. Kiri converts nothing at pull: it unpacks
+at the first run (its first `postgres --version` after a pull with its unpack cache cold: **1,360 ms**, against
+Doze's 49-58 ms every time; Kiri's later rounds 47-55 ms because `rmi` leaves its unpacked layers in
+`/var/lib/kiri`). Not chased further: the config is fetched by one of the four workers (Kiri fetches it beside
+them), the rest is the same order.
+
+**The macOS pull row** (`spikes/e0-containers/engine/pullcompare-mac.sh 3 "doze kiri"`, an engine instance of its
+own at nice 0 with the streaming build, Kiri.app with a home, data and socket of its own; Linux VMs stopped):
+
+| round | Doze: floor / pull / over | Kiri: floor / pull / over |
+|---|---|---|
+| 1 | 16.10 / 15.45 / -0.65 s | 16.05 / 14.76 / -1.29 s |
+| 2 | 16.04 / 15.57 / -0.47 s | 15.91 / 14.39 / -1.52 s |
+| 3 | (a 429 and a retry: 20.1 s, not counted) | 18.05 / 14.29 / (a slow floor) |
+
+Doze is under the floor on macOS too, by 0.5-0.65 s; Kiri by 1.3-1.5 s, so about 0.9 s ahead of Doze there (0.5 s
+on Linux). It is in the download, not a tail, and not the token: public.ecr.aws gives no `expires_in`, so Kiri's
+token cache (60 s by the spec's default) has lapsed between pulls 90 s apart. Not found yet; what to look at next:
+a trace of when each layer's first and last byte arrive in both, and whether Kiri's client gets more from one
+connection (read sizes, TCP buffer) than ureq with our 64 KiB reads. public.ecr.aws's anonymous limit answered 429
+twice in this hour; both scripts back off 60 s.

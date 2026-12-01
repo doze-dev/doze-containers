@@ -165,6 +165,7 @@ impl LinuxRuntime {
         let json = serde_json::to_vec(config)
             .map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
         let cgroup_dir = File::open(cgroup).map_err(|e| spawn_error("opening the cgroup", e))?;
+        crate::linux::trace::stage("stdio, pipes, config");
 
         // The child's descriptors 0 to 5 are put in place from copies numbered above them: the three standard
         // streams, the configuration, the report, and the terminal handover.
@@ -187,6 +188,7 @@ impl LinuxRuntime {
             fds: &borrowed,
         };
         let pid = sys::spawn(&request).map_err(|e| spawn_error("clone3", e))?;
+        crate::linux::trace::stage("clone3");
         let _ = self.wake.send(());
         drop((fds, config_read, report_write, cgroup_dir));
         // The child waits for its configuration. Until it gets it, its network namespace is ours to fill:
@@ -199,13 +201,16 @@ impl LinuxRuntime {
             return Err(fault);
         }
 
+        crate::linux::trace::stage("network");
         // A child that dies early closes its end; the write then fails and the report says why, or is empty.
         let _ = File::from(config_write).write_all(&json);
         wiring.settle();
         let (tty, container) = (config.plan.process.tty, container.to_owned());
         let stream = Stream::start(&self.registry, ticket, &container, tty, wiring.into_ends());
+        crate::linux::trace::stage("config sent, output streams");
         let mut report = Vec::new();
         let _ = File::from(report_read).read_to_end(&mut report);
+        crate::linux::trace::stage("the child's setup to its report");
         if let Err(fault) = verdict(&report) {
             // The output threads end with the child; nobody will ever attach.
             stream.forget();

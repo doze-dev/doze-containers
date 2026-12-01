@@ -63,6 +63,58 @@ pub(crate) fn log(message: &str) {
     eprintln!("doze-guest: {message}");
 }
 
+/// A measurement switch: with `DOZE_CONTAINERS_TRACE` in its environment (the daemon's, inherited on a host) the
+/// agent logs how long each step of a request took (`stage`, `stages_done`). Off, each call is a load and a branch.
+pub(crate) mod trace {
+    use std::cell::RefCell;
+    use std::fmt::Write as _;
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    thread_local! {
+        static STAGES: RefCell<(Option<Instant>, String)> = const { RefCell::new((None, String::new())) };
+    }
+
+    fn on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("DOZE_CONTAINERS_TRACE").is_some())
+    }
+
+    /// Starts timing a request's steps on this thread.
+    pub(crate) fn begin() {
+        if on() {
+            STAGES.with(|s| *s.borrow_mut() = (Some(Instant::now()), String::new()));
+        }
+    }
+
+    /// The step that just ended: its time since the last one.
+    pub(crate) fn stage(name: &str) {
+        if !on() {
+            return;
+        }
+        STAGES.with(|s| {
+            let mut s = s.borrow_mut();
+            if let Some(at) = s.0 {
+                let _ = write!(s.1, "{name} {} us; ", at.elapsed().as_micros());
+                s.0 = Some(Instant::now());
+            }
+        });
+    }
+
+    /// Logs the steps of `what`.
+    pub(crate) fn done(what: &str) {
+        if !on() {
+            return;
+        }
+        STAGES.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.0.take().is_some() {
+                super::log(&format!("stages of {what}: {}", s.1));
+            }
+        });
+    }
+}
+
 /// A kernel refusal as a fault that says what was being done.
 pub(crate) fn host(what: impl std::fmt::Display, error: impl std::fmt::Display) -> Fault {
     Fault::new(ErrorCode::Host, format!("{what}: {error}"))

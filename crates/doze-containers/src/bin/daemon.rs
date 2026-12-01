@@ -1,7 +1,7 @@
 //! `doze-containersd`: the Doze Containers engine daemon.
 //!
 //! ```text
-//! doze-containersd --data DIR --run DIR --assets DIR [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--heartbeat-ms N] [--balloon-continuous]
+//! doze-containersd --data DIR --run DIR --assets DIR [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--stream-min-mb N] [--heartbeat-ms N] [--balloon-continuous]
 //!                  [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net] [--inherit] [--socket-group NAME]
 //! ```
 //!
@@ -85,6 +85,10 @@ fn config(args: &[String]) -> Result<Config, String> {
     }
     if let Some(n) = number("--pull-workers")? {
         config.pull_workers = usize::try_from(n).unwrap_or(4).max(1);
+    }
+    // The smallest layer converted while it downloads (the largest of a pull only); for measurements.
+    if let Some(mb) = number("--stream-min-mb")? {
+        config.stream_min_bytes = mb.saturating_mul(1 << 20);
     }
     if let Some(secs) = number("--warm-secs")? {
         config.warm_ms = secs * 1000;

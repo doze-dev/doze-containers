@@ -36,6 +36,9 @@ pub struct Config {
     pub registry_port: Option<u16>,
     /// Blobs fetched at once by a pull (Docker: 3). Layers are converted in order as they become whole.
     pub pull_workers: usize,
+    /// A pull's largest layer is converted while it downloads when it is at least this big (see
+    /// `engine::convert::Streams`); `u64::MAX`, never.
+    pub stream_min_bytes: u64,
     /// A request to the agent this often while the VM is up; `None`, none.
     pub heartbeat_ms: Option<u64>,
     /// Kiri's balloon instead of the idle reclaim: the guest keeps what it uses plus headroom, shrunk gradually.
@@ -76,6 +79,7 @@ impl Config {
             relay_via_vm: true,
             registry_port: Some(5050),
             pull_workers: 4,
+            stream_min_bytes: 16 << 20,
             heartbeat_ms: None,
             balloon_continuous: false,
             balloon_tick_ms: 5000,

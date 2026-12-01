@@ -81,7 +81,13 @@ wait_for 50 sh -c "docker inspect -f '{{.State.Status}}' $N-a2 | grep -qx runnin
 check "agent killed: restart=always comes back" sh -c "docker inspect -f '{{.State.Status}}' $N-a2 | grep -qx running"
 docker rm -f $N-a1 $N-a2 $N-a3 >/dev/null
 
-# 6. The engine stopped: no container, no agent, no mount, no bridge, no firewall table, no cgroup is left.
+# 6. The engine stopped: no container, no agent, no mount, no bridge, no firewall table, no cgroup is left; also
+#    of containers still running then, one of them having moved its init into a cgroup of its own (as BuildKit's
+#    entrypoint does).
+docker run -d --name $N-s1 $A sleep 600 >/dev/null
+docker run -d --name $N-s2 --privileged $A sh -c 'mkdir /sys/fs/cgroup/init && echo $$ > /sys/fs/cgroup/init/cgroup.procs; sleep 600' >/dev/null
+sleep 1
+check "engine stopping: a container made a cgroup of its own" sh -c "ls -d /sys/fs/cgroup/doze-containers/*/init"
 dzc engine stop >/dev/null 2>&1
 sleep 0.5
 check "engine stopped: no agent" sh -c "! pgrep -x doze-guest"
