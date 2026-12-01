@@ -13,7 +13,12 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use doze_containers_proto::guest::{Answer, Capabilities, Event, Frame, Op, Request};
+use doze_containers_proto::guest::{Answer, Capabilities, Event, Frame, Op, PortDial, Request};
+
+/// The agent's dial port (vsock).
+const DIAL_PORT: u32 = 10_242;
+/// The agent's control port (vsock).
+const CONTROL_PORT: u32 = 10_240;
 use doze_containers_proto::{ErrorCode, Fault, GUEST_PROTO, Hello, StreamTicket, wire};
 
 /// What the agent says unasked, and the end of its connection.
@@ -70,6 +75,22 @@ pub trait Agent: Send + Sync {
     /// # Errors
     /// The agent refuses the ticket, or cannot be reached.
     fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault>;
+    /// A session to `port` of a container on the agent's dial port, its `PortDial` line written (with
+    /// `wait_ms`, how long the port may take to listen) and `first` (the client's first bytes, if any) as its
+    /// first frame: no request per connection. What it reads first is the agent's answer, [`DIAL_CONNECTED`]
+    /// or an `err` line. `None` when there is no such road (an older helper or agent, or a fake one), or no
+    /// connection could be had in time: the caller takes another road.
+    ///
+    /// [`DIAL_CONNECTED`]: doze_containers_proto::guest::DIAL_CONNECTED
+    fn dial_port(
+        &self,
+        _container: &str,
+        _port: u16,
+        _first: &[u8],
+        _wait_ms: u64,
+    ) -> Option<crate::handover::Handed> {
+        None
+    }
     /// What the agent said about itself.
     fn capabilities(&self) -> Capabilities;
     /// Closes the control connection.
@@ -82,6 +103,10 @@ type Waiting = Mutex<HashMap<u64, Sender<Result<Answer, Fault>>>>;
 pub struct AgentLink {
     control: Mutex<UnixStream>,
     streams: PathBuf,
+    /// Connections to the agent's dial port, made by the helper ahead of need.
+    ports: Option<crate::handover::Handover>,
+    /// The helper's hold on the control connection, when it handed it over.
+    _control: Option<crate::handover::Kept>,
     waiting: Arc<Waiting>,
     next: AtomicU64,
     capabilities: Capabilities,
@@ -142,7 +167,19 @@ impl AgentLink {
                 format!("cannot reach the agent: {e}"),
             )
         };
-        let mut stream = UnixStream::connect(control).map_err(wake)?;
+        // The control connection handed over by the helper, so that no copy of the helper's is on it (two thread
+        // wake-ups a message, each way); through its copying bridge with an older helper. Its messages are
+        // lines and it never half-closes, so the framework's lost half-close does not touch it; the helper keeps
+        // its own descriptor of it for as long as `kept` lives.
+        let handed = crate::handover::Kept::connect(
+            &streams.with_file_name("vsock.sock"),
+            CONTROL_PORT,
+            patience,
+        );
+        let (mut stream, kept) = match handed {
+            Some((stream, kept)) => (stream, Some(kept)),
+            None => (UnixStream::connect(control).map_err(wake)?, None),
+        };
         stream.set_read_timeout(Some(patience)).map_err(wake)?;
         stream.write_all(&wire::encode(&hello())?).map_err(wake)?;
         let mut reader = BufReader::with_capacity(64 * 1024, stream.try_clone().map_err(wake)?);
@@ -172,6 +209,8 @@ impl AgentLink {
         let link = Arc::new(Self {
             control: Mutex::new(stream),
             streams: streams.to_owned(),
+            ports: crate::handover::Handover::open(&streams.with_file_name("vsock.sock"), DIAL_PORT),
+            _control: kept,
             waiting: Arc::clone(&waiting),
             next: AtomicU64::new(1),
             capabilities,
@@ -278,6 +317,28 @@ impl Agent for AgentLink {
                 "the agent did not accept the stream",
             )),
         }
+    }
+
+    fn dial_port(
+        &self,
+        container: &str,
+        port: u16,
+        first: &[u8],
+        wait_ms: u64,
+    ) -> Option<crate::handover::Handed> {
+        let session = self.ports.as_ref()?.take(Duration::from_millis(100))?;
+        let mut opening = wire::encode(&PortDial {
+            container: container.to_owned(),
+            port,
+            wait_ms,
+        })
+        .ok()?;
+        if !first.is_empty() {
+            doze_containers_proto::frames::push_frame(&mut opening, first);
+        }
+        let mut out = session.stream();
+        out.write_all(&opening).ok()?;
+        Some(session)
     }
 
     fn capabilities(&self) -> Capabilities {

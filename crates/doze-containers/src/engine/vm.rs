@@ -17,6 +17,19 @@ use crate::util::{now_ms, now_nanos};
 
 /// The exit code of a container whose VM went away under it, as Docker reports one its daemon lost.
 pub(crate) const LOST: i32 = 255;
+/// The guest's clock is set again before a start when the Mac's clock has run this much further than the
+/// engine's monotonic one since it was last set: the Mac slept (the VM's clock stops with it), or its clock was
+/// stepped.
+const CLOCK_SLACK: Duration = Duration::from_secs(1);
+/// ...and in any case when it was last set this long ago.
+const CLOCK_MAX_AGE: Duration = Duration::from_secs(600);
+
+/// Whether the guest's clock needs setting before a start, from how long ago it was set by the engine's monotonic
+/// clock (which on macOS stands still while the Mac sleeps) and by the wall clock (`None`: the wall clock went
+/// back).
+pub(crate) fn clock_stale(monotonic: Duration, wall: Option<Duration>) -> bool {
+    wall.is_none_or(|wall| monotonic.abs_diff(wall) > CLOCK_SLACK) || monotonic > CLOCK_MAX_AGE
+}
 
 impl<F: Fs> Engine<F> {
     /// The agent, waking the VM if it sleeps. Nothing here retries: a failed wake is reported, recorded as the
@@ -209,11 +222,14 @@ impl<F: Fs> Engine<F> {
     }
 
     /// The guest has no clock of its own, and a suspended VM's clock stops: set after every wake of the VM, and
-    /// again before a start when it was last set long enough ago for the host to have slept in between.
+    /// again before a start when the Mac may have slept since ([`clock_stale`]). It used to be set again before
+    /// every start once it was 10 s old: one agent round trip on the path of every start after an idle spell
+    /// (1.0 to 1.5 ms there, measured 1 Dec), for a Mac that had not slept.
     pub(crate) fn set_clock(&self, agent: &Arc<dyn Agent>) -> Result<(), Fault> {
         let unix_nanos = u64::try_from(now_nanos()).unwrap_or(u64::MAX);
+        let (at, wall) = (Instant::now(), std::time::SystemTime::now());
         agent.call(Op::SetClock { unix_nanos })?;
-        self.lock().clock_set = Some(Instant::now());
+        self.lock().clock_set = Some((at, wall));
         Ok(())
     }
 
@@ -221,7 +237,7 @@ impl<F: Fs> Engine<F> {
         let stale = self
             .lock()
             .clock_set
-            .is_none_or(|at| at.elapsed() > Duration::from_secs(10));
+            .is_none_or(|(at, wall)| clock_stale(at.elapsed(), wall.elapsed().ok()));
         if stale {
             let _ = self.set_clock(agent);
         }
@@ -317,18 +333,30 @@ impl<F: Fs> Engine<F> {
                 quiet
             };
             // Nothing to take back from a VM at about a fresh one's footprint (seen: 99 MB -> 99 MB, 2 s of the
-            // VM's CPU, again and again after every `docker run --rm` on a VM that had just booted).
-            let fresh = u64::from(engine.config.memory_mb) / 20;
-            let held = engine.vmm.status().map_or(0, |s| s.footprint_bytes >> 20);
-            if quiet && held > fresh + 48 {
+            // VM's CPU, again and again after every `docker run --rm` on a VM that had just booted), nor from one
+            // whose pages are all in the Mac's RAM: the balloon frees only those macOS has compressed (seen:
+            // 316 MB -> 317 MB after a postgres, 1 Dec), and it would empty the guest's page cache for nothing.
+            if quiet && super::reclaim::worth_reclaiming(engine.vmm.status(), &engine.config) {
                 engine.reclaim(super::reclaim::FLOOR_MB, false);
             }
+        });
+    }
+
+    /// `Config::sleep_heavy_ms`: once the VM has been idle that long, a heavy one sleeps.
+    fn schedule_heavy_sleep(self: &Arc<Self>) {
+        let (Some(after), Some(deadline)) = (self.config.sleep_heavy_ms, self.lock().vm.deadline()) else {
+            return;
+        };
+        let engine = Arc::clone(self);
+        self.timers.after(Duration::from_millis(after), move || {
+            engine.sleep_if_heavy(deadline)
         });
     }
 
     pub(crate) fn schedule_vm_tick(self: &Arc<Self>) {
         if self.lock().vm.holds() == 0 {
             self.schedule_reclaim();
+            self.schedule_heavy_sleep();
         }
         let Some(at) = self.lock().vm.deadline() else {
             return;
@@ -347,7 +375,7 @@ impl<F: Fs> Engine<F> {
 
     /// Carries out the policy's `Stop`: the agent's connection is closed, the helper asks the agent to shut
     /// down and stops the VM, and the policy is told.
-    fn stop_vm(self: &Arc<Self>) -> Result<(), Fault> {
+    pub(crate) fn stop_vm(self: &Arc<Self>) -> Result<(), Fault> {
         let _one = self
             .waking
             .lock()
@@ -571,5 +599,25 @@ impl<F: Fs> Engine<F> {
             id.get(..12).unwrap_or(id),
             now_ms()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::clock_stale;
+
+    /// The guest's clock is set again before a start only when the Mac may have slept or its clock moved: not
+    /// after an idle spell as such (which cost every start after 10 s of idle one agent round trip).
+    #[test]
+    fn the_clock_is_set_again_only_when_the_mac_slept_or_its_clock_moved() {
+        let s = Duration::from_secs;
+        assert!(!clock_stale(s(30), Some(s(30))), "30 s idle, no sleep");
+        assert!(!clock_stale(s(300), Some(s(300) + Duration::from_millis(200))), "5 min, a little jitter");
+        assert!(clock_stale(s(30), Some(s(3630))), "the Mac slept an hour");
+        assert!(clock_stale(s(30), Some(s(20))), "the Mac's clock was stepped back");
+        assert!(clock_stale(s(30), None), "the wall clock went back past the setting");
+        assert!(clock_stale(s(601), Some(s(601))), "set ten minutes ago");
     }
 }

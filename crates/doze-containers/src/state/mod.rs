@@ -197,7 +197,9 @@ impl<F: Fs> Store<F> {
     /// # Errors
     /// The disk refuses.
     pub fn save_volumes(&self) -> io::Result<()> {
-        save(&self.fs, &self.root.join("volumes.json"), &self.volumes)
+        let kept: BTreeMap<&String, &VolumeRecord> =
+            self.volumes.iter().filter(|(_, v)| !v.ephemeral).collect();
+        save(&self.fs, &self.root.join("volumes.json"), &kept)
     }
 
     /// Writes the networks.

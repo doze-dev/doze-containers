@@ -200,6 +200,10 @@ impl<F: Fs> Engine<F> {
             .put_container(record.clone(), durable)
             .map_err(host)?;
         for name in &anonymous {
+            if record.auto_remove {
+                super::volumes::remember_brief(&mut inner, name);
+                continue;
+            }
             super::volumes::remember(&mut inner, name).map_err(host)?;
             if let Some(volume) = inner.store.volumes.get_mut(name) {
                 volume.anonymous = true;

@@ -74,7 +74,29 @@ fn resource(limit: &Ulimit) -> Option<Resource> {
     })
 }
 
+/// The open-file limit the agent was started with: what a container's process has unless its plan says otherwise.
+static STARTED_WITH: std::sync::OnceLock<Rlimit> = std::sync::OnceLock::new();
+
+/// Lets the agent itself hold many descriptors: the kernel gives process 1 1,024, and every connection the agent
+/// carries for a published port holds two. Containers are put back to the limit it started with.
+pub(crate) fn raise_own_descriptors() {
+    let started = rustix::process::getrlimit(Resource::Nofile);
+    if STARTED_WITH.set(started).is_ok() {
+        let many = Rlimit {
+            current: Some(1 << 20),
+            maximum: Some(1 << 20),
+        };
+        if let Err(e) = setrlimit(Resource::Nofile, many) {
+            crate::linux::log(&format!("cannot raise the agent's open-file limit: {e}"));
+        }
+    }
+}
+
 fn limits(limits: &[Ulimit]) -> Result<(), ChildError> {
+    if let Some(started) = STARTED_WITH.get() {
+        setrlimit(Resource::Nofile, *started)
+            .map_err(|e| refused("setting the open-file limit back", e))?;
+    }
     for limit in limits {
         let what = format!("setting ulimit {}", limit.name);
         let resource = resource(limit).ok_or_else(|| ChildError::other(&what, "no such limit"))?;

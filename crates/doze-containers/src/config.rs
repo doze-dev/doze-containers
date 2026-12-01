@@ -42,6 +42,14 @@ pub struct Config {
     pub balloon_continuous: bool,
     /// How often the continuous balloon looks.
     pub balloon_tick_ms: u64,
+    /// How often a VM with nothing running is looked at for memory a balloon cycle would give back (the guest's
+    /// pages macOS has compressed: `engine/reclaim.rs`). Only while `reclaim_idle_ms` is set.
+    pub reclaim_check_ms: u64,
+    /// The VM is put to sleep once nothing has run in it for this long and it still holds this much more than a
+    /// fresh VM would (`HEAVY_MB` in `engine/reclaim.rs`): the only way to give a Mac with
+    /// free memory back the pages a heavy workload touched. `None` (the default) keeps the warm window as it is;
+    /// the next start after such a sleep is a cold one.
+    pub sleep_heavy_ms: Option<u64>,
 }
 
 impl Config {
@@ -66,6 +74,8 @@ impl Config {
             heartbeat_ms: None,
             balloon_continuous: false,
             balloon_tick_ms: 5000,
+            reclaim_check_ms: 30_000,
+            sleep_heavy_ms: None,
         }
     }
 

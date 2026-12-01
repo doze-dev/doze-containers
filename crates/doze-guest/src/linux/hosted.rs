@@ -74,6 +74,7 @@ pub(crate) fn hosted(args: &[String]) -> ExitCode {
         block_layers: false,
         control,
         streams,
+        dial: None,
         data,
         uplink,
     };

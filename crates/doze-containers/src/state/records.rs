@@ -173,6 +173,12 @@ pub struct VolumeRecord {
     /// first start that mounts it.
     #[serde(default)]
     pub in_guest: bool,
+    /// An anonymous volume of a `--rm` container: it goes with its container, so, like that container's own
+    /// record, it is not written to `volumes.json` (three flushes of about 8 ms each on every `docker run --rm` of
+    /// an image with a `VOLUME`, postgres among them: at create, at start, at removal). A power cut may lose its
+    /// record, and only with the container that would have removed it.
+    #[serde(skip)]
+    pub ephemeral: bool,
 }
 
 /// One network, in name: the guest's networking is not wired to the engine yet.

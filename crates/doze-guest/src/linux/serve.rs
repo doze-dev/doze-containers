@@ -15,7 +15,7 @@ use rustix::system::{RebootCommand, reboot};
 
 use crate::agent::Agent;
 use crate::ids::Layout;
-use crate::link::{CONTROL_PORT, Link, MAX_HELLO, STREAM_PORT, stream_hello};
+use crate::link::{CONTROL_PORT, DIAL_PORT, Link, MAX_HELLO, STREAM_PORT, stream_hello};
 use crate::linux::archive::Transfers;
 use crate::linux::channel::Channel;
 use crate::linux::conn::{Conn, Listener};
@@ -213,12 +213,38 @@ fn stream(
     }
 }
 
-/// Takes stream connections for as long as there are any, each on a thread of its own.
-fn accept_streams(mut streams: Listener, registry: Registry, held: (Dials, Sockets, Transfers)) {
+/// Takes stream connections (and dial-port ones) for as long as there are any, each on a thread of its own.
+fn accept_streams(
+    (mut streams, dial): (Listener, Option<Listener>),
+    registry: Registry,
+    held: (Dials, Sockets, Transfers),
+) {
+    if let Some(port) = dial {
+        accept_dials(port, held.0.clone());
+    }
     std::thread::spawn(move || {
         while let Ok(Some((_, conn))) = streams.accept() {
             let (registry, (dials, sockets, transfers)) = (registry.clone(), held.clone());
             std::thread::spawn(move || stream(conn, &registry, &dials, &sockets, &transfers));
+        }
+    });
+}
+
+/// Takes dial-port connections, each on a thread of its own (it copies for as long as the connection lasts).
+fn accept_dials(mut port: Listener, dials: Dials) {
+    std::thread::spawn(move || {
+        loop {
+            match port.accept() {
+                Ok(Some((_, conn))) => {
+                    let dials = dials.clone();
+                    let _ = std::thread::Builder::new()
+                        .stack_size(256 * 1024)
+                        .spawn(move || crate::linux::net::serve_dial_port(conn, &dials));
+                }
+                Ok(None) => return,
+                // Out of descriptors or memory, or a connection gone before it was taken: the port stays.
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
         }
     });
 }
@@ -231,6 +257,8 @@ pub(crate) struct Setup {
     pub(crate) block_layers: bool,
     pub(crate) control: Listener,
     pub(crate) streams: Listener,
+    /// The dial port (the VM), or none.
+    pub(crate) dial: Option<Listener>,
     /// The data disk: where it is mounted, none, or why the one that is there was refused.
     pub(crate) data: Result<Option<PathBuf>, Fault>,
     /// The VM's own network interface; on a Linux host, nothing (the host has its own).
@@ -275,6 +303,7 @@ pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
         block_layers,
         mut control,
         streams,
+        dial,
         data,
         uplink,
     } = setup;
@@ -306,7 +335,7 @@ pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
         let (shared, channel) = (shared.clone(), channel.clone());
         std::thread::spawn(move || reaper(&shared, &channel, &woken));
     }
-    accept_streams(streams, registry, (dials, sockets, transfers));
+    accept_streams((streams, dial), registry, (dials, sockets, transfers));
     loop {
         let (reader, writer) = match control.accept() {
             Ok(Some(conn)) => conn,
@@ -365,6 +394,7 @@ pub(crate) fn pid1() -> ExitCode {
         log(&format!("cannot set the system up: {why}"));
         power_off();
     }
+    crate::linux::creds::raise_own_descriptors();
     let uplink = crate::linux::uplink::start();
     // Images for another architecture, if the host shared a translator; `ready` says how it went.
     let began = std::time::Instant::now();
@@ -401,6 +431,8 @@ pub(crate) fn pid1() -> ExitCode {
         block_layers: true,
         control,
         streams,
+        // Without it the engine carries published ports by the other roads.
+        dial: listen(DIAL_PORT, "published ports").ok(),
         data: crate::linux::datadisk::mount_disk(),
         uplink,
     };

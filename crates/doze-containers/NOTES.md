@@ -1252,3 +1252,284 @@ daemon and helper at nice 0, one VM start per 10 s. Load 2.3 to 3.6 (17:29-18:38
     it costs a cold start (~260 ms) for every start after 60 s idle, which is the owner's trade.
 - Not started: 4 (the engine part after 30 s idle), 5 (the first postgres run at n = 10), 6 (one sleeping-container
   first byte timed out).
+
+## 1 Dec: the classic builder (`POST /build` without BuildKit)
+
+Why: the final head-to-head's `build-legacy` (`DOCKER_BUILDKIT=0 docker build` of `s2/api`) failed here and passed
+on Kiri and Podman. buildx with the docker-container driver stays the recommended road.
+
+**Built** (`src/build/classic/`, routed from `docker/mod.rs`): Moby's classic builder with what the engine has.
+- Our own Dockerfile parser (`dockerfile.rs`): parser directives (`escape`, `syntax`, `check`), continuations with
+  the escape character, comments and empty lines inside a continued instruction (with Moby's warning), flags,
+  JSON and shell forms, every instruction's argument checks in Moby's words, "unknown instruction: FOO (did you
+  mean FROM?)". 429 Dockerfiles found on this Mac (Go module cache) read; the 27 that do not are heredocs (refused
+  by name), BuildKit-only flags (`ADD --checksum`), files that are not Dockerfiles, and one broken for BuildKit too.
+- The shell lexer (`words.rs`): `$V`, `${V}`, `:-`, `-`, `:+`, `+`, `:?`, `#`, `##`, `%`, `%%`, quotes, escapes, word
+  splitting for EXPOSE. `.dockerignore` and `filepath.Match` (`ignore.rs`), Moby's `patternmatcher` rules.
+- Instructions: FROM (stages, `AS`, `--platform`, scratch, a previous stage, the ONBUILD triggers of the base), ARG
+  before and after FROM (meta args, defaults, `buildargs`, the unused-args warning; BuildKit's platform args are
+  given too), ENV, LABEL, WORKDIR (its directory made as a layer), USER, RUN (shell and exec form, SHELL), CMD,
+  ENTRYPOINT (resets a CMD of the base), EXPOSE, VOLUME, STOPSIGNAL, HEALTHCHECK, ONBUILD, MAINTAINER, SHELL, COPY
+  and ADD (context, `--from=<stage|index|image>`, `--chown` with names from the image's `/etc/passwd` and
+  `/etc/group`, `--chmod`, wildcards, a local tar, tar.gz or tar.zst unpacked by ADD), the query's `labels` as LABEL
+  steps, `target`, `nocache`, `pull`, `rm`, `forcerm`, `q`, `platform`, `networkmode`, `buildargs`.
+- RUN is a container (create, attach, start, wait, `docker commit`'s layer); COPY, ADD and WORKDIR make their layer on
+  the Mac (`copy.rs`) from a tree of the image read from its layers (`tree.rs`, whiteouts and opaque directories as
+  overlayfs has them, symlinks followed inside the root), so `FROM scratch` stages need no container.
+- Each step is an image named `doze-build-cache@<manifest>`: hidden from `docker images` (shown with `-a`), named
+  `<none>` for clients. The cache (`cache.rs`, `state/build-cache.json`, unflushed) keys a step as Moby does: the
+  parent image and the `#(nop)` line, the `|N args` and argv of a RUN, `COPY file:<checksum> in <dest>`.
+- Beyond Moby's classic builder, which refuses them: `RUN --mount=type=cache|tmpfs` (a tmpfs for the step),
+  `type=secret|ssh` (left out; `required=true` fails: the legacy API carries no secrets), `RUN --network`,
+  `COPY --chmod`. That is what makes the battery's `s2/api` build (Moby's says "the --mount option requires
+  BuildKit").
+
+**Refused by name:** heredocs (Moby's classic builder swallows the body without running it), ADD of a URL or git,
+`RUN --mount=type=bind`, a remote context, bzip2 and xz archives in ADD, `version=2` (BuildKit: buildx).
+
+**Checked against Colima's Moby 29.5.2** (raw `/build` answers with ids masked, `docker image inspect`, `docker
+history --no-trunc`, and `stat` of every copied path in a container): a 26-step multi-stage build (scratch stage,
+ONBUILD trigger, ARG/ENV interplay, relative WORKDIRs, `COPY --from` a stage, wildcards, a multi-source COPY, ADD
+tar.gz, a symlink source, `COPY .`, `target`, query labels, an unused build-arg): **the stream is the same line for
+line**, but for RUN output, which Moby sends in read-sized chunks and we in lines; **config, history and every
+file's mode and owner are the same** (directory sizes differ: EROFS against ext4). A 22-step build (oracle 1,
+`--chown`, HEALTHCHECK, ONBUILD, SHELL, VOLUME): the same once `COPY --from` kept the source's owners as Moby does.
+Errors: a failing RUN (message and code), a missing COPY source, an unknown instruction: the same.
+
+**Measured** (04:20-04:25, load 2.5 to 3.4, release build, daemon at nice 0; ms, CLI `-q`):
+
+| build | Doze | Colima's Moby |
+|---|---|---|
+| `s2/api` cached, 5 runs | 159 (first, a changed COPY key), 37, 36, 37, 36 | fails (`--mount`) |
+| the 26-step build cached, 5 runs | 35, 34, 36, 35, 35 | 529, 120, 120, 135, 124 |
+| the 26-step build `--no-cache`, 3 runs | 941, 1033, 1033 | 1394, 1387, 1432 |
+| `s2/api` `--no-cache` (apk add curl), 3 runs | 2733, 2295, 2242 | fails |
+
+- h2h's battery step `build-legacy`, run with the battery's own functions: **pass**. `engine/battery.sh`'s step is now
+  the same build and a run of the image.
+- `DOCKER_BUILDKIT=0 docker compose build` (args, the label Compose adds): 0.28 s, then 0.05 s cached; the image runs.
+  The S2 project's `compose.yaml` + `build.yaml` builds `api` with the classic builder.
+- A static C binary built in one stage and copied into `FROM scratch`, `USER 65534`: runs. `-f` outside the context,
+  `--network none`: as Moby. A client that leaves (Ctrl-C) mid-RUN: the container is killed and removed.
+
+**Still unlike Moby:**
+- `docker rmi` of a built image only untags it: the image stays as a (hidden) cache entry; Moby deletes it and its
+  untagged parents. `docker image prune -a` takes them. `docker builder prune` is not routed.
+- Metadata steps print `Running in <id>` with an id no container has (Moby makes and removes a container for each).
+- RUN output comes in lines, not in Moby's read-sized chunks (the same text).
+- `created` is UTC; Moby writes the daemon's local offset. Image ids are config digests, as Moby's graph-driver
+  store has them (its containerd store uses manifest digests).
+- The context is held in memory (at most 4 GiB). `COPY --from` reads the files it needs from the layers on the Mac.
+- `.dockerignore` is applied by the engine too (the CLI and Compose apply it before they send; Moby's daemon only
+  takes out the Dockerfile and `.dockerignore` when they are listed).
+- Not checked: Windows-style escape builds run for real; `--platform` builds of `linux/amd64` stages (Rosetta);
+  very large contexts; `ONBUILD` triggers that COPY.
+- Seen on the way, not the builder: `docker run -u 0 alpine id` lists group 0 once among the supplementary groups;
+  Moby lists it twice.
+
+
+## 1 Dec, 04:05-05:35: published ports no longer collapse (the dial port)
+
+**The cause, measured (no root; `spikes/e0-containers/engine/portstress.py` and `natdiag.py`: `burst`, `cap`
+(connections until 40 fail), `watch` (20 every 5 s), `linger0`; `sidebyside.py` runs Doze and Kiri interleaved).** Before the change, h2h's `_rps` through our port: 10,351 / 10,497 / 10,475 / 10,371 / 10,192,
+then 158 / 74 / 1,374 / 391 / 1,021 req/s, worst connection 10.2 s. The relay's connections to the VM's address
+then stopped being answered: each waited out `connect_vm`'s 200 ms and went by the old `dial` road.
+- **It is the Mac, not us and not the guest.** Straight to the VM's address (no daemon), 8 at once, the
+  9,957th connection in 3.2 s was the first to fail (first failure after 8,432 on another try); after 30 s,
+  connections went through again. The guest's conntrack table was at 8,352 of 65,536. Our descriptors and
+  threads did not grow.
+- **Not TIME_WAIT on the Mac.** With HTTP/1.0 the Mac held 0 sockets in TIME_WAIT during the collapse (nginx closes
+  first). Closing with a reset instead (`SO_LINGER 0`, the Mac never in TIME_WAIT): the same limit (9,880), and the
+  way open again after ~10 s instead of ~30 s. So the Mac's being the active closer does not matter; how a
+  connection closes changes only how long its entry stays.
+- That is a table of about 10,000 flows for the whole Mac, each kept ~30 s after a FIN (~10 s after a reset):
+  the packet filter's state table, as Kiri's source also says. Its holding time here is shorter than the 90 s
+  Kiri assumes. `pfctl -si` (root) was not run.
+- **The NAT road cannot carry thousands a second for long, whatever is done on our side**: at 9,000 a second the
+  table is full in a little over a second.
+
+**Why the old `dial` road ran at 194-197 req/s: not its cost, a lost half-close.** Through a vsock connection,
+Virtualization.framework now and then does not pass the guest's half-close on to the host: the response arrives
+whole, then nothing, and an HTTP/1.0 client that reads to the end waits (1 connection in 2,000 to 4,000; 10 s
+each with h2h's timeout, so a run of 2,000 took 10 s: "194 req/s"). Seen in the guest: the response and the
+half-close written in 0.5 ms; on the Mac: the bytes, then the end only when the client gave up. A Python relay of
+the same shape showed it too. Kiri's source frames its replies for the same reason (`RELAY_FRAMED_PORT`).
+And `VZVirtioSocketConnection.close()` while the descriptor is in use breaks the connection now and then.
+
+**The change.**
+- **The helper hands vsock connections over** (`vmm.swift`, `DIR/vsock.sock`): "PORT COUNT" lines ask for
+  connections; each comes back as its descriptor (SCM_RIGHTS) with a number; "c NUMBER" says one is done with,
+  and only then does the helper close the framework's object (100 ms later). Nothing of the helper is on the
+  bytes' path. Measured: 26,800 hand-overs a second with 32 asked at once, 9,700 one at a time. The helper's
+  open-file limit is raised to 65,536.
+- **The agent's dial port** (vsock 10242; `doze-guest/src/linux/net/dialport.rs`; protocol
+  `guest::PortDial`, `frames`): a connection is a run of sessions. Each opens with a `PortDial` line (container,
+  port, optional `wait_ms`); the agent connects to the address the last `firewall` policy publishes for that pair
+  and nothing else (`link::dial_targets`), answers one byte, and both directions are length-prefixed frames, each
+  ended by an empty frame: the end no longer depends on the framework's half-close. Then the next line on the same
+  connection. No request on the control connection per connection, no agent lock, no ticket.
+- **The engine** (`handover.rs`, `engine/ports.rs`): keeps a few connections made ahead (8 asked when fewer
+  than 8 idle), sends the line with the client's bytes that are already there in one write, and gives the
+  connection back after a whole session (at most 64 idle). A woken container's first connection is a session
+  with `wait_ms` 30 s (the old `dial` road is now only for an agent or helper without the port).
+- **Roads** (`ports.rs`, `Road`): NAT for a connection the container has alone (nothing else being carried to
+  it), within a budget of 512 at once then 32 a second (as Kiri), paused 10 s after two NAT connections in a row
+  got no answer; everything else by the dial port. `DOZE_PORTS_ROAD=nat|vsock` for measurements.
+- The NAT relay reads up to 4 MiB at once (64 KiB, doubled while reads fill it): 1 GiB 6,885 -> 8,672 MB/s.
+- The agent raises its own open-file limit to 1,048,576 (process 1 gets 1,024; each carried connection holds
+  two); a container's process is put back to the limit the agent started with unless its plan sets one. The old
+  `dial` copy no longer duplicates its two descriptors.
+- `spikes/e0-containers/guest-boot/boot.swift` exposes the dial port as `dial.sock`; `vmtest dial-port` is new.
+
+**Costs per connection** (CPU, 10,000 or 20,000 connections): new vsock connection per request: daemon 144 us,
+helper 143 us, VM process 383 us; sessions reused: daemon 123 us, helper 6 us, VM process 278 us; NAT road:
+daemon 204 us, VM process 196 us. The vsock device carries at most ~1.2 GB/s in all (1, 2 and 4 downloads at once:
+1,124, 1,182 and 1,228 MB/s together; larger socket buffers on our end change nothing): bulk is NAT's.
+
+**Measured after** (load 2.0 to 3.3; daemon and helper at nice 0; h2h's own functions):
+
+| | before | after |
+|---|---|---|
+| `_rps` x 10 back to back (`portstress.py 10`) | 9,104 / 9,111 / 9,038 / 9,122 then 1,916 / 91 / 112 / 485 (h2h, 10 s stalls) | 9,578 / 9,751 / 9,505 / 9,686 / 9,620 / 9,402 / 9,655 / 9,914 / 9,642 / 9,066, no stall |
+| `_rps` x 25 = 50,000 connections | collapses at ~10,000 | 8,995 to 9,996, median ~9,790, no stall, no failure; daemon fds 44 and threads 10 throughout; 0 TIME_WAIT |
+| interleaved with Kiri 0.2.2, run by run (`sidebyside.py`) | | Doze 9,882 9,753 9,860 9,736 9,815 9,704 9,886 9,685 8,826 9,850 (median 9,784); Kiri 9,199 9,379 9,212 8,878 9,242 8,451 9,171 9,267 8,986 9,144 (median 9,185) |
+| 1 GiB download, 10 | 6,756 (h2h), 6,885 here | 8,483 median, worst 8,244 (Kiri in the same minutes: 7,832, worst 2,360) |
+| first byte, 100 | 0.32 ms (h2h), 0.217 here | 0.192 (dial port) to 0.234 (NAT, a lone connection); Kiri 0.243 alongside |
+| ab, 10,000 a connection each, 8 at once | | dial port 13,000-13,700/s; NAT 13,800-14,600/s (3,000 only) |
+
+- With h2h's client the rate is the client's: straight to the VM's address (no relay at all) gives 11,700 where
+  the dial port gives 10,700-11,100 with the same client. Under load spikes a run can fall under 9,147; Kiri
+  fell to 8,451 in the same minutes.
+- Last run of the final build (05:43, load 3.5 to 4.4): `portstress.py 10` 9,648 / 9,609 / 9,640 / 9,425 /
+  9,623 / 9,596 / 9,790 / 9,175 / 9,612 / 9,787; 1 GiB x 10: 7,388 (the first, as Kiri's first) then 8,274 to
+  8,617, median 8,479; first byte median 0.184 ms, worst 0.284.
+- **A socket only in flight can be flushed by macOS.** With a stand-in helper that closed its copy of a socket
+  right after sending it (SCM_RIGHTS), and Unix sockets opened and closed on other threads, the receiver's copy
+  now and then read its end at once and its peer's writes failed (EPIPE): macOS's collector of descriptors in
+  flight. The real helper keeps the framework's descriptor until it is told the connection is done with, so
+  the socket is never only in flight; the stand-in now does the same (with the churn: 12 of 12 runs passed;
+  before, 3 to 5 runs in 10 failed).
+
+**Tests.** `cargo test -p doze-containers -p doze-guest -p doze-containers-proto`: all pass (engine 115 + 2
+ignored: new `handover::tests` x 2, `ports::tests` x 3; guest 189 with `link::tests` x 2 new; proto wire golden
+tests for `PortDial` and the frames). VM tests with this tree's agent and harness (`DOZE_OUT` a copy): `dial-port`
+8/8 (sessions, 20 on one connection, refusals, 800 sessions on 200 connections 8 at once, a waiting session),
+`dial-wait` 4/4, `net-udp` 13/13, `net` 74/74, `dial-soak` (30 transfers) no stall.
+
+**Left.**
+- The helper's own copying bridge (control and stream ports) and the old `dial` road still rely on the framework's
+  half-close; `exec` and `attach` streams could meet the same lost end.
+- A thread is spawned per connection on both sides (two in the daemon, one per session in the agent); a pool
+  would save ~10 us each (measured: spawn+join 12.5 us, hand-off to a waiting thread 2.9 us).
+- The agent's stream port's accept loop still ends at its first accept error (the dial port's does not).
+- The budget's 32 a second is Kiri's, for a 90 s hold; here the hold measured ~30 s.
+- `out/assets` has this tree's helper (with the memory work's uncommitted `memoryOf` too) and agent
+  (`out/agent.rev`).
+
+## 1 Dec, 04:00-06:30: memory back to the Mac, the start after idle, postgres's first run, the sleeping container
+
+Own instance `/tmp/dzm-501` (data `~/.doze-engine-dev/dzm`), daemon and helper at nice 0, load 2 to 4.
+
+**1. Memory after a heavy workload: cause found; returned only by a sleep, which stays the owner's choice.**
+- Cause (details and evidence: `spikes/e0-containers/engine/memory/REPORT.md`, "1 Dec"): Virtualization.framework
+  frees a ballooned page only if macOS has compressed or swapped it out. On a Mac with free memory the VM's pages
+  are resident and the balloon returns nothing (316 -> 317 MB). On 29 Nov the Mac was deep in swap, so they were
+  compressed and the balloon looked like it worked. Shown: 800 MB compressed, then a balloon: 896 -> 97 MB in 1 s.
+  Not the helper's Rosetta, bind share or network, not the agent, not the kernel. Kiri is the same (1,838 MB flat).
+- Changed: the helper reports the VM's footprint and resident size and the Mac's pressure; a balloon cycle runs
+  only for at least 32 MB that macOS has compressed (after the last container, and every 30 s while idle); the Mac's
+  pressure feeds the warm window (warn: a quarter, critical: sleep now; the policy had it, nothing fed it).
+- **For the owner:** `--sleep-heavy-secs N` (off by default) puts an idle VM to sleep after N s when it holds more
+  than a fresh VM + 128 MB. `afterpg.py` with 50: 283 MB at 0-30 s, asleep (0 MB) at 60 and 120 s; the next start
+  is cold (200-220 ms instead of 15). Light use (alpine runs) stays warm, so "after 300 s idle" keeps its 37 ms.
+  This is the only way found to match Kiri's 11 MB at 60-120 s on a Mac with free memory.
+
+**2. Start after 30 s idle (engine part 12.3 ms against Kiri's 6.1).**
+- Measured (`bench.py --gap 30`, proxied, n = 10 each): before 11.9 ms. The penalty is spread over every hop
+  (each agent round trip 1.5-2x its warm time) and is bimodal with the whole Mac: in runs where the docker CLI
+  itself launches in ~9 ms the engine part is 8.5 ms; where the CLI takes ~20 ms it is 12-15 ms. Kiri's 6.1 was
+  in the slow state; it has fewer cross-process hops (VZ in its daemon).
+- Changed: the guest's clock is no longer set before every start more than 10 s after the last setting, only when
+  the Mac's wall clock ran away from the monotonic one (the Mac slept or its clock was stepped) or after 10 minutes
+  (`clock_stale`). One agent round trip off every start after idle: 11.9 -> ~11.2 ms median.
+- Tried and not kept: setting the clock ahead on the client's first connection ("prewarm": 13.8 ms, no gain:
+  the ops after it were still slow); the 1 s heartbeat (`--heartbeat-ms 1000`: 12.8 ms, no gain).
+- Not done, needs the vsock code (another agent's): the control connection still goes daemon -> helper copy
+  threads -> vsock. Handing it to the daemon as a descriptor (as the dial port's sessions now are) removes two
+  thread wake-ups per agent op, which is where the after-idle time is.
+
+**3. postgres:16 `postgres --version` after a pull (68 ms against Kiri's 45, n = 3).** At n = 10, proxied:
+- Before: first 79.1 ms (engine 60.5), second 60.7 ms (engine 51.6). Not the first mount: prepare is 2.8 ms
+  first, 1.4 ms after. The cost was three full flushes of `volumes.json` (~8 ms each) for the image's `VOLUME`:
+  the anonymous volume's record at create (create 9.8 ms against 0.6 for alpine), at start (`in_guest`), and at
+  the removal.
+- Changed: a `--rm` container's anonymous volumes are kept in memory only (`VolumeRecord::ephemeral`), like that
+  container's own record; one another container still mounts becomes durable at the removal.
+- After: first **61.1 ms** (engine 33.3, create 0.6), second **35.8 ms** (engine 26.9). What is left of the first
+  run's extra is the docker CLI's own cold launch after the pull (21 against 9 ms, Mac-side, the same for Kiri)
+  and ~6 ms of first reads of the new layers through virtio-fs.
+
+**4. "First byte, container asleep": one in 10 timed out. Diagnosed, not fixed (the code is the ports agent's).**
+- Reproduced with `asleep.py` (h2h's row: nginx with `dev.doze.sleep=3`, 10 s between requests, every request
+  a wake): 2 of 30, 1 of 16, 1 of 56, 1 of 39, 2 of 26 hung; 0 of 60 with the timestamping proxies on the hops
+  (timing-sensitive). One `ENOBUFS` on connect was the Mac's, not ours.
+- At each hang (sampled 5 s in, symbolized daemon): the connection is on the `join` road (agent `dial` with wait,
+  one stream). **nginx served the request** (its access log: `GET / 200 896` within 3 ms of its start). In the
+  guest the dialled connection to nginx is in `CLOSE_WAIT` with an empty receive queue: the agent read the
+  response and nginx's close. The helper's copy thread for that stream (guest -> daemon) is blocked in `read`:
+  nothing arrived from the guest. The daemon's relay waits on that stream. Other vsock traffic during the hang
+  (a `docker run`) does not release it: not a lost notification for the device.
+- So the response is lost between the agent's `copy` (guest `net/dial.rs`) and the vsock. The agent's copy loop
+  ends silently on a write error, and the hello on the same connection had arrived, so the likeliest cause is
+  the agent's write to its stream connection failing (its descriptor closed or reset under it) around the wake.
+- Next (for the ports agent, whose files these are): log write errors in `dial.rs`'s `copy`; check for a raw
+  descriptor closed twice around a container's start/exit; the new dial-port sessions (no per-connection helper
+  bridge) should be run through `asleep.py 120` before the per-connection road is dropped. `asleep.py` is in
+  `~/.doze-engine-dev/dzm/work/` (copied to `spikes/e0-containers/engine/memory/asleep.py`).
+
+**Files** (this pass): `engine/reclaim.rs`, `engine/vm.rs`, `engine/volumes.rs`, `engine/start.rs` (create),
+`engine/remove.rs` (forget_volumes), `state/mod.rs` + `state/records.rs` (`ephemeral`), `vmm.rs`, `config.rs`,
+`bin/daemon.rs` (`--sleep-heavy-secs`), `engine/mod.rs` (two fields), `vmm/vmm.swift` (memory section and the
+`status` answer only), tests `tests/memory.rs`, `tests/rm_volumes.rs`, `engine/vm.rs` (clock), `testkit.rs`
+(the fake helper's memory). Helper rebuilt from HEAD's `vmm.swift` plus this change into `out/assets/doze-vmm`
+(sha256/16 d6b40dd65f22f513; status gains fields, nothing else). Agent and kernel unchanged.
+
+
+## 1 Dec, 06:30-06:45: published ports after `docker restart`; wakes; the control connection handed over
+
+**`docker restart` left the port unreachable: two causes, both older than the dial port, which only stopped
+hiding them** (its fallback no longer goes by the agent's `dial` to the container's address).
+- **The firewall policy could end older than the state.** The old run's exit sent a policy without the
+  container's ports while the new run's start compared its policy with a record the exit's send had not
+  updated yet, found it unchanged, and sent nothing: the agent kept the policy without the ports (dial port:
+  "port 80 of <id> is not published"; DNAT gone too). Now one send at a time, from the look at the state to
+  the record (`engine/net.rs`, `firewall`). The exit also leaves the network before `stop` can return
+  (`exits.rs`: `ports_closing` covers `net_leave` too), so a restart's join cannot be undone by the old exit.
+  Test: `tests::net::a_restarted_container_stays_published_in_the_agents_policy_fifty_times` (the fake agent
+  now holds the policy it was sent and can take a while to apply one, `testkit.rs`); it failed at restart 0
+  before and passes after.
+- **The VM's neighbour table kept the old container's Ethernet address.** A restart gives the same address
+  and a new MAC; the container's gratuitous ARP is ignored by the VM's kernel within a second of the entry's
+  last confirmation (`locktime`), so the first connection went to the old MAC and timed out (every other
+  restart: 000 after 5.2 s; `ip neigh` showed the old MAC as REACHABLE). The agent now replaces the entry on
+  the bridge with the new MAC when it attaches or connects an interface (`rtnl::set_neighbour`, `Net::learn`;
+  test `a_neighbour_is_replaced_whole_and_left_stale`).
+- Real, fresh instance: `docker restart -t 1` x 50 with a curl after each: 50/50 (before: 36/50 with only the
+  first fix; without either the port did not answer again after the first restart); stop+start x 10: 10/10; `network connect`/`disconnect` x 10 with a
+  curl after each: 10/10; container asleep: 3/3 (25 ms); container and VM asleep (`engine stop`): 3/3 (210 ms);
+  a sleeping container restarted x 3: 3/3.
+
+**"First byte, container asleep" (the memory pass's item 4):** wakes now go by a dial-port session (framed, the
+end not left to the framework's half-close). `memory/asleep.py 60`: 60 of 60, median 25.8 ms, worst 47.1 ms
+(before, on the `dial` road: 1 or 2 hung in every 15 to 56).
+
+**The control connection is handed over** (`agent.rs`, `handover::Kept`): the helper makes it and hands its
+descriptor to the daemon, and keeps the framework's object until the daemon lets go; an older helper's bridge is
+used otherwise. Lines only and no half-close, so the lost half-close does not touch it. Measured (`spikes/e0-containers/engine/ctlrtt.py`: `list` requests one at a time, 3 rounds each): back to back 34-35 us against 34-47
+through the bridge; with 250 ms between requests (the threads gone cold) 395-407 us against 437-455.
+Warm `docker run --rm alpine true` 13.5 ms median of 10 (load 2.3).
+
+After all of it (06:43, load 2.3): `portstress.py 10` 9,714 / 9,639 / 9,655 / 9,791 / 9,921 / 9,269 / 9,672 /
+9,458 / 9,641 / 9,567; 1 GiB x 5 7,023 (first) then 8,694 / 8,786 / 8,432 / 8,404; first byte 0.227 ms median.
+Agent rebuilt into `out/assets` and `out/` (`out/agent.rev`); the helper there (06:18, from the working tree) is
+unchanged by this pass.

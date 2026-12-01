@@ -390,6 +390,58 @@ fn a_port_published_on_every_address_answers_on_ipv6_too() {
 /// A restart of a container with a published port binds the port again at once: its listener must be gone first.
 /// (`docker restart -t 2` failed 9 times in 20 with "failed to bind host port": the old listener's thread had not
 /// let its socket go yet.)
+/// Whether the firewall policy the agent holds publishes `port` of `id`: what the agent's dial port connects to,
+/// and its DNAT.
+fn policy_publishes(world: &World, id: &str, port: u16) -> bool {
+    world.state.lock().unwrap().firewall.as_ref().is_some_and(|p| {
+        p.published
+            .iter()
+            .any(|b| b.container == id && b.container_port == port)
+    })
+}
+
+#[test]
+fn a_restarted_container_stays_published_in_the_agents_policy_fifty_times() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    // A policy takes the agent a moment to apply, as it does in the VM (nftables): a send in flight is seen.
+    world.state.lock().unwrap().firewall_ms = 20;
+    let port = free_port();
+    let id = on(
+        &engine,
+        "policy",
+        NetworkMode::Bridge,
+        &format!("{port}:80"),
+        Sleep::Default,
+    );
+    assert!(policy_publishes(&world, &id, 80));
+    for n in 0..50 {
+        engine
+            .restart(&id, Some(0))
+            .unwrap_or_else(|f| panic!("restart {n}: {}", f.message));
+        // The old process's exit may still be being handled: it must not take the new run's ports away.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(
+            policy_publishes(&world, &id, 80),
+            "restart {n}: the policy no longer publishes the port"
+        );
+        assert_eq!(ask(port).unwrap(), b"pong", "restart {n}: the port answers");
+    }
+    // A stop and a start, ten times: the same.
+    for n in 0..10 {
+        engine
+            .stop(&id, Some(0))
+            .unwrap_or_else(|f| panic!("stop {n}: {}", f.message));
+        engine
+            .start(&id)
+            .unwrap_or_else(|f| panic!("start {n}: {}", f.message));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(policy_publishes(&world, &id, 80), "stop and start {n}");
+    }
+}
+
 #[test]
 fn a_container_with_a_published_port_restarts_fifty_times() {
     let _one = PORTS

@@ -24,6 +24,8 @@ use crate::ids::check_ticket;
 pub const CONTROL_PORT: u32 = 10_240;
 /// The vsock port of stream connections.
 pub const STREAM_PORT: u32 = 10_241;
+/// The vsock port of connections to published ports, each opened with a `PortDial` line (the VM only).
+pub const DIAL_PORT: u32 = 10_242;
 
 /// Somewhere connections come from: a vsock port, a Unix socket, or (once) the agent's own standard streams.
 pub trait Link {
@@ -67,6 +69,40 @@ pub fn stream_hello(line: &[u8]) -> Result<StreamTicket, Fault> {
     })?;
     check_ticket(&ticket.0)?;
     Ok(ticket)
+}
+
+/// Where each published TCP port of each container is reached, for the dial port: the container's IPv4 address
+/// when the policy has one for it (the `::` binding of a port names the same container), else its IPv6 one.
+#[must_use]
+pub fn dial_targets(
+    published: &[doze_runspec::net::Published],
+) -> std::collections::HashMap<(String, u16), std::net::IpAddr> {
+    let mut targets = std::collections::HashMap::new();
+    for binding in published
+        .iter()
+        .filter(|b| b.protocol == doze_runspec::Protocol::Tcp)
+    {
+        let key = (binding.container.clone(), binding.container_port);
+        let better = targets
+            .get(&key)
+            .is_none_or(|held: &std::net::IpAddr| held.is_ipv6() && binding.container_ip.is_ipv4());
+        if better {
+            targets.insert(key, binding.container_ip);
+        }
+    }
+    targets
+}
+
+/// Splits what a dial-port connection has sent so far at the end of its first line: the line (without the
+/// newline) and the client's bytes after it. `None` while the line is not whole; a line longer than
+/// [`MAX_HELLO`] is given as it is, to be refused.
+#[must_use]
+pub fn dial_opening(held: &[u8]) -> Option<(&[u8], &[u8])> {
+    match held.iter().position(|b| *b == b'\n') {
+        Some(at) => Some((held.get(..at)?, held.get(at + 1..)?)),
+        None if held.len() > MAX_HELLO => Some((held, &[])),
+        None => None,
+    }
 }
 
 /// The most events held for an engine that is away. An exit is about a hundred bytes; this is a busy day.
@@ -143,6 +179,8 @@ impl Outbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use doze_runspec::Protocol;
+    use doze_runspec::net::Published;
 
     fn hello(text: &str) -> Result<StreamTicket, Fault> {
         stream_hello(text.as_bytes())
@@ -221,6 +259,49 @@ mod tests {
             [b"exit 3\n".to_vec(), b"exit 4\n".to_vec()]
         );
         assert_eq!(outbox.connect(), Vec::<Vec<u8>>::new());
+    }
+
+    fn published(container: &str, host_ip: &str, ip: &str, port: u16, protocol: Protocol) -> Published {
+        Published {
+            container: container.into(),
+            host_ip: host_ip.parse().unwrap(),
+            host_port: 8080,
+            protocol,
+            container_ip: ip.parse().unwrap(),
+            container_port: port,
+        }
+    }
+
+    #[test]
+    fn the_dial_port_reaches_what_the_policy_publishes_and_nothing_else() {
+        let policy = [
+            published("web", "::", "fd00::2", 80, Protocol::Tcp),
+            published("web", "0.0.0.0", "172.17.0.2", 80, Protocol::Tcp),
+            published("web", "0.0.0.0", "172.17.0.2", 53, Protocol::Udp),
+            published("db", "127.0.0.1", "172.17.0.3", 5432, Protocol::Tcp),
+            published("v6", "::", "fd00::4", 81, Protocol::Tcp),
+        ];
+        let targets = dial_targets(&policy);
+        assert_eq!(targets.len(), 3);
+        let at = |c: &str, p: u16| targets.get(&(c.to_owned(), p)).map(ToString::to_string);
+        assert_eq!(at("web", 80).as_deref(), Some("172.17.0.2"), "IPv4 first, in any order");
+        assert_eq!(at("db", 5432).as_deref(), Some("172.17.0.3"));
+        assert_eq!(at("v6", 81).as_deref(), Some("fd00::4"));
+        assert_eq!(at("web", 53), None, "UDP is not dialled here");
+        assert_eq!(at("web", 443), None);
+        assert!(dial_targets(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_dial_port_line_is_split_from_the_clients_bytes() {
+        assert_eq!(dial_opening(b"{\"container\":\"w\""), None);
+        assert_eq!(
+            dial_opening(b"{}\nGET / HTTP/1.0\r\n"),
+            Some((&b"{}"[..], &b"GET / HTTP/1.0\r\n"[..]))
+        );
+        assert_eq!(dial_opening(b"{}\n"), Some((&b"{}"[..], &b""[..])));
+        let long = vec![b'x'; MAX_HELLO + 1];
+        assert_eq!(dial_opening(&long), Some((&long[..], &b""[..])));
     }
 
     #[test]

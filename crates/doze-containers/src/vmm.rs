@@ -29,6 +29,28 @@ pub struct VmStatus {
     pub footprint_bytes: u64,
     /// When the VM was started: milliseconds since the Unix epoch.
     pub started_ms: u64,
+    /// The footprint of the process that holds the guest's memory alone; 0 from a helper that does not say.
+    pub vm_footprint_bytes: u64,
+    /// That process's resident size; 0 from a helper that does not say.
+    pub vm_resident_bytes: u64,
+    /// The Mac's memory pressure (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical); 0 from a
+    /// helper that does not say.
+    pub pressure: u8,
+}
+
+impl VmStatus {
+    /// What a balloon cycle can give back to the Mac now, in MiB: the guest's pages that macOS has compressed or
+    /// swapped out (the footprint beyond the resident size). Virtualization.framework frees a ballooned page only if
+    /// it is not resident; one in RAM stays the VM's (`spikes/e0-containers/engine/memory/REPORT.md`, "1 Dec").
+    /// `None` from a helper that does not report it.
+    #[must_use]
+    pub fn returnable_mb(&self) -> Option<u64> {
+        (self.vm_resident_bytes > 0).then(|| {
+            self.vm_footprint_bytes
+                .saturating_sub(self.vm_resident_bytes)
+                >> 20
+        })
+    }
 }
 
 /// The VM's process, as the engine drives it.
@@ -276,6 +298,9 @@ impl Vmm for Helper {
             pid: u32::try_from(number("pid")).unwrap_or(0),
             footprint_bytes: number("footprint_bytes"),
             started_ms: number("started_ms"),
+            vm_footprint_bytes: number("vm_footprint_bytes"),
+            vm_resident_bytes: number("vm_resident_bytes"),
+            pressure: u8::try_from(number("pressure")).unwrap_or(0),
         })
     }
 

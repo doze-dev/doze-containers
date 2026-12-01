@@ -17,6 +17,7 @@
 //! ([`inside`]); the agent's other threads never leave their own.
 
 mod dial;
+mod dialport;
 mod dialudp;
 mod dialwait;
 mod dns;
@@ -36,6 +37,7 @@ use doze_runspec::net::{Cidr, DnsView, Interface, NetPlan, Policy, Route};
 use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 
 pub(crate) use dial::Dials;
+pub(crate) use dialport::serve as serve_dial_port;
 
 use crate::linux::nl::Rtnl;
 use crate::linux::{host, log, uplink};
@@ -234,6 +236,9 @@ impl Net {
             links::configure(&plan.interfaces, &plan.routes, &plan.sysctls)
         });
         configured.map_err(|e| net_fault(format!("configuring the network of {container}"), &e))?;
+        for interface in &plan.interfaces {
+            self.learn(interface);
+        }
         if let Some(view) = &plan.dns {
             let server =
                 dns::Server::start(attached.netns.as_fd(), view.clone(), self.uplink.clone());
@@ -244,6 +249,26 @@ impl Net {
         }
         self.containers.insert(container.to_owned(), attached);
         Ok(())
+    }
+
+    /// The VM's own neighbour table is told where the interface's addresses are now (its bridge, its Ethernet
+    /// address), replacing what it remembered of the last container that had them: without it, the first
+    /// connections to a container that `docker restart` gave the same address went to the old Ethernet
+    /// address for up to a second and were lost (every other restart's first request timed out). Best effort.
+    fn learn(&mut self, interface: &Interface) {
+        let bridge = self
+            .bridges
+            .values()
+            .find(|b| b.spec.bridge == interface.bridge)
+            .map(|b| b.index);
+        let (Some(bridge), Some(rtnl)) = (bridge, self.rtnl.as_mut()) else {
+            return;
+        };
+        for address in &interface.addresses {
+            let _ = rtnl.call(|seq| {
+                rtnl::set_neighbour(seq, bridge, address.address(), interface.mac.0)
+            });
+        }
     }
 
     /// The container's first process has ended: its DNS server stops and its namespace is let go of.
@@ -288,6 +313,7 @@ impl Net {
         });
         configured
             .map_err(|e| net_fault(format!("configuring {} in {container}", interface.name), &e))?;
+        self.learn(interface);
         if let Some(attached) = self.containers.get_mut(container) {
             attached.ports.insert(
                 interface.name.clone(),
@@ -356,6 +382,8 @@ impl Net {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        // The dial port follows the policy even if the kernel refused its rules: it does not go through them.
+        self.dials.publish(&policy.published);
         forward::apply(policy, &state)
     }
 

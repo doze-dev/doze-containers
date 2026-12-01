@@ -8,7 +8,8 @@
 //   DIR/vmm.lock            held (flock) for as long as this process lives: one helper per run directory
 //   DIR/vmm.sock            the admin channel: one JSON line in, one JSON line out, per connection
 //                             {"op":"status"}            -> {"ok":true,"state":"running","pid":N,"vm_pid":N,
-//                                                           "footprint_bytes":N,"started_ms":N,"deadline_ms":N|null}
+//                                                           "footprint_bytes":N,"started_ms":N,"deadline_ms":N|null,
+//                                                           "vm_footprint_bytes":N,"vm_resident_bytes":N,"pressure":N}
 //                             {"op":"stop","grace_ms":N} -> {"ok":true}  asks the agent to shut down (its own
 //                                                           connection to the control port), stops the VM hard
 //                                                           after the grace, then exits
@@ -21,6 +22,11 @@
 //                                                           `stopping` says a deadline had fired already
 //   DIR/agent-control.sock  the guest agent's vsock port 10240 (the guest protocol)
 //   DIR/agent-streams.sock  port 10241 (one connection per process's streams)
+//   DIR/vsock.sock          vsock connections handed over whole: a client writes "PORT COUNT\n" lines; for each
+//                           of the COUNT connections to the guest's PORT it reads `k` and the connection's
+//                           number (8 bytes, big-endian) with its descriptor (SCM_RIGHTS), or `x` alone (it
+//                           failed); "c NUMBER\n" says it is done with one. Nothing of this process stays on the
+//                           path of the bytes (the published ports' vsock road)
 //   DIR/console.log         the kernel's messages and the agent's log
 //
 // The VM: our kernel and the agent as its initramfs; DISK read-write with the serial `doze-data`; the directory
@@ -67,7 +73,7 @@ guard let run = options["--run"], let kernel = options["--kernel"], let initrd =
     FileHandle.standardError.write("usage: doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--cpus N] [--no-net]\n".data(using: .utf8)!)
     exit(64)
 }
-let sockets = ["vmm.sock", "agent-control.sock", "agent-streams.sock"].map { run + "/" + $0 }
+let sockets = ["vmm.sock", "agent-control.sock", "agent-streams.sock", "vsock.sock"].map { run + "/" + $0 }
 var owner = false
 func cleanup() { if owner { for path in sockets { unlink(path) } } }
 
@@ -160,12 +166,24 @@ func vmPid() -> pid_t? {
     return nil
 }
 /// What `footprint -p` reports for a process: its physical footprint.
-func footprintOf(_ pid: pid_t) -> UInt64 {
+func footprintOf(_ pid: pid_t) -> UInt64 { memoryOf(pid).footprint }
+/// A process's physical footprint and resident size (what `ps` shows as RSS). For the VM's process the difference
+/// is the guest's pages that macOS has compressed or swapped out: the only pages the balloon gives back to the Mac
+/// (Virtualization.framework frees a ballooned page that is compressed at once, and keeps one that is resident;
+/// spikes/e0-containers/engine/memory/REPORT.md, "1 Dec").
+func memoryOf(_ pid: pid_t) -> (footprint: UInt64, resident: UInt64) {
     var info = rusage_info_v4()
     let ok = withUnsafeMutablePointer(to: &info) {
         $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
     }
-    return ok == 0 ? info.ri_phys_footprint : 0
+    return ok == 0 ? (info.ri_phys_footprint, info.ri_resident_size) : (0, 0)
+}
+
+/// The Mac's memory pressure as macOS rates it: 1 normal, 2 warn, 4 critical (0: not known).
+func memoryPressure() -> Int {
+    var level: Int32 = 0
+    var size = MemoryLayout<Int32>.size
+    return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 ? Int(level) : 0
 }
 
 // ---- vsock ports as Unix sockets (as spikes/e0-containers/guest-boot/boot.swift) -----------------------------
@@ -254,6 +272,146 @@ func expose(_ port: UInt32, at path: String) {
                 if let connection = connection { bridge(client, connection) } else { close(client) }
             }
         }
+    }
+}
+
+// ---- vsock connections handed over whole ---------------------------------------------------------------------
+
+/// Sends `k` and the connection's number with `fd` as SCM_RIGHTS, or `x` alone (no descriptor).
+func sendDescriptor(_ socket: Int32, _ fd: Int32?, _ number: UInt64) -> Bool {
+    var bytes = [UInt8](repeating: 0, count: fd == nil ? 1 : 9)
+    bytes[0] = fd == nil ? UInt8(ascii: "x") : UInt8(ascii: "k")
+    if fd != nil { for i in 0..<8 { bytes[1 + i] = UInt8(truncatingIfNeeded: number >> (56 - 8 * UInt64(i))) } }
+    let control = UnsafeMutableRawPointer.allocate(byteCount: 16, alignment: 8)
+    defer { control.deallocate() }
+    return bytes.withUnsafeMutableBytes { raw -> Bool in
+        var iov = iovec(iov_base: raw.baseAddress, iov_len: raw.count)
+        return withUnsafeMutablePointer(to: &iov) { vector -> Bool in
+            var message = msghdr()
+            message.msg_iov = vector
+            message.msg_iovlen = 1
+            if let fd = fd {
+                // struct cmsghdr { socklen_t len; int level; int type; } and the descriptor: CMSG_LEN(4) is 16 here.
+                control.storeBytes(of: UInt32(16), toByteOffset: 0, as: UInt32.self)
+                control.storeBytes(of: Int32(SOL_SOCKET), toByteOffset: 4, as: Int32.self)
+                control.storeBytes(of: Int32(SCM_RIGHTS), toByteOffset: 8, as: Int32.self)
+                control.storeBytes(of: fd, toByteOffset: 12, as: Int32.self)
+                message.msg_control = control
+                message.msg_controllen = 16
+            }
+            while true {
+                let n = sendmsg(socket, &message, 0)
+                if n == raw.count { return true }
+                if n < 0 && errno == EINTR { continue }
+                return false
+            }
+        }
+    }
+}
+/// One client of vsock.sock. Its replies are written in order on a queue of its own (never the VM's). The
+/// framework's connection objects it was handed stay here (on the main queue) until it says it is done with each:
+/// a connection object closed while the receiver still uses the descriptor breaks the connection, now and then.
+/// Its socket is closed once it has stopped asking and every connection it asked for is answered; what it held
+/// is closed with it.
+final class Handover {
+    let socket: Int32
+    let queue = DispatchQueue(label: "handover")
+    var pending = 0
+    var ended = false
+    var closed = false
+    /// On the main queue only.
+    var held: [UInt64: VZVirtioSocketConnection] = [:]
+    init(_ socket: Int32) { self.socket = socket }
+    func reply(_ fd: Int32?, _ number: UInt64) {
+        queue.async {
+            if !self.closed && !sendDescriptor(self.socket, fd, number) { self.ended = true }
+            if let fd = fd { close(fd) }
+            self.pending -= 1
+            self.closeIfDone()
+        }
+    }
+    func closeIfDone() {
+        if ended && pending == 0 && !closed {
+            closed = true
+            close(socket)
+            DispatchQueue.main.async { for connection in self.held.values { connection.close() }; self.held.removeAll() }
+        }
+    }
+    /// The client is done with a connection: its descriptors are closed, so the framework's may be. A moment
+    /// later, as the copying bridge did: what the client wrote last may still be on its way into the guest.
+    func release(_ number: UInt64) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { self.held.removeValue(forKey: number)?.close() }
+    }
+}
+var failedHandovers = 0
+var nextHandover: UInt64 = 1
+/// `count` connections to the guest's `port`, all asked for at once; each is handed over as it is made (a
+/// duplicate of its descriptor) and its object kept until released. Keeping the object keeps its descriptor open
+/// while the duplicate is in flight too: a socket that is only in flight is now and then flushed by macOS's
+/// collector of descriptors in flight when other Unix sockets close, and its receiver reads its end at once
+/// (seen in the engine's tests with a stand-in helper that closed its copy).
+func handOver(_ port: UInt32, _ count: Int, _ to: Handover) {
+    to.queue.sync { to.pending += count }
+    DispatchQueue.main.async {
+        guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else {
+            for _ in 0..<count { to.reply(nil, 0) }
+            return
+        }
+        for _ in 0..<count {
+            device.connect(toPort: port) { result in
+                switch result {
+                case .success(let connection):
+                    let fd = dup(connection.fileDescriptor)
+                    if fd < 0 { connection.close(); to.reply(nil, 0); return }
+                    let number = nextHandover
+                    nextHandover += 1
+                    to.held[number] = connection
+                    to.reply(fd, number)
+                case .failure(let error):
+                    if failedHandovers < 3 { log("a vsock connection to port \(port) failed: \(error)") }
+                    failedHandovers += 1
+                    to.reply(nil, 0)
+                }
+            }
+        }
+    }
+}
+func serveHandover(_ path: String) {
+    let listener = listenUnix(path)
+    Thread.detachNewThread {
+        while true {
+            let client = accept(listener, nil, nil)
+            if client < 0 { continue }
+            let handover = Handover(client)
+            Thread.detachNewThread {
+                var line = [UInt8]()
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                reading: while true {
+                    let n = read(client, &buffer, buffer.count)
+                    if n <= 0 { break }
+                    for b in buffer.prefix(n) {
+                        if b != 10 { if line.count < 64 { line.append(b) }; continue }
+                        let words = String(decoding: line, as: UTF8.self).split(separator: " ")
+                        line.removeAll()
+                        if words.count == 2, words[0] == "c", let number = UInt64(words[1]) {
+                            handover.release(number)
+                            continue
+                        }
+                        guard words.count == 2, let port = UInt32(words[0]), let count = Int(words[1]), count > 0, count <= 1024 else { break reading }
+                        handOver(port, count, handover)
+                    }
+                }
+                handover.queue.async { handover.ended = true; handover.closeIfDone() }
+            }
+        }
+    }
+}
+// Every connection handed over holds a descriptor here until it is released: more than the default 256.
+do {
+    var limit = rlimit()
+    if getrlimit(RLIMIT_NOFILE, &limit) == 0 {
+        limit.rlim_cur = min(limit.rlim_max, 65536)
+        setrlimit(RLIMIT_NOFILE, &limit)
     }
 }
 
@@ -359,8 +517,10 @@ func admin(_ line: Data) -> [String: Any] {
     switch op {
     case "status":
         let child = vmPid()
+        let guest = child.map(memoryOf) ?? (footprint: 0, resident: 0)
         return ["ok": true, "state": state, "pid": Int(getpid()), "vm_pid": child.map { Int($0) } ?? 0,
-                "footprint_bytes": footprintOf(getpid()) + (child.map(footprintOf) ?? 0), "started_ms": startedMs,
+                "footprint_bytes": footprintOf(getpid()) + guest.footprint, "started_ms": startedMs,
+                "vm_footprint_bytes": guest.footprint, "vm_resident_bytes": guest.resident, "pressure": memoryPressure(),
                 "deadline_ms": deadlineMs.map { $0 as Any } ?? NSNull()]
     case "stop":
         stop(graceMs: (request["grace_ms"] as? Int) ?? 3000)
@@ -431,6 +591,7 @@ func serveAdmin(_ path: String) {
 
 expose(10240, at: sockets[1])
 expose(10241, at: sockets[2])
+serveHandover(sockets[3])
 // The one line on standard output, which the daemon that started this process reads through a pipe: the agent's
 // sockets are bound, so it may connect now (the connection waits in the bridge until the agent listens).
 print("!listening")

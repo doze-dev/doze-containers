@@ -80,6 +80,10 @@ fn config(args: &[String]) -> Result<Config, String> {
         Some(_) => config.reclaim_idle_ms = number("--reclaim-idle-secs")?.map(|s| s * 1000),
         None => {}
     }
+    match option(args, "--sleep-heavy-secs").as_deref() {
+        Some("never") | None => {}
+        Some(_) => config.sleep_heavy_ms = number("--sleep-heavy-secs")?.map(|s| s * 1000),
+    }
     if let Some(ms) = number("--waking-page-ms")? {
         config.waking_page_ms = ms;
     }

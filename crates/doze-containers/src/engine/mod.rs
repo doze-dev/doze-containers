@@ -194,7 +194,7 @@ pub(crate) struct Inner<F: Fs> {
     /// Clients connected, and things in flight that are nobody's connection (a pull, a start).
     pub busy: u32,
     pub last_use_ms: u64,
-    pub clock_set: Option<Instant>,
+    pub clock_set: Option<(Instant, std::time::SystemTime)>,
     pub volumes_bytes: u64,
     pub containers_bytes: u64,
     /// The exit codes of containers removed a moment ago, for a `wait` that outlives its container.
@@ -231,6 +231,8 @@ pub(crate) struct Inner<F: Fs> {
     pub last_reclaim_at: Option<Instant>,
     /// What the last reclaim gave back.
     pub last_reclaim: Option<doze_containers_proto::control::ReclaimView>,
+    /// The Mac's memory pressure as the warm window was last told it.
+    pub host_pressure: Option<doze_containers_policy::Pressure>,
     /// A container has run since the guest's freed memory was last asked back.
     pub touched: bool,
     /// Networks whose bridge the agent has.
@@ -282,6 +284,7 @@ impl<F: Fs> Inner<F> {
             shares: binds::Shares::new(),
             last_reclaim_at: None,
             last_reclaim: None,
+            host_pressure: None,
             guest_nets: HashSet::new(),
             policy_sent: None,
             uplink: None,

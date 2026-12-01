@@ -6,7 +6,8 @@
 use std::net::IpAddr;
 
 use super::{
-    Message, NLA_F_NESTED, NLM_F_ACK, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL, NLM_F_REQUEST,
+    Message, NLA_F_NESTED, NLM_F_ACK, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL, NLM_F_REPLACE,
+    NLM_F_REQUEST,
 };
 
 const RTM_NEWLINK: u16 = 16;
@@ -276,6 +277,33 @@ pub fn del_default_route(seq: u32, ipv6: bool) -> Vec<u8> {
     Message::new(RTM_DELROUTE, CHANGE, seq)
         .fixed(&fixed)
         .finish()
+}
+
+/// `RTM_NEWNEIGH`, replacing whatever is there: on interface `index` (a bridge), `address` is at `mac`, in state
+/// `STALE` (used at once, confirmed by the kernel when it next sends). How the VM learns at once that an address
+/// a container had moments ago now belongs to another container with another Ethernet address: the announcement
+/// the container's kernel sends is ignored by the VM's for a second after its entry was last confirmed
+/// (`locktime`), and a `docker restart` comes back well within that.
+#[must_use]
+pub fn set_neighbour(seq: u32, index: u32, address: IpAddr, mac: [u8; 6]) -> Vec<u8> {
+    const RTM_NEWNEIGH: u16 = 28;
+    const NDA_DST: u16 = 1;
+    const NDA_LLADDR: u16 = 2;
+    const NUD_STALE: u16 = 0x04;
+    let (family, bytes) = family_and_bytes(address);
+    let [i0, i1, i2, i3] = index.to_ne_bytes();
+    let [s0, s1] = NUD_STALE.to_ne_bytes();
+    // struct ndmsg: family, padding (3), ifindex, state, flags, type.
+    let fixed = [family, 0, 0, 0, i0, i1, i2, i3, s0, s1, 0, 0];
+    Message::new(
+        RTM_NEWNEIGH,
+        NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_REPLACE,
+        seq,
+    )
+    .fixed(&fixed)
+    .attr(NDA_DST, &bytes)
+    .attr(NDA_LLADDR, &mac)
+    .finish()
 }
 
 #[cfg(test)]

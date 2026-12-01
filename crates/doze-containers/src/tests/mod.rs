@@ -10,6 +10,8 @@
 mod http;
 mod life;
 mod logs;
+mod memory;
 mod net;
 mod orderings;
+mod rm_volumes;
 mod state;

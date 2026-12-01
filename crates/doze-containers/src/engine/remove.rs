@@ -137,10 +137,19 @@ impl<F: Fs> Engine<F> {
                 .filter(|v| !others.iter().any(|c| c.anonymous_volumes.contains(v)))
                 .cloned()
                 .collect();
-            for name in free {
-                inner.store.volumes.remove(&name);
+            // Only the volumes that were written need the file written again; one another container keeps is
+            // written from now on (it outlives the `--rm` container that made it).
+            let mut written = false;
+            for name in anonymous {
+                if free.contains(name) {
+                    written |= inner.store.volumes.remove(name).is_some_and(|v| !v.ephemeral);
+                } else if let Some(kept) = inner.store.volumes.get_mut(name) {
+                    written |= std::mem::take(&mut kept.ephemeral);
+                }
             }
-            let _ = inner.store.save_volumes();
+            if written {
+                let _ = inner.store.save_volumes();
+            }
         }
     }
 

@@ -58,6 +58,8 @@ struct Inner {
     pending: HashMap<String, (Arc<Pending>, Duration)>,
     /// The two ends of every connection being copied, to close them all when the engine goes.
     live: Vec<(String, Conn, Made)>,
+    /// Where each published TCP port is reached, from the last firewall policy: what the dial port may connect to.
+    targets: HashMap<(String, u16), std::net::IpAddr>,
 }
 
 /// The dialled connections, waiting and live.
@@ -124,6 +126,19 @@ impl Dials {
         Ok(())
     }
 
+    /// The published ports of a new firewall policy: from now on the dial port connects to these and no others.
+    pub(crate) fn publish(&self, published: &[doze_runspec::net::Published]) {
+        self.lock().targets = crate::link::dial_targets(published);
+    }
+
+    /// Where a published port of a container is reached, if the policy publishes it.
+    pub(crate) fn target(&self, container: &str, port: u16) -> Option<std::net::IpAddr> {
+        self.lock()
+            .targets
+            .get(&(container.to_owned(), port))
+            .copied()
+    }
+
     /// Whether a connection waits under `ticket`.
     pub(crate) fn holds(&self, ticket: &str) -> bool {
         let inner = self.lock();
@@ -175,37 +190,44 @@ impl Dials {
     }
 }
 
-/// Copies a TCP connection and the engine's stream connection into each other until both directions end.
+/// Copies a TCP connection and the engine's stream connection into each other until both directions end. The
+/// two directions share the two descriptors (no duplicates: the agent's descriptors bound how many connections
+/// it can carry at once).
 fn copy(conn: &Conn, stream: TcpStream) {
-    let (Ok(from_engine), Ok(mut to_container)) = (conn.try_clone(), stream.try_clone()) else {
-        return;
-    };
-    let upward = std::thread::spawn(move || {
-        let mut buffer = vec![0u8; 64 * 1024];
-        while let Ok(read) = from_engine.read(&mut buffer) {
+    let container = &stream;
+    std::thread::scope(|scope| {
+        let upward = std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn_scoped(scope, move || {
+                let mut buffer = vec![0u8; 256 * 1024];
+                let mut to_container = container;
+                while let Ok(read) = conn.read(&mut buffer) {
+                    if read == 0
+                        || to_container
+                            .write_all(buffer.get(..read).unwrap_or_default())
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
+                let _ = container.shutdown(Shutdown::Write);
+            });
+        if upward.is_err() {
+            return;
+        }
+        let mut from_container = container;
+        let mut buffer = vec![0u8; 256 * 1024];
+        while let Ok(read) = from_container.read(&mut buffer) {
             if read == 0
-                || to_container
+                || conn
                     .write_all(buffer.get(..read).unwrap_or_default())
                     .is_err()
             {
                 break;
             }
         }
-        let _ = to_container.shutdown(Shutdown::Write);
+        conn.close_write();
     });
-    let mut from_container = stream;
-    let mut buffer = vec![0u8; 64 * 1024];
-    while let Ok(read) = from_container.read(&mut buffer) {
-        if read == 0
-            || conn
-                .write_all(buffer.get(..read).unwrap_or_default())
-                .is_err()
-        {
-            break;
-        }
-    }
-    conn.close_write();
-    let _ = upward.join();
     conn.close();
-    let _ = from_container.shutdown(Shutdown::Both);
+    let _ = stream.shutdown(Shutdown::Both);
 }

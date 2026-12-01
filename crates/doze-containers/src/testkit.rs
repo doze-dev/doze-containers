@@ -48,6 +48,8 @@ pub struct State {
     pub powers_off_at: Option<u64>,
     /// Every balloon target the engine set, in order (`None`: all memory back).
     pub balloons: Vec<Option<u32>>,
+    /// What the fake helper reports of the VM's memory, when set (else a footprint of 100 MB and nothing more).
+    pub memory: Option<VmStatus>,
     /// Every process ends the moment it starts: its exit is sent before the answer to `start` (`true` on a fresh VM).
     pub ends_at_once: bool,
     /// Tickets of processes that have ended: their stream, opened later, is at its end at once.
@@ -65,6 +67,9 @@ pub struct State {
     pub stubborn: Vec<String>,
     /// Every request the agent got, by name.
     pub calls: Vec<String>,
+    /// The firewall policy the agent holds (the last one it applied), and how long applying one takes.
+    pub firewall: Option<doze_runspec::net::Policy>,
+    pub firewall_ms: u64,
     pub volumes: Vec<String>,
     /// The bridges the agent was told to make.
     pub networks: Vec<String>,
@@ -277,10 +282,14 @@ impl Vmm for FakeVmm {
         Ok(Arc::new(FakeAgent(Arc::clone(&self.0))))
     }
     fn status(&self) -> Option<VmStatus> {
-        self.running().then_some(VmStatus {
-            pid: 1,
-            footprint_bytes: 100 << 20,
-            started_ms: 1,
+        let memory = self.0.state.lock().unwrap().memory;
+        self.running().then(|| {
+            memory.unwrap_or(VmStatus {
+                pid: 1,
+                footprint_bytes: 100 << 20,
+                started_ms: 1,
+                ..VmStatus::default()
+            })
         })
     }
     fn stop(&self, _grace: Duration) -> Result<(), Fault> {
@@ -453,6 +462,13 @@ impl Agent for FakeAgent {
                 let (stat, archive) = World::archive_of(&state, &path)?;
                 state.archives.insert(stdio.0, archive);
                 Ok(Answer::Path(stat))
+            }
+            Op::Firewall { policy } => {
+                state.firewall = Some(policy);
+                let takes = state.firewall_ms;
+                drop(state);
+                std::thread::sleep(Duration::from_millis(takes));
+                done()
             }
             _ => done(),
         }

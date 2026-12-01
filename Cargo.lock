@@ -2934,6 +2934,7 @@ dependencies = [
  "doze-runspec",
  "notify",
  "proptest",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "serde",

@@ -247,3 +247,24 @@ fn deleting_the_default_route_names_only_the_family() {
     assert_eq!((kind, payload[0], payload[1]), (21, 2, 24));
     assert_eq!(attributes(&payload[8..]), vec![(2, &[10, 0, 0, 2][..])]);
 }
+
+#[test]
+fn a_neighbour_is_replaced_whole_and_left_stale() {
+    let address = IpAddr::V4(Ipv4Addr::new(172, 17, 0, 2));
+    let mac = [0x02, 0x42, 0xac, 0x11, 0x00, 0x02];
+    let (kind, flags, seq, payload) = one(&set_neighbour(9, 5, address, mac));
+    assert_eq!((kind, flags, seq), (28, 0x505, 9));
+    let index = 5u32.to_ne_bytes();
+    let stale = 4u16.to_ne_bytes();
+    assert_eq!(
+        &payload[..12],
+        &[2, 0, 0, 0, index[0], index[1], index[2], index[3], stale[0], stale[1], 0, 0]
+    );
+    assert_eq!(
+        attributes(&payload[12..]),
+        vec![(1, &[172, 17, 0, 2][..]), (2, &mac[..])]
+    );
+    let v6 = IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 2));
+    let (_, _, _, payload) = one(&set_neighbour(1, 5, v6, mac));
+    assert_eq!((payload[0], attributes(&payload[12..])[0].1.len()), (10, 16));
+}

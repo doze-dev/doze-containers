@@ -48,9 +48,25 @@ pub(crate) fn remember<F: Fs>(inner: &mut Inner<F>, name: &str) -> io::Result<()
         anonymous: false,
         created_ms: now_ms(),
         in_guest: false,
+        ephemeral: false,
     };
     inner.store.volumes.insert(name.to_owned(), record);
     inner.store.save_volumes()
+}
+
+/// An anonymous volume of a `--rm` container: it goes with its container, so it is kept in memory only
+/// ([`VolumeRecord::ephemeral`]).
+pub(crate) fn remember_brief<F: Fs>(inner: &mut Inner<F>, name: &str) {
+    let record = VolumeRecord {
+        name: name.to_owned(),
+        labels: BTreeMap::new(),
+        options: BTreeMap::new(),
+        anonymous: true,
+        created_ms: now_ms(),
+        in_guest: false,
+        ephemeral: true,
+    };
+    inner.store.volumes.insert(name.to_owned(), record);
 }
 
 fn valid(name: &str) -> bool {
@@ -111,6 +127,7 @@ impl<F: Fs> Engine<F> {
             anonymous,
             created_ms: now_ms(),
             in_guest: false,
+            ephemeral: false,
         };
         inner.store.volumes.insert(name.clone(), record.clone());
         inner.store.save_volumes().map_err(host)?;
@@ -247,10 +264,13 @@ impl<F: Fs> Engine<F> {
             }
             let mut inner = self.lock();
             remember(&mut inner, name).map_err(host)?;
-            if let Some(volume) = inner.store.volumes.get_mut(name) {
+            let ephemeral = inner.store.volumes.get_mut(name).is_some_and(|volume| {
                 volume.in_guest = true;
+                volume.ephemeral
+            });
+            if !ephemeral {
+                inner.store.save_volumes().map_err(host)?;
             }
-            inner.store.save_volumes().map_err(host)?;
         }
         Ok(())
     }

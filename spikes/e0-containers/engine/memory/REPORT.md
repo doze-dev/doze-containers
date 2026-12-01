@@ -140,3 +140,61 @@ What this says:
   containers that come and go, which the guest uses again at once. Reclaim under load is therefore kept, rate-limited
   to one a minute, as a ceiling-keeper, and the real return is the idle reclaim when the churn stops (133–157 MB).
 - Not measured: the soak with 30 kills and the reclaim on for 10 minutes (that is in the final run, NOTES.md).
+
+## 1 Dec: why the balloon stopped giving memory back, and what does
+
+The head-to-head (30 Nov) and `afterpg.py` saw the footprint stay where the workload left it (316 MB -> 317 MB
+"reclaimed"; 1,885 MB in the soak) although the guest inflated the balloon fully (`nr_balloon_pages` 491,520).
+Measured on our own instance (`/tmp/dzm-501`, load 2 to 4); files in `dec1/`.
+
+**Cause: Virtualization.framework frees a ballooned page only if macOS has already compressed or swapped it out.
+A ballooned page that is resident in the Mac's RAM stays the VM's, and stays in its footprint.**
+
+- The guest side works: after `docker rm` the guest has 1.9 GB free; inflated to 128 MB its `MemFree` is 14 MB
+  and `nr_balloon_pages` 491,520 (1,920 MB); buddyinfo shows the free memory in order-10 blocks (no fragmentation).
+- The host side, the VM's process (`vmmap --summary`, region "App-Specific Tag 1", 2 GB, `SM=SHM`): inflated,
+  its *dirty* size falls (276 -> 102 MB) but its *resident* size and the footprint do not move (295 MB before,
+  during 16 s of inflation, and after). Letting go makes it dirty again at once.
+- What the framework calls (`sysctl vm.reuse_success`/`vm.reusable_success`, deltas every 0.25 s, `counters.py`):
+  on inflate about 122,700 pages of `MADV_FREE_REUSE`, on let-go 121,000 more; no `MADV_FREE_REUSABLE` at all
+  (`reusable_pages_shared` 0). Nothing that would take resident pages out of the footprint.
+- Pressure does not change it for resident pages (`pressure.py`: incompressible allocations at nice 10, bounded):
+  800 MB ballooned and resident stayed in the footprint (915 MB) with the Mac at 134 MB free for 6 s, and at
+  pressure level 2 ("warn") for 6 s.
+- **Compressed pages are freed at once.** Held at "warn" for 25 s while the VM was idle and *not* ballooned, macOS
+  compressed 822 MB of the VM (resident 878 -> 55 MB, footprint still 896 MB: compressed pages count). Then a
+  balloon to 128 MB: **896 -> 97 MB within 1 s**, and 97 MB after the let-go.
+- Not the cause, each tried alone: the Rosetta share (295 -> 296 MB without it), the bind share and the network
+  (893 -> 893 MB), the agent of 29 Nov 11:50 (`target-guest/binds-work`, 893 -> 893 MB), the kernel (the same
+  Image as 29 Nov: sha 0c7c666119a11345), `swiotlb=noforce` (ruled out the night before).
+- Why 29 Nov looked different: the Mac then had ~120 MB free and 64 of 66 GB of swap in use
+  (`spikes/e0-containers/idle/README.md`), so an idle VM's pages were compressed within seconds and the balloon
+  freed them ("hold until the footprint stops falling" was waiting on that). Today the Mac had 6 to 13 GB free and
+  10 GB of swap. Kiri's VM shows the same thing in the head-to-head: its continuous balloon left 1,838 MB flat for
+  120 s after the postgres was removed; its 11 MB after the soak is its VM asleep (60 s idle), not its balloon.
+
+**What changed in the engine** (`engine/reclaim.rs`, `engine/vm.rs`, `vmm.rs`, `vmm/vmm.swift`):
+
+- The helper's `status` reports the VM process's footprint and resident size apart (`vm_footprint_bytes`,
+  `vm_resident_bytes`) and the Mac's pressure level (`pressure`, `kern.memorystatus_vm_pressure_level`).
+- A balloon cycle runs only when at least 32 MB of the VM is compressed (footprint beyond resident): the idle one
+  10 s after the last container, and a new look every 30 s while nothing runs (macOS compresses an idle VM when it
+  needs memory: that is when the cycle returns it). No more cycles that return nothing and empty the guest's page
+  cache (seen 1 Dec: "316 MB -> 317 MB in 2053 ms"). Under load the same rule.
+- The Mac's pressure goes to the warm window the policy already had (`Pressure`: warn = a quarter of the window,
+  critical = an idle VM sleeps now); it was never wired.
+- `--sleep-heavy-secs N` (`Config::sleep_heavy_ms`, **off by default**: the owner's choice): a VM idle for N s that
+  still holds more than a fresh VM + 128 MB sleeps; a VM that ran only small things stays warm.
+
+**`afterpg.py`** (postgres:16, 300,000 rows, removed; footprint MB; VM state):
+
+| s after removal | 0 | 15 | 30 | 60 | 120 |
+|---|---|---|---|---|---|
+| before (HEAD, 04:05) | 316 | 317 | 317 | 317 | 317, awake |
+| after, default (04:31) | 282 | 282 | 282 | 282 | 282, awake (no pointless cycle) |
+| after, `--sleep-heavy-secs 50` (04:34) | 283 | 282 | 282 | 0, asleep | 0, asleep |
+| Kiri, head-to-head s3 | 1,838 | 1,838 | 1,838 | 1,838 | 1,838, awake |
+
+The trade of the setting: the next `docker run --rm alpine true` after such a sleep is cold: 200, 200, 220 ms
+(against 15 ms warm). A light VM (alpine runs only, ~100 to 190 MB) is not put to sleep, so the head-to-head's
+"after 300 s idle" row stays warm.

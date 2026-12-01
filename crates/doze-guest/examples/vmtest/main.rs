@@ -26,6 +26,7 @@ mod bench;
 mod binds;
 mod boundary;
 mod cuts;
+mod dialport;
 mod dialsoak;
 mod diskfull;
 mod engineops;

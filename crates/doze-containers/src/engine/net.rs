@@ -173,12 +173,20 @@ impl<F: Fs> Engine<F> {
     }
 
     /// Sends the firewall if what it should be is not what was sent last.
+    ///
+    /// One send at a time, from the look at the state to the record of what was sent: two at once could have the
+    /// later look compare itself with a record the earlier send had not updated yet, skip, and leave the agent
+    /// with the earlier (older) policy. A `docker restart` did that: the old run's exit sent a policy without
+    /// the container's ports while the new run's start found the policy unchanged, and the published port
+    /// stayed unreachable (the dial port and the DNAT both follow the policy).
     pub(crate) fn firewall(&self, agent: &Arc<dyn Agent>) -> Result<(), Fault> {
         // A VM with no network device (`--no-net`) has nothing that leads out, and the agent refuses rules for it:
         // its bridges still join containers to each other, with no NAT and no published port in the guest.
         if !self.config.net {
             return Ok(());
         }
+        static SENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = SENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let wanted = {
             let inner = self.lock();
             let own: Vec<IpAddr> = inner
