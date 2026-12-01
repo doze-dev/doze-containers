@@ -102,10 +102,41 @@ their times in `vm_events.json`: starting and stopping VMs reconfigures the Mac'
   stopping (see `vm_events.json` and the `waiting for DNS` lines of `work/dry-*.log`); the cold starts' "uplink lease
   (DHCP)" stage took up to 48 s in that window. The harness waits it out instead of recording failures.
 
+## On a Linux host
+
+The same harness runs on Linux (`sys.platform` "linux"; on a Mac nothing changes), as root, from a writable copy of
+this folder beside `../engine` and `../idle` (`../s2` is taken from the repository: `$H2H_REPO`, else the read-only
+mount of the Mac's). Three products, one at a time, each started and stopped by the harness (`products_linux.py`):
+
+| Product | Started / stopped | Reached at |
+|---|---|---|
+| doze | `../linux/install.sh`'s units; a drop-in in `/run/systemd/system/doze-containers.service.d/h2h.conf` (`--inherit --idle-exit-secs never`) for the run, removed at stop; `dzc engine stop` / `wake` stand for the VM's stop and wake (the agent `doze-guest`) | `/run/doze-containers/docker.sock` |
+| dockerd | `systemctl start docker.socket docker.service` / `stop docker.service docker.socket containerd.service`; never sleeps | `/var/run/docker.sock` |
+| kiri | `$H2H_KIRI_DIR/kiri daemon` (default `/opt/kiri-h2h`) with `$H2H_KIRI_ENV` (K=V pairs); its agent `kiri-init`; the functions marked KIRI-LINUX are to finish | `$H2H_KIRI_SOCKET` (default `/run/kiri-h2h/kiri.sock`) |
+
+What differs (`linuxhost.py`): memory is the PSS of the product's own processes (`/proc/<pid>/smaps_rollup`) plus
+`memory.current` of its containers' cgroups (Doze `/sys/fs/cgroup/doze-containers/*`, dockerd
+`system.slice/docker-*.scope`, Kiri from each container's init pid), the split in each row's note; "VM" rows become
+"agent" / "engine up" rows; CPU is utime+stime from `/proc/<pid>/stat`; the host's state is `/proc/meminfo`; energy and
+the default Colima are not measured. Section 2 adds "cold: service stopped" (every process stopped; Doze and dockerd
+are started by the run's connection through systemd's socket; Kiri's daemon start is timed before the run); tsproxy
+runs unchanged on CLOCK_MONOTONIC. File fixtures are in `/var/tmp/h2h-files`; the Docker config is
+`/root/h2h-dockercfg`. The report adds "Doze against dockerd", and the differential's reference is dockerd.
+
+```sh
+cd ~/e0/h2h
+sudo python3 run.py --wait-idle --product doze --out results/linux
+sudo python3 run.py --wait-idle --product dockerd --out results/linux
+sudo H2H_KIRI_ENV='K=V ...' python3 run.py --wait-idle --product kiri --out results/linux
+```
+
+`--runs N` (both platforms) sets the repetitions of every timing row; `--idle-short` makes section 2's long gap 120 s
+instead of 300 s (the row's name says which).
+
 ## Files
 
 `run.py` (options, the run, the idle and DNS checks), `sections.py` (the nine sections), `products.py` (the four
 products and the background), `common.py` (processes, `footprint`, CPU time, statistics, VM events), `report.py`
-(REPORT.md), `battery.sh` and `compose/` (the S2 battery). `work/` keeps state between runs: the products' data
-(images are not pulled again), the file fixtures, the private Docker config. `downloads/` has the Kiri DMG and the
-release's SHA256SUMS.
+(REPORT.md), `battery.sh` and `compose/` (the S2 battery); on Linux, `products_linux.py` and `linuxhost.py`. `work/`
+keeps state between runs: the products' data (images are not pulled again), the file fixtures, the private Docker
+config. `downloads/` has the Kiri DMG and the release's SHA256SUMS.

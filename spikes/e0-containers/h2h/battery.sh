@@ -7,6 +7,8 @@
 here=$(cd "$(dirname "$0")" && pwd)
 export DOCKER_HOST=$1; out=$2; product=${3:-}
 E=$here/../engine; S=$here/../s2
+# Linux (a copy of h2h beside ../engine and ../idle, no ../s2): the caller says where s2 is (H2H_S2)
+[ -d "$S" ] || S=${H2H_S2:-$S}
 PTY="python3 $E/withpty.py"
 W=$here/work/battery-work; mkdir -p "$W"; echo hello > "$W/hello.txt"
 R=public.ecr.aws/docker/library
@@ -31,6 +33,7 @@ cleanup() {
 }
 cleanup
 NOBX="no buildx plugin on this Mac (not installed for anyone): not run"
+[ "$(uname -s)" = Linux ] && NOBX="no buildx plugin on this host: not run"
 
 step basics; run docker version; run docker info; run docker ps -a; run docker images; to 25 docker system df > "$W/out.last" 2>&1; run docker network ls; run docker volume ls; end
 step pull; run docker pull $ALPINE; run docker pull $NGINX; run docker pull $REDIS; run docker pull $REGISTRY; end
