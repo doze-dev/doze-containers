@@ -105,7 +105,8 @@ def run_product(name, secs, args, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--product", default=",".join(ORDER))
+    # The competition is Kiri only for now (owner, 1 Dec); colima and podman can still be named.
+    ap.add_argument("--product", default="doze,kiri")
     ap.add_argument("--section", default="1,2,3,4,5,6,7,8,9")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--wait-idle", action="store_true")
