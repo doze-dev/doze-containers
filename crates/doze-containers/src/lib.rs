@@ -9,6 +9,7 @@ pub mod config;
 pub mod control;
 pub mod docker;
 pub mod engine;
+pub mod framed;
 pub mod handover;
 pub mod logs;
 pub mod registry;

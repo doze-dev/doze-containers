@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use doze_containers_proto::guest::{Frame, Request};
 use doze_containers_proto::wire::{self, Decoder};
-use doze_containers_proto::{ErrorCode, Fault, GUEST_PROTO, Hello};
+use doze_containers_proto::{ErrorCode, Fault, GUEST_PROTO, Hello, StreamTicket};
 use rustix::process::{WaitOptions, WaitStatus, wait};
 use rustix::system::{RebootCommand, reboot};
 
@@ -137,14 +137,28 @@ fn first_line(conn: &Conn) -> Option<Vec<u8>> {
 /// How long a stream connection may take to say which stream it is.
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
-/// One stream connection: its hello, then the process it names, or a refusal in one line.
-fn stream(
-    conn: Conn,
-    registry: &Registry,
-    dials: &Dials,
-    sockets: &Sockets,
-    transfers: &Transfers,
-) {
+/// The handlers of stream connections, by what a ticket names.
+#[derive(Clone)]
+struct Handlers {
+    registry: Registry,
+    dials: Dials,
+    sockets: Sockets,
+    transfers: Transfers,
+}
+
+impl Handlers {
+    fn of(registry: Registry, (dials, sockets, transfers): (Dials, Sockets, Transfers)) -> Self {
+        Self {
+            registry,
+            dials,
+            sockets,
+            transfers,
+        }
+    }
+}
+
+/// One stream connection of the stream port: its hello, then [`serve_stream`].
+fn stream(conn: Conn, handlers: &Handlers) {
     conn.read_within(Some(HELLO_WITHIN));
     let ticket = match first_line(&conn) {
         Some(line) => stream_hello(&line),
@@ -154,6 +168,18 @@ fn stream(
         )),
     };
     conn.read_within(None);
+    serve_stream(conn, ticket, handlers);
+}
+
+/// A stream connection whose hello has been read (on the stream port, or a stream session's handler end): the
+/// process its ticket names, or a refusal in one line.
+fn serve_stream(conn: Conn, ticket: Result<StreamTicket, Fault>, handlers: &Handlers) {
+    let Handlers {
+        registry,
+        dials,
+        sockets,
+        transfers,
+    } = handlers;
     let hello = Hello {
         proto: GUEST_PROTO,
         peer: "agent".to_owned(),
@@ -214,32 +240,39 @@ fn stream(
 }
 
 /// Takes stream connections (and dial-port ones) for as long as there are any, each on a thread of its own.
-fn accept_streams(
-    (mut streams, dial): (Listener, Option<Listener>),
-    registry: Registry,
-    held: (Dials, Sockets, Transfers),
-) {
+fn accept_streams((mut streams, dial): (Listener, Option<Listener>), handlers: Handlers) {
     if let Some(port) = dial {
-        accept_dials(port, held.0.clone());
+        let serving = handlers.clone();
+        let sessions: Arc<crate::linux::net::Streams> =
+            Arc::new(move |conn, ticket| serve_stream(conn, ticket, &serving));
+        accept_dials(port, handlers.dials.clone(), sessions);
     }
     std::thread::spawn(move || {
-        while let Ok(Some((_, conn))) = streams.accept() {
-            let (registry, (dials, sockets, transfers)) = (registry.clone(), held.clone());
-            std::thread::spawn(move || stream(conn, &registry, &dials, &sockets, &transfers));
+        loop {
+            match streams.accept() {
+                Ok(Some((_, conn))) => {
+                    let handlers = handlers.clone();
+                    let _ = std::thread::Builder::new().spawn(move || stream(conn, &handlers));
+                }
+                Ok(None) => return,
+                // Out of descriptors or memory, or a connection gone before it was taken: the port stays. (It
+                // used to end here, and with it every stream connection to come.)
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
         }
     });
 }
 
 /// Takes dial-port connections, each on a thread of its own (it copies for as long as the connection lasts).
-fn accept_dials(mut port: Listener, dials: Dials) {
+fn accept_dials(mut port: Listener, dials: Dials, sessions: Arc<crate::linux::net::Streams>) {
     std::thread::spawn(move || {
         loop {
             match port.accept() {
                 Ok(Some((_, conn))) => {
-                    let dials = dials.clone();
+                    let (dials, sessions) = (dials.clone(), Arc::clone(&sessions));
                     let _ = std::thread::Builder::new()
                         .stack_size(256 * 1024)
-                        .spawn(move || crate::linux::net::serve_dial_port(conn, &dials));
+                        .spawn(move || crate::linux::net::serve_dial_port(conn, &dials, &sessions));
                 }
                 Ok(None) => return,
                 // Out of descriptors or memory, or a connection gone before it was taken: the port stays.
@@ -335,7 +368,7 @@ pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
         let (shared, channel) = (shared.clone(), channel.clone());
         std::thread::spawn(move || reaper(&shared, &channel, &woken));
     }
-    accept_streams((streams, dial), registry, (dials, sockets, transfers));
+    accept_streams((streams, dial), Handlers::of(registry, (dials, sockets, transfers)));
     loop {
         let (reader, writer) = match control.accept() {
             Ok(Some(conn)) => conn,

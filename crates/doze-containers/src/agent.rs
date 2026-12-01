@@ -107,6 +107,8 @@ pub struct AgentLink {
     ports: Option<crate::handover::Handover>,
     /// The helper's hold on the control connection, when it handed it over.
     _control: Option<crate::handover::Kept>,
+    /// Whether streams go as sessions on the dial port (the agent says it takes them).
+    sessions: bool,
     waiting: Arc<Waiting>,
     next: AtomicU64,
     capabilities: Capabilities,
@@ -205,12 +207,19 @@ impl AgentLink {
                 }
             };
         stream.set_read_timeout(None).map_err(wake)?;
+        // `DOZE_STREAMS_ROAD=bridge` keeps streams on the helper's bridge, for measurements.
+        let sessions = capabilities
+            .features
+            .iter()
+            .any(|f| f == doze_containers_proto::guest::STREAM_SESSIONS)
+            && std::env::var("DOZE_STREAMS_ROAD").as_deref() != Ok("bridge");
         let waiting: Arc<Waiting> = Arc::default();
         let link = Arc::new(Self {
             control: Mutex::new(stream),
             streams: streams.to_owned(),
             ports: crate::handover::Handover::open(&streams.with_file_name("vsock.sock"), DIAL_PORT),
             _control: kept,
+            sessions,
             waiting: Arc::clone(&waiting),
             next: AtomicU64::new(1),
             capabilities,
@@ -221,6 +230,32 @@ impl AgentLink {
             .spawn(move || read_frames(reader, &waiting, &events))
             .map_err(wake)?;
         Ok(link)
+    }
+}
+
+/// The agent's answer on a stream just opened: its hello line, read a byte at a time so that not one byte of the
+/// process's output is taken with it; or its refusal.
+fn answered(
+    mut stream: Box<dyn Duplex>,
+    host: impl Fn(io::Error) -> Fault,
+) -> Result<Box<dyn Duplex>, Fault> {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while stream.read(&mut byte).map_err(&host)? == 1 && byte != *b"\n" {
+        line.push(byte[0]);
+        if line.len() > 4096 {
+            break;
+        }
+    }
+    if wire::decode::<Hello>(&line).is_ok() {
+        return Ok(stream);
+    }
+    match wire::decode::<Frame>(&line) {
+        Ok(Frame::Err { fault, .. }) => Err(fault),
+        _ => Err(Fault::new(
+            ErrorCode::Internal,
+            "the agent did not accept the stream",
+        )),
     }
 }
 
@@ -286,6 +321,9 @@ impl Agent for AgentLink {
             .unwrap_or_else(|_| Err(gone("before it answered")))
     }
 
+    /// A session on the agent's dial port when the agent takes them and a connection is had in time (framed:
+    /// the ends do not depend on the framework's half-close; no copy of the helper's in the way); else a
+    /// connection to the stream port through the helper's bridge.
     fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
         let host = |e: io::Error| {
             Fault::new(
@@ -293,30 +331,21 @@ impl Agent for AgentLink {
                 format!("cannot open a stream to the agent: {e}"),
             )
         };
-        let mut stream = UnixStream::connect(&self.streams).map_err(host)?;
         let mut ours = hello();
         ours.stream = Some(ticket.clone());
-        stream.write_all(&wire::encode(&ours)?).map_err(host)?;
-        // The answer is one line, read a byte at a time so that not one byte of the process's output is taken
-        // with it.
-        let mut line = Vec::new();
-        let mut byte = [0u8; 1];
-        while stream.read(&mut byte).map_err(host)? == 1 && byte != *b"\n" {
-            line.push(byte[0]);
-            if line.len() > 4096 {
-                break;
-            }
+        let opening = wire::encode(&ours)?;
+        let session = self
+            .sessions
+            .then(|| self.ports.as_ref()?.take(Duration::from_millis(100)))
+            .flatten();
+        if let Some(session) = session {
+            session.stream().write_all(&opening).map_err(host)?;
+            let stream = crate::framed::Framed::new(session).map_err(host)?;
+            return answered(Box::new(stream), host);
         }
-        if wire::decode::<Hello>(&line).is_ok() {
-            return Ok(Box::new(stream));
-        }
-        match wire::decode::<Frame>(&line) {
-            Ok(Frame::Err { fault, .. }) => Err(fault),
-            _ => Err(Fault::new(
-                ErrorCode::Internal,
-                "the agent did not accept the stream",
-            )),
-        }
+        let mut stream = UnixStream::connect(&self.streams).map_err(host)?;
+        stream.write_all(&opening).map_err(host)?;
+        answered(Box::new(stream), host)
     }
 
     fn dial_port(

@@ -12,7 +12,7 @@ use doze_oci::{
 
 use super::convert::Converter;
 use super::{Engine, fault, host};
-use crate::state::images::{find, settle};
+use crate::state::images::find;
 use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
 
@@ -49,21 +49,6 @@ impl Transport for Via<'_> {
 }
 
 /// Docker's refusal to remove an image a container uses.
-fn in_use(name: &str, image: &ImageRecord, user: &str, force: bool) -> Fault {
-    let short = |s: &str| s.get(..12).unwrap_or(s).to_owned();
-    let (image, user) = (short(image.config.hex()), short(user));
-    let message = if force {
-        format!(
-            "conflict: unable to delete {image} (cannot be forced) - image is being used by a container {user}"
-        )
-    } else {
-        format!(
-            "conflict: unable to remove repository reference \"{name}\" (must force) - container {user} is using its referenced image {image}"
-        )
-    };
-    fault(ErrorCode::Conflict, message)
-}
-
 fn pull_fault(e: &doze_oci::Error) -> Fault {
     let code = match e {
         doze_oci::Error::BadReference(_)
@@ -147,7 +132,7 @@ impl<F: Fs> Engine<F> {
         if let Some(why) = converter.failed {
             return Err(why);
         }
-        self.pulled(reference, &parsed, pulled, converter.done)
+        self.pulled(reference, &parsed, pulled, converter.done, None)
     }
 
     /// A converter that knows which layers were converted before.
@@ -173,6 +158,20 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// `not-found` if something of it is not in the store; `registry` if it is not an image for this platform.
     pub fn adopt_image(&self, reference: &str, top: &Digest) -> Result<ImageRecord, Fault> {
+        self.adopt_built(reference, top, None)
+    }
+
+    /// [`Engine::adopt_image`] for a step of a classic build: `parent` is the config digest of the image the step
+    /// was made from (Moby's `Parent`), which `docker rmi` follows to delete what only the build left.
+    ///
+    /// # Errors
+    /// As [`Engine::adopt_image`].
+    pub fn adopt_built(
+        &self,
+        reference: &str,
+        top: &Digest,
+        parent: Option<Digest>,
+    ) -> Result<ImageRecord, Fault> {
         use doze_oci::{ImageConfig, Manifest};
         let parsed: Reference = reference
             .parse()
@@ -219,7 +218,7 @@ impl<F: Fs> Engine<F> {
             manifest,
             config,
         };
-        self.pulled(reference, &parsed, pulled, converter.done)
+        self.pulled(reference, &parsed, pulled, converter.done, parent)
     }
 
     /// A manifest was pushed to the engine's registry: the image is made runnable under the name it was pushed
@@ -299,6 +298,7 @@ impl<F: Fs> Engine<F> {
         parsed: &Reference,
         pulled: doze_oci::Pulled,
         layers: Vec<crate::state::LayerRecord>,
+        parent: Option<Digest>,
     ) -> Result<ImageRecord, Fault> {
         let converted: Vec<&Digest> = layers.iter().map(|l| &l.diff_id).collect();
         if converted != pulled.config.rootfs.diff_ids.iter().collect::<Vec<_>>() {
@@ -315,6 +315,7 @@ impl<F: Fs> Engine<F> {
             references: vec![parsed.to_string()],
             layers,
             pulled_ms: now_ms(),
+            parent,
         };
         self.lock()
             .asked
@@ -411,76 +412,6 @@ impl<F: Fs> Engine<F> {
             .map_err(|_| fault(ErrorCode::Invalid, "invalid reference format"))?;
         self.keep_image(image, &parsed.to_string(), "tag")
             .map(|_| ())
-    }
-
-    /// `image.remove`: a name is taken away; with its last name (or by its digest) the image goes, and what only
-    /// it used is deleted. Answers what happened, as Docker lists it: `Untagged: ...`, `Deleted: ...`.
-    ///
-    /// # Errors
-    /// `not-found`; `conflict` if a container uses the image.
-    pub fn remove_image(&self, name: &str, force: bool) -> Result<Vec<(bool, String)>, Fault> {
-        let _one = self
-            .pulling
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut inner = self.lock();
-        let image = find(&inner.store.images, name)
-            .cloned()
-            .ok_or_else(|| fault(ErrorCode::NotFound, format!("No such image: {name}")))?;
-        let full = name
-            .parse::<Reference>()
-            .map(|r| r.to_string())
-            .unwrap_or_default();
-        let last = !image.references.contains(&full) || image.references.len() <= 1;
-        let user = inner
-            .store
-            .containers
-            .values()
-            .find(|c| c.image_digest == image.digest)
-            .map(|c| c.id.clone());
-        if let (true, Some(user)) = (last, user) {
-            return Err(in_use(name, &image, &user, force));
-        }
-        let mut happened = Vec::new();
-        let Some(at) = inner
-            .store
-            .images
-            .iter()
-            .position(|i| i.digest == image.digest)
-        else {
-            return Ok(happened);
-        };
-        if last {
-            let gone = inner.store.images.remove(at);
-            happened.extend(gone.references.iter().map(|r| (false, r.clone())));
-            happened.push((true, gone.config.to_string()));
-        } else if let Some(kept) = inner.store.images.get_mut(at) {
-            kept.references.retain(|r| *r != full);
-            happened.push((false, full.clone()));
-        }
-        inner.store.save_images().map_err(host)?;
-        if last {
-            inner.configs.remove(&image.config.to_string());
-            settle(
-                &mut inner.store,
-                self.blobs(),
-                &self.config.layers(),
-                Some(&Self::registry_links(&self.fs, &self.config.store())),
-            )
-            .map_err(host)?;
-        }
-        for (deleted, what) in &happened {
-            let action = if *deleted { "delete" } else { "untag" };
-            let attributes = BTreeMap::from([("name".to_owned(), what.clone())]);
-            let docker = DockerEvent {
-                kind: "image".into(),
-                action: action.into(),
-                id: what.clone(),
-                attributes,
-            };
-            self.emit(&mut inner, What::Other, Some(docker));
-        }
-        Ok(happened)
     }
 
     /// An image as the control protocol shows it, with what it shares with others told apart from what is its

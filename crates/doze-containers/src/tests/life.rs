@@ -469,6 +469,35 @@ fn a_process_that_ends_before_its_start_is_recorded_still_exits() {
     }
 }
 
+/// A process that ends as its start is answered, its exit racing the engine's recording of the start, 8 at a
+/// time: every one exits. (The check for "current" and the keeping of an early exit were two looks at the state;
+/// a start recorded between them made the exit look like a second report of an old one, and it was dropped: 1 to
+/// 13 in 10,000 `docker run --rm alpine echo hi` waited for ever, 1 Dec.)
+#[test]
+fn a_process_whose_exit_races_the_recording_of_its_start_still_exits() {
+    let (_fs, world, engine) = up();
+    world.state.lock().unwrap().ends_racing = true;
+    let workers: Vec<_> = (0..8)
+        .map(|w| {
+            let engine = Arc::clone(&engine);
+            std::thread::spawn(move || {
+                for n in 0..60 {
+                    let id = made(&engine, &format!("race{w}-{n}"), RestartPolicy::No);
+                    engine.start(&id).unwrap();
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                    while phase(&engine, &id) != Phase::Exited {
+                        assert!(std::time::Instant::now() < until, "{id} never exited");
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+}
+
 /// The same with `--rm`: the early exit removes the container, which needs the container's lock that the start
 /// holds. Taken under the start, it deadlocked (`dzc run --rm`, 41 minutes, 30 Nov 14:21).
 #[test]

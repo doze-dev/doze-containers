@@ -8,7 +8,7 @@ mod create;
 mod files;
 pub mod http;
 mod images;
-mod inspect;
+pub(crate) mod inspect;
 mod misc;
 mod streams;
 mod system;
@@ -334,6 +334,7 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         | Route::ImageTag { .. }
         | Route::ImageRemove { .. }
         | Route::ImagePrune(_)
+        | Route::BuildPrune(_)
         | Route::ImagePush { .. }
         | Route::ImageGet(_)
         | Route::ImageLoad(_) => images::answer(x, routed.route),

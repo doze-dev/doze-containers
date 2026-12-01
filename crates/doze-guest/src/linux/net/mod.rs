@@ -37,7 +37,7 @@ use doze_runspec::net::{Cidr, DnsView, Interface, NetPlan, Policy, Route};
 use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 
 pub(crate) use dial::Dials;
-pub(crate) use dialport::serve as serve_dial_port;
+pub(crate) use dialport::{Streams, serve as serve_dial_port};
 
 use crate::linux::nl::Rtnl;
 use crate::linux::{host, log, uplink};

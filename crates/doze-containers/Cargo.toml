@@ -50,6 +50,8 @@ rustls-native-certs = { version = "0.8", optional = true }
 
 [dev-dependencies]
 doze-fs = { path = "../doze-fs", features = ["sim"] }
+# The agent's own stream-session relay, for the fake agent's framed streams (its pure half builds on macOS).
+doze-guest = { path = "../doze-guest" }
 proptest = "1"
 
 [[bin]]

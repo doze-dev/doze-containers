@@ -5,7 +5,7 @@ use super::params::{
     NetworkInspectParams, RemoveParams, ResizeParams, StatsParams, StopParams, WaitCondition,
 };
 use super::params_image::{
-    BuildParams, CommitParams, ImageCreateParams, ImageGetParams, ImageInspectParams,
+    BuildParams, BuildPruneParams, CommitParams, ImageCreateParams, ImageGetParams, ImageInspectParams,
     ImageListParams, ImageLoadParams, ImageRemoveParams, ImageTagParams,
 };
 use super::{Method, Route};
@@ -55,6 +55,8 @@ pub enum Endpoint {
     Session,
     /// `POST /build`.
     Build,
+    /// `POST /build/prune`.
+    BuildPrune,
     /// `POST /commit`.
     Commit,
     /// `POST /containers/create`.
@@ -236,6 +238,7 @@ pub static ENDPOINTS: &[EndpointInfo] = &[
     row(E::Grpc, Post, "/grpc", S | H, |_, _| Ok(Route::Grpc)),
     row(E::Session, Post, "/session", S | H, |_, _| Ok(Route::Session)),
     row(E::Build, Post, "/build", S, |_, q| Ok(Route::Build(BuildParams::parse(q)?))),
+    row(E::BuildPrune, Post, "/build/prune", X, |_, q| Ok(Route::BuildPrune(BuildPruneParams::parse(q)?))),
     row(E::Commit, Post, "/commit", 0, |_, q| Ok(Route::Commit(CommitParams::parse(q)))),
     row(E::ContainerCreate, Post, "/containers/create", 0, |_, q| Ok(Route::ContainerCreate(CreateParams::parse(q)))),
     row(E::ContainerList, Get, "/containers/json", A, |_, q| Ok(Route::ContainerList(ListParams::parse(q)?))),

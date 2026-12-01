@@ -42,6 +42,7 @@ mod rosetta;
 mod rosettabench;
 mod scenarios;
 mod servers;
+mod streamsession;
 mod transport;
 mod ttyexec;
 mod volumes;

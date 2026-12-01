@@ -9,7 +9,7 @@ pub use params::{
     NetworkInspectParams, RemoveParams, ResizeParams, StatsParams, StopParams, WaitCondition,
 };
 pub use params_image::{
-    BuildParams, CommitParams, ImageCreateParams, ImageGetParams, ImageInspectParams,
+    BuildParams, BuildPruneParams, CommitParams, ImageCreateParams, ImageGetParams, ImageInspectParams,
     ImageListParams, ImageLoadParams, ImageRemoveParams, ImageTagParams,
 };
 pub use table::{ENDPOINTS, Endpoint, EndpointInfo, Upgrade};
@@ -85,6 +85,8 @@ pub enum Route {
     Session,
     /// `POST /build`.
     Build(BuildParams),
+    /// `POST /build/prune`: the build cache, emptied.
+    BuildPrune(BuildPruneParams),
     /// `POST /commit`.
     Commit(CommitParams),
     /// `POST /containers/create`.

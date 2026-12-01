@@ -7,6 +7,7 @@
     clippy::indexing_slicing
 )]
 
+mod framed;
 mod http;
 mod life;
 mod logs;

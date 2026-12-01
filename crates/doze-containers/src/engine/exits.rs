@@ -28,8 +28,7 @@ impl<F: Fs> Engine<F> {
         if ticket.is_some_and(|t| self.exec_exited(t, code)) {
             return;
         }
-        let Some(waits) = self.current_process(id, ticket) else {
-            self.keep_early_exit(id, ticket, code, oom);
+        let Some(waits) = self.current_process(id, ticket, code, oom) else {
             return;
         };
         if let (Some((hub, run)), Some(_)) = (waits, ticket) {
@@ -116,47 +115,45 @@ impl<F: Fs> Engine<F> {
     }
 
     /// Whether `ticket` is the container's running first process; if so, what to wait on for its last output.
-    #[allow(clippy::type_complexity)] // WHY: a pair in two options, used once, three lines above
-    /// An exit for a process no record names yet: the start that made it has not recorded it (the process ended
-    /// in its first milliseconds). It is kept for that start, by ticket; a few at most (an exit of a run long
-    /// gone has no start to take it).
-    fn keep_early_exit(&self, id: &str, ticket: Option<&StreamTicket>, code: i32, oom: bool) {
-        let Some(ticket) = ticket else {
-            return;
-        };
-        let mut inner = self.lock();
-        let recorded = inner
-            .store
-            .containers
-            .get(id)
-            .and_then(|r| r.ticket.clone());
-        if recorded.as_deref() == Some(ticket.0.as_str()) {
-            return;
-        }
-        if inner.early_exits.len() >= 64 {
-            inner.early_exits.clear();
-        }
-        inner.early_exits.insert(ticket.0.clone(), (code, oom));
-    }
-
+    /// An exit for a process no record names yet is kept, in the same look at the state: the start that made it
+    /// has not recorded it (the process ended in its first milliseconds), and takes it when it does (a few at
+    /// most: an exit of a run long gone has no start to take it). An exit of a process the record names but that
+    /// is no longer running is a second report of it, and is dropped.
+    ///
+    /// One look, under one lock: with the check and the keeping apart, a start recorded between them made the
+    /// exit look like a second report, and it was dropped; the container stayed "running" with nothing in it
+    /// (`docker run --rm alpine echo hi`, 8 at a time: 1 to 13 in 10,000 waited for ever, 1 Dec).
+    #[allow(clippy::type_complexity)] // WHY: a pair in two options, used once
     fn current_process(
         &self,
         id: &str,
         ticket: Option<&StreamTicket>,
+        code: i32,
+        oom: bool,
     ) -> Option<Option<(Arc<super::Hub>, u64)>> {
-        let inner = self.lock();
-        let record = inner.store.containers.get(id)?;
-        let current = ticket.is_none_or(|t| record.ticket.as_deref() == Some(t.0.as_str()));
-        if !current || !matches!(record.phase, Phase::Running | Phase::Paused) {
-            return None;
+        let mut inner = self.lock();
+        let record = inner.store.containers.get(id);
+        let recorded = record.and_then(|r| r.ticket.clone());
+        let running = record.is_some_and(|r| matches!(r.phase, Phase::Running | Phase::Paused));
+        let current = ticket.is_none_or(|t| recorded.as_deref() == Some(t.0.as_str()));
+        if current && running {
+            return Some(
+                inner
+                    .hubs
+                    .get(id)
+                    .cloned()
+                    .zip(inner.runtime.get(id).map(|r| r.run)),
+            );
         }
-        Some(
-            inner
-                .hubs
-                .get(id)
-                .cloned()
-                .zip(inner.runtime.get(id).map(|r| r.run)),
-        )
+        if let Some(ticket) = ticket
+            && !current
+        {
+            if inner.early_exits.len() >= 64 {
+                inner.early_exits.clear();
+            }
+            inner.early_exits.insert(ticket.0.clone(), (code, oom));
+        }
+        None
     }
 
     /// The restart a policy asked for, unless the container was started, stopped or removed meanwhile.

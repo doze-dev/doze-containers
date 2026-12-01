@@ -17,6 +17,37 @@ fn json_map(q: &Query, name: &str) -> Result<BTreeMap<String, Option<String>>, A
     }
 }
 
+/// `POST /build/prune` (`docker builder prune`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildPruneParams {
+    /// `all`: every unused entry, not only the dangling ones.
+    pub all: bool,
+    /// `filters`: `until`, `id`, `parent`, `type`, `description`, `inuse`, `shared`, `private`.
+    pub filters: Filters,
+    /// `keep-storage` (API 1.47 and before), or `reserved-space` (1.48 on): bytes of cache to keep.
+    pub keep_storage: Option<i64>,
+    /// `max-used-space`: the most the cache may hold after the prune (1.48 on).
+    pub max_used_space: Option<i64>,
+    /// `min-free-space`: free disk space to leave (1.48 on).
+    pub min_free_space: Option<i64>,
+}
+
+impl BuildPruneParams {
+    pub(crate) fn parse(q: &Query) -> Result<Self, ApiError> {
+        let keep = match q.int("reserved-space")? {
+            Some(bytes) => Some(bytes),
+            None => q.int("keep-storage")?,
+        };
+        Ok(Self {
+            all: q.flag("all"),
+            filters: q.filters()?,
+            keep_storage: keep,
+            max_used_space: q.int("max-used-space")?,
+            min_free_space: q.int("min-free-space")?,
+        })
+    }
+}
+
 /// `POST /build`, the legacy builder. BuildKit builds do not come this way (they use `/grpc` and `/session`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuildParams {

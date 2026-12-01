@@ -43,6 +43,11 @@ impl Conn {
         Ok(())
     }
 
+    /// One end of a socket pair, as a connection: what a stream session's handler is given.
+    pub(crate) fn from_unix(stream: std::os::unix::net::UnixStream) -> Self {
+        Self(OwnedFd::from(stream))
+    }
+
     pub(crate) fn try_clone(&self) -> io::Result<Self> {
         Ok(Self(rustix::io::fcntl_dupfd_cloexec(&self.0, 3)?))
     }
@@ -72,6 +77,18 @@ impl Conn {
     /// Bounds how long a read may wait; `None` waits for ever. Only sockets have such a bound.
     pub(crate) fn read_within(&self, limit: Option<Duration>) {
         let _ = set_socket_timeout(&self.0, Timeout::Recv, limit);
+    }
+}
+
+impl crate::session::Wire for Conn {
+    fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        Conn::read(self, buffer)
+    }
+    fn write_all(&self, bytes: &[u8]) -> io::Result<()> {
+        Conn::write_all(self, bytes)
+    }
+    fn close(&self) {
+        Conn::close(self);
     }
 }
 

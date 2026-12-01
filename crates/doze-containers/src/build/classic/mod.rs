@@ -39,6 +39,16 @@ use doze_fs::fs::Fs;
 
 pub use image::{INTERMEDIATE, is_intermediate, only_intermediate};
 
+/// Takes the build cache's entries for images that were deleted (config digests) out of its file.
+pub(crate) fn forget_cached<F: doze_fs::fs::Fs>(fs: &F, state: &std::path::Path, images: &[String]) {
+    cache::forget(fs, state, images);
+}
+
+/// Empties the build cache's file (`docker builder prune -a`).
+pub(crate) fn forget_all_cached<F: doze_fs::fs::Fs>(fs: &F, state: &std::path::Path) {
+    cache::forget_all(fs, state);
+}
+
 use crate::docker::Exchange;
 use crate::engine::Engine;
 

@@ -12,6 +12,7 @@
 //! - [`link`], [`stdcopy`] and [`backlog`]: the agent's connections (a control channel that may close and come
 //!   back, one connection per process's streams), Docker's framing for standard output and error on one
 //!   connection, and what is kept of a process's output while nobody is connected.
+//! - [`session`]: a process's stream carried as a session of the dial port, in frames (no half-close).
 //! - [`datagram`]: UDP datagrams on a stream connection (a UDP `dial`): a two-byte length before each.
 //! - [`plan`]: what the agent hands the child it clones: the engine's `doze_runspec::RunPlan` and where things
 //!   are on the agent's side.
@@ -68,6 +69,8 @@ pub mod probe;
 pub mod procinfo;
 pub mod runtime;
 pub mod seccomp;
+#[cfg(unix)]
+pub mod session;
 pub mod stdcopy;
 pub mod steps;
 pub mod tar;

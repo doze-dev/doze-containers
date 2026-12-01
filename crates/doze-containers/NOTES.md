@@ -1533,3 +1533,192 @@ After all of it (06:43, load 2.3): `portstress.py 10` 9,714 / 9,639 / 9,655 / 9,
 9,458 / 9,641 / 9,567; 1 GiB x 5 7,023 (first) then 8,694 / 8,786 / 8,432 / 8,404; first byte 0.227 ms median.
 Agent rebuilt into `out/assets` and `out/` (`out/agent.rev`); the helper there (06:18, from the working tree) is
 unchanged by this pass.
+
+## 1 Dec: the data disk, large files (h2h section 5 against Kiri)
+
+Own instance `/tmp/dzd-501` (data `~/.doze-engine-dev/dzd`), Kiri 0.2.2 headless in `~/.doze-engine-dev/dzd-kiri`
+(socket `/tmp/dzd-501/kiri.sock`), both 4 CPUs and 2 GiB. Measured with `spikes/e0-containers/engine/storage/fbench.py`:
+the h2h's own node ops (`FILES_JS` read from `h2h/sections.py`), its fixtures, order and n = 10, load under 4 before
+each row. `storage/seqsplit.js` times a 1 GiB write's two halves (the writes, the fsync) with the guest's dirty and
+writeback pages and the disk's flush count and time (`/sys/block/vda/stat`) between them.
+
+**Cause 1: the guest's page cache was one 4 KiB page per folio.** Our kernel had no `TRANSPARENT_HUGEPAGE`, and
+without it `mapping_max_folio_order` is 0: ext4's large folios (6.16+) never happen. Kiri's kernel has it. Every
+1 GiB write, read, write-back and delete went page by page. In the same VM, same file, before and after:
+read of a 1 GiB file just written 45-48 ms (21-22 GB/s) -> 25-27 ms (38-41 GB/s); its delete 35-46 -> 11 ms.
+Fixed: `TRANSPARENT_HUGEPAGE` with `_MADVISE` as the default (`guest-boot/boundary.config`). Anonymous memory gets
+huge pages only where asked, so a VM's footprint does not grow by itself; `always` was tried and changed no row
+(pointer-chasing over 512 MB in node: 126 -> 113 ns, but walks and reads of small files the same).
+
+**Cause 2: the guest's fsync waited for the Mac to write out what it had been given.** The data disk is
+`.cached` with `.fsync` (as Kiri's): the guest's writes sit in the Mac's cache, and the guest's flush is an fsync of
+the image, which then writes all of them. `seqsplit.js`: by the time a 1 GiB fsync starts, the guest has sent
+780-880 MB already; the flush itself took 145-165 ms in 20 of 25 runs (0-1 ms in the rest), and a `sample` of the
+VM's process showed its disk thread in `fsync` 57 % of the time. Kiri has the same flush cost when it happens (3 of
+12 runs), less often because its write half is slower. A process calling `fsync` on the image every 20 ms during the
+writes took the flush to 0-1 ms in 10 of 10; `F_FLUSH_DATA` (macOS's start-a-write-out, which does not wait) did the
+same. Fixed in the helper (`vmm.swift`): a dispatch source on the image's write events, and at most every 20 ms
+after a write `fcntl(F_FLUSH_DATA)`. Nothing runs while the disk is idle; `DOZE_VMM_NO_EARLY_FLUSH=1` turns it off.
+The guest's flush is untouched (still the framework's fsync), so no acknowledged write depends on it.
+A/B on the new kernel, container layer, 1 GiB write with fsync, n = 10: without 3,750-7,113 (median ~4,950) MiB/s,
+with 5,566-7,898 (median ~6,000); 5, 20 and 50 ms between write-outs measured the same.
+
+**Kill test** (`storage/killtest.sh`): a container fsyncs records (file and directory) to a volume, 64 MiB bursts
+in between, and prints each only after its fsync; the VM's process and the helper are SIGKILLed mid-stream; after a
+restart every acknowledged record is there, whole: 8 of 8 rounds (1,063 to 1,695 records acknowledged per round).
+The vmtest `cuts` (power cuts while volumes fill) on the new kernel: 34 passed, `e2fsck -fn` clean.
+
+**Every row of section 5, one session (07:43-08:00, load 2.5-3.5), n = 10, medians**: Doze before (the old kernel and
+helper), Kiri, Doze after. ms lower is better, MiB/s higher. Kiri's volume walk and read lost its page cache in
+this session (it gives memory back), as in the h2h; the copy is one sample. Git status A/B again (old, new, old,
+new): volume 9.5, 8.5, 9.7, 8.7 ms; layer 9.4, 8.9, 10.3, 9.1 ms: no loss.
+
+| row | Doze before | Doze after | Kiri | after vs Kiri |
+|---|---|---|---|---|
+| copy 20,000 files bind -> volume (once) | 3,972.2 | 4,991.5 | 4,974.5 | behind (+0.3 %) |
+| bind mount: stat walk of 20,000 files | 920.8 | 955.6 | 1,550.8 | ahead (-38.4 %) |
+| bind mount: read 20,000 files | 2,496.7 | 2,622.7 | 3,098.4 | ahead (-15.4 %) |
+| bind mount: write 5,000 small files | 1,110.5 | 1,107.6 | 1,087.6 | behind (+1.8 %) |
+| bind mount: 1024 MiB sequential write (fsync) | 2,648.5 | 2,618.2 | 2,221.6 | ahead (+17.9 %) |
+| bind mount: 1024 MiB sequential read (just written: may be cached) | 4,617.2 | 4,590.2 | 3,940.5 | ahead (+16.5 %) |
+| named volume: stat walk of 20,000 files | 47.5 | 47.9 | 244.2 | ahead (-80.4 %) |
+| named volume: read 20,000 files | 50.4 | 52.0 | 739.3 | ahead (-93.0 %) |
+| named volume: write 5,000 small files | 25.4 | 25.7 | 26.7 | ahead (-3.7 %) |
+| named volume: 1024 MiB sequential write (fsync) | 3,470.6 | 5,631.7 | 5,444.1 | ahead (+3.4 %) |
+| named volume: 1024 MiB sequential read (just written: may be cached) | 28,190.7 | 38,629.4 | 38,897.7 | behind (-0.7 %) |
+| container layer: stat walk of 20,000 files | 51.5 | 51.7 | 46.1 | behind (+12.3 %) |
+| container layer: read 20,000 files | 57.4 | 58.1 | 52.8 | behind (+10.0 %) |
+| container layer: write 5,000 small files | 32.1 | 32.3 | 30.9 | behind (+4.6 %) |
+| container layer: 1024 MiB sequential write (fsync) | 3,366.9 | 6,595.6 | 5,912.3 | ahead (+11.6 %) |
+| container layer: 1024 MiB sequential read (just written: may be cached) | 27,341.2 | 38,501.1 | 38,665.7 | behind (-0.4 %) |
+| bind mount: git status, 15,000 files | 204.2 | 212.2 | 206.4 | behind (+2.8 %) |
+| named volume: git status, 15,000 files | 8.6 | 9.2 | 7.6 | behind (+21.1 %) |
+| container layer: git status, 15,000 files | 8.8 | 9.6 | 8.8 | behind (+8.1 %) |
+
+**Looked at and not the cause:** the caching and synchronization modes (Kiri's are the same; `.full` would make every
+fsync a drive flush); `dirty_background_bytes` 16/64/128 MB (no change: the guest's write-back already keeps up);
+mount options (`noatime` A/B on the volume and on the container root: no change; Kiri mounts `noatime`, we keep
+`relatime` as Docker does); the formatter (journal 64 MiB against Kiri's 512, same features otherwise; small-file rows
+equal); the I/O scheduler (none in both), queue settings (identical), seccomp (our filter and Kiri's cost the same
+per call; unconfined A/B within noise); overlayfs over EROFS against overlayfs over ext4 (a same-fs overlay on our
+disk walks no faster; the container-layer rows only touch the upper ext4 anyway).
+
+**Left: the container layer's small-file rows are about 4-8 % behind Kiri's, and the cause is not found.** Stat walk
+51-54 against 47-50 ms, read 56-60 against 53-55, consistently over five sessions. The same gap is in a plain
+`find` (busybox, kernel only) on both the volume and the layer (287-301 against 261-271 ms for ten walks), so it is
+not overlayfs. Pure CPU (17.5 ms both), one system call (fstat 250 ns both) and the kernels' configurations
+(Kiri's full `.config` made from its fragment: it has more options, none that should be faster) are the same; a
+pointer chase over 64 MB is 75-83 ns in our VM against 64-73 in Kiri's, so it looks like the memory under the
+guest (host side). Not tried: the VM created on its own dispatch queue as Kiri does; the helper not disclaiming
+responsibility (one noisy A/B, inconclusive).
+
+**Tests:** `cargo test -p doze-containers -p doze-guest -p doze-ext4` all pass. vmtest on the new kernel with the
+working tree's agent: `cuts` 34/34, `disk-trim` 1/1, `disk-full` 12/12, `clean-stop` clean, `volumes` 26/27: the one
+failure ("deleting 1 GiB gives the blocks back" within 30 s) fails the same on the old kernel (it expects `discard`;
+the agent now trims every ten minutes). `disk-full`'s hog was changed: with large folios ext4 refuses a whole 1 MiB
+write it cannot reserve room for instead of writing part of it, so `dd bs=1M` stops with up to a megabyte free and a
+small write after it still succeeds (as on any Linux 6.16+ host); the hog now fills the rest with 4 KiB writes and
+the test passes on both kernels.
+
+**Assets:** kernel `engine/out/Image-storage` (+ `.config`: the old engine kernel's configuration plus the THP
+options, nothing else) copied to `out/assets/Image`; helper rebuilt from the working tree's `vmm.swift` into
+`out/assets/doze-vmm`. The agent in `out/assets` is unchanged.
+
+
+## 1 Dec, 06:50-08:10: streams without the half-close; a lost exit; `docker rmi` of a built image; `docker builder prune`
+
+Own instance `/tmp/dzs-501` (data `~/.doze-engine-dev/dzs`), daemon and helper at nice 0, load 2 to 4 when measuring.
+`spikes/e0-containers/engine/exec_stress.py EXECS RUNS` now also runs attached `docker run --rm` of four kinds
+(`echo`, `-i` with input, `-i` with stdin closed at once, an exit code), 8 at a time, 10 s = a hang.
+
+**1. The `docker run` hang was a lost exit, not a stream.** Before (this morning's build): 30,000 execs, 0 hangs;
+`docker run --rm` 1 in 5,000 (twice), 4 in 10,000, 13 in 10,000 with stream tracing on. Each: the container stayed
+"Up" with no pump, no exit thread, and the agent saying it was not running. Traced: the agent's `exited` arrived,
+`current_process` saw no recorded start, then the start was recorded, then `keep_early_exit` saw the ticket
+recorded and dropped the exit as a second report (two looks at the state, two locks). Now one look under one lock
+(`engine/exits.rs`). Test `a_process_whose_exit_races_the_recording_of_its_start_still_exits` (the fake agent's new
+`ends_racing`: the exit sent from another thread 0-300 us after the answer): fails 3 of 3 on the old code, passes.
+
+**2. The lost half-close on streams, seen:** with that fixed, 1 `docker run --rm -i alpine cat` in 10,000 runs hung:
+the input arrived (`docker logs`: `in`), `cat` still running, its stdin's end never came (the engine's half-close
+through the helper's bridge). And once a 256 MiB `docker cp` into a container hung (engine waiting for the agent's
+`ok` line, the archive's end never passed on) on the bridge road.
+
+**The change: streams are sessions on the dial port** (`guest::STREAM_SESSIONS`, feature `stream-sessions` in
+`ready`). A session opens with the stream connection's own hello line in place of a `PortDial` line; every byte after
+it, both ways, is in `frames` (the agent's hello or `err` line first), each direction ended by its empty frame.
+- Engine: `framed.rs` (`Framed`, a `Duplex`): the connection is one the helper handed over from the dial port's pool
+  (`handover.rs`, no helper copy on the path); header and payload in one `writev`; `close()` after the agent's end
+  is the end frame and the connection goes back to the pool, before it the session is cut (shut both ways, closed,
+  the helper told). `unix()` (a container's connection to the engine socket) is a socket pair carried by two threads.
+  `agent.rs` `open_stream`: a session when the agent has the feature and a pooled connection is had within 100 ms,
+  else the stream port through the bridge (older agent or helper). `DOZE_STREAMS_ROAD=bridge` forces the old road.
+- Agent: `session.rs` (pure, tested on macOS): the relay between the dial-port connection and a socket pair whose
+  other end goes to the usual stream handler (process stream, archive, dial, engine socket) as if it were a stream
+  connection; the handler's half-close becomes the end frame, the engine's end frame the handler's half-close; input
+  the handler no longer takes is read and dropped so the session still ends whole. `net/dialport.rs` tells the two
+  openings apart (`link::stream_session`); `serve.rs`: `serve_stream` shared by both ports.
+- **The stream port's accept loop no longer ends at its first accept error** (it sleeps 5 ms and goes on).
+- No helper change (`vmm.swift` untouched by this pass).
+
+**After** (final build): `exec_stress.py 10000 10000` four times (one on the final binary): **0 hangs in 40,000 execs
+and 40,000 attached runs** (10,000 each of echo, `-i`, `-i` closed, exit code). 300 cycles of exec-cat / cp-out /
+cp-in of 30 MB: 0 hangs. With out/assets (the storage pass's kernel and helper) and this agent: 2,000 + 1,000, 0.
+Daemon fds 33, threads 10 after 20,000 sessions.
+
+**Latency**, before/after alternated, each a fresh VM (verified by the helper's assets), n = 200 engine-only
+(`apilat.py`: API calls on the socket, no CLI) and n = 30 through the CLI; medians, ms:
+
+| | before | after |
+|---|---|---|
+| exec (create, start to the end, inspect), API | 1.775 / 1.815 / 1.774 | 1.787 / 1.764 / 1.778 |
+| `run --rm true` (create, attach, start, wait), API | 5.98 / 6.11 / 6.09 | 6.10 / 6.03 / 5.99 |
+| `docker run --rm alpine true`, CLI | 19.9 / 20.1 / 20.0 | 19.7 / 20.0 / 19.9 |
+| `docker exec c true`, CLI | 14.5 / 14.3 / 14.4 | 14.1 / 14.1 / 14.2 |
+
+The Mac was in its slow-CLI state throughout (the same CLI rows were 15.7-16.4 / 11.3-11.8 an hour earlier, both
+builds alike). No difference beyond noise. Bulk, 256 MiB, 3 each, s: `exec cat` 0.33 -> 0.31-0.33; `docker cp` out
+0.42 -> 0.46-0.48; `docker cp` in 0.48 -> 0.59-0.62. The copy through the agent's socket pair costs cp 10-25 %
+(coalescing input writes, 1 MiB pair buffers and reading in place after the header did not change it; a
+`BufWriter` on the engine's side made cp-in slower, 0.74, and was taken out). Left: archives could use the framed
+connection directly in the agent.
+
+**3. `docker rmi` of a built image** (`engine/rmi.rs`, moved out of `images.rs`): an image record keeps its build
+parent (`ImageRecord::parent`, the config digest; set by the classic builder; shown as Moby's `Parent`/`ParentId`).
+`rmi` counts only real names (a build's `doze-build-cache@` name is not one): with its last real name the image is
+deleted, then each parent in turn while it has no name, no container uses it and no other image was built on it;
+`noprune` keeps the parents; the build cache's entries for every deleted image go (`cache::forget`). Real engine:
+`Untagged: dzs-rmi-test:1`, `Deleted:` the image and its three step images, the base kept.
+**Against Colima's Moby 29.5.2 (containerd image store):** the same lines for the plain case. Two differences, by
+choice (the owner's rule, and Moby's graph-driver store): Moby 29's containerd store also deleted parents that
+another built image still had under it, and deleted an intermediate by id that had children; here a parent with
+another child stays. A container on a parent stops the chain there, as Moby. Not matched: `docker rmi <id>` of an
+image a stopped container uses says Moby's "unable to remove repository reference ... (must force)" where Moby says
+"unable to delete <id> (must be forced) - image is being used by stopped container <id>" (older code).
+(The oracle was used read-only plus my own `dzs-rmi-test` images and one container, all removed after.)
+
+**4. `docker builder prune`** (`POST /build/prune`, new route in `doze-dockerapi`: `all`, `filters`,
+`keep-storage`, and 1.48's `reserved-space`, `max-used-space`, `min-free-space`): deletes the classic builder's
+cache images that no container uses; without `-a` only the dangling ones (no named image built on them); with `-a`
+all of them, and unfiltered `-a` also empties the cache file and takes the build names off named images (their next
+build runs every step). `until` and `id` select; `keep-storage`/`max-used-space` delete oldest first down to that;
+other BuildKit filter keys are taken, unknown ones are Moby's `invalid filter 'x'`. Answers `CachesDeleted` (ids)
+and `SpaceReclaimed` (bytes of layers no other image has). CLI: `DOCKER_BUILDKIT=0 docker builder prune` prints
+"Deleted build cache objects: ..." and "Total reclaimed space: 10.24kB"; plain `docker builder prune` goes to buildx
+(BuildKit's API, "driver not running" here), as before.
+
+**Tests.** `cargo test -p doze-containers -p doze-guest -p doze-containers-proto -p doze-dockerapi`: 484 passed, 0
+failed (new: `framed::tests` x 5 incl. a session given back to a fake helper's pool and reused; `tests::framed` x 3,
+the fake agent's framed streams through the agent's own relay with the guest's end never closed; `session::tests`
+x 3; `link` x 1; exits race x 1; rmi/prune x 3 in `build/classic/tests.rs`; `cache` forget; proto golden
+`a_stream_session_opens_with_the_stream_hello_and_is_frames_each_way`; route `build_prune_parameters_have_their_values`).
+Clippy clean, host and aarch64-linux-musl. VM tests with this tree's agent and harness (`DOZE_OUT` a copy, boot.swift
+built from the tree): new `vmtest stream-sessions` 6/6 (exec output, input and its end on the same connection, a
+refused ticket inside a whole session, 3 MB after it, 64 sessions on 8 connections at once); `dial-port` 8/8,
+`streams` 7/7, `tty` 5/5, `transport` 23/23, `quick-exit` 6/6, `dial-wait` 4/4.
+
+**Assets:** agent rebuilt from the working tree into `out/assets/initramfs.cpio`, `out/doze-guest`,
+`out/initramfs.cpio` (`out/agent.rev`). `out/assets/Image` and `doze-vmm` are the storage pass's, unchanged.
+
+**Left:** cp throughput above; the helper's bridge and the old `dial` road remain for older agents; the rmi-by-id
+conflict wording; the 1 s outlier seen in every build (worst of 10,000 execs or runs ~1,020 ms, both roads).

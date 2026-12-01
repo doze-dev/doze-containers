@@ -369,6 +369,11 @@ fn labels_over(
     all
 }
 
+/// The image a classic build made this one from, as Moby shows it; empty for any other image.
+fn parent_of(image: &ImageRecord) -> String {
+    image.parent.as_ref().map(ToString::to_string).unwrap_or_default()
+}
+
 /// An image's names as Docker lists them: tags (`alpine:3.20`) and digests (`alpine@sha256:...`).
 pub(crate) fn names(image: &ImageRecord) -> (Vec<String>, Vec<String>) {
     let mut tags = Vec::new();
@@ -414,7 +419,7 @@ pub(crate) fn image_summary<F: Fs>(engine: &Engine<F>, image: &ImageRecord) -> V
         .filter(|c| c.image_digest == image.digest)
         .count();
     json!({
-        "Id": image.config.to_string(), "ParentId": "", "RepoTags": tags, "RepoDigests": digests,
+        "Id": image.config.to_string(), "ParentId": parent_of(image), "RepoTags": tags, "RepoDigests": digests,
         "Created": image.pulled_ms / 1000, "Size": size(image), "SharedSize": -1,
         "Labels": config.map(|c| c.config.labels.clone()), "Containers": containers,
     })
@@ -452,7 +457,7 @@ pub(crate) fn image<F: Fs>(engine: &Engine<F>, image: &ImageRecord) -> Value {
         .and_then(Value::as_str)
         .unwrap_or_default();
     json!({
-        "Id": image.config.to_string(), "RepoTags": tags, "RepoDigests": digests, "Parent": "", "Comment": comment,
+        "Id": image.config.to_string(), "RepoTags": tags, "RepoDigests": digests, "Parent": parent_of(image), "Comment": comment,
         "Created": created, "DockerVersion": "", "Author": author, "Architecture": architecture, "Os": os, "Size": size(image),
         "GraphDriver": { "Data": null, "Name": "erofs" }, "RootFS": { "Type": "layers", "Layers": layers },
         "Metadata": { "LastTagTime": rfc3339_ms(image.pulled_ms) }, "Config": runtime,

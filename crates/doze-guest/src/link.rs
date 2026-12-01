@@ -93,6 +93,15 @@ pub fn dial_targets(
     targets
 }
 
+/// Whether a dial-port session's first line opens a stream session (`guest::STREAM_SESSIONS`): a hello with a
+/// stream ticket, and not a `PortDial` line. If so, the ticket, or why it is refused (as [`stream_hello`]).
+#[must_use]
+pub fn stream_session(line: &[u8]) -> Option<Result<StreamTicket, Fault>> {
+    let hello: Hello = wire::decode(line).ok()?;
+    hello.stream.as_ref()?;
+    Some(stream_hello(line))
+}
+
 /// Splits what a dial-port connection has sent so far at the end of its first line: the line (without the
 /// newline) and the client's bytes after it. `None` while the line is not whole; a line longer than
 /// [`MAX_HELLO`] is given as it is, to be refused.
@@ -184,6 +193,20 @@ mod tests {
 
     fn hello(text: &str) -> Result<StreamTicket, Fault> {
         stream_hello(text.as_bytes())
+    }
+
+    #[test]
+    fn a_dial_port_line_with_a_stream_hello_opens_a_stream_session() {
+        let line = br#"{"proto":1,"peer":"engine","stream":"x-0123"}"#;
+        assert_eq!(
+            stream_session(line).unwrap().unwrap(),
+            StreamTicket("x-0123".into())
+        );
+        assert!(stream_session(br#"{"container":"c1","port":80}"#).is_none(), "a port's line");
+        assert!(stream_session(br#"{"proto":1,"peer":"engine"}"#).is_none(), "no ticket: not a stream");
+        let other = stream_session(br#"{"proto":9,"peer":"engine","stream":"x-1"}"#).unwrap();
+        assert_eq!(other.unwrap_err().code, ErrorCode::Protocol);
+        assert!(stream_session(b"not json").is_none());
     }
 
     #[test]

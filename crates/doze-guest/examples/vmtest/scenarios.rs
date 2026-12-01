@@ -322,6 +322,9 @@ pub(crate) fn run(name: &str) {
     if name == "dial-port" {
         return crate::dialport::run(&all);
     }
+    if name == "stream-sessions" {
+        return crate::streamsession::run(&all);
+    }
     if name == "dial-wait" {
         return crate::agentasks::dial_wait(&all);
     }

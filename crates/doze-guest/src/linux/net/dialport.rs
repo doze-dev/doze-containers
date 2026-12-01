@@ -6,25 +6,30 @@
 //! loses a guest's half-close), until each way's end frame. Then the next line. A refusal is one `err` frame,
 //! and the connection is closed. The engine opens these connections ahead of need and keeps them between
 //! sessions: one may wait here, unread, for as long as the engine holds it. A connection's thread is its own;
-//! the agent's lock is never taken.
+//! the agent's lock is never taken. A session may instead be a process's stream (`guest::STREAM_SESSIONS`),
+//! opened by the stream's hello, carried by [`crate::session`].
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
 use std::time::Duration;
 
 use doze_containers_proto::frames::{Deframer, push_frame};
 use doze_containers_proto::guest::{DIAL_CONNECTED, Frame, PortDial};
-use doze_containers_proto::{ErrorCode, Fault, wire};
+use doze_containers_proto::{ErrorCode, Fault, StreamTicket, wire};
 use rustix::net::RecvFlags;
 
-use crate::link::dial_opening;
+use crate::link::{dial_opening, stream_session as stream_session_line};
 use crate::linux::conn::Conn;
 use crate::linux::net::dial::Dials;
 use crate::linux::net::dialwait;
 
 /// How long connecting to the container's port may take.
 const CONNECT: Duration = Duration::from_secs(5);
+/// The send and receive buffers of a stream session's socket pair.
+const PAIR_BUFFER: usize = 1 << 20;
 /// The most read at once each way, and so the longest frame sent (under `frames::MAX_FRAME`).
 const CHUNK: usize = 256 * 1024;
 
@@ -73,13 +78,53 @@ fn refuse(conn: &Conn, fault: Fault) {
     conn.close();
 }
 
+/// What serves a stream session's stream: given the handler's end of the session's socket pair, as a stream
+/// connection whose hello has been read, and the ticket (or why it is refused).
+pub(crate) type Streams = dyn Fn(Conn, Result<StreamTicket, Fault>) + Send + Sync;
+
+/// One stream session (`guest::STREAM_SESSIONS`): the stream's handler is given one end of a socket pair, on a
+/// thread of its own (it may block for the stream's life), and the session's frames are carried to and from the
+/// other end. What was read past the engine's end frame, if the session ended whole.
+fn stream_session(
+    conn: &Conn,
+    rest: &[u8],
+    ticket: Result<StreamTicket, Fault>,
+    streams: &Arc<Streams>,
+) -> Option<Vec<u8>> {
+    let (local, theirs) = UnixStream::pair().ok()?;
+    // Room for a frame's worth each way, so that bulk (an archive) moves in large pieces.
+    for end in [&local, &theirs] {
+        let _ = rustix::net::sockopt::set_socket_send_buffer_size(end, PAIR_BUFFER);
+        let _ = rustix::net::sockopt::set_socket_recv_buffer_size(end, PAIR_BUFFER);
+    }
+    let handler = Conn::from_unix(theirs);
+    let streams = Arc::clone(streams);
+    std::thread::Builder::new()
+        .name("session".into())
+        .spawn(move || streams(handler, ticket))
+        .ok()?;
+    crate::session::relay(conn, rest, &local)
+}
+
 /// One connection to the dial port, session after session, to its end.
-pub(crate) fn serve(conn: Conn, dials: &Dials) {
+pub(crate) fn serve(conn: Conn, dials: &Dials, streams: &Arc<Streams>) {
     let mut held = Vec::new();
     loop {
         let Some((line, rest)) = opening(&conn, held) else {
             return;
         };
+        if let Some(ticket) = stream_session_line(&line) {
+            match stream_session(&conn, &rest, ticket, streams) {
+                Some(after) => {
+                    held = after;
+                    continue;
+                }
+                None => {
+                    conn.close();
+                    return;
+                }
+            }
+        }
         let (to, wait_ms) = match resolve(dials, &line) {
             Ok(asked) => asked,
             Err(fault) => return refuse(&conn, fault),

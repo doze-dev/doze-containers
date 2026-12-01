@@ -52,6 +52,15 @@ pub struct State {
     pub memory: Option<VmStatus>,
     /// Every process ends the moment it starts: its exit is sent before the answer to `start` (`true` on a fresh VM).
     pub ends_at_once: bool,
+    /// Every process ends as its start is answered: its exit is sent from another thread, 0 to 300 us after the
+    /// answer leaves (as an `echo` does on a warm VM), so that it races the engine's recording of the start.
+    pub ends_racing: bool,
+    /// Streams are sessions as on the agent's dial port: frames both ways, carried on the guest's side by the
+    /// agent's own relay; and the guest's end of the connection is never closed (as when the framework loses a
+    /// half-close), so that only the end frames can end a stream.
+    pub framed: bool,
+    /// The guest's ends of framed streams, kept open.
+    pub wires: Vec<UnixStream>,
     /// Tickets of processes that have ended: their stream, opened later, is at its end at once.
     ended: std::collections::HashSet<String>,
     /// The writable layer `changes` and `archive-get` answer from: a path, what happened to it, and a file's
@@ -77,7 +86,7 @@ pub struct State {
     missed: Vec<Event>,
     held: BTreeMap<String, Held>,
     execs: HashMap<String, String>,
-    streams: HashMap<String, UnixStream>,
+    pub streams: HashMap<String, UnixStream>,
 }
 
 /// The fake guest: what the agent holds, and whether the VM is up.
@@ -322,6 +331,63 @@ impl FakeAgent {
     }
 }
 
+impl FakeAgent {
+    /// A stream as the stream port gives it: the engine's end of a pair, the world holding the guest's.
+    fn open_raw(&self, ticket: &StreamTicket) -> Result<UnixStream, Fault> {
+
+        let (ours, theirs) =
+            UnixStream::pair().map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
+        if ticket.0.starts_with("d-") && ticket.0.contains("-u") {
+            // A UDP dial: the "server" echoes each framed datagram back with "echo:" before it.
+            let mut server = ours;
+            std::thread::spawn(move || {
+                loop {
+                    let mut length = [0u8; 2];
+                    if std::io::Read::read_exact(&mut server, &mut length).is_err() {
+                        return;
+                    }
+                    let mut datagram = vec![0u8; usize::from(u16::from_be_bytes(length))];
+                    if std::io::Read::read_exact(&mut server, &mut datagram).is_err() {
+                        return;
+                    }
+                    let mut back = b"echo:".to_vec();
+                    back.extend_from_slice(&datagram);
+                    let mut frame = u16::try_from(back.len()).unwrap().to_be_bytes().to_vec();
+                    frame.extend_from_slice(&back);
+                    if server.write_all(&frame).is_err() {
+                        return;
+                    }
+                }
+            });
+            return Ok(theirs);
+        }
+        if ticket.0.starts_with("d-") {
+            // A dialled connection: the "server" in the container answers once and closes.
+            let mut server = ours;
+            std::thread::spawn(move || {
+                let mut request = [0u8; 4];
+                let _ = std::io::Read::read(&mut server, &mut request);
+                let _ = server.write_all(b"pong");
+            });
+            return Ok(theirs);
+        }
+        let mut state = self.0.state.lock().unwrap();
+        if let Some(archive) = state.archives.remove(&ticket.0) {
+            let mut writer = ours;
+            std::thread::spawn(move || {
+                let _ = writer.write_all(&archive);
+            });
+            return Ok(theirs);
+        }
+        if state.ended.contains(&ticket.0) {
+            drop(ours);
+            return Ok(theirs);
+        }
+        state.streams.insert(ticket.0.clone(), ours);
+        Ok(theirs)
+    }
+}
+
 impl Agent for FakeAgent {
     // WHY: the fake agent answers every request of the guest protocol in one match, read top to bottom.
     #[allow(clippy::too_many_lines)]
@@ -361,6 +427,20 @@ impl Agent for FakeAgent {
                 held.state = Some(ContainerState::Running);
                 held.ticket = Some(stdio.0);
                 held.exited = None;
+                if state.ends_racing {
+                    let world = Arc::clone(&self.0);
+                    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let after = Duration::from_micros(n.wrapping_mul(7_919) % 300);
+                    let container = container.clone();
+                    std::thread::spawn(move || {
+                        let began = std::time::Instant::now();
+                        while began.elapsed() < after {
+                            std::hint::spin_loop();
+                        }
+                        World::end(&mut world.state.lock().unwrap(), &container, 0);
+                    });
+                }
                 if state.ends_at_once {
                     World::end(&mut state, &container, 0);
                     // The exit is handled before the answer arrives, as it was in the hang seen for real.
@@ -475,56 +555,18 @@ impl Agent for FakeAgent {
     }
 
     fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
-        let (ours, theirs) =
-            UnixStream::pair().map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
-        if ticket.0.starts_with("d-") && ticket.0.contains("-u") {
-            // A UDP dial: the "server" echoes each framed datagram back with "echo:" before it.
-            let mut server = ours;
-            std::thread::spawn(move || {
-                loop {
-                    let mut length = [0u8; 2];
-                    if std::io::Read::read_exact(&mut server, &mut length).is_err() {
-                        return;
-                    }
-                    let mut datagram = vec![0u8; usize::from(u16::from_be_bytes(length))];
-                    if std::io::Read::read_exact(&mut server, &mut datagram).is_err() {
-                        return;
-                    }
-                    let mut back = b"echo:".to_vec();
-                    back.extend_from_slice(&datagram);
-                    let mut frame = u16::try_from(back.len()).unwrap().to_be_bytes().to_vec();
-                    frame.extend_from_slice(&back);
-                    if server.write_all(&frame).is_err() {
-                        return;
-                    }
-                }
-            });
-            return Ok(Box::new(theirs));
+        let raw = self.open_raw(ticket)?;
+        if !self.0.state.lock().unwrap().framed {
+            return Ok(Box::new(raw));
         }
-        if ticket.0.starts_with("d-") {
-            // A dialled connection: the "server" in the container answers once and closes.
-            let mut server = ours;
-            std::thread::spawn(move || {
-                let mut request = [0u8; 4];
-                let _ = std::io::Read::read(&mut server, &mut request);
-                let _ = server.write_all(b"pong");
-            });
-            return Ok(Box::new(theirs));
-        }
-        let mut state = self.0.state.lock().unwrap();
-        if let Some(archive) = state.archives.remove(&ticket.0) {
-            let mut writer = ours;
-            std::thread::spawn(move || {
-                let _ = writer.write_all(&archive);
-            });
-            return Ok(Box::new(theirs));
-        }
-        if state.ended.contains(&ticket.0) {
-            drop(ours);
-            return Ok(Box::new(theirs));
-        }
-        state.streams.insert(ticket.0.clone(), ours);
-        Ok(Box::new(theirs))
+        let fail = |e: std::io::Error| Fault::new(ErrorCode::Internal, e.to_string());
+        let (engine_end, wire) = UnixStream::pair().map_err(fail)?;
+        let world = Arc::clone(&self.0);
+        std::thread::spawn(move || {
+            let _ = doze_guest::session::relay(&wire, &[], &raw);
+            world.state.lock().unwrap().wires.push(wire);
+        });
+        Ok(Box::new(crate::framed::Framed::over(engine_end, None).map_err(fail)?))
     }
 
     fn capabilities(&self) -> Capabilities {

@@ -137,7 +137,11 @@ pub(crate) fn commit<F: Fs>(
     });
     let manifest_bytes = serde_json::to_vec(&manifest).map_err(internal)?;
     let manifest_digest = engine.blobs().put(&manifest_bytes).map_err(host)?;
-    let record = engine.adopt_image(&format!("{INTERMEDIATE}@{manifest_digest}"), &manifest_digest)?;
+    let record = engine.adopt_built(
+        &format!("{INTERMEDIATE}@{manifest_digest}"),
+        &manifest_digest,
+        parent.map(|p| p.config.clone()),
+    )?;
     Ok((record, config))
 }
 

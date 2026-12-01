@@ -63,6 +63,26 @@ impl Cache {
     }
 }
 
+/// Takes out the entries that name one of `images` (config digests): their images were deleted.
+pub(crate) fn forget<F: Fs>(fs: &F, state: &Path, images: &[String]) {
+    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let path = state.join("build-cache.json");
+    let mut steps = load(fs, &path);
+    let before = steps.len();
+    steps.retain(|_, image| !images.contains(image));
+    if steps.len() != before
+        && let Ok(text) = serde_json::to_vec(&steps)
+    {
+        let _ = crate::state::write_soft(fs, &path, &text);
+    }
+}
+
+/// Takes every entry out.
+pub(crate) fn forget_all<F: Fs>(fs: &F, state: &Path) {
+    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = crate::state::write_soft(fs, &state.join("build-cache.json"), b"{}");
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -91,5 +111,7 @@ mod tests {
         cache.put(&fs, "k", &image);
         let again = Cache::open(&fs, Path::new("/state"));
         assert_eq!(again.get("k"), Some(image.to_string().as_str()));
+        forget(&fs, Path::new("/state"), &[image.to_string()]);
+        assert!(Cache::open(&fs, Path::new("/state")).get("k").is_none());
     }
 }

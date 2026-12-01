@@ -323,3 +323,25 @@ fn legacy_filters_and_booleans_on_real_routes() {
         assert_eq!(p.all, expected, "all={value}");
     }
 }
+
+#[test]
+fn build_prune_parameters_have_their_values() {
+    // `docker builder prune -a --filter until=24h --keep-storage 1gb` (API 1.47), and `reserved-space` (1.48 on).
+    let Route::BuildPrune(prune) = routed(
+        "POST",
+        "/v1.47/build/prune?all=1&filters=%7B%22until%22%3A%7B%2224h%22%3Atrue%7D%7D&keep-storage=1000000000",
+    ) else {
+        panic!()
+    };
+    assert!(prune.all);
+    assert_eq!(prune.filters.get("until"), ["24h"]);
+    assert_eq!(prune.keep_storage, Some(1_000_000_000));
+    let Route::BuildPrune(prune) = routed("POST", "/v1.51/build/prune?reserved-space=5&max-used-space=7") else {
+        panic!()
+    };
+    assert!(!prune.all && prune.filters.get("until").is_empty());
+    assert_eq!((prune.keep_storage, prune.max_used_space), (Some(5), Some(7)));
+    let Route::Build(_) = routed("POST", "/build") else {
+        panic!("/build is still the build")
+    };
+}

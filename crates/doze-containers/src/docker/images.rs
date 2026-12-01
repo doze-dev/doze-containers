@@ -160,8 +160,16 @@ fn list<F: Fs>(
     x.json(200, &all)
 }
 
-fn remove<F: Fs>(x: &mut Exchange<'_, F>, name: &str, force: bool) -> Result<(), ApiError> {
-    let done = x.engine.remove_image(name, force).map_err(api_error)?;
+fn remove<F: Fs>(
+    x: &mut Exchange<'_, F>,
+    name: &str,
+    force: bool,
+    prune: bool,
+) -> Result<(), ApiError> {
+    let done = x
+        .engine
+        .remove_image_pruning(name, force, prune)
+        .map_err(api_error)?;
     let untagged = |what: &String| {
         let shown = what
             .parse::<doze_oci::Reference>()
@@ -217,6 +225,54 @@ fn prune<F: Fs>(
     x.json(
         200,
         &json!({ "ImagesDeleted": deleted, "SpaceReclaimed": 0 }),
+    )
+}
+
+/// `docker builder prune` (`POST /build/prune`): the classic builder's cache entries, as Moby answers it
+/// (`CachesDeleted`, `SpaceReclaimed`). The filters BuildKit takes are taken; `until` and `id` select, the rest
+/// (`parent`, `type`, `description`, `inuse`, `shared`, `private`) say nothing of this cache and select all.
+fn build_prune<F: Fs>(
+    x: &mut Exchange<'_, F>,
+    params: &doze_dockerapi::route::BuildPruneParams,
+) -> Result<(), ApiError> {
+    const KNOWN: [&str; 8] = [
+        "until",
+        "id",
+        "parent",
+        "type",
+        "description",
+        "inuse",
+        "shared",
+        "private",
+    ];
+    if let Some(other) = params.filters.keys().find(|k| !KNOWN.contains(k)) {
+        return Err(ApiError::bad_request(format!("invalid filter '{other}'")));
+    }
+    let now = doze_dockerapi::parse::Timestamp::from_nanos(
+        i64::try_from(crate::util::now_nanos()).unwrap_or(i64::MAX),
+    );
+    let older_than_ms = match params.filters.get("until").first() {
+        Some(until) => {
+            let at = doze_dockerapi::parse::parse_timestamp(until, now)?;
+            Some(u64::try_from(at.as_nanos() / 1_000_000).unwrap_or(0))
+        }
+        None => None,
+    };
+    let keep = [params.keep_storage, params.max_used_space]
+        .into_iter()
+        .flatten()
+        .filter(|bytes| *bytes > 0)
+        .min();
+    let prune = crate::engine::BuildCachePrune {
+        all: params.all,
+        older_than_ms,
+        ids: params.filters.get("id").to_vec(),
+        keep_bytes: keep.and_then(|b| u64::try_from(b).ok()),
+    };
+    let (deleted, freed) = x.engine.prune_build_cache(&prune).map_err(api_error)?;
+    x.json(
+        200,
+        &json!({ "CachesDeleted": deleted, "SpaceReclaimed": freed }),
     )
 }
 
@@ -311,8 +367,9 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
             x.empty(201);
             Ok(())
         }
-        Route::ImageRemove { name, params } => remove(x, &name, params.force),
+        Route::ImageRemove { name, params } => remove(x, &name, params.force, !params.no_prune),
         Route::ImagePrune(filters) => prune(x, &filters),
+        Route::BuildPrune(params) => build_prune(x, &params),
         Route::ImageGet(params) => {
             let names = params.names.clone();
             for name in &names {

@@ -2929,6 +2929,7 @@ dependencies = [
  "doze-dockerapi",
  "doze-ext4",
  "doze-fs",
+ "doze-guest",
  "doze-oci",
  "doze-registry",
  "doze-runspec",

@@ -16,6 +16,7 @@ mod files;
 mod health;
 pub mod hub;
 mod images;
+mod rmi;
 pub mod life;
 mod listen;
 pub mod net;
@@ -59,6 +60,7 @@ use crate::vmm::Vmm;
 pub use exec::ExecView;
 pub use hub::Hub;
 pub use images::PullEvent;
+pub use rmi::BuildCachePrune;
 pub use push::PushEvent;
 pub use timers::Timers;
 

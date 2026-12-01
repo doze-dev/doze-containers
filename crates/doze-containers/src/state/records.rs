@@ -58,6 +58,10 @@ pub struct ImageRecord {
     pub layers: Vec<LayerRecord>,
     /// When the pull finished: milliseconds since the Unix epoch.
     pub pulled_ms: u64,
+    /// The image a classic build made this one from (its config digest: Moby's `Parent`); none for a pulled,
+    /// loaded or committed image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Digest>,
 }
 
 impl ImageRecord {
