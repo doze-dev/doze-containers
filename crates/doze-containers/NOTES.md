@@ -1860,3 +1860,68 @@ The owner's decision: `sleep_heavy_ms` defaults to 60 s (`--sleep-heavy-secs nev
 holds more than a fresh one plus `HEAVY_MB` sleeps after 60 s, as Kiri sleeps every idle VM after its default 60 s;
 a light VM keeps its warm window, so the after-idle start of light use stays warm. Test:
 `a_heavy_idle_vm_sleeps_after_sixty_seconds_by_default`.
+
+## 1 Dec, 12:15-12:35: saving the VM to disk instead of shutting it down: evaluated, not built (keep today's sleep)
+
+Own instance `/tmp/dzr-501` (data `~/.doze-engine-dev/dzr`), helper and daemon at nice 0, load 2.8-3.5. Tools in
+`spikes/e0-containers/save/`: `probe.swift` (asks `validateSaveRestoreSupport` about the helper's configuration and
+each variant), `sr.py` (the helper alone: cold boot, balloon, `save`, `--restore`, the agent's greeting, footprints),
+`vmm-save-restore.patch` (the prototype in `vmm.swift`: `--identity FILE` keeping the machine identifier and the MAC,
+`--restore FILE`, admin `save`; not applied), `natcap.py`, and the logs `n10.log`, `natcap.log`.
+
+**What Apple supports.** The SDK headers (macOS 27 SDK) list no device as refused. They say: the VM must be paused
+to save; restore needs a stopped VM with a compatible configuration and **the same `machineIdentifier`**
+(`VZGenericPlatformConfiguration`; ours is new for every VM today); the file is encrypted with a key tied to the host,
+and a macOS update may make it unreadable ("the virtual machine should be restarted"). On this Mac,
+`validateSaveRestoreSupport()` accepts our exact configuration, Rosetta share, both virtio-fs shares, NAT, vsock,
+balloon, entropy, console and the block device included, and every caching and sync mode (`probe.swift`). The changes
+it would take: a kept machine identifier and MAC (the prototype's `--identity`), a guest-side flush before the save,
+a host `F_FULLFSYNC` of the state and of the disk image before the state is published, and a state used once.
+
+**Why it is not built: a restored VM holds the guest's whole configured memory.** (Helper alone, 2 GiB, 4 CPUs,
+n = 10, `n10.log`.)
+
+| | cold boot (today's wake) | save, then restore |
+|---|---|---|
+| to the agent's greeting | 183-227 ms | 264-301 ms |
+| save (pause, write, F_FULLFSYNC, rename) | | 246-299 ms; file 20 MiB |
+| the VM's footprint after the wake | **88 MB** | **2,116-2,119 MB** (resident 2,121-2,124), with or without the balloon inflated to 128 MB before the save |
+| the same, 2 minutes later (Mac 65 % free) | | 2,119 MB, flat |
+| balloon to 128 MB after the restore | | 2,117-2,118 MB: nothing back |
+
+The restore writes every page of the guest's memory, so all of it is resident (the 2 GiB guest in 20 MiB of file is
+mostly zero pages). The balloon frees only pages macOS has compressed (this file, "1 Dec, 04:00-06:30"), so nothing
+documented brings that memory back on a Mac with free memory. It matches the 26 Nov harness (`spikes/e0-containers/
+logs/vz_save2.log`: 2,135 MB after a restore of a 2 GB guest; `vz_ram_scaling.log`: restore time and footprint grow
+with the configured size). EXPERIMENTS finding 6 still holds, with a ballooned guest too.
+
+So against today's sleep a save/restore sleep is **0 MB while asleep either way**, a **slower wake** (~270-290
+against ~185-230 ms), and a VM that wakes **24 times heavier** than a cold one, which is past the heavy threshold
+(fresh + 128 MB) at once: the 60 s heavy sleep would fire after every wake. For a light idle VM it is worse on both
+counts than the warm VM it would replace (~37 ms starts, ~100-200 MB). The one real gain, containers that survive a
+sleep, does not apply to today's sleeps (a running container holds the VM: `vm.hold` at start; both sleeps happen
+only with nothing running). Suspending running containers would need its own product decision, and it would still
+wake into 2 GB. Seen on the way, for if this is ever revisited: a control connection left open across the save was
+dropped cleanly by the restore (a new one was greeted 10 of 10), and no restore failed (13 of 13).
+
+Not done, given the above: the engine wiring, the 200-cycle and kill tests, the heavy-workload repeat.
+Nothing of it is in the crates or in `out/assets` (`vmm.swift` as at HEAD).
+
+**The NAT budget (`ports.rs`, 512 at once then 32 a second): measured, unchanged.** `natcap.py`, straight to the VM's
+address (nginx, `GET /` HTTP/1.0, 8 at once, nice 10), until 40 failures; 5 repeats, 45 s apart:
+
+| repeat | 8 failures in a row after | 40 failures after | kinds | passing again |
+|---|---|---|---|---|
+| 0 | 4,569 | 4,570 | 17 reset, 29 timeout | at once |
+| 1 | 1,999 | 5,995 | 48 timeout | 6.4 s |
+| 2 | (no run of 8) | 5,387 | 28 reset, 12 timeout | at once |
+| 3 | 7,405 | 7,405 | 42 timeout, 7 reset | 4.8 s |
+| 4 | 2,536 | 6,517 | 34 timeout, 11 reset | 4.4 s |
+
+The limit is not one number: failures start between ~2,000 and ~7,400 connections (other flows on the Mac share the
+table) and clear in 0-6.4 s, not the clean ~10,000 / ~30 s of the 04:05 runs. The budget holds at most ~1,500 NAT
+states (512 + 32/s x ~30 s), under the lowest onset seen (1,999), and the pause after two unanswered connections is
+already the adaptive back-off. Raising it would change only lone connections past 32 a second, which then go by the
+dial port at the same rate and first byte (0.19 against 0.23 ms; "1 Dec, 04:05-05:35"): no material gain, and less
+margin against a collapse. Left as it is (the owner: change it only for a material difference). The engine's port
+answered after every fill (200, first byte < 1 ms).

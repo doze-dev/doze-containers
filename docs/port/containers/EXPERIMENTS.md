@@ -163,6 +163,10 @@ Colima's VM holds **2,430 MB** all the time. Kiri's controller shrinks toward an
 Restore scales with the configured RAM. (The footprint after a restore was not re-measured.) A restore also fails unless the new VM uses
 the same generic machine identifier as the saved one. Do not build a sleep mode on snapshots.
 
+Re-measured 1 Dec on macOS 27 with the engine's own helper and configuration (2 GB, balloon inflated before the save):
+restore to the agent's answer 264-301 ms against a cold boot's 183-227, and the restored VM holds **2,116 MB** (88 MB
+after a cold boot), flat for 2 minutes, not given back by the balloon (`crates/doze-containers/NOTES.md`).
+
 ### 7. A bind-mounted source tree is 20 to 35 times slower, on Kiri and on Colima
 
 A synthetic Node-style tree of 21,000 small files (38 MB), walked, read and `require`d 3,000 times in a Node container:

@@ -1,0 +1,218 @@
+diff --git a/crates/doze-containers/vmm/vmm.swift b/crates/doze-containers/vmm/vmm.swift
+index 806b35657..cd34d5ace 100644
+--- a/crates/doze-containers/vmm/vmm.swift
++++ b/crates/doze-containers/vmm/vmm.swift
+@@ -84,8 +84,48 @@ guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { fail("another helper
+ owner = true
+ _ = "\(getpid())\n".withCString { pwrite(lock, $0, strlen($0), 0) }
+ 
++// ---- identity (for save and restore) -----------------------------------------------------------------------------
++
++// --identity FILE: the machine identifier and the network device's MAC, kept in FILE (made the first time, by
++// rename). A saved state is restored only into a VM with the same machine identifier (VZGenericPlatformConfiguration's
++// documentation), and the guest's network driver keeps the MAC it read at boot, so a restored VM needs both again.
++// Without the flag both are new for every VM, as before.
++struct Identity { let machine: VZGenericMachineIdentifier; let mac: VZMACAddress }
++func loadIdentity(_ path: String) -> Identity? {
++    if let data = FileManager.default.contents(atPath: path),
++       let kept = (try? JSONSerialization.jsonObject(with: data)) as? [String: String],
++       let machineData = kept["machine"].flatMap({ Data(base64Encoded: $0) }),
++       let machine = VZGenericMachineIdentifier(dataRepresentation: machineData),
++       let mac = kept["mac"].flatMap({ VZMACAddress(string: $0) }) {
++        return Identity(machine: machine, mac: mac)
++    }
++    let made = Identity(machine: VZGenericMachineIdentifier(), mac: VZMACAddress.randomLocallyAdministered())
++    let json = ["machine": made.machine.dataRepresentation.base64EncodedString(), "mac": made.mac.string]
++    guard let bytes = try? JSONSerialization.data(withJSONObject: json) else { return nil }
++    let staged = path + ".tmp"
++    guard FileManager.default.createFile(atPath: staged, contents: bytes) else { return nil }
++    let fd = open(staged, O_RDONLY)
++    if fd >= 0 { _ = fsync(fd); close(fd) }
++    guard rename(staged, path) == 0 else { return nil }
++    syncDirectory(of: path)
++    return made
++}
++/// Makes a rename or an unlink in the file's directory durable.
++func syncDirectory(of path: String) {
++    let dir = open((path as NSString).deletingLastPathComponent, O_RDONLY)
++    if dir >= 0 { _ = fsync(dir); close(dir) }
++}
++let identity: Identity? = options["--identity"].map { path in
++    guard let found = loadIdentity(path) else { fail("cannot keep the VM's identity in \(path)", 1) }
++    return found
++}
++
+ let cfg = VZVirtualMachineConfiguration()
+-cfg.platform = VZGenericPlatformConfiguration()
++do {
++    let platform = VZGenericPlatformConfiguration()
++    if let identity = identity { platform.machineIdentifier = identity.machine }
++    cfg.platform = platform
++}
+ cfg.cpuCount = max(1, min(Int(options["--cpus"] ?? "") ?? 2, VZVirtualMachineConfiguration.maximumAllowedCPUCount))
+ cfg.memorySize = UInt64(options["--memory"] ?? "") .map { $0 << 20 } ?? (2048 << 20)
+ let loader = VZLinuxBootLoader(kernelURL: URL(fileURLWithPath: kernel))
+@@ -108,6 +148,7 @@ cfg.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration(
+ if !flags.contains("--no-net") {
+     let network = VZVirtioNetworkDeviceConfiguration()
+     network.attachment = VZNATNetworkDeviceAttachment()
++    if let identity = identity { network.macAddress = identity.mac }
+     cfg.networkDevices = [network]
+ }
+ let share = VZVirtioFileSystemDeviceConfiguration(tag: "doze-layers")
+@@ -167,6 +208,11 @@ final class Watch: NSObject, VZVirtualMachineDelegate {
+     func guestDidStop(_ virtualMachine: VZVirtualMachine) { log("the guest powered off"); cleanup(); exit(0) }
+     func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) { fail("the guest stopped: \(error)", 3) }
+ }
++/// Whether this VM may be saved: an identity kept for its restore, and the framework's word for the configuration.
++let canSave: Bool = {
++    guard identity != nil else { return false }
++    do { try cfg.validateSaveRestoreSupport(); return true } catch { log("save/restore not supported: \(error)"); return false }
++}()
+ let watch = Watch()
+ let vm = VZVirtualMachine(configuration: cfg)
+ vm.delegate = watch
+@@ -466,6 +512,67 @@ func stop(graceMs: Int) {
+         }
+     }
+ }
++// ---- saving and restoring ------------------------------------------------------------------------------------
++
++/// How this VM came up: "cold" (booted), "restored" (from a saved state), or "cold-after-failed-restore".
++var bootKind = "cold"
++var restoreError: String? = nil
++var restoreMs: UInt64? = nil
++
++/// `fcntl(F_FULLFSYNC)` of a file: its data on the Mac's disk itself, not only in the drive's cache.
++func fullSync(_ path: String) -> Bool {
++    let fd = open(path, O_RDONLY)
++    guard fd >= 0 else { return false }
++    defer { close(fd) }
++    return fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
++}
++
++/// Saves the VM's state to `path` and ends this process, or answers why not with the VM running on as before.
++/// The guest is paused, its state written to `path.partial`, the state file and the data disk's image made durable
++/// (the guest believes every write it was told was done is on the disk: a state published before the disk's own
++/// writes are would, after a power cut, restore a guest whose file system disagrees with its disk), and only then
++/// renamed to `path`. A state file exists under its name only whole and with its disk.
++func save(to path: String, _ reply: @escaping ([String: Any]) -> Void) {
++    DispatchQueue.main.async {
++        if stopping || state != "running" { reply(["ok": false, "error": "the VM is \(state)"]); return }
++        stopping = true
++        state = "saving"
++        deadlineGeneration += 1
++        let began = nowMs()
++        let partial = path + ".partial"
++        unlink(partial)
++        func undo(_ why: String) {
++            unlink(partial)
++            log("save failed: \(why); the VM runs on")
++            vm.resume { _ in
++                stopping = false
++                state = "running"
++                reply(["ok": false, "error": why])
++            }
++        }
++        vm.pause { paused in
++            if case .failure(let error) = paused { stopping = false; state = "running"; reply(["ok": false, "error": "pause: \(error)"]); return }
++            let pausedMs = nowMs() - began
++            vm.saveMachineStateTo(url: URL(fileURLWithPath: partial)) { error in
++                if let error = error { undo("save: \(error)"); return }
++                let savedMs = nowMs() - began
++                guard fullSync(partial), fullSync(data) else { undo("the state or the data disk could not be made durable"); return }
++                guard rename(partial, path) == 0 else { undo("rename: \(String(cString: strerror(errno)))"); return }
++                syncDirectory(of: path)
++                var info = stat()
++                let bytes = stat(path, &info) == 0 ? UInt64(info.st_size) : 0
++                log("saved in \(nowMs() - began) ms (paused \(pausedMs), written \(savedMs)): \(bytes) bytes")
++                state = "saved"
++                // The process ends once the VM is stopped (the guest is paused and its state kept: a hard stop).
++                vm.stop { _ in
++                    reply(["ok": true, "bytes": bytes, "pause_ms": pausedMs, "save_ms": savedMs, "total_ms": nowMs() - began])
++                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { cleanup(); exit(0) }
++                }
++            }
++        }
++    }
++}
++
+ var deadlineGeneration = 0
+ /// Sets or takes away the deadline, on the main queue, and answers once that is done: whether the VM is stopping
+ /// already (a deadline that fired before this call). A daemon that takes a warm VM over calls this with `nil`
+@@ -548,7 +655,17 @@ func admin(_ line: Data) -> [String: Any] {
+         return ["ok": true, "state": state, "pid": Int(getpid()), "vm_pid": child.map { Int($0) } ?? 0,
+                 "footprint_bytes": footprintOf(getpid()) + guest.footprint, "started_ms": startedMs,
+                 "vm_footprint_bytes": guest.footprint, "vm_resident_bytes": guest.resident, "pressure": memoryPressure(),
+-                "deadline_ms": deadlineMs.map { $0 as Any } ?? NSNull()]
++                "deadline_ms": deadlineMs.map { $0 as Any } ?? NSNull(), "boot": bootKind,
++                "restore_ms": restoreMs.map { $0 as Any } ?? NSNull(), "restore_error": restoreError ?? NSNull(),
++                "can_save": canSave]
++    case "save":
++        // {"op":"save","path":P}: the VM's state to P, then this process ends; or an error, the VM running on.
++        guard canSave, let path = request["path"] as? String else { return ["ok": false, "error": "this VM cannot be saved"] }
++        let done = DispatchSemaphore(value: 0)
++        var answer: [String: Any] = ["ok": false, "error": "no answer"]
++        save(to: path) { answer = $0; done.signal() }
++        _ = done.wait(timeout: .now() + 120)
++        return answer
+     case "stop":
+         stop(graceMs: (request["grace_ms"] as? Int) ?? 3000)
+         return ["ok": true]
+@@ -630,14 +747,48 @@ for s in [SIGTERM, SIGINT] {
+     source.resume()
+     _ = Unmanaged.passRetained(source as AnyObject)
+ }
+-vm.start { result in
+-    switch result {
+-    case .failure(let error): fail("start failed: \(error)", 1)
+-    case .success:
+-        state = "running"
+-        scheduleHeartbeat()
+-        // The admin socket appears only now: a daemon that finds it knows the framework accepted the VM.
+-        serveAdmin(sockets[0])
++func running() {
++    state = "running"
++    scheduleHeartbeat()
++    // The admin socket appears only now: a daemon that finds it knows the framework accepted the VM.
++    serveAdmin(sockets[0])
++}
++func boot() {
++    vm.start { result in
++        switch result {
++        case .failure(let error): fail("start failed: \(error)", 1)
++        case .success: running()
++        }
++    }
++}
++// --restore FILE: the VM comes back from a state `save` wrote, and FILE is removed before the guest runs again (a
++// state is used once: the guest goes on writing its disk). If the framework refuses it (another macOS, another
++// configuration, a damaged file), the file is removed and the VM boots cold, and `status` says so.
++if let restore = options["--restore"] {
++    let began = nowMs()
++    vm.restoreMachineStateFrom(url: URL(fileURLWithPath: restore)) { error in
++        unlink(restore)
++        unlink(restore + ".partial")
++        syncDirectory(of: restore)
++        if let error = error {
++            restoreError = "\(error)"
++            bootKind = "cold-after-failed-restore"
++            log("restore refused (\(error)); booting cold")
++            boot()
++            return
++        }
++        vm.resume { resumed in
++            switch resumed {
++            case .failure(let error): fail("resume after restore failed: \(error)", 1)
++            case .success:
++                bootKind = "restored"
++                restoreMs = nowMs() - began
++                log("restored in \(restoreMs ?? 0) ms")
++                running()
++            }
++        }
+     }
++} else {
++    boot()
+ }
+ RunLoop.main.run()

@@ -1,0 +1,5 @@
+repeat 0: sustained refusal (8 in a row) after 4569 connections; 40 failures {'ECONNRESET': 17, 'timeout': 29} after 4570 connections in 6.47 s (706/s); open again 0.0 s after the refusal, 6.5 s after the fill began
+repeat 1: sustained refusal (8 in a row) after 1999 connections; 40 failures {'timeout': 48} after 5995 connections in 6.65 s (901/s); open again 6.4 s after the refusal, 7.6 s after the fill began
+repeat 2: sustained refusal (8 in a row) after - connections; 40 failures {'ECONNRESET': 28, 'timeout': 12} after 5387 connections in 2.54 s (2122/s); open again 0.0 s after the refusal, 2.5 s after the fill began
+repeat 3: sustained refusal (8 in a row) after 7405 connections; 40 failures {'timeout': 42, 'ECONNRESET': 7} after 7405 connections in 7.74 s (957/s); open again 4.8 s after the refusal, 9.5 s after the fill began
+repeat 4: sustained refusal (8 in a row) after 2536 connections; 40 failures {'timeout': 34, 'ECONNRESET': 11} after 6517 connections in 5.70 s (1143/s); open again 4.4 s after the refusal, 5.7 s after the fill began

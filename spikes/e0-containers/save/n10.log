@@ -1,0 +1,43 @@
+cold boot to greeting 185 ms
+cold, +5 s: footprint/resident MB, boot (88, 103, 'cold')
+  balloon 128: footprint/resident (88, 104, 'cold')
+save 0: {'bytes': 21499904, 'save_ms': 228, 'pause_ms': 1, 'total_ms': 291, 'ok': True} wall 291 ms, file 20 MiB, helper exit 0
+restore 0: to greeting 268 ms; footprint/resident/boot (2116, 2122, 'restored')
+  +5 s: (2117, 2123, 'restored')
+  balloon 128: footprint/resident (2118, 2123, 'restored')
+save 1: {'pause_ms': 0, 'bytes': 21499904, 'ok': True, 'total_ms': 264, 'save_ms': 236} wall 265 ms, file 20 MiB, helper exit 0
+restore 1: to greeting 272 ms; footprint/resident/boot (2116, 2121, 'restored')
+  +5 s: (2117, 2122, 'restored')
+  balloon 128: footprint/resident (2117, 2122, 'restored')
+save 2: {'save_ms': 223, 'ok': True, 'bytes': 21499904, 'total_ms': 251, 'pause_ms': 0} wall 252 ms, file 20 MiB, helper exit 0
+restore 2: to greeting 281 ms; footprint/resident/boot (2116, 2121, 'restored')
+  +5 s: (2117, 2123, 'restored')
+  balloon 128: footprint/resident (2117, 2123, 'restored')
+save 3: {'pause_ms': 1, 'ok': True, 'save_ms': 226, 'total_ms': 254, 'bytes': 21499904} wall 254 ms, file 20 MiB, helper exit 0
+restore 3: to greeting 271 ms; footprint/resident/boot (2116, 2121, 'restored')
+  +5 s: (2117, 2122, 'restored')
+  balloon 128: footprint/resident (2117, 2122, 'restored')
+save 4: {'save_ms': 222, 'total_ms': 250, 'ok': True, 'bytes': 21499904, 'pause_ms': 0} wall 250 ms, file 20 MiB, helper exit 0
+restore 4: to greeting 269 ms; footprint/resident/boot (2116, 2121, 'restored')
+  +5 s: (2117, 2122, 'restored')
+  balloon 128: footprint/resident (2117, 2122, 'restored')
+save 5: {'bytes': 21499904, 'pause_ms': 1, 'total_ms': 261, 'save_ms': 234, 'ok': True} wall 261 ms, file 20 MiB, helper exit 0
+restore 5: to greeting 287 ms; footprint/resident/boot (2116, 2122, 'restored')
+  +5 s: (2117, 2122, 'restored')
+  balloon 128: footprint/resident (2118, 2123, 'restored')
+save 6: {'bytes': 21499904, 'save_ms': 240, 'ok': True, 'pause_ms': 0, 'total_ms': 269} wall 269 ms, file 20 MiB, helper exit 0
+restore 6: to greeting 270 ms; footprint/resident/boot (2116, 2121, 'restored')
+  +5 s: (2117, 2122, 'restored')
+  balloon 128: footprint/resident (2117, 2122, 'restored')
+save 7: {'total_ms': 262, 'save_ms': 235, 'pause_ms': 1, 'ok': True, 'bytes': 21499904} wall 263 ms, file 20 MiB, helper exit 0
+restore 7: to greeting 264 ms; footprint/resident/boot (2116, 2121, 'restored')
+  +5 s: (2117, 2122, 'restored')
+  balloon 128: footprint/resident (2117, 2123, 'restored')
+save 8: {'pause_ms': 1, 'ok': True, 'save_ms': 219, 'bytes': 21499904, 'total_ms': 247} wall 246 ms, file 20 MiB, helper exit 0
+restore 8: to greeting 265 ms; footprint/resident/boot (2116, 2121, 'restored')
+  +5 s: (2117, 2122, 'restored')
+  balloon 128: footprint/resident (2117, 2122, 'restored')
+save 9: {'ok': True, 'total_ms': 265, 'save_ms': 236, 'bytes': 21499904, 'pause_ms': 1} wall 265 ms, file 20 MiB, helper exit 0
+restore 9: to greeting 286 ms; footprint/resident/boot (2116, 2121, 'restored')
+  +5 s: (2117, 2123, 'restored')
+stopped 0

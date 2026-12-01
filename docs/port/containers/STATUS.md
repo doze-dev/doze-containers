@@ -73,6 +73,10 @@ sleep is the only sure return; the next start after it is cold (about 220 ms; Ki
 `--sleep-heavy-secs N|never`.
 
 Taken here, for the owner to confirm:
+- **Keep the sleep as a shutdown; do not save the VM to disk** (evaluated 1 Dec: supported by the framework for our
+  configuration, but a restored VM holds the guest's whole 2 GiB, 2,116 MB against 88 MB after a cold boot, which the
+  balloon cannot return, and wakes slower, ~280 ms against ~200; `crates/doze-containers/NOTES.md`, "saving the VM to
+  disk"). The NAT budget of published ports stays (measured limit 2,000-7,400 states, under it with margin).
 - **Our own EROFS writer**, not a carried tool, so nothing extra ships on three platforms.
 - **One EROFS image per layer, stacked with overlayfs**, not one flattened image per image: layers stay shared between images.
 - **Layers reach a running VM as files of a read-only virtio-fs share**, mounted as file-backed EROFS with `directio`
