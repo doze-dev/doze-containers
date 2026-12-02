@@ -1,0 +1,31 @@
+10:52:23 == doze: start
+10:52:23    images: {'alpine': 'present', 'nginx': 'present', 'postgres': 'present', 'node': 'present', 'git': 'present', 'python': 'present', 'redis': 'present', 'registry': 'present'}
+10:52:56 -- doze section 1 Idle: load 0.05
+10:55:04    section 1 took 125.2 s; load at end 0.0
+10:55:37 -- doze section 2 Start: load 0.0
+11:21:25    section 2 took 1544.5 s; load at end 0.0
+11:21:58 -- doze section 3 Memory over a workload: load 0.0
+11:24:21    section 3 took 139.1 s; load at end 0.05
+11:24:54 -- doze section 4 Published ports: load 0.02
+11:28:21    section 4 took 204.0 s; load at end 0.02
+11:28:54 -- doze section 5 Files: load 0.01
+11:29:18    section 5 took 20.9 s; load at end 0.51
+11:29:51 -- doze section 6 Network between containers: load 0.31
+11:30:37    section 6 took 43.7 s; load at end 0.37
+11:31:10 -- doze section 7 Soak: load 0.22
+11:33:16    section 7 took 122.5 s; load at end 0.05
+11:33:49 -- doze section 8 Correctness: load 0.03
+11:34:43    section 8 took 51.0 s; load at end 1.22
+11:35:16 -- doze section 9 Images and disk: load 0.74
+11:36:00    section 9 took 40.9 s; load at end 0.41
+11:36:00 == doze: stop
+11:36:03 == kiri: start
+11:36:04    images: {'alpine': 'present', 'nginx': 'present', 'postgres': 'present', 'node': 'present', 'git': 'present', 'python': 'present', 'redis': 'present', 'registry': 'present'}
+11:36:37 -- kiri section 1 Idle: load 0.29
+11:38:45    section 1 took 125.2 s; load at end 0.03
+11:39:18 -- kiri section 2 Start: load 0.02
+12:04:22 == kiri: stop
+12:04:52   kiri: still running after stop, sending SIGTERM: {673916: 'daemon'}
+12:05:02   kiri: still running after stop, sending SIGKILL: {673916: 'daemon'}
+12:05:15 interrupted: signal 2
+results/linux-7.0-final/REPORT.md

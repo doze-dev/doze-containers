@@ -1,0 +1,216 @@
+{
+ "section": "1",
+ "title": "Idle",
+ "product": "kiri",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": "not needed: no registry"
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "caches": "page cache dropped at the section's start (sync; drop_caches=3)",
+ "env_start": {
+  "at": "2026-12-02 11:36:34",
+  "uptime": "11:36:34 up 44 min,  1 user,  load average: 0.29, 0.27, 0.18",
+  "load1": 0.29,
+  "load5": 0.27,
+  "load15": 0.18,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --system --deserialize=88"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-sync_wq]"
+   ]
+  ]
+ },
+ "rows": {
+  "processes, agent stopped (count)": {
+   "n": 1,
+   "median": 1,
+   "worst": 1,
+   "best": 1,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    1
+   ],
+   "mac": {
+    "load1": 0.27,
+    "free_mb": 3300,
+    "available_mb": 3375,
+    "cached_mb": 198,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "11:36:42"
+   },
+   "note": "daemon 673916"
+  },
+  "memory, agent stopped": {
+   "n": 1,
+   "median": 3.9,
+   "worst": 3.9,
+   "best": 3.9,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    3.9
+   ],
+   "mac": {
+    "load1": 0.27,
+    "free_mb": 3300,
+    "available_mb": 3375,
+    "cached_mb": 198,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "11:36:42"
+   },
+   "note": "engine processes 3.9 MB (daemon 3.9), containers 0 MB (0 cgroups)"
+  },
+  "agent state at 'stopped'": {
+   "value": "asleep"
+  },
+  "processes, engine up, nothing running (count)": {
+   "n": 1,
+   "median": 2,
+   "worst": 2,
+   "best": 2,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    2
+   ],
+   "mac": {
+    "load1": 0.1,
+    "free_mb": 3283,
+    "available_mb": 3408,
+    "cached_mb": 242,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "11:37:42"
+   },
+   "note": "daemon 673916, agent 674157"
+  },
+  "memory, engine up, nothing running, 60 s settle": {
+   "n": 1,
+   "median": 9.6,
+   "worst": 9.6,
+   "best": 9.6,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    9.6
+   ],
+   "mac": {
+    "load1": 0.1,
+    "free_mb": 3283,
+    "available_mb": 3408,
+    "cached_mb": 242,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "11:37:42"
+   },
+   "note": "agent awake at measurement; engine processes 4.7 MB (daemon 4.0, agent 0.7), containers 4.9 MB (1 cgroups)"
+  },
+  "CPU, idle 60 s (% of one core)": {
+   "n": 1,
+   "median": 0.12,
+   "worst": 0.12,
+   "best": 0.12,
+   "mad": 0.0,
+   "unit": "% core",
+   "better": "lower",
+   "runs": [
+    0.12
+   ],
+   "mac": {
+    "load1": 0.03,
+    "free_mb": 3283,
+    "available_mb": 3408,
+    "cached_mb": 242,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "11:38:42"
+   },
+   "note": "utime+stime from /proc/<pid>/stat of the engine's processes; agent awake at the end"
+  },
+  "energy impact (top POWER, idle, summed)": {
+   "unsupported": "not applicable on Linux"
+  },
+  "energy (powermetrics)": {
+   "unsupported": "not applicable on Linux"
+  },
+  "background: default Colima (not ours) memory": {
+   "unsupported": "not on Linux"
+  },
+  "background: default Colima CPU over 10 s (% core)": {
+   "unsupported": "not on Linux"
+  }
+ },
+ "seconds": 125.2,
+ "env_end": {
+  "at": "2026-12-02 11:38:42",
+  "uptime": "11:38:42 up 46 min,  1 user,  load average: 0.03, 0.17, 0.16",
+  "load1": 0.03,
+  "load5": 0.17,
+  "load15": 0.16,
+  "top5": [
+   [
+    674179,
+    0.3,
+    "/usr/bin/buildkitd"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --system --deserialize=88"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

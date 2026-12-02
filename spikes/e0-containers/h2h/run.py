@@ -19,6 +19,8 @@ from products import ALL
 from sections import SECTIONS, Sizes, rm_ours, pull_all
 import report
 
+NET_SECTIONS = ("8", "9")   # the sections whose rows reach a registry: only they wait for names to resolve
+
 ORDER = ["doze", "kiri", "colima", "podman"]
 if LINUX:
     # A Linux host: Doze, Kiri's Linux engine and the distribution's dockerd (products_linux.py), as root
@@ -72,7 +74,7 @@ def run_product(name, secs, args, out):
         for s in secs:
             title, fn = SECTIONS[s]
             res = {"section": s, "title": title, "product": name, "dry_run": args.dry_run}
-            ok_dns, waited_dns, why_dns = wait_dns()
+            ok_dns, waited_dns, why_dns = wait_dns() if s in NET_SECTIONS else (True, 0, "not needed: no registry")
             res["dns"] = {"ok": ok_dns, "waited_s": waited_dns, "reason": why_dns}
             if args.wait_idle:
                 allow = [x for x in args.allow_busy.split(",") if x]
@@ -90,6 +92,7 @@ def run_product(name, secs, args, out):
                 res["caches"] = "page cache dropped at the section's start (sync; drop_caches=3)"
             res["env_start"] = load_snapshot()
             log(f"-- {name} section {s} {title}: load {res['env_start']['load1']}")
+            common.SECTION = s
             t = time.time()
             try:
                 if not ok_dns:
@@ -146,12 +149,22 @@ def main():
         log(f"WARNING: the harness runs at nice {os.nice(0)}: the products' daemons inherit it. Run it from a terminal in the foreground (zsh's BG_NICE adds 5 to background jobs).")
     if args.wait_idle:
         def row_gate():
-            t0 = time.time()
+            # Names must resolve only for the rows that reach a registry (section 8's battery, section 9's pulls).
+            # Before 2 Dec every row waited for DNS, silently, up to --idle-timeout: a night of failing lookups in
+            # the Linux VM held each of dockerd's "after 120 s idle" runs on kernel 6.8 for 4 h, in a section that
+            # never touches the network. It now says why it waits, once a minute.
+            t0 = time.time(); said = 0.0
+            need_dns = getattr(common, "SECTION", None) in NET_SECTIONS
             while time.time() - t0 < args.idle_timeout:
                 l1, l5, _ = os.getloadavg()
-                if l1 < args.threshold and l5 < args.threshold and dns_ok()[0]:
+                dns, why = dns_ok() if need_dns else (True, "")
+                if l1 < args.threshold and l5 < args.threshold and dns:
                     return
+                if time.time() - said >= 60:
+                    said = time.time()
+                    log("  row gate waiting:", f"load {l1:.2f}/{l5:.2f}" + ("" if dns else f"; DNS: {why}"))
                 time.sleep(10)
+            log(f"  row gate: gave up after {args.idle_timeout} s; the row runs anyway")
         common.GATE = row_gate
     ensure_docker_config()
     out = args.out or os.path.join(H, "results", time.strftime("%Y%m%d-%H%M") + ("-dry" if args.dry_run else ""))

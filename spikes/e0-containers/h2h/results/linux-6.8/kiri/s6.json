@@ -1,0 +1,168 @@
+{
+ "section": "6",
+ "title": "Network between containers",
+ "product": "kiri",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-02 01:33:46",
+  "uptime": "01:33:46 up  1:54,  1 user,  load average: 1.02, 0.39, 0.14",
+  "load1": 1.02,
+  "load5": 0.39,
+  "load15": 0.14,
+  "top5": [
+   [
+    689,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ]
+  ]
+ },
+ "rows": {
+  "ping round trip by name (average of 20)": {
+   "n": 10,
+   "median": 0.113,
+   "worst": 0.123,
+   "best": 0.104,
+   "mad": 0.004,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.11,
+    0.111,
+    0.109,
+    0.109,
+    0.123,
+    0.122,
+    0.116,
+    0.104,
+    0.114,
+    0.118
+   ],
+   "mac": {
+    "load1": 0.55,
+    "free_mb": 2084,
+    "available_mb": 3469,
+    "cached_mb": 1218,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "01:34:31"
+   },
+   "mac_start": {
+    "load1": 0.94,
+    "free_mb": 2057,
+    "available_mb": 3441,
+    "cached_mb": 1218,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "01:33:51"
+   }
+  },
+  "TCP throughput, 1024 MiB container to container": {
+   "n": 10,
+   "median": 7967.279,
+   "worst": 7604.447,
+   "best": 8211.452,
+   "mad": 120.162,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    8211.452,
+    8083.526,
+    8011.301,
+    7927.387,
+    7645.411,
+    7789.145,
+    7604.447,
+    7854.323,
+    8007.171,
+    8091.356
+   ],
+   "mac": {
+    "load1": 0.55,
+    "free_mb": 2066,
+    "available_mb": 3451,
+    "cached_mb": 1219,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "01:34:32"
+   },
+   "mac_start": {
+    "load1": 0.55,
+    "free_mb": 2084,
+    "available_mb": 3469,
+    "cached_mb": 1218,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "01:34:31"
+   }
+  }
+ },
+ "seconds": 43.3,
+ "env_end": {
+  "at": "2026-12-02 01:34:32",
+  "uptime": "01:34:32 up  1:55,  1 user,  load average: 0.55, 0.35, 0.14",
+  "load1": 0.55,
+  "load5": 0.35,
+  "load15": 0.14,
+  "top5": [
+   [
+    685,
+    0.3,
+    "@dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only"
+   ],
+   [
+    25180,
+    0.3,
+    "/opt/kiri-h2h/kiri-init"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

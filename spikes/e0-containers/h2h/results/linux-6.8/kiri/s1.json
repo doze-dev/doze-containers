@@ -1,0 +1,216 @@
+{
+ "section": "1",
+ "title": "Idle",
+ "product": "kiri",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "caches": "page cache dropped at the section's start (sync; drop_caches=3)",
+ "env_start": {
+  "at": "2026-12-02 00:51:44",
+  "uptime": "00:51:44 up  1:12,  1 user,  load average: 0.18, 0.19, 0.09",
+  "load1": 0.18,
+  "load5": 0.19,
+  "load15": 0.09,
+  "top5": [
+   [
+    5221,
+    0.3,
+    "[kworker/u8:7-events_power_efficient]"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ]
+  ]
+ },
+ "rows": {
+  "processes, agent stopped (count)": {
+   "n": 1,
+   "median": 1,
+   "worst": 1,
+   "best": 1,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    1
+   ],
+   "mac": {
+    "load1": 0.15,
+    "free_mb": 3552,
+    "available_mb": 3531,
+    "cached_mb": 95,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:51:53"
+   },
+   "note": "daemon 22884"
+  },
+  "memory, agent stopped": {
+   "n": 1,
+   "median": 9.8,
+   "worst": 9.8,
+   "best": 9.8,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    9.8
+   ],
+   "mac": {
+    "load1": 0.15,
+    "free_mb": 3552,
+    "available_mb": 3531,
+    "cached_mb": 95,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:51:53"
+   },
+   "note": "engine processes 9.8 MB (daemon 9.8), containers 0 MB (0 cgroups)"
+  },
+  "agent state at 'stopped'": {
+   "value": "asleep"
+  },
+  "processes, engine up, nothing running (count)": {
+   "n": 1,
+   "median": 2,
+   "worst": 2,
+   "best": 2,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    2
+   ],
+   "mac": {
+    "load1": 0.05,
+    "free_mb": 3571,
+    "available_mb": 3552,
+    "cached_mb": 97,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:52:53"
+   },
+   "note": "daemon 22884, agent 23175"
+  },
+  "memory, engine up, nothing running, 60 s settle": {
+   "n": 1,
+   "median": 11.2,
+   "worst": 11.2,
+   "best": 11.2,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    11.2
+   ],
+   "mac": {
+    "load1": 0.05,
+    "free_mb": 3571,
+    "available_mb": 3552,
+    "cached_mb": 97,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:52:53"
+   },
+   "note": "agent awake at measurement; engine processes 11.2 MB (daemon 10.0, agent 1.2), containers 0 MB (0 cgroups)"
+  },
+  "CPU, idle 60 s (% of one core)": {
+   "n": 1,
+   "median": 0.13,
+   "worst": 0.13,
+   "best": 0.13,
+   "mad": 0.0,
+   "unit": "% core",
+   "better": "lower",
+   "runs": [
+    0.13
+   ],
+   "mac": {
+    "load1": 0.02,
+    "free_mb": 3577,
+    "available_mb": 3558,
+    "cached_mb": 97,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:53:53"
+   },
+   "note": "utime+stime from /proc/<pid>/stat of the engine's processes; agent awake at the end"
+  },
+  "energy impact (top POWER, idle, summed)": {
+   "unsupported": "not applicable on Linux"
+  },
+  "energy (powermetrics)": {
+   "unsupported": "not applicable on Linux"
+  },
+  "background: default Colima (not ours) memory": {
+   "unsupported": "not on Linux"
+  },
+  "background: default Colima CPU over 10 s (% core)": {
+   "unsupported": "not on Linux"
+  }
+ },
+ "seconds": 125.2,
+ "env_end": {
+  "at": "2026-12-02 00:53:53",
+  "uptime": "00:53:53 up  1:14,  1 user,  load average: 0.02, 0.12, 0.08",
+  "load1": 0.02,
+  "load5": 0.12,
+  "load15": 0.08,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-rcu_p]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

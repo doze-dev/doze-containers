@@ -1,0 +1,306 @@
+{
+ "section": "3",
+ "title": "Memory over a workload",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "caches": "page cache dropped at the section's start (sync; drop_caches=3)",
+ "env_start": {
+  "at": "2026-12-02 00:36:35",
+  "uptime": "00:36:35 up 57 min,  1 user,  load average: 0.00, 0.00, 0.00",
+  "load1": 0.0,
+  "load5": 0.0,
+  "load15": 0.0,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-rcu_p]"
+   ]
+  ]
+ },
+ "rows": {
+  "memory before (engine up, nothing running)": {
+   "n": 1,
+   "median": 8.0,
+   "worst": 8.0,
+   "best": 8.0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    8.0
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 3577,
+    "available_mb": 3570,
+    "cached_mb": 121,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:36:38"
+   },
+   "note": "engine processes 8.0 MB (daemon 6.1, agent 1.9), containers 0 MB (0 cgroups)"
+  },
+  "workload time (1,000,000 rows: create, index, query)": {
+   "n": 10,
+   "median": 1649.074,
+   "worst": 1733.487,
+   "best": 1561.162,
+   "mad": 22.462,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    1733.487,
+    1633.597,
+    1673.392,
+    1667.082,
+    1664.552,
+    1628.467,
+    1664.836,
+    1593.935,
+    1585.77,
+    1561.162
+   ],
+   "mac": {
+    "load1": 0.22,
+    "free_mb": 2143,
+    "available_mb": 3421,
+    "cached_mb": 1432,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:36:55"
+   }
+  },
+  "memory, highest while the workload ran": {
+   "n": 10,
+   "median": 1123.1,
+   "worst": 1362.0,
+   "best": 453.9,
+   "mad": 238.75,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    453.9,
+    619.8,
+    768.5,
+    917.6,
+    1048.9,
+    1197.3,
+    1346.0,
+    1361.8,
+    1362.0,
+    1361.9
+   ],
+   "mac": {
+    "load1": 0.22,
+    "free_mb": 2143,
+    "available_mb": 3421,
+    "cached_mb": 1432,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:36:55"
+   },
+   "note": "the highest: engine processes 8.2 MB (daemon 6.2, agent 2.0), containers 1353.8 MB (1 cgroups)"
+  },
+  "memory, postgres idle after the workload": {
+   "n": 1,
+   "median": 1361.6,
+   "worst": 1361.6,
+   "best": 1361.6,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1361.6
+   ],
+   "mac": {
+    "load1": 0.22,
+    "free_mb": 2143,
+    "available_mb": 3421,
+    "cached_mb": 1432,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:36:55"
+   },
+   "note": "engine processes 8.2 MB (daemon 6.2, agent 2.0), containers 1353.4 MB (1 cgroups)"
+  },
+  "memory 0 s after the container was removed": {
+   "n": 1,
+   "median": 8.0,
+   "worst": 8.0,
+   "best": 8.0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    8.0
+   ],
+   "mac": {
+    "load1": 0.22,
+    "free_mb": 3425,
+    "available_mb": 3535,
+    "cached_mb": 230,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:36:55"
+   },
+   "note": "agent awake; engine processes 8.0 MB (daemon 6.1, agent 1.9), containers 0 MB (0 cgroups)"
+  },
+  "memory 15 s after the container was removed": {
+   "n": 1,
+   "median": 8.0,
+   "worst": 8.0,
+   "best": 8.0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    8.0
+   ],
+   "mac": {
+    "load1": 0.17,
+    "free_mb": 3451,
+    "available_mb": 3561,
+    "cached_mb": 230,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:37:10"
+   },
+   "note": "agent awake; engine processes 8.0 MB (daemon 6.1, agent 1.9), containers 0 MB (0 cgroups)"
+  },
+  "memory 30 s after the container was removed": {
+   "n": 1,
+   "median": 8.0,
+   "worst": 8.0,
+   "best": 8.0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    8.0
+   ],
+   "mac": {
+    "load1": 0.13,
+    "free_mb": 3455,
+    "available_mb": 3565,
+    "cached_mb": 230,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:37:25"
+   },
+   "note": "agent awake; engine processes 8.0 MB (daemon 6.1, agent 1.9), containers 0 MB (0 cgroups)"
+  },
+  "memory 60 s after the container was removed": {
+   "n": 1,
+   "median": 8.0,
+   "worst": 8.0,
+   "best": 8.0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    8.0
+   ],
+   "mac": {
+    "load1": 0.08,
+    "free_mb": 3455,
+    "available_mb": 3565,
+    "cached_mb": 230,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:37:55"
+   },
+   "note": "agent awake; engine processes 8.0 MB (daemon 6.1, agent 1.9), containers 0 MB (0 cgroups)"
+  },
+  "memory 120 s after the container was removed": {
+   "n": 1,
+   "median": 8.0,
+   "worst": 8.0,
+   "best": 8.0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    8.0
+   ],
+   "mac": {
+    "load1": 0.03,
+    "free_mb": 3452,
+    "available_mb": 3565,
+    "cached_mb": 232,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:38:55"
+   },
+   "note": "agent awake; engine processes 8.0 MB (daemon 6.1, agent 1.9), containers 0 MB (0 cgroups)"
+  }
+ },
+ "seconds": 137.2,
+ "env_end": {
+  "at": "2026-12-02 00:38:55",
+  "uptime": "00:38:55 up 59 min,  1 user,  load average: 0.03, 0.03, 0.00",
+  "load1": 0.03,
+  "load5": 0.03,
+  "load15": 0.0,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-rcu_p]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

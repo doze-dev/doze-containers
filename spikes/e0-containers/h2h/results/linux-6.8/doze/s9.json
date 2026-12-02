@@ -1,0 +1,183 @@
+{
+ "section": "9",
+ "title": "Images and disk",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-02 00:49:50",
+  "uptime": "00:49:50 up  1:10,  1 user,  load average: 0.10, 0.14, 0.07",
+  "load1": 0.1,
+  "load5": 0.14,
+  "load15": 0.07,
+  "top5": [
+   [
+    19874,
+    1.0,
+    "/usr/bin/buildkitd"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ]
+  ]
+ },
+ "rows": {
+  "pull postgres:16, cold image cache": {
+   "n": 3,
+   "median": 14666.681,
+   "worst": 14853.324,
+   "best": 14409.713,
+   "mad": 186.643,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    14853.324,
+    14666.681,
+    14409.713
+   ],
+   "mac": {
+    "load1": 0.45,
+    "free_mb": 2355,
+    "available_mb": 3416,
+    "cached_mb": 1139,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:50:37"
+   },
+   "note": "from public.ecr.aws: the registry and the network are in this number"
+  },
+  "first run of postgres:16 after the pull (postgres --version)": {
+   "n": 3,
+   "median": 71.174,
+   "worst": 77.782,
+   "best": 55.142,
+   "mad": 6.609,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    55.142,
+    71.174,
+    77.782
+   ],
+   "mac": {
+    "load1": 0.45,
+    "free_mb": 2355,
+    "available_mb": 3416,
+    "cached_mb": 1139,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:50:37"
+   }
+  },
+  "disk used on the host (du, allocated), images of the run present": {
+   "n": 1,
+   "median": 3559.6,
+   "worst": 3559.6,
+   "best": 3559.6,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    3559.6
+   ],
+   "mac": {
+    "load1": 0.45,
+    "free_mb": 2335,
+    "available_mb": 3397,
+    "cached_mb": 1139,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:50:37"
+   },
+   "note": "/var/lib/doze-containers"
+  },
+  "install size on the host": {
+   "n": 1,
+   "median": 8.6,
+   "worst": 8.6,
+   "best": 8.6,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    8.6
+   ],
+   "mac": {
+    "load1": 0.45,
+    "free_mb": 2335,
+    "available_mb": 3397,
+    "cached_mb": 1139,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:50:37"
+   }
+  },
+  "docker system df": {
+   "value": "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          15        2         2.006GB   1.638GB (81%)\nContainers      14        1         0B        0B\nLocal Volumes   2         1         1.567GB   315.3MB (20%)\nBuild Cache     0         0         0B        0B"
+  }
+ },
+ "seconds": 44.4,
+ "env_end": {
+  "at": "2026-12-02 00:50:37",
+  "uptime": "00:50:37 up  1:11,  1 user,  load average: 0.45, 0.23, 0.10",
+  "load1": 0.45,
+  "load5": 0.23,
+  "load15": 0.1,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-rcu_p]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

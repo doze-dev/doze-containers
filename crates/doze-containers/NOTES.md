@@ -2313,3 +2313,64 @@ token cache (60 s by the spec's default) has lapsed between pulls 90 s apart. No
 a trace of when each layer's first and last byte arrive in both, and whether Kiri's client gets more from one
 connection (read sizes, TCP buffer) than ureq with our 64 KiB reads. public.ecr.aws's anonymous limit answered 429
 twice in this hour; both scripts back off 60 s.
+
+## Linux host, third session (1-2 Dec): the head-to-heads on 6.8 and 7.0 (paused)
+
+Paused by the owner at 12:05 on 2 Dec; to continue tonight. Built from efc9ad67d (`build.sh`, both tarballs) and
+installed in both VMs with `reinstall.sh`; the harness copy in each VM's `~/e0` refreshed from the repository (old
+partial results moved to `~/e0/aborted/`). Both VMs are stopped, not deleted (11 GB on disk each).
+
+### Done
+
+- **The 6.8 head-to-head, Doze and Kiri complete** (n = 10, `--idle-short`, 00:07-01:40, Mac kept awake):
+  `spikes/e0-containers/h2h/results/linux-6.8/REPORT.md` (made with `--report-only`). Against Kiri: **15 WORSE,
+  13 better, 36 equal**. dockerd there has section 1 only (below), so its comparison is incomplete.
+  - Better: warm `docker run` 14.9 against 31.6 ms (engine part 9.6 against 24.8), after 120 s idle 29.7 against
+    41.5, cold from a stopped agent 33.7 against 40.7, cold from a stopped service 54.9 against 149.2, 200 runs
+    116 against 183 ms each (72 against 44 runs/s), idle memory and CPU, first byte through a port.
+  - WORSE, each with what is known:
+    - ports **requests/s 10,720 against 14,360** (on 7.0 Doze led, 15,418 against 13,562). Not explained yet: is
+      the kernel translation table in effect on 6.8 or is the relay taking the connections? To check (queued).
+    - **disk used 3,560 against 2,349 MB** (7.0: 2,150 against 2,444). Likely, not checked: `dzlin-old`'s store
+      still holds what the second session's kill tests, builds and pull comparisons left (node:22-alpine, build
+      results, blobs); to check with `du` per subdirectory and `docker images` (queued).
+    - first run of postgres after its pull 71 against 24 ms (7.0: 55 against 25). Kiri's row is warm: `rmi` leaves
+      its unpacked layers in `/var/lib/kiri`, and with them cold its first run was 1,360 ms (second session). Ours
+      mounts each layer through a loop device on 6.8. To trace (queued).
+    - battery 26 against 27: the `pull` step failed with public.ecr.aws's `429 TOOMANYREQUESTS: Rate exceeded`
+      (the registry's anonymous limit, not the engine).
+    - memory of the engine's processes, 8.0 against 4.9-5.2 MB (daemon 6.1 against 3.7-4.0, agent 1.9 against
+      1.2), as on 7.0; ping by name 0.14 against 0.11 ms; cold from a stopped service, the engine's part only, 38.5
+      against 24.7 ms (the whole row is better: Kiri's daemon start is timed before its connection).
+- **The harness's row gate** (`h2h/run.py`): with `--wait-idle` every row waited, silently, until load was low
+  **and names resolved**, up to `--idle-timeout` (4 h). Overnight the VM's lookups failed, and each of dockerd's
+  "after 120 s idle" runs on 6.8 waited the full 4 h (section 2 took 32,716 s). Now only sections 8 and 9 (the
+  ones that reach a registry, `NET_SECTIONS`) wait for names, at the row gate and at the section's start, and the
+  gate logs why it waits once a minute and when it gives up. dockerd's spoiled section 2 is kept apart in
+  `results/linux-6.8-aborted-dockerd-dnsgate/`.
+- The first 6.8 attempt (22:50) was abandoned: the Mac slept 23:16-00:06 in section 2 (on battery); the run was
+  started again at 00:07 under `caffeinate -i` (a process assertion, no setting changed).
+
+### Where it stopped
+
+- **7.0 head-to-head** (`dzlin-new`, started 10:52 with the gate fix): Doze complete (sections 1-9, 10:52-11:36),
+  Kiri stopped in section 2 at 12:04, dockerd not started. Kept as
+  `spikes/e0-containers/h2h/results/linux-7.0-partial/` (REPORT.md made with `--report-only`; Kiri has section 1
+  only). Doze's numbers there: warm run 17.8 ms (engine part 8.0), after 30 s idle 26.0, after 120 s idle 37.4,
+  ports 15,547 req/s, postgres's first run 48 ms, disk 2,150 MB.
+
+### Queued, in order
+
+1. The 7.0 head-to-head again, whole (`--product doze,kiri,dockerd --out results/linux-7.0-final`; or Kiri and
+   dockerd only into the partial directory, as `run.py` merges per product). About 2.5 h; keep the Mac awake.
+2. dockerd's sections 2-9 on 6.8 into `results/linux-6.8` (`--product dockerd --section 2,3,4,5,6,7,8,9`), then
+   `--report-only`.
+3. The 6.8 ports gap: during section 4's row, `nft list tables` / `nft list table ip doze_containers_ports`, the
+   agent's log for a relay fallback, and `ports.sh` beside it (6.8 gave 14.8-15.0k req/s on the kernel path in the
+   first session).
+4. The 6.8 disk gap: `du` by subdirectory of `/var/lib/doze-containers` and the images present at the row; prune
+   what earlier sessions left and measure again.
+5. The first run after a pull: `trace-run.sh`-style trace of `postgres --version` right after a pull on 6.8 (loop
+   devices) and 7.0 (file-backed); Kiri with `/var/lib/kiri` emptied for the cold comparison.
+6. Ring b's disk-full test on 7.0: `linux/diskfull-probe.sh` on both kernels (not run yet).
+7. Fedora (`dzlin-fedora`, newest release, SELinux enforcing): not started.

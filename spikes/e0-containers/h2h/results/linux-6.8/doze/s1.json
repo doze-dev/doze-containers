@@ -1,0 +1,216 @@
+{
+ "section": "1",
+ "title": "Idle",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "caches": "page cache dropped at the section's start (sync; drop_caches=3)",
+ "env_start": {
+  "at": "2026-12-02 00:07:32",
+  "uptime": "00:07:32 up 28 min,  1 user,  load average: 0.00, 0.00, 0.00",
+  "load1": 0.0,
+  "load5": 0.0,
+  "load15": 0.0,
+  "top5": [
+   [
+    689,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ]
+  ]
+ },
+ "rows": {
+  "processes, agent stopped (count)": {
+   "n": 1,
+   "median": 1,
+   "worst": 1,
+   "best": 1,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    1
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 3580,
+    "available_mb": 3575,
+    "cached_mb": 123,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:07:41"
+   },
+   "note": "daemon 3508"
+  },
+  "memory, agent stopped": {
+   "n": 1,
+   "median": 5.8,
+   "worst": 5.8,
+   "best": 5.8,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    5.8
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 3580,
+    "available_mb": 3575,
+    "cached_mb": 123,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:07:41"
+   },
+   "note": "engine processes 5.8 MB (daemon 5.8), containers 0 MB (0 cgroups)"
+  },
+  "agent state at 'stopped'": {
+   "value": "asleep"
+  },
+  "processes, engine up, nothing running (count)": {
+   "n": 1,
+   "median": 2,
+   "worst": 2,
+   "best": 2,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    2
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 3582,
+    "available_mb": 3580,
+    "cached_mb": 125,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:08:41"
+   },
+   "note": "daemon 3508, agent 3670"
+  },
+  "memory, engine up, nothing running, 60 s settle": {
+   "n": 1,
+   "median": 7.3,
+   "worst": 7.3,
+   "best": 7.3,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    7.3
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 3582,
+    "available_mb": 3580,
+    "cached_mb": 125,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:08:41"
+   },
+   "note": "agent awake at measurement; engine processes 7.3 MB (daemon 5.8, agent 1.5), containers 0 MB (0 cgroups)"
+  },
+  "CPU, idle 60 s (% of one core)": {
+   "n": 1,
+   "median": 0.02,
+   "worst": 0.02,
+   "best": 0.02,
+   "mad": 0.0,
+   "unit": "% core",
+   "better": "lower",
+   "runs": [
+    0.02
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 3583,
+    "available_mb": 3581,
+    "cached_mb": 125,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "00:09:41"
+   },
+   "note": "utime+stime from /proc/<pid>/stat of the engine's processes; agent awake at the end"
+  },
+  "energy impact (top POWER, idle, summed)": {
+   "unsupported": "not applicable on Linux"
+  },
+  "energy (powermetrics)": {
+   "unsupported": "not applicable on Linux"
+  },
+  "background: default Colima (not ours) memory": {
+   "unsupported": "not on Linux"
+  },
+  "background: default Colima CPU over 10 s (% core)": {
+   "unsupported": "not on Linux"
+  }
+ },
+ "seconds": 125.1,
+ "env_end": {
+  "at": "2026-12-02 00:09:41",
+  "uptime": "00:09:41 up 30 min,  1 user,  load average: 0.00, 0.00, 0.00",
+  "load1": 0.0,
+  "load5": 0.0,
+  "load15": 0.0,
+  "top5": [
+   [
+    689,
+    0.7,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

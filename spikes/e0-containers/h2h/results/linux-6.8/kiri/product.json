@@ -1,0 +1,13 @@
+{
+ "version": {
+  "version": "?",
+  "binaries sha256/16": {
+   "kiri": "b39ee76b8765f772",
+   "kiri-init": "2713efacd7ec66a4"
+  },
+  "run as": "`/opt/kiri-h2h/kiri daemon` as root, env {}; socket /run/kiri-h2h/kiri.sock; data /var/lib/kiri-h2h",
+  "source": "Kiri 0.2.2 Linux release"
+ },
+ "started in s": 0.1,
+ "images": "pulled once before measuring"
+}
