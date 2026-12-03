@@ -5,7 +5,10 @@
 #   with systemd: doze-containers.socket (listens on /run/doze-containers/docker.sock, which speaks both the Docker
 #   API and the engine's protocol) and doze-containers.service (started by the first connection; exits when idle,
 #   running containers kept by the agent).
-# Without systemd (WSL without it, containers): start it with `PREFIX/lib/doze-containers/doze-containersd`.
+# Without systemd (WSL without it, containers): start it with
+#   PREFIX/lib/doze-containers/doze-containersd --socket-group GROUP --idle-exit-secs never &
+# (`--idle-exit-secs never`: with nothing to start it again on the next connection, a daemon that exits when idle,
+# its default after 30 s, would leave no socket behind it.)
 # Use it with:   DOCKER_HOST=unix:///run/doze-containers/docker.sock docker ...
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,6 +26,7 @@ lib="$prefix/lib/doze-containers"
 mkdir -p "$lib" "$prefix/bin"
 install -m 0755 "$here/doze-containersd" "$here/doze-guest" "$lib/"
 install -m 0755 "$here/dzc" "$lib/"
+[ -f "$here/VERSION" ] && install -m 0644 "$here/VERSION" "$lib/VERSION"   # the build's commit, for reports
 ln -sf "$lib/dzc" "$prefix/bin/dzc"
 # SELinux (Fedora, RHEL): a file under .../lib is lib_t, and systemd starts a lib_t program in its own domain
 # (init_t), which may not connect to a registry (Fedora 44, 3 Dec: `avc: denied { name_connect } ... init_t ...
@@ -45,6 +49,6 @@ if [ "$systemd" = 1 ] && [ -d /run/systemd/system ]; then
   systemctl enable --now doze-containers.socket
   echo "installed; the engine starts on the first connection to /run/doze-containers/docker.sock"
 else
-  echo "installed to $lib; start the engine with: $lib/doze-containersd --socket-group $group &"
+  echo "installed to $lib; start the engine with: $lib/doze-containersd --socket-group $group --idle-exit-secs never &"
 fi
 echo "use it with: export DOCKER_HOST=unix:///run/doze-containers/docker.sock  (members of group $group, or root)"

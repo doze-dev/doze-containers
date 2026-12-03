@@ -32,7 +32,11 @@ sudo doze-containers/uninstall.sh [--purge]                      # --purge also 
 systemd enables `doze-containers.socket`: the socket (`/run/doze-containers/docker.sock`, mode 660, the group's)
 speaks both the Docker API and the engine's own protocol, and the first connection starts the daemon, which exits
 after 30 s with nothing running and nobody connected (containers that run keep it). Without systemd (WSL without
-it, a container): `PREFIX/lib/doze-containers/doze-containersd --socket-group doze-containers &`.
+it, a container): `PREFIX/lib/doze-containers/doze-containersd --socket-group doze-containers --idle-exit-secs never &`
+(without `--idle-exit-secs never` it exits after 30 s idle and nothing starts it again; stop it with
+`pkill -f doze-containersd`). On WSL or any Ubuntu, `../windows/wsl-setup.sh` does the packages, the native build and
+the install in one go, and `../windows/run-checks.sh` runs the doctor, a smoke test and `suite.sh` into one folder
+(`docs/port/containers/WINDOWS-HANDOFF.md`).
 
 Where things are: data `/var/lib/doze-containers` (images, EROFS layers, state, logs; `host/` holds the containers'
 writable layers and the volumes, on the host's own file system), run directory `/run/doze-containers` (sockets,
@@ -84,7 +88,8 @@ against the release's SHA256SUMS, are in `target-kiri-linux/release-v0.2.2/`). T
 `~/e0` (h2h, engine, s2, idle). Start a VM with `limactl start dzlin-new`; run only one at a time, at most one
 start per 10 s.
 
-Scripts here, all run as root in a VM: `reinstall.sh` (install a new build), `suite.sh OUT` (battery,
+Scripts here, all run as root in a VM: `reinstall.sh [TARBALL] [install options]` (install a new build),
+`suite.sh OUT` (needs systemd; the harness is the clone's `spikes/e0-containers` unless `E0=~/e0` names a copy; battery,
 differential, both stress tests, `ports.sh`, `scenarios.sh`, one after another), `ports.sh` (published-port
 paths and their numbers), `scenarios.sh` (binds, volumes, sleep, daemon stop/kill with containers kept, agent kill,
 engine stop leaves nothing, idle exit), `trace-run.sh [N] [IDLE]` (a run's hops: `DOZE_CONTAINERS_TRACE=1`),

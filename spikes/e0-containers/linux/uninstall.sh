@@ -18,7 +18,7 @@ if [ -d /run/systemd/system ]; then
   rm -f /etc/systemd/system/doze-containers.service /etc/systemd/system/doze-containers.socket
   systemctl daemon-reload
 fi
-pkill -x doze-containersd 2>/dev/null || true
+pkill -f 'doze-containers[d]( |$)' 2>/dev/null || true   # -f: the name is 16 bytes, the kernel keeps 15
 if command -v semanage >/dev/null && semanage fcontext -l 2>/dev/null | grep -q "^$lib(/\.\*)?"; then
   semanage fcontext -d "$lib(/.*)?" 2>/dev/null || true
 fi
