@@ -125,10 +125,12 @@ fn a_full_data_disk_is_the_containers_trouble_and_not_the_agents() {
     assert!(agent.client.disk.is_empty(), "room is not news");
 
     // One container fills the disk and then goes on trying, as a program that logs does: whatever is freed
-    // it takes at once.
+    // it takes at once. The fill ends in blocks: from Linux 6.16 ext4 writes a file in large folios, and a
+    // `write` of 1 MiB is refused whole when less than a folio is left (7.0, 3 Dec: 10 blocks were still free
+    // after `dd bs=1M` stopped, and the writes below took them; `diskfull-probe.sh`).
     agent.prepare("hog");
     let hog = agent
-        .begin("hog", &with(vec![volume("fill", "/v")], "dd if=/dev/zero of=/v/big bs=1M 2>&1 | grep -c 'No space left'; echo x > /v/more 2>&1 || echo refused; echo y > /on-the-layer 2>&1 || echo layer-refused; while :; do echo more >> /v/log 2>/dev/null; done"))
+        .begin("hog", &with(vec![volume("fill", "/v")], "dd if=/dev/zero of=/v/big bs=1M 2>&1 | grep -c 'No space left'; dd if=/dev/zero of=/v/tail bs=4k 2>/dev/null; echo x > /v/more 2>&1 || echo refused; echo y > /on-the-layer 2>&1 || echo layer-refused; while :; do echo more >> /v/log 2>/dev/null; done"))
         .unwrap();
     agent
         .client

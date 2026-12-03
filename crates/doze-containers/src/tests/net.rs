@@ -163,24 +163,52 @@ fn networks_survive_a_power_cut_and_endpoints_do_not_outlive_the_vm() {
     );
 }
 
+/// "ping" to a published port, and its answer to the end. A refused connection is an `Err`; an answer that does not
+/// end within 10 s fails the test (the read is bounded: it must not wait for ever).
 fn ask(port: u16) -> std::io::Result<Vec<u8>> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+    read_answer(&mut stream, port)
+}
+
+fn read_answer(stream: &mut TcpStream, port: u16) -> std::io::Result<Vec<u8>> {
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    stream.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
     stream.write_all(b"ping")?;
     let mut answer = Vec::new();
-    stream.read_to_end(&mut answer)?;
-    Ok(answer)
+    match stream.read_to_end(&mut answer) {
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            panic!("the answer on port {port} did not end within 10 s (got {answer:?})")
+        }
+        other => other.map(|_| answer),
+    }
 }
 
 /// The tests that listen on ports of this Mac run one at a time: a port one test found free may be taken by
 /// another before it is bound.
 static PORTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// A port free on every address, below the ephemeral ranges (macOS 49152-65535, Linux 32768-60999): a port the
+/// kernel handed to `bind(0)` was taken now and then, before the engine bound it, by another test's listener or
+/// outgoing connection, which the kernel takes from the same range ("address already in use", 1 run in 30 with
+/// 32 test threads).
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    use std::hash::BuildHasher;
+    let seed = std::collections::hash_map::RandomState::new();
+    for n in 0u64..1000 {
+        let port = 20_000 + u16::try_from(seed.hash_one(n) % 12_000).unwrap();
+        let free = std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()
+            && std::net::TcpListener::bind(("::", port)).is_ok()
+            && std::net::UdpSocket::bind(("0.0.0.0", port)).is_ok();
+        if free {
+            return port;
+        }
+    }
+    panic!("no free port in 20000-32000");
 }
 
 #[test]
@@ -319,11 +347,7 @@ fn a_published_udp_port_carries_datagrams_both_ways_for_each_client() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (_, world, engine) = up();
-    let port = std::net::UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = free_port();
     let id = on(
         &engine,
         "dns",
@@ -380,10 +404,7 @@ fn a_port_published_on_every_address_answers_on_ipv6_too() {
         "Docker publishes :: beside 0.0.0.0: {published:?}"
     );
     let mut stream = TcpStream::connect(("::1", port)).unwrap();
-    stream.write_all(b"ping").unwrap();
-    let mut answer = Vec::new();
-    stream.read_to_end(&mut answer).unwrap();
-    assert_eq!(answer, b"pong");
+    assert_eq!(read_answer(&mut stream, port).unwrap(), b"pong");
     assert_eq!(ask(port).unwrap(), b"pong", "and on IPv4");
 }
 
@@ -462,6 +483,47 @@ fn a_container_with_a_published_port_restarts_fifty_times() {
             .unwrap_or_else(|f| panic!("restart {n}: {}", f.message));
         assert_eq!(ask(port).unwrap(), b"pong", "restart {n}: the port answers");
     }
+}
+
+/// The kernel lets go of a listener's address a moment after its last descriptor is closed (36 us to 40 ms on
+/// this Mac under load): a start soon after its own stop waits that out, as `docker restart` must; a port held
+/// by another process is still refused at once. Here a socket of the test's own stands in for the kernel's
+/// moment, for 100 ms.
+#[test]
+fn a_port_this_engine_let_go_of_a_moment_ago_is_bound_again_when_it_comes_free() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, _world, engine) = up();
+    let port = free_port();
+    let id = on(
+        &engine,
+        "soon",
+        NetworkMode::Bridge,
+        &format!("127.0.0.1:{port}:80"),
+        Sleep::Default,
+    );
+    engine.stop(&id, Some(0)).unwrap();
+    // The test's own bind meets the same moment (seen: "in use" just after the stop): it tries for up to 1 s.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let held = loop {
+        match std::net::TcpListener::bind(("127.0.0.1", port)) {
+            Err(e) if std::time::Instant::now() < until => {
+                assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse, "{e}");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            held => break held.unwrap(),
+        }
+    };
+    let freeing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(held);
+    });
+    engine
+        .start(&id)
+        .unwrap_or_else(|f| panic!("the start after the port came free: {}", f.message));
+    crate::testkit::joined(freeing, "the holder lets go");
+    assert_eq!(ask(port).unwrap(), b"pong");
 }
 
 /// Moby's refusal, in its words: a container that joins the network namespace of one that is not running.

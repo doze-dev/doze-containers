@@ -6,6 +6,7 @@ use std::net::{
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
@@ -13,6 +14,11 @@ use doze_runspec::Protocol;
 use doze_runspec::net::Published;
 
 use super::{Engine, fault};
+
+/// How long after this engine let go of an address a bind of it that fails "in use" is tried again
+/// ([`Engine::bind_serving`]), and for how long.
+const LET_GO_LATELY: Duration = Duration::from_secs(5);
+const REBIND_PATIENCE: Duration = Duration::from_secs(1);
 
 /// One listening socket of a published port.
 #[derive(Debug)]
@@ -147,12 +153,10 @@ impl<F: Fs> Engine<F> {
         for binding in published {
             let address = SocketAddr::new(binding.host_ip, binding.host_port);
             let udp = binding.protocol == Protocol::Udp;
-            let serving = match binding.protocol {
-                Protocol::Tcp => listen(address).map(|(l, only)| Serving::Tcp(l, only)),
-                Protocol::Udp => super::udp::bind(address).map(Serving::Udp),
-                _ => continue,
-            };
-            let serving = match serving {
+            if !matches!(binding.protocol, Protocol::Tcp | Protocol::Udp) {
+                continue;
+            }
+            let serving = match self.bind_serving(address, udp) {
                 Ok(serving) => serving,
                 Err(e) => {
                     opened.iter().for_each(Bound::close);
@@ -187,6 +191,41 @@ impl<F: Fs> Engine<F> {
         inner.runtime.entry(id.to_owned()).or_default().bound = published.to_vec();
         inner.listeners.insert(id.to_owned(), opened);
         Ok(())
+    }
+
+    /// A socket for `address`. Under load the kernel now and then still holds an address for a moment after
+    /// `close_ports` returned: the serving thread's `accept` had returned and its listener was closed (`released`),
+    /// the copies too, SO_REUSEADDR is set, and no descriptor of the port was left in this process (a scan of
+    /// `/dev/fd` at the failed bind), nor any socket of it in `lsof` 80 ms later; the port bound again 36 us to
+    /// 40 ms after the failure (NOTES, 3 Dec). With nothing to wait on, a `docker restart` that binds at once found
+    /// its own port "already in use". So an address this engine let go of in the last few seconds is tried again
+    /// for up to a second; one held by another process fails at once.
+    fn bind_serving(&self, address: SocketAddr, udp: bool) -> std::io::Result<Serving> {
+        let once = || {
+            if udp {
+                super::udp::bind(address).map(Serving::Udp)
+            } else {
+                listen(address).map(|(l, only)| Serving::Tcp(l, only))
+            }
+        };
+        let ours = self
+            .lock()
+            .ports_let_go
+            .get(&address)
+            .is_some_and(|at| at.elapsed() < LET_GO_LATELY);
+        let until = Instant::now() + REBIND_PATIENCE;
+        loop {
+            match once() {
+                Err(e)
+                    if ours
+                        && e.kind() == std::io::ErrorKind::AddrInUse
+                        && Instant::now() < until =>
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                other => return other,
+            }
+        }
     }
 
     /// The thread of one bound socket; says whether it runs.
@@ -250,7 +289,20 @@ impl<F: Fs> Engine<F> {
         for bound in listeners.iter().flatten() {
             bound.close();
         }
-        self.lock().ports_closing.remove(id);
+        let addresses: Vec<SocketAddr> = listeners.iter().flatten().map(|b| b.address).collect();
+        // Each `Bound` holds a copy of its socket's descriptor (to wake its thread): closed before the waiters
+        // are told the ports are let go.
+        drop(listeners);
+        let mut inner = self.lock();
+        inner.ports_closing.remove(id);
+        let now = Instant::now();
+        inner
+            .ports_let_go
+            .retain(|_, at| at.elapsed() < LET_GO_LATELY);
+        inner
+            .ports_let_go
+            .extend(addresses.into_iter().map(|a| (a, now)));
+        drop(inner);
         self.changed.notify_all();
     }
 

@@ -356,10 +356,12 @@ impl<R: Runtime> Agent<R> {
         match self.containers.get(container) {
             None => {
                 // Not held, but something of it may be: the writable layer of a container that was removed
-                // while this VM was off or asleep is still on the data disk. That is cleared; the answer is
+                // while this VM was off or asleep, or that an agent before this one prepared, is still on the
+                // data disk, and so are the anonymous volumes the engine names. Those are cleared; the answer is
                 // still that the agent holds no such container.
                 check_container_id(container)?;
                 self.runtime.forget(container);
+                self.remove_anonymous(volumes);
                 return Err(no_such(container));
             }
             Some(Phase::Running { .. }) => {

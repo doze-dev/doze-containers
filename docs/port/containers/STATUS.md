@@ -100,7 +100,7 @@ Taken here, for the owner to confirm:
 | The registry inside the engine, `docker build` (BuildKit), UDP and IPv6 port relays, the wake event, the waking page, calibration | in progress in `doze-containers` (pass 3) |
 | Returning a warm VM's memory to macOS (balloon, free-page reporting) | in progress; a warm VM grew to 405 MB in the soak and keeps it |
 | Hooking into Doze: launchd/systemd socket activation, `.doze` names, the app's pages, the CLI | after doze-kafka, doze-app and doze-aws wrap up; facts for it in `crates/doze-containers/NOTES.md` |
-| Linux host (no VM) | **built and tested in Lima VMs** (section below); not yet: a real x86-64 host, Fedora/SELinux, the 6.8 head-to-head |
+| Linux host (no VM) | **built and tested in Lima VMs** (section below), head-to-heads on 7.0 and 6.8 done (3 Dec); Fedora 44 (SELinux enforcing) run, an install fix found; not yet: a real x86-64 host |
 | Windows (WSL 2) | the Linux engine is its base (section below); WSL itself not run: `spikes/e0-containers/WINDOWS.md` |
 | The ECS, ECR, ELBv2 and Lambda container faces in doze-aws | after the engine is hooked in |
 | Fuzz targets in CI | CI changes are outside the rule above; property tests cover the parsers for now |
@@ -121,13 +121,23 @@ with install and uninstall scripts and systemd socket activation, `DOCKER_HOST=u
 | differential against dockerd | 52 of 54 | 52 of 54 |
 | exec/attach and ports stress | 0 wrong, 0 hung; 10.7-11.6k req/s flat | 0 wrong, 0 hung; 10.5-11.7k req/s flat |
 | the engine's life (binds, sleep, daemon and agent kills, power cut, idle exit) | all pass | all pass (after a takeover race was fixed) |
-| agent ring b | 57 of 58 (a 7.0 disk-full behaviour, not the host mode) | not run |
-| head-to-head (n = 10) | against Kiri 20 WORSE, 12 better, 35 equal; against dockerd 2 WORSE (ports), 40 better | not run |
+| agent ring b | 59 of 59 (3 Dec; the disk-full test was the kernel's large folios, test fixed) | 59 of 59 |
+| head-to-head (n = 10, 3 Dec) | against Kiri 15 WORSE, 13 better, 40 equal; against dockerd 3 WORSE, 41 better, 18 equal | against Kiri 13 WORSE, 14 better, 38 equal; against dockerd 1 WORSE, 46 better, 15 equal |
+
+Rows behind Kiri (3 Dec; causes in `crates/doze-containers/NOTES.md`, "Linux host, fourth session"): memory of the
+engine's processes (about 3 MB: daemon 6.4 against 3.9 MB PSS, agent 2.0 against 0.7-1.3), ping by name (0.14
+against 0.11 ms), postgres's first run after a pull against Kiri's warm unpack cache (46 against 12-26 ms; Kiri
+cold 1.2-1.3 s), the engine's part of a cold service start (the whole row ours); on 7.0 the warm start's engine
+part (whole row equal), 1 GiB through a port (18.1 against 19.8 GB/s) and container-to-container TCP (6.2 against
+6.6 GB/s); on 6.8 requests/s with the harness's 8-thread client (11.2k against 14.8k: the client's interpreter
+lock; with 8 processes 63.0k against 17.7k) and disk (1,578 against 1,079 MB: we convert every pulled layer,
+Kiri unpacks at first run). Fixed this session: `rm` of a container the agent did not hold left its writable
+layer (and anonymous volumes) for good, on macOS too after a VM sleep; on a host the agent flushed the host's whole
+file system at each volume copy-up and `sync()`ed at each idle stop.
 
 Decisions taken here, for the owner: networks on 10.208.0.0/12 and 10.224.0.0/12 (`dzc0`, `dz-<id>`), off Docker's
 and Podman's ranges; published IPv4 ports by the kernel's translation in a table of our own (`route_localnet` on our
 bridges only, loopback to containers dropped), the daemon's relay for IPv6, sleeping containers and kernels without
 `nft_fib_ipv4`; three rules in Docker's `DOCKER-USER` (or `FORWARD`) with the host's `iptables` when another program's
 forward policy drops; layer mounts kept 10 minutes after their last container; an idle daemon stops the agent with
-it; restart policies start with the agent (the first use after a boot), not at boot. Open against Kiri: see the
-linux README (start, memory of the engine's processes, pull, postgres's first run after a pull).
+it; restart policies start with the agent (the first use after a boot), not at boot. Open against Kiri: above.

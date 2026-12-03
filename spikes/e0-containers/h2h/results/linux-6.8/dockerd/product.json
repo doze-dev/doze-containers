@@ -8,6 +8,6 @@
   "source": "the distribution's docker.io package",
   "run as": "systemd: docker.socket, docker.service, containerd.service"
  },
- "started in s": 0.4,
+ "started in s": 0.5,
  "images": "pulled once before measuring"
 }

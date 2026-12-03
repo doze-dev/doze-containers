@@ -7,6 +7,7 @@ use doze_fs::sim::SimFs;
 use doze_runspec::{ContainerRequest, Mount};
 
 use crate::engine::CreateSpec;
+use crate::state::Phase;
 use crate::state::Store;
 use crate::testkit::{IMAGE, World, config, engine, eventually};
 
@@ -63,4 +64,72 @@ fn a_removed_on_exit_containers_anonymous_volume_is_never_written_but_a_kept_one
         kept.anonymous_volumes,
         "an ordinary container's volume is written at once"
     );
+}
+
+/// A container whose root an agent before this one prepared (that agent was killed on a Linux host, or the VM
+/// went and came back): `rm -v` with the agent up asks it to release the container all the same, which clears
+/// the writable layer and the anonymous volume it left on the data disk. Before 3 Dec nothing was asked, and both
+/// stayed there for good (20 writable layers, 150 MB, after the kill tests on Linux 6.8).
+#[test]
+fn removing_a_container_an_earlier_agent_prepared_clears_what_it_left() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let old = engine.create(anonymous_volume(false, "old")).unwrap();
+    let volume = old.anonymous_volumes[0].clone();
+    engine.start(&old.id).unwrap();
+    world.crash();
+    eventually("the container is recorded as lost with its agent", || {
+        engine.inspect(&old.id).unwrap().phase == Phase::Exited
+    });
+    let other = engine.create(anonymous_volume(false, "other")).unwrap();
+    engine.start(&other.id).unwrap();
+    assert!(!world.holds(&old.id), "the new agent does not hold it");
+    engine.remove(&old.id, false, true).unwrap();
+    let released = world.state.lock().unwrap().released.clone();
+    assert_eq!(released, vec![(old.id.clone(), vec![volume])]);
+}
+
+/// The same removed while no agent runs: what it left is released at the next wake, its volume with it.
+#[test]
+fn a_container_removed_with_no_agent_up_has_its_volume_released_at_the_next_wake() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let old = engine.create(anonymous_volume(false, "old")).unwrap();
+    let volume = old.anonymous_volumes[0].clone();
+    engine.start(&old.id).unwrap();
+    world.crash();
+    eventually("the container is recorded as lost with its agent", || {
+        engine.inspect(&old.id).unwrap().phase == Phase::Exited
+    });
+    engine.remove(&old.id, false, true).unwrap();
+    assert!(world.state.lock().unwrap().released.is_empty());
+    let other = engine.create(anonymous_volume(false, "other")).unwrap();
+    engine.start(&other.id).unwrap();
+    let released = world.state.lock().unwrap().released.clone();
+    assert_eq!(released, vec![(old.id.clone(), vec![volume])]);
+}
+
+/// On a Linux host, a new agent: a writable layer in the data directory whose container has no record (an agent
+/// killed while releasing a removed container left it) is released; one whose container is known stays.
+#[test]
+fn on_a_host_a_new_agent_releases_writable_layers_no_container_owns() {
+    let data = std::env::temp_dir().join(format!("doze-strays-{}", std::process::id()));
+    let layers = data.join("host").join("containers");
+    let stray = "ab".repeat(32);
+    std::fs::create_dir_all(layers.join(&stray)).unwrap();
+    std::fs::create_dir_all(layers.join(".half-made")).unwrap();
+    let mut config = config();
+    config.data.clone_from(&data);
+    config.hosted = true;
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let known = engine.create(anonymous_volume(false, "known")).unwrap();
+    std::fs::create_dir_all(layers.join(&known.id)).unwrap();
+    engine.start(&known.id).unwrap();
+    let released = world.state.lock().unwrap().released.clone();
+    let _ = std::fs::remove_dir_all(&data);
+    assert_eq!(released, vec![(stray, Vec::new())]);
 }

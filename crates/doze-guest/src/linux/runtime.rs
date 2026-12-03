@@ -480,7 +480,12 @@ impl Runtime for LinuxRuntime {
         }
         // The layer mounts kept for the next container of an image go too (on a host; none in the VM).
         crate::linux::layers::release_all();
-        rustix::fs::sync();
+        // In a VM the power goes next: everything written is put on the disks first. On a Linux host nothing goes
+        // off (an agent stops each time the engine idles), and the host's own writeback keeps what containers
+        // wrote, as for any program that ends: a `sync` there would wait for every other program's writes too.
+        if !crate::linux::on_host() {
+            rustix::fs::sync();
+        }
         Ok(())
     }
 }

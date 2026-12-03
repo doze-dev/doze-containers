@@ -81,8 +81,38 @@ impl<F: Fs> Engine<F> {
         }
         if !existed {
             self.release_pending(agent);
+            if self.config.hosted {
+                self.release_strays(agent);
+            }
         }
         Ok(())
+    }
+
+    /// On a Linux host the agent's data directory is on this machine: a writable layer there whose container
+    /// this engine has no record of is released. That is what an agent killed while it released a removed
+    /// container leaves (on a host the release runs on a thread of its own after the answer, and the record goes
+    /// with the answer), and what a container killed half made leaves. Once per new agent; the agent removes the
+    /// directory as it does for any container it does not hold.
+    fn release_strays(&self, agent: &Arc<dyn Agent>) {
+        let Ok(entries) = std::fs::read_dir(self.config.data.join("host").join("containers"))
+        else {
+            return;
+        };
+        let strays: Vec<String> = {
+            let inner = self.lock();
+            entries
+                .flatten()
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()))
+                .filter(|name| !inner.store.containers.contains_key(name))
+                .collect()
+        };
+        for container in strays {
+            let _ = agent.call(Op::Release {
+                container,
+                volumes: Vec::new(),
+            });
+        }
     }
 
     /// Takes up a container the agent says is running: its stream is connected again and it holds the VM.

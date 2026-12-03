@@ -16,16 +16,16 @@
   "allowed busy": []
  },
  "env_start": {
-  "at": "2026-12-02 00:49:50",
-  "uptime": "00:49:50 up  1:10,  1 user,  load average: 0.10, 0.14, 0.07",
-  "load1": 0.1,
-  "load5": 0.14,
-  "load15": 0.07,
+  "at": "2026-12-03 18:30:53",
+  "uptime": "18:30:53 up 5 min,  1 user,  load average: 0.01, 0.15, 0.09",
+  "load1": 0.01,
+  "load5": 0.15,
+  "load15": 0.09,
   "top5": [
    [
-    19874,
-    1.0,
-    "/usr/bin/buildkitd"
+    689,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
    ],
    [
     1,
@@ -52,70 +52,70 @@
  "rows": {
   "pull postgres:16, cold image cache": {
    "n": 3,
-   "median": 14666.681,
-   "worst": 14853.324,
-   "best": 14409.713,
-   "mad": 186.643,
+   "median": 14421.869,
+   "worst": 14846.183,
+   "best": 14273.653,
+   "mad": 148.216,
    "unit": "ms",
    "better": "lower",
    "runs": [
-    14853.324,
-    14666.681,
-    14409.713
+    14846.183,
+    14273.653,
+    14421.869
    ],
    "mac": {
-    "load1": 0.45,
-    "free_mb": 2355,
-    "available_mb": 3416,
-    "cached_mb": 1139,
+    "load1": 0.14,
+    "free_mb": 1677,
+    "available_mb": 3510,
+    "cached_mb": 1903,
     "compressor_mb": 0,
     "swap_used_mb": 0,
-    "at": "00:50:37"
+    "at": "18:31:40"
    },
    "note": "from public.ecr.aws: the registry and the network are in this number"
   },
   "first run of postgres:16 after the pull (postgres --version)": {
    "n": 3,
-   "median": 71.174,
-   "worst": 77.782,
-   "best": 55.142,
-   "mad": 6.609,
+   "median": 53.281,
+   "worst": 65.921,
+   "best": 41.528,
+   "mad": 11.753,
    "unit": "ms",
    "better": "lower",
    "runs": [
-    55.142,
-    71.174,
-    77.782
+    53.281,
+    41.528,
+    65.921
    ],
    "mac": {
-    "load1": 0.45,
-    "free_mb": 2355,
-    "available_mb": 3416,
-    "cached_mb": 1139,
+    "load1": 0.14,
+    "free_mb": 1677,
+    "available_mb": 3510,
+    "cached_mb": 1903,
     "compressor_mb": 0,
     "swap_used_mb": 0,
-    "at": "00:50:37"
+    "at": "18:31:40"
    }
   },
   "disk used on the host (du, allocated), images of the run present": {
    "n": 1,
-   "median": 3559.6,
-   "worst": 3559.6,
-   "best": 3559.6,
+   "median": 1578.4,
+   "worst": 1578.4,
+   "best": 1578.4,
    "mad": 0.0,
    "unit": "MB",
    "better": "lower",
    "runs": [
-    3559.6
+    1578.4
    ],
    "mac": {
-    "load1": 0.45,
-    "free_mb": 2335,
-    "available_mb": 3397,
-    "cached_mb": 1139,
+    "load1": 0.14,
+    "free_mb": 1658,
+    "available_mb": 3491,
+    "cached_mb": 1903,
     "compressor_mb": 0,
     "swap_used_mb": 0,
-    "at": "00:50:37"
+    "at": "18:31:40"
    },
    "note": "/var/lib/doze-containers"
   },
@@ -131,27 +131,32 @@
     8.6
    ],
    "mac": {
-    "load1": 0.45,
-    "free_mb": 2335,
-    "available_mb": 3397,
-    "cached_mb": 1139,
+    "load1": 0.14,
+    "free_mb": 1658,
+    "available_mb": 3491,
+    "cached_mb": 1903,
     "compressor_mb": 0,
     "swap_used_mb": 0,
-    "at": "00:50:37"
+    "at": "18:31:40"
    }
   },
   "docker system df": {
-   "value": "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          15        2         2.006GB   1.638GB (81%)\nContainers      14        1         0B        0B\nLocal Volumes   2         1         1.567GB   315.3MB (20%)\nBuild Cache     0         0         0B        0B"
+   "value": "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          8         0         1.652GB   1.652GB (100%)\nContainers      0         0         0B        0B\nLocal Volumes   0         0         0B        0B\nBuild Cache     0         0         0B        0B"
   }
  },
- "seconds": 44.4,
+ "seconds": 43.9,
  "env_end": {
-  "at": "2026-12-02 00:50:37",
-  "uptime": "00:50:37 up  1:11,  1 user,  load average: 0.45, 0.23, 0.10",
-  "load1": 0.45,
-  "load5": 0.23,
+  "at": "2026-12-03 18:31:40",
+  "uptime": "18:31:40 up 6 min,  1 user,  load average: 0.14, 0.17, 0.10",
+  "load1": 0.14,
+  "load5": 0.17,
   "load15": 0.1,
   "top5": [
+   [
+    623,
+    0.3,
+    "/usr/lib/systemd/systemd-networkd"
+   ],
    [
     1,
     0.0,
@@ -171,11 +176,6 @@
     4,
     0.0,
     "[kworker/R-rcu_g]"
-   ],
-   [
-    5,
-    0.0,
-    "[kworker/R-rcu_p]"
    ]
   ]
  },

@@ -158,6 +158,17 @@ fn budget(act: impl FnOnce(&mut Budget, std::time::Instant) -> bool) -> bool {
     act(held.get_or_insert_with(|| Budget::new(now)), now)
 }
 
+/// Whether a connection to an awake container tries the NAT road first. Many connections at once are what the
+/// dial port is best at, and they would spend the NAT budget that a lone one (a download, say) needs: NAT only
+/// for a connection the container has alone.
+fn nat_first(alone: bool) -> bool {
+    match road() {
+        Road::Nat => true,
+        Road::Vsock => false,
+        Road::Budget => alone && budget(Budget::take),
+    }
+}
+
 /// A read, tried again when a signal cut it short (that is not the connection's end).
 fn read_again(from: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize> {
     loop {
@@ -321,13 +332,10 @@ impl<F: Fs> Engine<F> {
         // `dial`, which connects once the port listens (nothing here dials again), as does any connection to a
         // VM whose address is not known or does not answer.
         if !woke {
-            // Many connections at once are what the dial port is best at, and they would spend the NAT budget
-            // that a lone one (a download, say) needs: NAT only for a connection the container has alone.
-            let nat_first = match road() {
-                Road::Nat => true,
-                Road::Vsock => false,
-                Road::Budget => alone && budget(Budget::take),
-            };
+            // Never by the VM's address when the configuration says not to (the tests' fake VM: its address is
+            // no machine's, and a connection to it went out on the Mac's own network).
+            let via_vm = self.config.relay_via_vm;
+            let nat_first = via_vm && nat_first(alone);
             if nat_first && let Some(server) = self.connect_vm(host_port) {
                 return Self::carry_tcp(client, server, &early);
             }
@@ -337,7 +345,10 @@ impl<F: Fs> Engine<F> {
                 return carry_session(client, session, &[]);
             }
             // No dial port (an older agent or helper): NAT whatever the budget, as before it.
-            if !nat_first && let Some(server) = self.connect_vm(host_port) {
+            if via_vm
+                && !nat_first
+                && let Some(server) = self.connect_vm(host_port)
+            {
                 return Self::carry_tcp(client, server, &early);
             }
         }
@@ -694,6 +705,9 @@ mod tests {
         let at = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
         let ours = TcpStream::connect(at).unwrap_or_else(|e| panic!("{e}"));
         let (accepted, _) = listener.accept().unwrap_or_else(|e| panic!("{e}"));
+        // The client's reads give up after 10 s: a test fails, it does not hang.
+        ours.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap_or_else(|e| panic!("{e}"));
         (accepted, ours)
     }
 
@@ -771,7 +785,7 @@ mod tests {
             let mut got = Vec::new();
             user.read_to_end(&mut got).unwrap();
             assert_eq!(got, b"HTTP/1.0 200 OK\r\n\r\nhello");
-            carried.join().unwrap().unwrap();
+            crate::testkit::joined(carried, "the carried session").unwrap();
         }
         assert!(
             helper.released.try_recv().is_err(),
@@ -805,7 +819,7 @@ mod tests {
         let mut guest = with_line(&mut guests, &helper.guest);
         let (line, _) = agent_session(&mut guest, &refusal);
         assert_eq!(line.port, 81);
-        let fault = carried.join().unwrap().unwrap_err();
+        let fault = crate::testkit::joined(carried, "the refused session").unwrap_err();
         assert_eq!(fault.message, "port 81 of web is not published");
         let mut got = Vec::new();
         let _ = user.read_to_end(&mut got);
@@ -832,7 +846,10 @@ mod tests {
                 let ready = matches!(end.peek_ready(&mut probe), Ok(1));
                 let _ = end.set_nonblocking(false);
                 if ready {
-                    return end.try_clone().unwrap_or_else(|e| panic!("{e}"));
+                    let end = end.try_clone().unwrap_or_else(|e| panic!("{e}"));
+                    end.set_read_timeout(Some(Duration::from_secs(10)))
+                        .unwrap_or_else(|e| panic!("{e}"));
+                    return end;
                 }
             }
             std::thread::sleep(Duration::from_millis(5));

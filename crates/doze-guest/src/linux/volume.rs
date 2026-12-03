@@ -17,7 +17,10 @@
 //! - **remove**: one `rename` to a `.del.` name takes it away; emptying it comes after.
 //! - **copy-up**: the marker `.copying` is made and flushed before the first file is copied and removed after
 //!   the last one has been flushed. A volume found with the marker was cut off mid-copy: it is emptied and
-//!   filled again, since it was empty when the copy began.
+//!   filled again, since it was empty when the copy began. An empty directory in the image needs neither: only
+//!   the owner, mode and times of `_data` are copied and flushed, and a cut before that leaves an empty volume,
+//!   filled again at the next start. "Flushed" is the whole data disk in a VM; on a Linux host, whose file system
+//!   is everybody's, the copied files and directories one by one.
 //!
 //! Names starting with a dot are the agent's; no volume's name can start with one. Leftovers of both kinds are
 //! removed when the agent starts.
@@ -116,6 +119,30 @@ fn as_dockers_init_layer(data: &Path, at: &str) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether an open directory has no entries.
+fn is_empty(dir: &OwnedFd) -> bool {
+    let Ok(mut entries) = rustix::fs::Dir::read_from(dir) else {
+        return false;
+    };
+    !entries
+        .any(|entry| entry.is_ok_and(|entry| !matches!(entry.file_name().to_bytes(), b"." | b"..")))
+}
+
+/// Flushes every regular file and directory under `top` (links are not followed; nothing else is opened, so a
+/// pipe in the copy cannot block it), and `top` itself.
+fn sync_tree(top: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(top)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            sync_tree(&entry.path())?;
+        } else if kind.is_file() {
+            sync(&entry.path())?;
+        }
+    }
+    sync(top)
 }
 
 /// Runs `work` as a container would be let write: without the blocks the disk keeps in reserve. The copy into
@@ -314,8 +341,22 @@ impl Volumes {
             // Nothing there in the image, or not a directory: nothing to copy.
             Err(_) => return Ok(()),
         };
-        let marker = self.root.join(name).join(".copying");
         let data = self.data(name);
+        let marker = self.root.join(name).join(".copying");
+        if is_empty(&source) && !marker.exists() {
+            // The usual case (postgres's, redis's, mysql's `VOLUME` is an empty directory): nothing to copy but
+            // the directory's owner, mode and times, so no marker and one flush of the directory itself. A cut
+            // before that flush leaves the volume empty, and an empty volume is filled again at the next start.
+            // With the marker and the whole file system's flush below, this was 19-33 ms of a postgres start on
+            // a Linux host (6.8, 3 Dec), and more with other programs' writes waiting there.
+            let target: OwnedFd = File::open(&data).map_err(failed)?.into();
+            without_the_reserve(|| {
+                copy_tree(&source, &target)?;
+                as_dockers_init_layer(&data, at)
+            })
+            .map_err(failed)?;
+            return sync(&data).map_err(failed);
+        }
         if marker.exists() {
             // Cut off mid-copy last time: back to empty, keeping the directory itself.
             for entry in fs::read_dir(&data).map_err(failed)?.flatten() {
@@ -338,8 +379,15 @@ impl Volumes {
             as_dockers_init_layer(&data, at)
         })
         .map_err(failed)?;
-        // Everything copied is on the disk before the marker goes: without the marker the volume is whole.
-        rustix::fs::syncfs(&target).map_err(|e| failed(e.into()))?;
+        // Everything copied is on the disk before the marker goes: without the marker the volume is whole. The
+        // data disk of a VM is the agent's own and is flushed whole; on a Linux host the data directory is on
+        // the host's own file system, whose flush would wait for every other program's writes too, so there
+        // the copy alone is flushed, file by file.
+        if crate::linux::on_host() {
+            sync_tree(&data).map_err(failed)?;
+        } else {
+            rustix::fs::syncfs(&target).map_err(|e| failed(e.into()))?;
+        }
         fs::remove_file(&marker)
             .and_then(|()| sync(&self.root.join(name)))
             .map_err(failed)

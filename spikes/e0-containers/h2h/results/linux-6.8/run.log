@@ -71,3 +71,47 @@
 10:51:36 == dockerd: stop
 10:51:39 interrupted: signal 2
 results/linux-6.8/REPORT.md
+18:25:40 == doze: start
+18:26:15    images: {'alpine': 'present', 'nginx': 'pulled in 5.4 s', 'postgres': 'present', 'node': 'pulled in 6.6 s', 'git': 'pulled in 13.1 s', 'python': 'pulled in 3.3 s', 'redis': 'pulled in 3.5 s', 'registry': 'pulled in 3.1 s'}
+18:26:48 -- doze section 4 Published ports: load 0.6
+18:30:23    section 4 took 206.5 s; load at end 0.02
+18:30:56 -- doze section 9 Images and disk: load 0.01
+18:31:43    section 9 took 43.9 s; load at end 0.14
+18:31:43 == doze: stop
+18:31:46 == kiri: start
+18:32:35    images: {'alpine': 'pulled in 2.3 s', 'nginx': 'pulled in 3.4 s', 'postgres': 'pulled in 14.1 s', 'node': 'pulled in 5.8 s', 'git': 'pulled in 11.5 s', 'python': 'pulled in 1.9 s', 'redis': 'pulled in 2.6 s', 'registry': 'pulled in 1.8 s'}
+18:33:08 -- kiri section 4 Published ports: load 0.03
+18:33:19    section 4 took 7.4 s; load at end 0.83
+18:33:52 -- kiri section 9 Images and disk: load 0.46
+18:34:38    section 9 took 43.4 s; load at end 0.27
+18:34:38 == kiri: stop
+18:35:08   kiri: still running after stop, sending SIGTERM: {4879: 'daemon'}
+18:35:19   kiri: still running after stop, sending SIGKILL: {4879: 'daemon'}
+results/linux-6.8/REPORT.md
+18:35:32 == dockerd: start
+18:35:33    images: {'alpine': 'present', 'nginx': 'present', 'postgres': 'present', 'node': 'present', 'git': 'present', 'python': 'present', 'redis': 'present', 'registry': 'present'}
+18:36:06 -- dockerd section 2 Start: load 0.11
+19:01:43    section 2 took 1531.5 s; load at end 0.42
+19:02:17 -- dockerd section 3 Memory over a workload: load 0.27
+19:04:37    section 3 took 137.3 s; load at end 0.1
+19:05:10 -- dockerd section 4 Published ports: load 0.06
+19:05:19    section 4 took 5.9 s; load at end 0.93
+19:05:52 -- dockerd section 5 Files: load 0.52
+19:06:24    section 5 took 27.9 s; load at end 0.97
+19:06:57 -- dockerd section 6 Network between containers: load 0.54
+19:07:44    section 6 took 43.9 s; load at end 0.25
+19:08:17 -- dockerd section 7 Soak: load 0.14
+19:10:27    section 7 took 127.4 s; load at end 0.31
+19:11:01 -- dockerd section 8 Correctness: load 0.19
+19:12:03    section 8 took 59.9 s; load at end 0.06
+19:12:36 -- dockerd section 9 Images and disk: load 0.03
+19:13:36    section 9 took 56.3 s; load at end 0.32
+19:13:36 == dockerd: stop
+results/linux-6.8/REPORT.md
+19:21:33 stopping kiri (ours) so that one product runs at a time
+19:21:34 == doze: start
+19:21:34    images: {'alpine': 'present', 'nginx': 'present', 'postgres': 'present', 'node': 'present', 'git': 'present', 'python': 'present', 'redis': 'present', 'registry': 'present'}
+19:22:07 -- doze section 8 Correctness: load 0.06
+19:23:10    section 8 took 60.4 s; load at end 0.18
+19:23:10 == doze: stop
+results/linux-6.8/REPORT.md

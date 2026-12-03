@@ -266,7 +266,7 @@ fn a_client_that_half_closed_first_sees_the_end_when_the_server_closes() {
             matches!(got, Ok(Ok(0))),
             "the client must see the end within 3 s, not {got:?}"
         );
-        reading.join().unwrap();
+        crate::testkit::joined(reading, "the reader of a half-closed client");
     }
 }
 
@@ -312,12 +312,14 @@ fn half_closes_seen_at_once(rounds: usize) -> std::time::Duration {
                         "thread {t} round {round}: the end of {size} bytes took {took:?} (a missed wake-up)"
                     );
                     slowest = slowest.max(took);
-                    drop(writer.join().unwrap());
+                    drop(crate::testkit::joined(writer, "the client's writer"));
                 }
                 slowest
             })
         })
         .collect();
+    // Each thread's every wait is bounded (the end within 5 s, its writer within `PATIENCE`); the stress form
+    // runs longer than `PATIENCE` in all, so these joins are not given that bound.
     threads.into_iter().map(|t| t.join().unwrap()).max().unwrap()
 }
 

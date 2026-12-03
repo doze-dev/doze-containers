@@ -95,7 +95,9 @@ conversion and Kiri pulling postgres:16 cold, alternating, each beside the floor
 writes, with the consistency checks after each), `powercut.sh VM [ROUNDS]` (on the Mac; `powercut-vm.sh` is its
 side in the VM: `limactl stop -f` during writes, then the checks after the boot), `trace-hops.py` (the trace of
 `trace-run.sh` split per run and hop; the agent's own steps of `start` are in `agent.log` under the same switch),
-`diskfull-probe.sh` (ext4's reserve under overlayfs, without the engine). The macOS pull row:
+`diskfull-probe.sh` (ext4's reserve under overlayfs, without the engine, and what a fill leaves by write size),
+`firstrun-ab.sh [N]` (postgres's first run after its pull: Doze, Kiri cold and Kiri warm, alternating). The macOS
+pull row:
 `../engine/pullcompare-mac.sh`.
 
 ## Results (1 Dec)
@@ -147,3 +149,33 @@ within microseconds: the agent reads its two pipes and cannot know their order; 
 
 Not run: the head-to-head on 6.8 (stopped at its start when the session ended), the macOS pull row after the gzip
 change, Fedora, a real x86-64 Linux host, WSL itself.
+
+## Results (3 Dec): fourth session
+
+Built from ffbd92ebb plus the fourth session's fixes (`crates/doze-containers/NOTES.md`, "Linux host, fourth
+session"). Both kernels' head-to-heads are in `h2h/results/linux-7.0-final` (all three products, n = 10,
+`--idle-short`) and `h2h/results/linux-6.8` (Doze's and Kiri's sections 4 and 9 and Doze's 8 measured again,
+dockerd's 2-9 added). The harness has a second request row, from 8 client processes: the 8-thread row is held by
+the client's interpreter lock (NOTES).
+
+| | kernel 7.0 | kernel 6.8 |
+|---|---|---|
+| against Kiri | 15 WORSE, 13 better, 40 equal | 13 WORSE, 14 better, 38 equal |
+| against dockerd | 3 WORSE, 41 better, 18 equal | 1 WORSE, 46 better, 15 equal |
+| requests/s through a port, 8 threads / 8 processes (Doze, Kiri, dockerd) | 15.7k / 54.2k; 13.0k / 14.5k; 18.3k / 25.9k | 11.2k / 63.0k; 14.8k / 17.7k; 14.6k / 30.5k |
+| disk, images of the run (Doze, Kiri) | 2,150 / 2,445 MB | 1,578 / 1,079 MB (3,560 / 2,349 before: earlier tests' leftovers, and our writable-layer leak) |
+| postgres's first run after its pull: Doze, Kiri cold, Kiri warm (`firstrun-ab.sh 3`) | 45, 1,311, 13 ms | 46, 1,194, 12 ms |
+| ring b (tests/linux) | 59 of 59; unit tests on Linux 212 of 212 | 59 of 59 |
+| `diskfull-probe.sh` | a buffered fill leaves 4-20 blocks (large folios) | fills to 0 |
+
+Fedora 44 (`dzlin-fedora`, kernel 6.19, btrfs, SELinux enforcing): doctor all ok, layers file-backed; battery 27
+pass, 1 n/a; differential against moby-engine 52 of 54 (plus SELinux labels: Moby's containers are `container_t`,
+ours unlabelled); exec stress 0 wrong, 0 hung; ports stress 12.6-14.0k req/s flat; scenarios 31 pass; ports.sh all
+pass. Every pull failed until `install.sh` labelled the binaries `bin_t` (systemd ran the daemon as `init_t`,
+denied `name_connect` to port 443); details in the NOTES.
+
+Rows behind Kiri, both kernels: memory of the engine's processes (daemon about 6.4 MB PSS against 3.9, agent 2.0
+against 0.7-1.3), ping by name (0.14 against 0.11 ms), postgres's first run after a pull against Kiri warm, the
+engine's part of a cold service start (the whole row ours); on 7.0 also the warm start's engine part (the whole row
+equal), 1 GiB through a port (18.1 against 19.8 GB/s) and container-to-container TCP (6.2 against 6.6 GB/s); on 6.8
+the 8-thread request row and disk (convert at pull against Kiri's unpack at first run). Causes in the NOTES.

@@ -24,6 +24,19 @@ mkdir -p "$lib" "$prefix/bin"
 install -m 0755 "$here/doze-containersd" "$here/doze-guest" "$lib/"
 install -m 0755 "$here/dzc" "$lib/"
 ln -sf "$lib/dzc" "$prefix/bin/dzc"
+# SELinux (Fedora, RHEL): a file under .../lib is lib_t, and systemd starts a lib_t program in its own domain
+# (init_t), which may not connect to a registry (Fedora 44, 3 Dec: `avc: denied { name_connect } ... init_t ...
+# http_port_t`, every pull "Permission denied"). Labelled as programs (bin_t, as anything in /usr/local/bin), the
+# daemon runs as unconfined_service_t, as any service installed by hand. A rule for the next relabel too, where
+# semanage is installed (policycoreutils-python-utils).
+if command -v selinuxenabled >/dev/null && selinuxenabled; then
+  if command -v semanage >/dev/null; then
+    semanage fcontext -a -t bin_t "$lib(/.*)?" 2>/dev/null || semanage fcontext -m -t bin_t "$lib(/.*)?"
+    restorecon -R "$lib"
+  else
+    chcon -t bin_t "$lib"/*
+  fi
+fi
 getent group "$group" >/dev/null 2>&1 || groupadd --system "$group" 2>/dev/null || addgroup -S "$group"
 if [ "$systemd" = 1 ] && [ -d /run/systemd/system ]; then
   sed -e "s#@LIB@#$lib#g" -e "s#@GROUP@#$group#g" "$here/doze-containers.service" > /etc/systemd/system/doze-containers.service

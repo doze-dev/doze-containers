@@ -2374,3 +2374,269 @@ partial results moved to `~/e0/aborted/`). Both VMs are stopped, not deleted (11
    devices) and 7.0 (file-backed); Kiri with `/var/lib/kiri` emptied for the cold comparison.
 6. Ring b's disk-full test on 7.0: `linux/diskfull-probe.sh` on both kernels (not run yet).
 7. Fedora (`dzlin-fedora`, newest release, SELinux enforcing): not started.
+
+## 3 Dec: the test suite's hang (a test whose fake guest served too few connections)
+
+`cargo test -p doze-containers` sat over an hour at 0% CPU (under `nice`, beside the other crates' tests).
+Reproduced: the full suite hung 2 times in about 110 runs (1 of 30 at the default threads, 1 of 12 at 2 threads
+beside 6 `yes`), and the one test alone 1 in 300 under load. `sample` of both hangs: the test
+`framed::tests::a_session_that_ended_whole_gives_its_connection_back_for_the_next` in `Framed::read` (the session's
+greeting, no read timeout); its eight fake guests all waiting for a session's line; the fake helper idle.
+
+- Cause (the test, not the engine): the guests were started on the first `LOW` (8) connections the fake helper made
+  only. The pool (`handover.rs`) hands out the connection that became idle last, and asks for 8 more as soon as one
+  is taken; normally those land before the first session ends, and every later session is on the connection given
+  back. When the machine is loaded they land after a session has given its connection back, and the next session
+  takes connection 9 or later, which no guest reads: the test waited for its greeting for ever. The real agent
+  serves every connection, so the engine is right to take the newest.
+- Fix: a guest on every connection the helper makes (`framed.rs` tests). The fake helper can hand over its top-ups
+  late (`handover::fake::helper_late`); the new test
+  `a_session_on_a_connection_made_after_the_last_was_given_back_is_served` (top-ups 30 ms late, sessions 50 ms
+  apart) fails at session 1 on the old guests every time, and passes now.
+- Every wait in the tests is bounded: `testkit::{joined, within, waited}` (30 s, then a panic that says what was
+  waited for), read timeouts on the test sockets (`framed.rs`, `engine/ports.rs` tests, `tests/net.rs`'s `ask`),
+  `engine.wait` with a deadline for `gone`.
+- Found on the way: `Config::relay_via_vm` was never read, so with the fake VM every published-port connection in
+  the tests first tried a real TCP connection to 192.168.64.2 (the fake uplink's address, which is the range of
+  Doze's own VMs on this Mac) for up to 200 ms. The engine now honours it (default `true`: no change outside the
+  tests); the suite takes 7.5 s instead of 28.7. And `tests/net.rs`'s `free_port` took a port of the ephemeral
+  range, which another test's listener or connection could take before the engine bound it ("address already in
+  use", 1 run in 30 at 32 threads); it now picks one in 20000-32000, free on every address.
+- And an engine race this uncovered, `docker restart` of a published port (`engine/listen.rs`): with the tests'
+  connections no longer taking 200 ms, `a_container_with_a_published_port_restarts_fifty_times` failed at restart
+  1 to 9 with "address already in use" in 42 runs of the suite in 60 at 32 threads under load (0 in 60 at 8
+  threads; never alone). Measured at the failed bind: no descriptor of this process held the port (a scan of
+  `/dev/fd`), and the port bound again 36 us to 40 ms later: the kernel lets go of a listener's address a moment
+  after its last descriptor closes. Now an address this engine let go of in the last 5 s (`ports_let_go`) is
+  tried again for up to 1 s when it is "in use"; a port another process holds still fails at once. Test
+  `a_port_this_engine_let_go_of_a_moment_ago_is_bound_again_when_it_comes_free` (a socket of the test's holds the
+  port for 100 ms after the stop; fails at once with no retry). Also,
+  `close_ports` now closes its copies of the listeners' sockets before it tells the waiters the ports are let go
+  (they were closed after; not shown to matter alone).
+- On the coordinator's question (is the retry a symptom fix?), what was checked: SO_REUSEADDR is set on the
+  listener (`listen`); the serving thread's `accept` has returned and its listener is closed before
+  `close_ports` goes on (`released` is set after `serving` returns; no "not released within 2 s" in the failing
+  runs); `shutdown(2)` of a listening socket fails with ENOTCONN on macOS and does not wake a blocked `accept`
+  (tested), which is why `close` wakes it with a connection of its own and then waits for the thread: in effect
+  the documented "wake, join, close" sequence, already in place. At a failed bind: no descriptor of the port in
+  this process (a `/dev/fd` scan), nothing in `lsof` 80-120 ms later, the port free again 36 us to 40 ms after.
+  (`netstat` run from inside the test process printed nothing at all: not understood, not pursued.) A standalone
+  experiment of the same sequence (a Python script, not kept: listener, accepting thread woken by a connection,
+  joined, closed, bound again at once) gave 0 "in use" in 18,000 bare and 6,000 woken rounds run one at a time;
+  six at once ran the Mac out of ephemeral ports (each round leaves a TIME_WAIT) and was stopped, without a
+  result. So the root cause is not pinned: it looks like the kernel's own release of the closed listener under
+  concurrent socket traffic (XNU's bind finds a dead socket still referenced, a guess not verified), with no
+  event to wait on. The retry stays, bounded (1 s) and scoped (addresses this engine let go of in the last 5 s).
+  SO_REUSEPORT was considered and rejected: it would let two listeners (ours and another process's) share a port
+  silently.
+- Runs after all fixes (binary of the final tree): 40 at the default threads, 15 at 2, 8 at 1, 15 at 32: all
+  pass, no hang; the new rebind test alone 200/200. With the fixes before the last test's own retry: 50 at 32
+  threads and 50 at 8 threads under 6 `yes`, all pass; 25 beside the five crates' `cargo test`, all pass; the two
+  framed session tests 900 times (600 + 300, under load), all pass.
+
+## Linux host, fourth session (3 Dec): the 6.8 gaps, both head-to-heads, the disk-full test
+
+Built from ffbd92ebb plus the fixes below (`build.sh`, both tarballs, `--target-dir target-linux4`), installed in
+both VMs with `reinstall.sh`; the harness copy in each VM's `~/e0` refreshed from the repository
+(`linux/out/refresh-e0.sh`, git-ignored: rsync of h2h, engine, s2, idle, linux and lib.py).
+
+### Published ports, requests/s on 6.8: the client, not the path
+
+The 6.8 row (10,720 req/s against Kiri's 14,360) was the kernel's translation, in effect: `nft list table ip
+doze_containers_ports` had the port in `dnat_in` and `dnat_out` while the row ran, and nothing was relayed. Measured
+beside it in one session (`linux/out/portsab.sh`, the row's own client, 2,000 requests, a connection each):
+
+| path (6.8) | 8 threads (the row) | 1 thread | CPU busy at 8 |
+|---|---|---|---|
+| Doze, kernel translation (127.0.0.1) | 10.2-11.3k | 11.3k | 48-50% |
+| the container's own address, no translation (Doze's or Kiri's) | 10.2-11.4k | 12.6-12.8k | 46-49% |
+| Doze's relay (127.0.0.1 of a container with a sleep rule) | 12.5-13.7k | 5.8k | 75% |
+| Kiri (its relay on loopback) | 14.3-15.7k | 5.7k | 77% |
+
+One connection at a time the kernel path is twice a relay's rate; with 8 threads it does not move, and the VM's
+CPUs are half idle. The row's client is a thread pool in one Python interpreter: a profile of the whole VM (`perf
+record -a`) during it shows python3 in the interpreter lock's handoff (`PyEval_SaveThread`, `pthread_cond_signal`,
+futex waits) and 69% idle. A relay's longer round trip lets the threads overlap; the kernel path's short one does
+not. The same requests from 8 client processes (`linux/out/rpsproc.py`): Doze's kernel path **45-66k req/s**,
+Doze's relay 16.7k, Kiri 16.1-16.4k.
+
+- Kept: the kernel's translation (no engine change). It is the fastest path for any client that is not one
+  interpreter's threads, and Docker's own design for non-loopback addresses.
+- The harness has a second row now, `requests/s (8000 requests, a connection each, 8 client processes)`
+  (`h2h/sections.py` `_rps_procs`); the thread row stays as it was. On 7.0: Doze 54.2k, Kiri 14.5k, dockerd 25.9k
+  (the thread row there: Doze 15.7k, Kiri 13.0k, dockerd 18.3k, whose loopback goes through `docker-proxy`).
+- Seen on the way: requests to the container's own address and to 127.0.0.1:PORT mixed within a minute collapse to
+  1-3.5k req/s with 1 s connect stalls: both are the same 4-tuple at the container (the translation's source is
+  the bridge's address, as a direct connection's is), whose `TIME_WAIT` holds the other path's timestamps, and the
+  SYN is dropped (PAWS). Only with more than ~14k connections a minute through both; one path alone stayed at
+  45-66k over 24k connections.
+
+### Disk used on 6.8: what earlier sessions left, and two leaks
+
+`du` of `/var/lib/doze-containers` at the row: 1.5 GB of volumes (`buildx_buildkit_default_state` 1.2 GB from the
+kill tests' BuildKit builder, `pc-wvol` 0.3 GB from the power cuts), images the run does not use (BuildKit,
+buildpack-deps, node, registry), and **20 writable layers of no container (150 MB)**. Kiri's store had leftovers of
+its own (10 images), and its `/var/lib/kiri/layers` keeps 1.7 GB of unpacked layers after every image and
+container is removed (`docker system prune -a --volumes`); ours is then 1 MB.
+
+The 20 writable layers were ours:
+- **`rm` of a container the agent did not hold** (one prepared by an agent that has since gone: killed on a host,
+  or, on macOS, a VM that slept and woke) sent the agent nothing, and the layer stayed on the data disk for good.
+  The engine now always asks the agent to release it (`engine/remove.rs`); the agent's release of a container it
+  does not hold already cleared the writable layer, and now also the anonymous volumes named
+  (`agent.rs`). The volumes named are only those no other container record uses. A container removed while no
+  agent runs is kept as garbage with its anonymous volumes now, released at the next wake.
+  Tests: `removing_a_container_an_earlier_agent_prepared_clears_what_it_left`,
+  `a_container_removed_with_no_agent_up_has_its_volume_released_at_the_next_wake` (`tests/rm_volumes.rs`),
+  `releasing_a_container_not_held_removes_the_anonymous_volumes_it_names` (agent); each fails without its fix.
+  Checked in the VM: `rm -v` after `kill -9` of the agent removes the layer and the volume (at the next wake).
+- **A writable layer with no record** (an agent killed while it released a removed container: on a host the release
+  runs after the answer, and the record goes with the answer): a new agent on a host releases every directory of
+  `host/containers` whose id has no record (`reconcile.rs` `release_strays`). Test
+  `on_a_host_a_new_agent_releases_writable_layers_no_container_owns`. In the VM: 34 directories -> 16 (one per
+  container), 149 MB -> 0.5 MB.
+
+### The first run after a pull, and a flush of the host's file system
+
+Traced on 6.8 (`linux/out/trace-first.sh`, `DOZE_CONTAINERS_TRACE`): the agent's `start` of postgres spent
+**19-33 ms in its volumes step**, warm runs included. postgres:16's `VOLUME` is an empty directory; the copy-up
+made its marker, flushed it, copied nothing, then `syncfs` on the volume: on a VM the agent's own data disk, on a
+host **the host's whole file system**, with every pending write of every program (after a pull, hundreds of MB of
+layers). And the agent's shutdown (each time the engine idles, on a host) ran `sync()`, every file system of the
+host.
+- An empty directory of the image now takes no marker and one flush of `_data` (a cut before it leaves an empty
+  volume, which is filled again at the next start); a non-empty copy on a host flushes the copied files and
+  directories one by one; `syncfs` stays for a VM's data disk. No `sync()` at an agent's shutdown on a host
+  (`linux/volume.rs`, `linux/runtime.rs`).
+- Test (ring b, `onhost.rs`): `on_a_host_filling_a_volume_flushes_the_copy_and_not_the_hosts_file_system`, the
+  agent under `strace -f -e trace=syncfs,sync` (strace added to ring b's container): fails without the volume fix
+  (`syncfs` twice) and without the shutdown fix (`sync()`), passes with both. A test by `Dirty:` of
+  /proc/meminfo was tried first and dropped: the loop device's own background writeback made it flaky.
+- The volumes step: 19-33 ms -> 0.4-3.7 ms; postgres warm runs 43 -> 26 ms (6.8, under load).
+
+The first run after the pull, in one session (`linux/firstrun-ab.sh 3`, Kiri cold = its `/var/lib/kiri/layers`
+emptied with the daemon stopped, warm = what `rmi` leaves there):
+
+| | Doze | Kiri cold | Kiri warm |
+|---|---|---|---|
+| 7.0 (file-backed EROFS) | 42 / 45 / 50 ms | 1,297 / 1,311 / 1,311 ms | 11 / 13 / 13 ms |
+| 6.8 (loop devices) | 45 / 46 / 67 ms | 1,169 / 1,194 / 1,268 ms | 12 / 12 / 21 ms |
+
+The head-to-head's row is Kiri warm (it removes and pulls the image in one store). What is left of ours on 7.0
+(traced): `prepare` 1.4-15 ms (EROFS mounts of 13 layers, loop devices on 6.8), `volume-create` 2-3 ms (four
+flushes: kept, it is what makes a volume whole after a power cut), `start` 7-8 ms, then postgres reading its
+binary and libraries for the first time through EROFS. Kiri warm reads plain files already in the page cache.
+
+### The disk-full test on 7.0: the kernel's large folios
+
+Ring b's `a_full_data_disk_is_the_containers_trouble_and_not_the_agents` failed on 7.0 only. `diskfull-probe.sh`
+(extended): after `dd bs=1M` is refused, 7.0 still has **10-20 blocks free** to writers without the capability
+(6.8: 0), and they take the small writes that follow. By write size on 7.0: 1 MiB and 256 KiB leave 20 blocks,
+64 KiB leaves 4, 16 KiB and 4 KiB leave 0, direct writes of 1 MiB leave 19; 6.8 fills to 0 at every size. A write
+is reserved in pieces as large as its folio (ext4's large folios, from 6.16) and refused whole when the rest is
+smaller. Once the disk is full to the block, every case of the probe is refused on both kernels (ext4 directly
+without CAP_SYS_RESOURCE, overlayfs mounted with or without it, and a writer with it through overlayfs: overlayfs
+does not pass the capability to the upper file system). Kernel behaviour, nothing of ours: the test's hog now
+ends its fill with `dd bs=4k`, and passes on 7.0 and 6.8.
+
+Ring b on 7.0 (all of tests/linux): 59 of 59 after that and one more test fix (`streams.rs` `emptied`: the agent's
+shutdown removes the cgroups since 2 Dec, so a cgroup that is gone is empty); the agent's unit tests on Linux 212
+of 212. On 6.8 (kernel 6.8.0-151 since the VM's update): 59 of 59.
+
+### Head-to-head, kernel 7.0 (`h2h/results/linux-7.0-final`, all three, n = 10, `--idle-short`, 15:44-18:01)
+
+Against Kiri **15 WORSE, 13 better, 40 equal**; against dockerd **3 WORSE, 41 better, 18 equal**.
+
+Behind Kiri, each with its cause:
+- memory of the engine's processes, 8 rows (agent stopped 6.4 against 3.9 MB; engine up 8.3-8.9 against 5.2-7.5):
+  our daemon is 6.4-6.9 MB PSS against 3.9-5.8, our agent 1.9-2.0 against 0.7-0.8. Not worked on this session.
+- `docker run` warm, the engine's part 9.4 against 6.8 ms (the whole row equal: 20.4 against 17.2); a cold service,
+  CLI launch to first connect 18.3 against 6.0 ms and the engine's part 53.4 against 8.7 (the whole row better:
+  75.8 against 122.1 ms, since Kiri's daemon start is timed before its connection).
+- 1 GiB download through a port 18.1 against 19.8 GB/s: the kernel's translation through the bridge against Kiri's
+  splice relay on loopback (bulk; the request rows are ours: thread row 15.7k against 13.0k, processes 54.2k
+  against 14.5k, first byte 0.04 against 0.18 ms).
+- container to container TCP 6.23 against 6.62 GB/s (6%): new in this run, not traced.
+- ping by name 0.14 against 0.11 ms.
+- postgres's first run after its pull 46 against 26 ms: Kiri warm (above).
+
+Better than Kiri: warm `docker run` 20.4 (equal) and after 30 s idle 28.1 against 41.3 ms, after 120 s 35.3
+against 42.0, a cold service 75.8 against 122.1, 200 runs 95 against 102 ms each (83 against 77 runs/s), idle
+memory with 60 s settle and idle CPU, the port's first byte and both request rows, disk 2,150 against 2,445 MB
+(Kiri's `/var/lib/kiri` there still held unpacked layers of earlier sessions). Pull 14.5 against 13.8 s: equal.
+Behind dockerd: the CLI's own launch to first connect 6.6 against 5.3 ms, the thread request row 15.7k against
+18.3k (`docker-proxy` relays loopback; the process row is ours, 54.2k against 25.9k), ping by name.
+
+### Head-to-head, kernel 6.8 (`h2h/results/linux-6.8`)
+
+Doze's and Kiri's sections 4 and 9 measured again (18:25-18:35) with the fixes, dockerd's sections 2-9 added
+(18:35-19:14), Doze's section 8 again (its battery's pull had met public.ecr.aws's 429); the rest is the 2 Dec run
+(efc9ad67d). Both stores emptied of what earlier sessions left first (`linux/out/cleanall.sh`). Against Kiri
+**13 WORSE, 14 better, 38 equal**; against dockerd **1 WORSE, 46 better, 15 equal**.
+
+| row (6.8) | before (2 Dec) | now | Kiri now |
+|---|---|---|---|
+| requests/s, 8 threads | 10,720 | 11,203 | 14,844 |
+| requests/s, 8 processes (new) | | **62,971** | 17,689 |
+| disk used, images of the run | 3,560 MB | **1,578 MB** | 1,079 MB (2,349 before) |
+| postgres's first run after the pull | 71.2 ms | **53.3 ms** | 23.1 ms (one of three 1,246: cold) |
+| battery | 26 of 28 (429) | 27 of 28 | 27 of 28 |
+
+Behind Kiri, each with its cause:
+- memory of the engine's processes, 8 rows (daemon 6.1-6.8 MB PSS against 3.7-5.9, agent 1.9-2.0 against 1.2-1.3).
+- requests/s with 8 threads: the client's interpreter lock (above); with 8 processes Doze is 3.6 times Kiri.
+- disk 1,578 against 1,079 MB: by design, not a leak. Doze converts every layer it pulls into EROFS (1,167 MB for
+  the 43 layers of the run's 8 images, beside 412 MB of compressed blobs); Kiri unpacks a layer only when a
+  container first runs it (567 MB for 42 layer directories of the images it ran, beside 513 MB of blobs; its agent
+  had dropped the 1.7 GB of earlier unpacked layers when it started). The price of Kiri's way is its first run (1.2
+  s cold); ours, the disk. Compressed EROFS (lz4) would shrink our copy: not built.
+- postgres's first run after its pull 53 against 23 ms: Kiri warm; cold it is 1.2 s.
+- a cold service, the engine's part 38.5 against 24.7 ms (the whole row better: 54.9 against 149.2).
+- ping by name 0.14 against 0.11 ms.
+
+Behind dockerd only the 8-thread request row (11.2k against 14.6k, `docker-proxy` on loopback; processes 63.0k
+against 30.5k).
+
+### Fedora 44 (`dzlin-fedora`: arm64, vz, 4 CPUs, 4 GiB; kernel 6.19.10, btrfs, SELinux enforcing, nftables)
+
+Made from Lima's `template://fedora-44` (the image from download.fedoraproject.org), `moby-engine` 29.9.3 as the
+oracle (installed, disabled). `dzc doctor`: every required check ok, EROFS from a file (6.19), layers file-backed.
+
+- **SELinux, found and fixed**: every pull failed "io: Permission denied". `strace` of the daemon: `connect(...,
+  443) = -1 EACCES`; the audit log: `avc: denied { name_connect } for comm="client" dest=443
+  scontext=system_u:system_r:init_t:s0 tcontext=system_u:object_r:http_port_t:s0 tclass=tcp_socket
+  permissive=0`. The binaries in `/usr/local/lib/doze-containers` are `lib_t`, and systemd starts a `lib_t`
+  program in its own domain, `init_t`. `install.sh` now labels them `bin_t` (as anything in `/usr/local/bin`), with
+  a `semanage fcontext` rule when semanage is installed (so a relabel keeps it; `uninstall.sh` removes the rule),
+  else `chcon`. The daemon and agent then run as `unconfined_service_t`, as any service installed by hand; no
+  denial of ours after that. SELinux stays enforcing throughout.
+- Denials seen during the battery, both expected refusals of what a container tried, not of the engine:
+  `avc: denied { mmap_zero } for comm="check" scontext=...unconfined_service_t... tclass=memprotect` (a battery
+  step maps page 0 and must be refused) and `avc: denied { signull } for comm="systemd-coredum"
+  scontext=system_u:system_r:systemd_coredump_t:s0 tcontext=...unconfined_service_t... tclass=process` (the
+  core dump of a container process the battery crashes).
+- Not done (a difference from Moby, found by the differential): containers are not SELinux-labelled. Moby with
+  container-selinux runs each as `container_t` with an MCS pair and its files as `container_file_t`
+  (`ProcessLabel`, `MountLabel` in inspect); ours run unconfined, as the engine does. Confining them needs our own
+  policy or container-selinux's types: not built.
+- Battery 27 pass, 1 n/a (testcontainers: no venv); differential against moby-engine 52 of 54 (the two known,
+  plus `MountLabel` and `ProcessLabel` empty, above); exec/attach stress 0 wrong, 0 hung; ports stress 12.6-14.0k
+  req/s over 50,000 connections, daemon 28 fds, 13 threads, flat; `scenarios.sh` 31 pass, 0 fail; `ports.sh` all
+  pass, kernel 18.1-19.5k req/s, relay ([::1]) 12.7-12.9k (once 1.6k, right after the ports stress: below).
+- The relay's 1.6k once is the `TIME_WAIT` crossing found on 6.8 (above): the relay connects to the container from
+  the bridge's address, as the kernel path's masquerade does, and right after 50,000 kernel-path connections
+  their tuples are still in the container's `TIME_WAIT` with other timestamps. Not reproduced in two more runs.
+  Open: rare (more than about 14k connections a minute through both roads), not fixed.
+
+### Handover (3 Dec, evening)
+
+All three VMs stopped, not deleted (`dzlin-new` 7.0, `dzlin-old` 6.8, now on 6.8.0-151 after the VM's own update,
+`dzlin-fedora` 44). Results copied into the repository (`h2h/results/linux-7.0-final`, `linux-6.8`; the 6.8 run
+before this session's re-measure is in the VM at `~/e0/aborted/linux-6.8-before-3dec`). The tree passes the five
+crates' tests on the Mac and clippy on the host and both musl targets.
+
+Left, for the owner's call: the memory of the engine's processes against Kiri (about 3 MB PSS, every memory row);
+disk against Kiri's unpack-at-first-run (compressed EROFS, or converting later); postgres's first run against
+Kiri's warm cache; container-to-container TCP 6% behind on 7.0 (not traced); 1 GiB through a port on 7.0 (kernel
+path against Kiri's loopback splice); the `TIME_WAIT` crossing of the two port roads; SELinux labels for
+containers; a real x86-64 host and WSL itself.

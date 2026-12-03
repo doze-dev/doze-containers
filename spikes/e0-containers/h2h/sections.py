@@ -35,6 +35,7 @@ class Sizes:
         self.after_rm = [0, 5, 10, 20] if dry else [0, 15, 30, 60, 120]
         self.fb_conns = 20 if dry else 100
         self.rps_reqs = 400 if dry else 2000
+        self.rps_procs_reqs = 800 if dry else 8000
         self.big_mb = 64 if dry else 1024
         self.asleep_runs = 2 if dry else 10
         self.files_write = 1000 if dry else 5000
@@ -415,6 +416,51 @@ def _rps(port, n, conc=8):
     return sum(ok) / wall, (f"{bad} of {n} requests failed or stalled 10 s" if bad else "")
 
 
+# One client process of _rps_procs: connects once to warm up, says "ready", waits for a line on stdin, then makes
+# its share of the requests and prints how many answered.
+_RPS_CHILD = r"""
+import socket, sys
+port, k = int(sys.argv[1]), int(sys.argv[2])
+def one():
+    try:
+        s = socket.create_connection(("127.0.0.1", port), timeout=10); s.sendall(b"GET / HTTP/1.0\r\n\r\n"); got = b""
+        while True:
+            c = s.recv(65536)
+            if not c:
+                break
+            got += c[:16]
+        s.close()
+        return got.startswith(b"HTTP/1")
+    except OSError:
+        return False
+one()
+print("ready", flush=True); sys.stdin.readline()
+print(sum(one() for _ in range(k)), flush=True)
+"""
+
+
+def _rps_procs(port, n, procs=8):
+    """Requests per second with a new connection each, from `procs` client processes at once. The thread pool of
+    _rps shares one interpreter lock: on Linux 6.8 (3 Dec) it kept 8 threads to about 11k req/s whatever the path
+    (CPU 50% busy, the client's threads in the lock's handoff), while 8 processes reached 50-66k through the kernel's
+    translation and 16k through a relay. Timed from the go to the last child's answer."""
+    kids = [subprocess.Popen([sys.executable, "-I", "-c", _RPS_CHILD, str(port), str(n // procs)], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True, preexec_fn=lambda: os.nice(10)) for _ in range(procs)]
+    try:
+        for k in kids:
+            k.stdout.readline()
+        t = time.perf_counter()
+        for k in kids:
+            k.stdin.write("go\n"); k.stdin.flush()
+        ok = sum(int(k.stdout.readline() or 0) for k in kids)
+        wall = time.perf_counter() - t
+    finally:
+        for k in kids:
+            k.kill(); k.wait()
+    bad = n // procs * procs - ok
+    return ok / wall, (f"{bad} of {n} requests failed or stalled 10 s" if bad else "")
+
+
 def _download(port):
     import http.client
     t = time.perf_counter(); c = http.client.HTTPConnection("127.0.0.1", port, timeout=60); c.request("GET", "/big"); resp = c.getresponse(); n = 0
@@ -441,6 +487,8 @@ def s4_ports(p, z):
         first_byte_ms(PORT)
     r[f"connect to first byte ({z.fb_conns} connections)"] = series(lambda: first_byte_ms(PORT), z.fb_conns)
     r[f"requests/s ({z.rps_reqs} requests, a connection each, 8 at once)"] = series(lambda: _rps(PORT, z.rps_reqs), z.n_heavy, "higher", "req/s")
+    r[f"requests/s ({z.rps_procs_reqs} requests, a connection each, 8 client processes)"] = series(
+        lambda: _rps_procs(PORT, z.rps_procs_reqs), z.n_heavy, "higher", "req/s")
     def dl():
         mbps, n = _download(PORT)
         return (mbps, "" if n == z.big_mb << 20 else f"got {n} bytes")

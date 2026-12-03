@@ -114,7 +114,7 @@ fn a_follower_waits_while_the_process_lives_and_is_let_go_when_it_ends() {
         !log.wait(position, Duration::from_secs(5)),
         "the process ended"
     );
-    writer.join().unwrap();
+    crate::testkit::joined(writer, "the log's writer");
 }
 
 proptest! {

@@ -60,18 +60,23 @@ impl<F: Fs> Engine<F> {
             Vec::new()
         };
         let id = &record.id;
-        let (agent, held) = {
+        let (agent, unshared) = {
             let inner = self.lock();
-            (inner.agent.clone(), inner.held.contains(id))
+            (inner.agent.clone(), Self::unshared(&inner, id, &anonymous))
         };
         match agent {
-            Some(agent) if held => {
+            Some(agent) => {
+                // Held or not. An agent that does not hold the container (the agent that prepared it has gone:
+                // killed on a Linux host, or a VM that slept and woke since) still clears its writable layer and
+                // the anonymous volumes named from the data disk. Before 3 Dec only a held container was
+                // released, and `rm` of any other left its writable layer there for good: 20 directories
+                // (150 MB) after the kill tests on Linux 6.8. The volumes named are only those no other
+                // container uses: an agent that does not hold those containers cannot tell.
                 let _ = agent.call(Op::Release {
                     container: id.clone(),
-                    volumes: anonymous.clone(),
+                    volumes: unshared,
                 });
             }
-            Some(_) => {}
             None if record.started_ms.is_some() => {
                 // Its writable layer is on the data disk of a VM that sleeps: released at the next wake.
                 let mut inner = self.lock();
@@ -94,6 +99,7 @@ impl<F: Fs> Engine<F> {
                 inner.store.garbage.push(Garbage {
                     id: id.clone(),
                     layers,
+                    volumes: unshared,
                 });
                 inner.store.save_garbage().map_err(host)?;
             }
@@ -122,21 +128,29 @@ impl<F: Fs> Engine<F> {
         Ok(())
     }
 
+    /// Of a removed container's anonymous volumes, those no other container uses.
+    fn unshared(inner: &super::Inner<F>, id: &str, anonymous: &[String]) -> Vec<String> {
+        if anonymous.is_empty() {
+            return Vec::new();
+        }
+        let others: Vec<&ContainerRecord> = inner
+            .store
+            .containers
+            .values()
+            .filter(|c| c.id != id)
+            .collect();
+        anonymous
+            .iter()
+            .filter(|v| !others.iter().any(|c| c.anonymous_volumes.contains(v)))
+            .cloned()
+            .collect()
+    }
+
     /// The records of a removed container's anonymous volumes go with it.
     fn forget_volumes(inner: &mut super::Inner<F>, id: &str, anonymous: &[String]) {
         if !anonymous.is_empty() {
             // A volume another container still mounts stays (the agent keeps it too).
-            let others: Vec<&ContainerRecord> = inner
-                .store
-                .containers
-                .values()
-                .filter(|c| c.id != id)
-                .collect();
-            let free: Vec<String> = anonymous
-                .iter()
-                .filter(|v| !others.iter().any(|c| c.anonymous_volumes.contains(v)))
-                .cloned()
-                .collect();
+            let free = Self::unshared(inner, id, anonymous);
             // Only the volumes that were written need the file written again; one another container keeps is
             // written from now on (it outlives the `--rm` container that made it).
             let mut written = false;
@@ -172,7 +186,7 @@ impl<F: Fs> Engine<F> {
             });
             let _ = agent.call(Op::Release {
                 container: item.id.clone(),
-                volumes: Vec::new(),
+                volumes: item.volumes.clone(),
             });
         }
         let _ = self.lock().store.save_garbage();

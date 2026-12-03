@@ -214,3 +214,14 @@ fn a_volume_that_cannot_be_removed_does_not_fail_the_release() {
     assert_eq!(release(&mut agent, "db", &[ANON]), Ok(Answer::Done {}));
     assert!(agent.phase("db").is_none(), "the container is released");
 }
+
+/// An agent that does not hold the container (an agent before it prepared it) still removes the anonymous
+/// volumes a release names, with the writable layer; one not named stays.
+#[test]
+fn releasing_a_container_not_held_removes_the_anonymous_volumes_it_names() {
+    let mut agent = Agent::new(Fake::default());
+    create(&mut agent, ANON, true);
+    create(&mut agent, OTHER, true);
+    assert_eq!(release(&mut agent, "db", &[ANON]), Err(ErrorCode::NotFound));
+    assert_eq!(names(&mut agent), [OTHER]);
+}

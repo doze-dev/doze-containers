@@ -81,6 +81,9 @@ pub struct Garbage {
     pub id: String,
     /// The layer files its root was made of, in case the agent must prepare it again to release it.
     pub layers: Vec<String>,
+    /// Its anonymous volumes that went with it (`rm -v`, `--rm`) and that no other container uses.
+    #[serde(default)]
+    pub volumes: Vec<String>,
 }
 
 impl<F: Fs> std::fmt::Debug for Store<F> {

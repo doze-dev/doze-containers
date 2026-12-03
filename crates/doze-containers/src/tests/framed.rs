@@ -14,7 +14,7 @@ use crate::engine::life::WaitFor;
 use crate::engine::{CreateSpec, Engine};
 use crate::state::Phase;
 use crate::streams::{LogOptions, send_logs};
-use crate::testkit::{IMAGE, World, config, engine, eventually};
+use crate::testkit::{IMAGE, World, config, engine, eventually, waited, within};
 
 fn up() -> (Arc<World>, Arc<Engine<SimFs>>) {
     let (fs, world) = (SimFs::new(), Arc::new(World::default()));
@@ -56,10 +56,7 @@ fn a_container_writes_and_exits_and_its_output_ends_by_the_end_frame() {
     world.output(&id, 1, b"one\n");
     world.output(&id, 2, b"two\n");
     world.exit(&id, 3);
-    assert_eq!(
-        engine.wait("job", WaitFor::NotRunning, &|| false).unwrap(),
-        3
-    );
+    assert_eq!(waited(&engine, "job", WaitFor::NotRunning).unwrap(), 3);
     let mut out = Vec::new();
     let options = LogOptions {
         framed: false,
@@ -92,10 +89,7 @@ fn input_and_its_end_reach_the_process() {
     assert_eq!(got, b"in\n", "the input, then its end");
     drop(process);
     world.exit(&id, 0);
-    assert_eq!(
-        engine.wait("cat", WaitFor::NotRunning, &|| false).unwrap(),
-        0
-    );
+    assert_eq!(waited(&engine, "cat", WaitFor::NotRunning).unwrap(), 0);
 }
 
 #[test]
@@ -128,9 +122,11 @@ fn an_exec_carries_both_ways_and_ends_by_frames() {
         process.write_all(b"out").unwrap();
         drop(process);
         world.state.lock().unwrap().streams.remove(&ticket.0);
-        let mut back = Vec::new();
-        stream.read_to_end(&mut back).unwrap();
-        assert_eq!(back, b"out");
+        let back = within("the exec's output ends by its end frame", move || {
+            let mut back = Vec::new();
+            stream.read_to_end(&mut back).map(|_| back)
+        });
+        assert_eq!(back.unwrap(), b"out");
         assert!(engine.exec_exited(&ticket, 0));
     }
 }

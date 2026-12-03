@@ -11,7 +11,7 @@ use crate::engine::life::WaitFor;
 use crate::engine::{CreateSpec, Engine};
 use crate::state::Phase;
 use crate::streams::{LogOptions, send_logs};
-use crate::testkit::{IMAGE, World, config, engine, eventually};
+use crate::testkit::{IMAGE, World, config, engine, eventually, joined, waited};
 
 fn made(engine: &Arc<Engine<SimFs>>, name: &str, restart: RestartPolicy) -> String {
     let request = ContainerRequest {
@@ -99,10 +99,7 @@ fn a_container_runs_writes_exits_and_is_removed() {
     world.output(&id, 2, b"oops\n");
     world.output(&id, 1, b"o\n");
     world.exit(&id, 3);
-    assert_eq!(
-        engine.wait("job", WaitFor::NotRunning, &|| false).unwrap(),
-        3
-    );
+    assert_eq!(waited(&engine, "job", WaitFor::NotRunning).unwrap(), 3);
     let record = engine.inspect("job").unwrap();
     assert_eq!((record.phase, record.exit_code), (Phase::Exited, Some(3)));
     let text = log_text(&engine, &id);
@@ -198,7 +195,10 @@ fn a_run_with_rm_is_gone_when_it_exits_and_its_waiter_still_gets_the_code() {
     };
     engine.start(&id).unwrap();
     world.exit(&id, 9);
-    assert_eq!(waiter.join().unwrap().unwrap(), 9);
+    assert_eq!(
+        joined(waiter, "the waiter of a removed container").unwrap(),
+        9
+    );
     assert!(engine.inspect(&id).is_err() && !world.holds(&id));
 }
 
@@ -396,7 +396,7 @@ fn engine_stop_after_the_daemon_exited_idle_stops_the_vm_it_left_warm() {
     let resuming = Arc::clone(&engine);
     let resume = std::thread::spawn(move || resuming.resume());
     engine.stop_engine().unwrap();
-    resume.join().unwrap();
+    joined(resume, "resume beside engine stop");
     let state = world.state.lock().unwrap();
     assert!(!state.vm_up, "the VM is stopped whichever came first");
     assert_eq!(state.boots, 2, "only the explicit wake booted one");
@@ -533,7 +533,7 @@ fn a_process_whose_exit_races_the_recording_of_its_start_still_exits() {
         })
         .collect();
     for worker in workers {
-        worker.join().unwrap();
+        joined(worker, "a worker of racing starts");
     }
 }
 
@@ -554,7 +554,7 @@ fn a_removed_on_exit_container_whose_process_ends_before_its_start_is_recorded_i
         let (engine2, id2) = (Arc::clone(&engine), id.clone());
         let started = std::thread::spawn(move || engine2.start(&id2).is_ok());
         eventually("it is removed", || engine.inspect(&id).is_err());
-        assert!(started.join().unwrap());
+        assert!(joined(started, "the start of a container removed on exit"));
     }
 }
 

@@ -84,6 +84,23 @@ fn erofs_mounts(agent: &Agent) -> Vec<String> {
         .collect()
 }
 
+/// The file an EROFS mount (a line of mountinfo) was made of: its source, or a loop device's backing file.
+fn mounted_file(line: &str) -> String {
+    let source = line
+        .split(" - erofs ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_default();
+    match source.strip_prefix("/dev/") {
+        Some(device) if device.starts_with("loop") => {
+            read(&format!("/sys/block/{device}/loop/backing_file"))
+                .trim()
+                .to_owned()
+        }
+        _ => source.to_owned(),
+    }
+}
+
 #[test]
 #[ignore = "needs root and a Linux host (guest-boot/test-linux.sh)"]
 fn on_a_host_the_clock_the_disk_and_the_switches_stay_the_hosts() {
@@ -217,10 +234,22 @@ fn on_a_host_a_layer_file_is_mounted_once_for_every_container_kept_and_never_in_
     agent
         .prepare_layers("l4", &[rootfs(), other.display().to_string()], false)
         .unwrap_or_else(|f| panic!("prepare l4: {}", f.message));
-    let mounts = erofs_mounts(&agent);
+    // On a host `release` answers at once and takes the root down on a thread of its own, which is when l3 stops
+    // using the old file's mount: it goes then, or at this prepare if that came later.
+    let mut sources = Vec::new();
+    for _ in 0..500 {
+        sources = erofs_mounts(&agent)
+            .iter()
+            .map(|m| mounted_file(m))
+            .collect();
+        if sources.len() == 1 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert!(
-        mounts.len() == 1 && mounts[0].contains("other.erofs"),
-        "{mounts:#?}"
+        sources.len() == 1 && sources[0].ends_with("other.erofs"),
+        "{sources:#?}"
     );
     agent.release("l4");
     agent.shutdown();
@@ -256,4 +285,54 @@ fn on_a_host_a_bridge_a_killed_agent_left_is_made_again() {
         .output()
         .unwrap();
     assert!(!left.status.success(), "removed with the agent");
+}
+
+/// A volume filled from the image on a host flushes what it copied and nothing else. On a host the data directory
+/// is on the host's own file system, and a flush of all of it (`syncfs`, the whole data disk in a VM) also wrote
+/// back every other program's pending writes: before 3 Dec, 19-33 ms of a postgres start on Linux 6.8 (its
+/// `VOLUME` is an empty directory), and as long as the host's writes take on a busy one. The agent runs under
+/// strace, which records every `syncfs` and `sync` it or its threads make.
+#[test]
+#[ignore = "needs root and a Linux host (guest-boot/test-linux.sh)"]
+fn on_a_host_filling_a_volume_flushes_the_copy_and_not_the_hosts_file_system() {
+    let name = "onhost-fill";
+    let data = Agent::data(name);
+    std::fs::create_dir_all(&data).unwrap();
+    let trace = PathBuf::from("/run/doze-guest-test/onhost-fill.strace");
+    let wrapper = [
+        "strace",
+        "-f",
+        "-qq",
+        "-e",
+        "trace=syncfs,sync",
+        "-e",
+        "signal=none",
+        "-o",
+        trace.to_str().unwrap(),
+    ];
+    let mut agent = Agent::start_wrapped(name, &data, &wrapper, &["--host"]);
+    crate::volumes::create(&mut agent, "fill-empty");
+    crate::volumes::create(&mut agent, "fill-full");
+    // `/mnt` is an empty directory of the image, `/home` is not.
+    let out = agent.sh(
+        "fill-c",
+        "stat -c %a /mnt; test -d /home/app && echo copied",
+        crate::volumes::with(
+            vec![
+                crate::volumes::volume("fill-empty", "/mnt"),
+                crate::volumes::volume("fill-full", "/home"),
+            ],
+            "true",
+        ),
+    );
+    agent.shutdown();
+    let calls = std::fs::read_to_string(&trace).unwrap_or_default();
+    assert_eq!(
+        out, "755\ncopied\n",
+        "the empty directory's mode, and the other's content"
+    );
+    assert!(
+        calls.trim().is_empty(),
+        "the agent flushed whole file systems:\n{calls:?}"
+    );
 }

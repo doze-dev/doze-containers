@@ -225,6 +225,9 @@ pub(crate) struct Inner<F: Fs> {
     pub early_exits: HashMap<String, (i32, bool)>,
     /// Containers whose ports on the Mac are being let go ([`Engine::close_ports`]).
     pub ports_closing: std::collections::HashSet<String>,
+    /// Addresses of published ports this engine let go of, and when ([`Engine::close_ports`]): bound again
+    /// soon after, one the kernel has not let go of yet is tried again.
+    pub ports_let_go: HashMap<std::net::SocketAddr, Instant>,
     /// What the continuous balloon lets the guest keep, in MB; `None`, all of it.
     pub balloon_mb: Option<u64>,
     /// No shrinking until then: the guest was short of memory.
@@ -286,6 +289,7 @@ impl<F: Fs> Inner<F> {
             ballooning: false,
             early_exits: HashMap::new(),
             ports_closing: std::collections::HashSet::new(),
+            ports_let_go: HashMap::new(),
             balloon_mb: None,
             balloon_hold_off: None,
             touched: false,

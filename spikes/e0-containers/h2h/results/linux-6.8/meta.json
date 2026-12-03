@@ -11,15 +11,57 @@
     "results/linux-6.8"
    ],
    "nice": 0
+  },
+  {
+   "at": "2026-12-03 18:25:37",
+   "argv": [
+    "--wait-idle",
+    "--idle-short",
+    "--product",
+    "doze,kiri",
+    "--section",
+    "4,9",
+    "--out",
+    "results/linux-6.8"
+   ],
+   "nice": 0
+  },
+  {
+   "at": "2026-12-03 18:35:32",
+   "argv": [
+    "--wait-idle",
+    "--idle-short",
+    "--product",
+    "dockerd",
+    "--section",
+    "2,3,4,5,6,7,8,9",
+    "--out",
+    "results/linux-6.8"
+   ],
+   "nice": 0
+  },
+  {
+   "at": "2026-12-03 19:21:33",
+   "argv": [
+    "--wait-idle",
+    "--idle-short",
+    "--product",
+    "doze",
+    "--section",
+    "8",
+    "--out",
+    "results/linux-6.8"
+   ],
+   "nice": 0
   }
  ],
  "machine": {
   "platform": "linux",
   "chip": "-",
   "cores": "4",
-  "memory bytes": "4095193088",
+  "memory bytes": "4095053824",
   "OS": "Ubuntu 24.04.4 LTS",
-  "kernel": "6.8.0-134-generic",
+  "kernel": "6.8.0-151-generic",
   "arch": "aarch64",
   "virtualization": "apple",
   "docker CLI": "Docker version 29.1.3, build 29.1.3-0ubuntu3~24.04.2",

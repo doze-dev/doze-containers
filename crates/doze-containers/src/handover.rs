@@ -326,7 +326,13 @@ pub(crate) mod fake {
         Ok(())
     }
 
-    fn serve(client: UnixStream, make: bool, guest: &Sender<UnixStream>, released: &Sender<u64>) {
+    fn serve(
+        client: UnixStream,
+        make: bool,
+        late: std::time::Duration,
+        guest: &Sender<UnixStream>,
+        released: &Sender<u64>,
+    ) {
         let Ok(reading) = client.try_clone() else { return };
         let mut number = 0u64;
         // Our end of every pair stays open here, as the real helper keeps the framework's descriptor until it is
@@ -347,6 +353,9 @@ pub(crate) mod fake {
                 [_, count] => {
                     for _ in 0..count.parse().unwrap_or(0) {
                         number += 1;
+                        if number > super::LOW as u64 {
+                            std::thread::sleep(late);
+                        }
                         let pair = if make { UnixStream::pair().ok() } else { None };
                         let sent = match &pair {
                             Some((ours, _)) => hand(&client, Some((ours, number))),
@@ -369,13 +378,19 @@ pub(crate) mod fake {
 
     /// `make`: whether it makes connections, or fails every one (an agent without the port).
     pub(crate) fn helper(dir: &Path, make: bool) -> Helper {
+        helper_late(dir, make, std::time::Duration::ZERO)
+    }
+
+    /// As [`helper`], each connection after the first [`super::LOW`] handed over `late` after it was asked for (a
+    /// loaded machine's helper: a connection given back by then is idle before the new ones).
+    pub(crate) fn helper_late(dir: &Path, make: bool, late: std::time::Duration) -> Helper {
         let path = dir.join("vsock.sock");
         let listener = UnixListener::bind(&path).unwrap_or_else(|e| panic!("{e}"));
         let (guest, guest_end) = channel();
         let (released, released_end) = channel();
         std::thread::spawn(move || {
             for client in listener.incoming().flatten() {
-                serve(client, make, &guest, &released);
+                serve(client, make, late, &guest, &released);
             }
         });
         Helper {

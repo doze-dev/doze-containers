@@ -19,6 +19,9 @@ if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
 fi
 pkill -x doze-containersd 2>/dev/null || true
+if command -v semanage >/dev/null && semanage fcontext -l 2>/dev/null | grep -q "^$lib(/\.\*)?"; then
+  semanage fcontext -d "$lib(/.*)?" 2>/dev/null || true
+fi
 # The agent, if a daemon left one with containers: shutting it down ends them and removes its bridges and table.
 if [ -f /run/doze-containers/agent/agent.lock ]; then
   pid=$(cat /run/doze-containers/agent/agent.lock 2>/dev/null || true); [ -n "$pid" ] && kill "$pid" 2>/dev/null || true

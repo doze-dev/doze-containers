@@ -16,12 +16,22 @@
   "allowed busy": []
  },
  "env_start": {
-  "at": "2026-12-02 00:48:26",
-  "uptime": "00:48:26 up  1:09,  1 user,  load average: 0.06, 0.14, 0.06",
+  "at": "2026-12-03 19:22:04",
+  "uptime": "19:22:04 up 56 min,  1 user,  load average: 0.06, 0.13, 0.15",
   "load1": 0.06,
-  "load5": 0.14,
-  "load15": 0.06,
+  "load5": 0.13,
+  "load15": 0.15,
   "top5": [
+   [
+    689,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    223751,
+    0.3,
+    "[kworker/u8:7-flush-253:0]"
+   ],
    [
     1,
     0.0,
@@ -36,16 +46,6 @@
     3,
     0.0,
     "[pool_workqueue_release]"
-   ],
-   [
-    4,
-    0.0,
-    "[kworker/R-rcu_g]"
-   ],
-   [
-    5,
-    0.0,
-    "[kworker/R-rcu_p]"
    ]
   ]
  },
@@ -57,8 +57,8 @@
      "detail": ""
     },
     "pull": {
-     "verdict": "FAIL",
-     "detail": " | docker pull public.ecr.aws/docker/library/registry:2 -> rc 1: the registry answered 429 TOOMANYREQUESTS: Rate exceeded"
+     "verdict": "pass",
+     "detail": ""
     },
     "run-detached-everything": {
      "verdict": "pass",
@@ -165,28 +165,28 @@
      "detail": ""
     }
    },
-   "seconds": 40.8,
-   "tail": "commands)\nevents                         pass     (2 commands)\nbuild-legacy                   pass     (1 commands)\nbuild-buildkit-docker-driver   pass     (1 commands)\nbuild-output-local             pass     (1 commands)\nbuildx-container-driver        pass     (1 commands)\nregistry-push                  pass     (6 commands)\ncompose-up                     pass     (7 commands)\ncompose-run-profile            pass     (4 commands)\ncompose-down                   pass     (1 commands)\ntestcontainers                 n/a      no testcontainers venv at ../engine/out/tcvenv\n\nn/a 1  pass 26  FAIL 1  \n"
+   "seconds": 53.9,
+   "tail": "     (4 commands)\nevents                         pass     (2 commands)\nbuild-legacy                   pass     (1 commands)\nbuild-buildkit-docker-driver   pass     (1 commands)\nbuild-output-local             pass     (1 commands)\nbuildx-container-driver        pass     (1 commands)\nregistry-push                  pass     (6 commands)\ncompose-up                     pass     (7 commands)\ncompose-run-profile            pass     (4 commands)\ncompose-down                   pass     (1 commands)\ntestcontainers                 n/a      no testcontainers venv at ../engine/out/tcvenv\n\nn/a 1  pass 27  \n"
   },
   "S2 battery: steps passed": {
    "n": 1,
-   "median": 26,
-   "worst": 26,
-   "best": 26,
+   "median": 27,
+   "worst": 27,
+   "best": 27,
    "mad": 0.0,
    "unit": "steps",
    "better": "higher",
    "runs": [
-    26
+    27
    ],
    "mac": {
-    "load1": 0.19,
-    "free_mb": 3086,
-    "available_mb": 3476,
-    "cached_mb": 484,
+    "load1": 0.2,
+    "free_mb": 230,
+    "available_mb": 3409,
+    "cached_mb": 3086,
     "compressor_mb": 0,
     "swap_used_mb": 0,
-    "at": "00:49:10"
+    "at": "19:23:01"
    },
    "note": "of 28"
   },
@@ -376,14 +376,19 @@
    }
   }
  },
- "seconds": 47.3,
+ "seconds": 60.4,
  "env_end": {
-  "at": "2026-12-02 00:49:16",
-  "uptime": "00:49:16 up  1:09,  1 user,  load average: 0.17, 0.16, 0.07",
-  "load1": 0.17,
-  "load5": 0.16,
-  "load15": 0.07,
+  "at": "2026-12-03 19:23:07",
+  "uptime": "19:23:07 up 57 min,  1 user,  load average: 0.18, 0.15, 0.16",
+  "load1": 0.18,
+  "load5": 0.15,
+  "load15": 0.16,
   "top5": [
+   [
+    689,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
    [
     1,
     0.0,
@@ -403,11 +408,6 @@
     4,
     0.0,
     "[kworker/R-rcu_g]"
-   ],
-   [
-    5,
-    0.0,
-    "[kworker/R-rcu_p]"
    ]
   ]
  },

@@ -84,6 +84,9 @@ pub struct State {
     pub networks: Vec<String>,
     /// The layer paths of every `prepare`, in order.
     pub layers: Vec<String>,
+    /// Every `release`, in order, whether the agent held the container or not: the container and the volumes
+    /// named.
+    pub released: Vec<(String, Vec<String>)>,
     /// The last `start` request, as its wire JSON.
     pub last_start: Option<serde_json::Value>,
     events: Option<Sender<AgentEvent>>,
@@ -486,8 +489,9 @@ impl Agent for FakeAgent {
                 }
                 done()
             }
-            Op::Release { container, .. } => {
+            Op::Release { container, volumes } => {
                 state.held.remove(&container);
+                state.released.push((container, volumes));
                 done()
             }
             Op::List => Ok(Answer::Listed(
@@ -712,4 +716,47 @@ pub fn eventually(what: &str, done: impl Fn() -> bool) {
         std::thread::sleep(Duration::from_millis(2));
     }
     panic!("never happened: {what}");
+}
+
+/// How long a test waits for anything that should take a moment (a thread's end, a stream's end, an exit),
+/// however loaded the machine: past it, the test fails and says what it waited for, instead of hanging.
+pub const PATIENCE: Duration = Duration::from_secs(30);
+
+/// A thread's result, waited for at most [`PATIENCE`].
+pub fn joined<T>(thread: std::thread::JoinHandle<T>, what: &str) -> T {
+    let until = std::time::Instant::now() + PATIENCE;
+    while !thread.is_finished() {
+        assert!(
+            std::time::Instant::now() < until,
+            "not done within {PATIENCE:?}: {what}"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    match thread.join() {
+        Ok(value) => value,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// `work` on a thread of its own, its result waited for at most [`PATIENCE`] (for a blocking call that has no
+/// bound of its own, such as a read of a stream with no read timeout).
+pub fn within<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+    joined(std::thread::spawn(work), what)
+}
+
+/// The engine's `wait` for `name`, given up after [`PATIENCE`] (its `gone` then says the client left).
+pub fn waited<F: doze_fs::fs::Fs>(
+    engine: &Engine<F>,
+    name: &str,
+    what: crate::engine::life::WaitFor,
+) -> Result<i32, Fault> {
+    let until = std::time::Instant::now() + PATIENCE;
+    engine
+        .wait(name, what, &|| std::time::Instant::now() >= until)
+        .inspect_err(|f| {
+            assert!(
+                f.code != ErrorCode::Cancelled,
+                "{name} was not {what:?} within {PATIENCE:?}"
+            );
+        })
 }
