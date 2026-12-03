@@ -105,6 +105,43 @@ Taken here, for the owner to confirm:
 | The ECS, ECR, ELBv2 and Lambda container faces in doze-aws | after the engine is hooked in |
 | Fuzz targets in CI | CI changes are outside the rule above; property tests cover the parsers for now |
 
+## Against Kiri, by factor (3 Dec)
+
+The owner's bar: no extreme UX degradation and no key metric many times worse; a trade is fine when it is chosen
+within Doze's goals and written down. From the final reports (`spikes/e0-containers/h2h/results/final-1201`,
+`linux-7.0-final`, `linux-6.8`; n = 10). Factor = Doze / Kiri where lower is better; above 1, Doze is worse.
+
+| Metric | macOS | Linux 7.0 | Linux 6.8 |
+|---|---|---|---|
+| warm `docker run` | 0.33 (16 vs 48 ms) | ~1.2 (20 vs 17 ms, noise) | engine part 0.39 |
+| start after long idle | 0.09 (39 vs 439 ms) | 0.68 | ~1 |
+| cold start | 0.75 (218 vs 291 ms) | 0.62 (76 vs 122 ms) | 0.37 (55 vs 149 ms) |
+| idle memory, engine up | 0.82 (105 vs 128 MB) | 1.6 (8 vs 5 MB) | 1.6 (8 vs 5 MB) |
+| idle CPU | 0.5 | 0.42 | 0.15 |
+| memory 2 min after a heavy workload | ~0.004 (6.5 vs 1,609 MB) | ~1 | ~1 |
+| disk | 0.08 (2.0 vs 26.2 GB) | 0.88 | 1.46 (1.58 vs 1.08 GB) |
+| published ports, req/s (8 client processes on Linux) | 0.93 | 0.27 (54k vs 14.5k) | 0.28 (63k vs 17.7k) |
+| soak, battery, differential | equal or better | equal or better | equal or better |
+
+Large factors that are not a UX loss: the Linux "cold start, engine part" (6.2x) is how the time is split (our
+daemon starts on the first connection under socket activation; Kiri's is started before the clock), the whole row
+is ours; "first run after a pull" (1.8-2.3x, ~25 ms) is against Kiri's warm unpack cache (cold, Kiri takes 1.2-1.3 s).
+
+Trades chosen (each within Doze's goals: light, instant, sleeps when idle):
+- **A light idle VM stays warm on macOS** (~100-200 MB) for 39 ms starts after idle (Kiri sleeps it: 11 MB, 439 ms);
+  a heavy VM sleeps after 60 s and gives everything back.
+- **The VM keeps its page cache** (~190 MB more at the peak of a heavy workload on macOS, 1.12x) for volume and layer
+  reads 6-16x faster than Kiri's; it returns when the VM sleeps.
+- **Every layer converted to EROFS at pull** (+0.5 GB on Linux 6.8) for fast first runs and layers shared between
+  images; after a prune we keep 1 MB, Kiri 1.7 GB. Compressed EROFS could shrink it if disk matters more.
+- **One more process on macOS** (the VM helper): open architecture question.
+- **A bounded retry when re-binding a port this engine released < 5 s ago** (up to 1 s; macOS releases a closed
+  listener's address a moment late under load, no event to wait on; root cause not pinned down): a workaround, kept
+  scoped.
+
+Open: pulls ~1.16x slower on both platforms (0.5-2 s on a 15 s pull), in the download itself (likely extra TLS
+handshakes to public.ecr.aws); and no handling of a registry's 429 / Retry-After.
+
 ## Linux host (1 Dec)
 
 The engine runs on Linux with no VM: `doze-containersd` (root) starts the agent (`doze-guest --host`) on the host's
