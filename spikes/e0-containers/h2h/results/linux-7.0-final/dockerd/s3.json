@@ -1,0 +1,306 @@
+{
+ "section": "3",
+ "title": "Memory over a workload",
+ "product": "dockerd",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": "not needed: no registry"
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "caches": "page cache dropped at the section's start (sync; drop_caches=3)",
+ "env_start": {
+  "at": "2026-12-03 17:49:30",
+  "uptime": "17:49:30 up  2:29,  1 user,  load average: 0.00, 0.00, 0.00",
+  "load1": 0.0,
+  "load5": 0.0,
+  "load15": 0.0,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-sync_wq]"
+   ]
+  ]
+ },
+ "rows": {
+  "memory before (engine up, nothing running)": {
+   "n": 1,
+   "median": 182.9,
+   "worst": 182.9,
+   "best": 182.9,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    182.9
+   ],
+   "mac": {
+    "load1": 0.08,
+    "free_mb": 3134,
+    "available_mb": 3261,
+    "cached_mb": 255,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:49:33"
+   },
+   "note": "engine processes 182.9 MB (containerd 75.9, dockerd 107.0), containers 0 MB (0 cgroups)"
+  },
+  "workload time (1,000,000 rows: create, index, query)": {
+   "n": 10,
+   "median": 1788.314,
+   "worst": 1853.004,
+   "best": 1729.627,
+   "mad": 16.883,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    1833.765,
+    1801.526,
+    1781.981,
+    1853.004,
+    1780.002,
+    1794.647,
+    1832.752,
+    1781.162,
+    1729.627,
+    1767.76
+   ],
+   "mac": {
+    "load1": 0.28,
+    "free_mb": 1610,
+    "available_mb": 3137,
+    "cached_mb": 1683,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:49:52"
+   }
+  },
+  "memory, highest while the workload ran": {
+   "n": 10,
+   "median": 1400.5,
+   "worst": 1639.1,
+   "best": 731.4,
+   "mad": 238.25,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    731.4,
+    897.7,
+    1047.7,
+    1194.8,
+    1326.5,
+    1474.5,
+    1622.1,
+    1639.0,
+    1638.5,
+    1639.1
+   ],
+   "mac": {
+    "load1": 0.28,
+    "free_mb": 1610,
+    "available_mb": 3137,
+    "cached_mb": 1683,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:49:52"
+   },
+   "note": "the highest: engine processes 197.3 MB (containerd 78.1, dockerd 107.8, shim 11.4), containers 1441.8 MB (1 cgroups)"
+  },
+  "memory, postgres idle after the workload": {
+   "n": 1,
+   "median": 1638.6,
+   "worst": 1638.6,
+   "best": 1638.6,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1638.6
+   ],
+   "mac": {
+    "load1": 0.28,
+    "free_mb": 1610,
+    "available_mb": 3137,
+    "cached_mb": 1683,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:49:52"
+   },
+   "note": "engine processes 197.3 MB (containerd 78.1, dockerd 107.8, shim 11.4), containers 1441.3 MB (1 cgroups)"
+  },
+  "memory 0 s after the container was removed": {
+   "n": 1,
+   "median": 186.5,
+   "worst": 186.5,
+   "best": 186.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    186.5
+   ],
+   "mac": {
+    "load1": 0.28,
+    "free_mb": 2917,
+    "available_mb": 3277,
+    "cached_mb": 481,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:49:52"
+   },
+   "note": "agent awake (never sleeps); engine processes 186.5 MB (containerd 78.6, dockerd 107.9), containers 0 MB (0 cgroups)"
+  },
+  "memory 15 s after the container was removed": {
+   "n": 1,
+   "median": 186.5,
+   "worst": 186.5,
+   "best": 186.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    186.5
+   ],
+   "mac": {
+    "load1": 0.22,
+    "free_mb": 2920,
+    "available_mb": 3280,
+    "cached_mb": 481,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:50:07"
+   },
+   "note": "agent awake (never sleeps); engine processes 186.5 MB (containerd 78.6, dockerd 107.9), containers 0 MB (0 cgroups)"
+  },
+  "memory 30 s after the container was removed": {
+   "n": 1,
+   "median": 186.5,
+   "worst": 186.5,
+   "best": 186.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    186.5
+   ],
+   "mac": {
+    "load1": 0.17,
+    "free_mb": 2905,
+    "available_mb": 3270,
+    "cached_mb": 485,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:50:22"
+   },
+   "note": "agent awake (never sleeps); engine processes 186.5 MB (containerd 78.6, dockerd 107.9), containers 0 MB (0 cgroups)"
+  },
+  "memory 60 s after the container was removed": {
+   "n": 1,
+   "median": 186.5,
+   "worst": 186.5,
+   "best": 186.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    186.5
+   ],
+   "mac": {
+    "load1": 0.1,
+    "free_mb": 2908,
+    "available_mb": 3277,
+    "cached_mb": 485,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:50:52"
+   },
+   "note": "agent awake (never sleeps); engine processes 186.5 MB (containerd 78.6, dockerd 107.9), containers 0 MB (0 cgroups)"
+  },
+  "memory 120 s after the container was removed": {
+   "n": 1,
+   "median": 175.8,
+   "worst": 175.8,
+   "best": 175.8,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    175.8
+   ],
+   "mac": {
+    "load1": 0.08,
+    "free_mb": 2943,
+    "available_mb": 3311,
+    "cached_mb": 485,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:51:52"
+   },
+   "note": "agent awake (never sleeps); engine processes 175.8 MB (containerd 70.4, dockerd 105.4), containers 0 MB (0 cgroups)"
+  }
+ },
+ "seconds": 138.9,
+ "env_end": {
+  "at": "2026-12-03 17:51:52",
+  "uptime": "17:51:52 up  2:31,  1 user,  load average: 0.08, 0.05, 0.02",
+  "load1": 0.08,
+  "load5": 0.05,
+  "load15": 0.02,
+  "top5": [
+   [
+    342145,
+    0.3,
+    "/usr/bin/containerd"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

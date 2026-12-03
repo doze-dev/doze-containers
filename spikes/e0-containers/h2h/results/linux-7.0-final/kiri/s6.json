@@ -1,0 +1,168 @@
+{
+ "section": "6",
+ "title": "Network between containers",
+ "product": "kiri",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": "not needed: no registry"
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-03 17:10:33",
+  "uptime": "17:10:33 up  1:50,  1 user,  load average: 0.34, 0.22, 0.09",
+  "load1": 0.34,
+  "load5": 0.22,
+  "load15": 0.09,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-sync_wq]"
+   ]
+  ]
+ },
+ "rows": {
+  "ping round trip by name (average of 20)": {
+   "n": 10,
+   "median": 0.108,
+   "worst": 0.125,
+   "best": 0.09,
+   "mad": 0.007,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.122,
+    0.125,
+    0.119,
+    0.122,
+    0.111,
+    0.105,
+    0.104,
+    0.104,
+    0.104,
+    0.09
+   ],
+   "mac": {
+    "load1": 0.16,
+    "free_mb": 2564,
+    "available_mb": 3320,
+    "cached_mb": 667,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:11:17"
+   },
+   "mac_start": {
+    "load1": 0.31,
+    "free_mb": 2517,
+    "available_mb": 3272,
+    "cached_mb": 667,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:10:38"
+   }
+  },
+  "TCP throughput, 1024 MiB container to container": {
+   "n": 10,
+   "median": 6618.563,
+   "worst": 6457.732,
+   "best": 6817.665,
+   "mad": 119.468,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    6813.82,
+    6616.916,
+    6817.665,
+    6534.979,
+    6587.37,
+    6802.025,
+    6619.68,
+    6617.446,
+    6773.914,
+    6457.732
+   ],
+   "mac": {
+    "load1": 0.16,
+    "free_mb": 2508,
+    "available_mb": 3265,
+    "cached_mb": 668,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:11:19"
+   },
+   "mac_start": {
+    "load1": 0.16,
+    "free_mb": 2564,
+    "available_mb": 3320,
+    "cached_mb": 667,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:11:17"
+   }
+  }
+ },
+ "seconds": 43.5,
+ "env_end": {
+  "at": "2026-12-03 17:11:19",
+  "uptime": "17:11:19 up  1:51,  1 user,  load average: 0.16, 0.19, 0.08",
+  "load1": 0.16,
+  "load5": 0.19,
+  "load15": 0.08,
+  "top5": [
+   [
+    882,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    891,
+    0.3,
+    "/usr/lib/polkit-1/polkitd --no-debug --log-level=notice"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

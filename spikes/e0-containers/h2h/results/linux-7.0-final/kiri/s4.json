@@ -1,0 +1,342 @@
+{
+ "section": "4",
+ "title": "Published ports",
+ "product": "kiri",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": "not needed: no registry"
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-03 17:08:48",
+  "uptime": "17:08:48 up  1:48,  1 user,  load average: 0.09, 0.09, 0.03",
+  "load1": 0.09,
+  "load5": 0.09,
+  "load15": 0.03,
+  "top5": [
+   [
+    121038,
+    0.7,
+    "/opt/kiri-h2h/kiri-init"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "rows": {
+  "connect to first byte (100 connections)": {
+   "n": 100,
+   "median": 0.183,
+   "worst": 0.241,
+   "best": 0.163,
+   "mad": 0.007,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.178,
+    0.202,
+    0.195,
+    0.181,
+    0.177,
+    0.202,
+    0.179,
+    0.194,
+    0.187,
+    0.175,
+    0.208,
+    0.182,
+    0.177,
+    0.202,
+    0.185,
+    0.178,
+    0.178,
+    0.193,
+    0.18,
+    0.177,
+    0.191,
+    0.176,
+    0.185,
+    0.185,
+    0.241,
+    0.213,
+    0.204,
+    0.198,
+    0.21,
+    0.204,
+    0.19,
+    0.185,
+    0.184,
+    0.188,
+    0.199,
+    0.173,
+    0.172,
+    0.181,
+    0.184,
+    0.174,
+    0.185,
+    0.186,
+    0.176,
+    0.18,
+    0.176,
+    0.179,
+    0.18,
+    0.203,
+    0.182,
+    0.18,
+    0.163,
+    0.188,
+    0.199,
+    0.2,
+    0.194,
+    0.173,
+    0.204,
+    0.19,
+    0.169,
+    0.183,
+    0.171,
+    0.163,
+    0.17,
+    0.179,
+    0.177,
+    0.177,
+    0.173,
+    0.185,
+    0.178,
+    0.179,
+    0.18,
+    0.191,
+    0.177,
+    0.181,
+    0.188,
+    0.175,
+    0.177,
+    0.171,
+    0.208,
+    0.168,
+    0.187,
+    0.207,
+    0.192,
+    0.169,
+    0.204,
+    0.176,
+    0.173,
+    0.182,
+    0.186,
+    0.199,
+    0.209,
+    0.187,
+    0.173,
+    0.186,
+    0.206,
+    0.198,
+    0.172,
+    0.185,
+    0.168,
+    0.187
+   ],
+   "mac": {
+    "load1": 0.09,
+    "free_mb": 2036,
+    "available_mb": 3357,
+    "cached_mb": 1427,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:08:52"
+   },
+   "mac_start": {
+    "load1": 0.09,
+    "free_mb": 2037,
+    "available_mb": 3358,
+    "cached_mb": 1427,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:08:52"
+   }
+  },
+  "requests/s (2000 requests, a connection each, 8 at once)": {
+   "n": 10,
+   "median": 13035.7,
+   "worst": 11957.044,
+   "best": 13645.007,
+   "mad": 129.556,
+   "unit": "req/s",
+   "better": "higher",
+   "runs": [
+    13029.338,
+    13133.782,
+    13425.25,
+    13645.007,
+    13314.392,
+    11957.044,
+    13019.881,
+    13042.062,
+    12874.671,
+    13015.835
+   ],
+   "mac": {
+    "load1": 0.17,
+    "free_mb": 1790,
+    "available_mb": 3112,
+    "cached_mb": 1428,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:08:53"
+   },
+   "mac_start": {
+    "load1": 0.09,
+    "free_mb": 2036,
+    "available_mb": 3357,
+    "cached_mb": 1427,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:08:52"
+   }
+  },
+  "requests/s (8000 requests, a connection each, 8 client processes)": {
+   "n": 10,
+   "median": 14516.237,
+   "worst": 14456.041,
+   "best": 14622.293,
+   "mad": 27.177,
+   "unit": "req/s",
+   "better": "higher",
+   "runs": [
+    14470.643,
+    14538.996,
+    14622.293,
+    14495.928,
+    14506.208,
+    14547.832,
+    14456.041,
+    14615.608,
+    14506.359,
+    14526.115
+   ],
+   "mac": {
+    "load1": 0.55,
+    "free_mb": 1674,
+    "available_mb": 3007,
+    "cached_mb": 1438,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:08:59"
+   },
+   "mac_start": {
+    "load1": 0.17,
+    "free_mb": 1790,
+    "available_mb": 3112,
+    "cached_mb": 1428,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:08:53"
+   }
+  },
+  "1024 MiB download through the port": {
+   "n": 10,
+   "median": 19785.511,
+   "worst": 18838.437,
+   "best": 20348.315,
+   "mad": 348.846,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    20197.919,
+    19937.176,
+    20348.315,
+    20070.795,
+    19506.598,
+    18838.437,
+    19886.635,
+    19214.93,
+    19684.388,
+    19184.161
+   ],
+   "mac": {
+    "load1": 0.55,
+    "free_mb": 1676,
+    "available_mb": 3009,
+    "cached_mb": 1439,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:08:59"
+   },
+   "mac_start": {
+    "load1": 0.55,
+    "free_mb": 1674,
+    "available_mb": 3007,
+    "cached_mb": 1438,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:08:59"
+   }
+  },
+  "first byte, container asleep (Doze only)": {
+   "unsupported": "no per-container sleep (Doze's dev.doze.sleep label)"
+  },
+  "first byte, container and agent asleep (Doze only)": {
+   "unsupported": "no per-container sleep"
+  }
+ },
+ "seconds": 8.3,
+ "env_end": {
+  "at": "2026-12-03 17:08:59",
+  "uptime": "17:08:59 up  1:48,  1 user,  load average: 0.55, 0.19, 0.06",
+  "load1": 0.55,
+  "load5": 0.19,
+  "load15": 0.06,
+  "top5": [
+   [
+    882,
+    3.0,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    121038,
+    0.7,
+    "/opt/kiri-h2h/kiri-init"
+   ],
+   [
+    99883,
+    0.3,
+    "[kworker/1:1-mm_percpu_wq]"
+   ],
+   [
+    121033,
+    0.3,
+    "/opt/kiri-h2h/kiri daemon"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

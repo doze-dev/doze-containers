@@ -1,0 +1,86 @@
+15:44:03 == doze: start
+15:44:03    images: {'alpine': 'present', 'nginx': 'present', 'postgres': 'present', 'node': 'present', 'git': 'present', 'python': 'present', 'redis': 'present', 'registry': 'present'}
+15:44:37 -- doze section 1 Idle: load 0.0
+15:46:45    section 1 took 125.1 s; load at end 0.0
+15:47:18 -- doze section 2 Start: load 0.0
+16:13:09    section 2 took 1544.7 s; load at end 0.0
+16:13:42 -- doze section 3 Memory over a workload: load 0.05
+16:16:04    section 3 took 138.9 s; load at end 0.03
+16:16:37 -- doze section 4 Published ports: load 0.02
+16:20:06    section 4 took 205.9 s; load at end 0.19
+16:20:39 -- doze section 5 Files: load 0.12
+16:21:04    section 5 took 22.2 s; load at end 0.6
+16:21:37 -- doze section 6 Network between containers: load 0.33
+16:22:24    section 6 took 43.9 s; load at end 0.23
+16:22:57 -- doze section 7 Soak: load 0.13
+16:25:03    section 7 took 122.5 s; load at end 0.08
+16:25:36 -- doze section 8 Correctness: load 0.04
+16:26:27    section 8 took 48.7 s; load at end 0.95
+16:27:00 -- doze section 9 Images and disk: load 0.53
+16:27:48    section 9 took 44.6 s; load at end 0.34
+16:27:48 == doze: stop
+16:27:51 == kiri: start
+16:27:52    images: {'alpine': 'present', 'nginx': 'present', 'postgres': 'present', 'node': 'present', 'git': 'present', 'python': 'present', 'redis': 'present', 'registry': 'present'}
+16:28:25 -- kiri section 1 Idle: load 0.25
+16:30:36    section 1 took 125.3 s; load at end 0.04
+16:31:09 -- kiri section 2 Start: load 0.02
+16:57:02   kiri: still running after stop, sending SIGTERM: {116930: 'daemon'}
+16:57:12   kiri: still running after stop, sending SIGKILL: {116930: 'daemon'}
+16:57:54   kiri: still running after stop, sending SIGTERM: {119824: 'daemon'}
+16:58:04   kiri: still running after stop, sending SIGKILL: {119824: 'daemon'}
+16:58:47   kiri: still running after stop, sending SIGTERM: {119943: 'daemon'}
+16:58:57   kiri: still running after stop, sending SIGKILL: {119943: 'daemon'}
+16:59:39   kiri: still running after stop, sending SIGTERM: {120077: 'daemon'}
+16:59:49   kiri: still running after stop, sending SIGKILL: {120077: 'daemon'}
+17:00:32   kiri: still running after stop, sending SIGTERM: {120197: 'daemon'}
+17:00:42   kiri: still running after stop, sending SIGKILL: {120197: 'daemon'}
+17:01:24   kiri: still running after stop, sending SIGTERM: {120372: 'daemon'}
+17:01:34   kiri: still running after stop, sending SIGKILL: {120372: 'daemon'}
+17:02:17   kiri: still running after stop, sending SIGTERM: {120493: 'daemon'}
+17:02:27   kiri: still running after stop, sending SIGKILL: {120493: 'daemon'}
+17:03:09   kiri: still running after stop, sending SIGTERM: {120647: 'daemon'}
+17:03:19   kiri: still running after stop, sending SIGKILL: {120647: 'daemon'}
+17:04:02   kiri: still running after stop, sending SIGTERM: {120776: 'daemon'}
+17:04:12   kiri: still running after stop, sending SIGKILL: {120776: 'daemon'}
+17:04:54   kiri: still running after stop, sending SIGTERM: {120916: 'daemon'}
+17:05:04   kiri: still running after stop, sending SIGKILL: {120916: 'daemon'}
+17:05:23    section 2 took 2048.1 s; load at end 0.01
+17:05:56 -- kiri section 3 Memory over a workload: load 0.0
+17:08:18    section 3 took 138.6 s; load at end 0.17
+17:08:51 -- kiri section 4 Published ports: load 0.09
+17:09:06    section 4 took 8.3 s; load at end 0.55
+17:09:39 -- kiri section 5 Files: load 0.38
+17:10:03    section 5 took 21.1 s; load at end 0.62
+17:10:36 -- kiri section 6 Network between containers: load 0.34
+17:11:22    section 6 took 43.5 s; load at end 0.16
+17:11:56 -- kiri section 7 Soak: load 0.24
+17:14:01    section 7 took 122.8 s; load at end 0.21
+17:14:34 -- kiri section 8 Correctness: load 0.13
+17:17:55    section 8 took 197.8 s; load at end 0.04
+17:18:28 -- kiri section 9 Images and disk: load 0.02
+17:19:14    section 9 took 42.7 s; load at end 0.01
+17:19:14 == kiri: stop
+17:19:44   kiri: still running after stop, sending SIGTERM: {121033: 'daemon'}
+17:19:54   kiri: still running after stop, sending SIGKILL: {121033: 'daemon'}
+17:20:08 == dockerd: start
+17:20:08    images: {'alpine': 'present', 'nginx': 'present', 'postgres': 'present', 'node': 'present', 'git': 'present', 'python': 'present', 'redis': 'present', 'registry': 'present'}
+17:20:41 -- dockerd section 1 Idle: load 0.03
+17:22:50    section 1 took 125.2 s; load at end 0.06
+17:23:23 -- dockerd section 2 Start: load 0.03
+17:49:00    section 2 took 1531.0 s; load at end 0.0
+17:49:33 -- dockerd section 3 Memory over a workload: load 0.0
+17:51:55    section 3 took 138.9 s; load at end 0.08
+17:52:28 -- dockerd section 4 Published ports: load 0.04
+17:52:37    section 4 took 5.9 s; load at end 0.35
+17:53:10 -- dockerd section 5 Files: load 0.21
+17:53:40    section 5 took 24.2 s; load at end 0.54
+17:54:13 -- dockerd section 6 Network between containers: load 0.3
+17:55:00    section 6 took 44.2 s; load at end 0.14
+17:55:33 -- dockerd section 7 Soak: load 0.08
+17:57:45    section 7 took 128.5 s; load at end 0.19
+17:58:18 -- dockerd section 8 Correctness: load 0.1
+17:59:19    section 8 took 58.4 s; load at end 0.26
+17:59:52 -- dockerd section 9 Images and disk: load 0.15
+18:00:55    section 9 took 59.8 s; load at end 0.42
+18:00:55 == dockerd: stop
+results/linux-7.0-final/REPORT.md

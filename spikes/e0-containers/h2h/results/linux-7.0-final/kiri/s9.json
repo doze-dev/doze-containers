@@ -1,0 +1,183 @@
+{
+ "section": "9",
+ "title": "Images and disk",
+ "product": "kiri",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-03 17:18:25",
+  "uptime": "17:18:25 up  1:58,  1 user,  load average: 0.02, 0.14, 0.12",
+  "load1": 0.02,
+  "load5": 0.14,
+  "load15": 0.12,
+  "top5": [
+   [
+    48,
+    0.3,
+    "[kcompactd0]"
+   ],
+   [
+    121038,
+    0.3,
+    "/opt/kiri-h2h/kiri-init"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "rows": {
+  "pull postgres:16, cold image cache": {
+   "n": 3,
+   "median": 13805.241,
+   "worst": 14760.627,
+   "best": 13602.95,
+   "mad": 202.291,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    14760.627,
+    13805.241,
+    13602.95
+   ],
+   "mac": {
+    "load1": 0.01,
+    "free_mb": 2452,
+    "available_mb": 3285,
+    "cached_mb": 888,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:19:11"
+   },
+   "note": "from public.ecr.aws: the registry and the network are in this number"
+  },
+  "first run of postgres:16 after the pull (postgres --version)": {
+   "n": 3,
+   "median": 25.837,
+   "worst": 33.719,
+   "best": 25.0,
+   "mad": 0.837,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    33.719,
+    25.0,
+    25.837
+   ],
+   "mac": {
+    "load1": 0.01,
+    "free_mb": 2452,
+    "available_mb": 3285,
+    "cached_mb": 888,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:19:11"
+   }
+  },
+  "disk used on the host (du, allocated), images of the run present": {
+   "n": 1,
+   "median": 2444.7,
+   "worst": 2444.7,
+   "best": 2444.7,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    2444.7
+   ],
+   "mac": {
+    "load1": 0.01,
+    "free_mb": 2429,
+    "available_mb": 3265,
+    "cached_mb": 888,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:19:11"
+   },
+   "note": "/var/lib/kiri-h2h, /var/lib/kiri"
+  },
+  "install size on the host": {
+   "n": 1,
+   "median": 7.5,
+   "worst": 7.5,
+   "best": 7.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    7.5
+   ],
+   "mac": {
+    "load1": 0.01,
+    "free_mb": 2429,
+    "available_mb": 3265,
+    "cached_mb": 888,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:19:11"
+   }
+  },
+  "docker system df": {
+   "value": "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          9         1         1.779GB   1.54GB (86%)\nContainers      2         2         163.8kB   0B (0%)\nLocal Volumes   4         2         143.2MB   141.3MB (98%)\nBuild Cache     1         0         0B        0B"
+  }
+ },
+ "seconds": 42.7,
+ "env_end": {
+  "at": "2026-12-03 17:19:11",
+  "uptime": "17:19:11 up  1:59,  1 user,  load average: 0.01, 0.12, 0.11",
+  "load1": 0.01,
+  "load5": 0.12,
+  "load15": 0.11,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-sync_wq]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

@@ -1,0 +1,342 @@
+{
+ "section": "4",
+ "title": "Published ports",
+ "product": "dockerd",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": "not needed: no registry"
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-03 19:05:07",
+  "uptime": "19:05:07 up 39 min,  1 user,  load average: 0.06, 0.12, 0.06",
+  "load1": 0.06,
+  "load5": 0.12,
+  "load15": 0.06,
+  "top5": [
+   [
+    689,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    212711,
+    0.3,
+    "/usr/bin/containerd"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "rows": {
+  "connect to first byte (100 connections)": {
+   "n": 100,
+   "median": 0.127,
+   "worst": 0.172,
+   "best": 0.098,
+   "mad": 0.009,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.142,
+    0.172,
+    0.115,
+    0.135,
+    0.154,
+    0.152,
+    0.137,
+    0.136,
+    0.164,
+    0.146,
+    0.141,
+    0.116,
+    0.136,
+    0.144,
+    0.135,
+    0.143,
+    0.129,
+    0.144,
+    0.118,
+    0.116,
+    0.136,
+    0.159,
+    0.139,
+    0.125,
+    0.131,
+    0.142,
+    0.126,
+    0.127,
+    0.124,
+    0.114,
+    0.103,
+    0.119,
+    0.124,
+    0.13,
+    0.117,
+    0.128,
+    0.129,
+    0.142,
+    0.125,
+    0.109,
+    0.117,
+    0.131,
+    0.127,
+    0.146,
+    0.123,
+    0.133,
+    0.125,
+    0.118,
+    0.118,
+    0.144,
+    0.119,
+    0.128,
+    0.117,
+    0.119,
+    0.125,
+    0.115,
+    0.11,
+    0.132,
+    0.131,
+    0.142,
+    0.132,
+    0.099,
+    0.139,
+    0.122,
+    0.142,
+    0.122,
+    0.145,
+    0.126,
+    0.131,
+    0.116,
+    0.131,
+    0.129,
+    0.108,
+    0.127,
+    0.117,
+    0.119,
+    0.132,
+    0.129,
+    0.107,
+    0.112,
+    0.135,
+    0.105,
+    0.14,
+    0.164,
+    0.119,
+    0.119,
+    0.125,
+    0.147,
+    0.135,
+    0.123,
+    0.098,
+    0.135,
+    0.139,
+    0.114,
+    0.128,
+    0.123,
+    0.121,
+    0.119,
+    0.127,
+    0.105
+   ],
+   "mac": {
+    "load1": 0.05,
+    "free_mb": 2202,
+    "available_mb": 3436,
+    "cached_mb": 1337,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:05:11"
+   },
+   "mac_start": {
+    "load1": 0.05,
+    "free_mb": 2202,
+    "available_mb": 3436,
+    "cached_mb": 1337,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:05:11"
+   }
+  },
+  "requests/s (2000 requests, a connection each, 8 at once)": {
+   "n": 10,
+   "median": 14605.018,
+   "worst": 13430.233,
+   "best": 14977.281,
+   "mad": 282.858,
+   "unit": "req/s",
+   "better": "higher",
+   "runs": [
+    14692.836,
+    14897.368,
+    13430.233,
+    14517.2,
+    14849.741,
+    14456.618,
+    14977.281,
+    14127.694,
+    14895.245,
+    14329.528
+   ],
+   "mac": {
+    "load1": 0.05,
+    "free_mb": 2205,
+    "available_mb": 3442,
+    "cached_mb": 1340,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:05:12"
+   },
+   "mac_start": {
+    "load1": 0.05,
+    "free_mb": 2202,
+    "available_mb": 3436,
+    "cached_mb": 1337,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:05:11"
+   }
+  },
+  "requests/s (8000 requests, a connection each, 8 client processes)": {
+   "n": 10,
+   "median": 30479.803,
+   "worst": 29992.603,
+   "best": 30826.162,
+   "mad": 184.637,
+   "unit": "req/s",
+   "better": "higher",
+   "runs": [
+    30415.681,
+    29992.603,
+    30243.444,
+    30612.718,
+    30826.162,
+    30805.413,
+    30512.998,
+    30151.002,
+    30446.607,
+    30607.033
+   ],
+   "mac": {
+    "load1": 0.93,
+    "free_mb": 2188,
+    "available_mb": 3440,
+    "cached_mb": 1354,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:05:15"
+   },
+   "mac_start": {
+    "load1": 0.05,
+    "free_mb": 2205,
+    "available_mb": 3442,
+    "cached_mb": 1340,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:05:12"
+   }
+  },
+  "1024 MiB download through the port": {
+   "n": 10,
+   "median": 20845.868,
+   "worst": 20277.51,
+   "best": 21737.125,
+   "mad": 242.242,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    20938.568,
+    21040.939,
+    20615.651,
+    20496.055,
+    20885.74,
+    20277.51,
+    20805.997,
+    21737.125,
+    20359.79,
+    21100.134
+   ],
+   "mac": {
+    "load1": 0.93,
+    "free_mb": 2176,
+    "available_mb": 3429,
+    "cached_mb": 1355,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:05:15"
+   },
+   "mac_start": {
+    "load1": 0.93,
+    "free_mb": 2188,
+    "available_mb": 3440,
+    "cached_mb": 1354,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:05:15"
+   }
+  },
+  "first byte, container asleep (Doze only)": {
+   "unsupported": "no per-container sleep (Doze's dev.doze.sleep label)"
+  },
+  "first byte, container and agent asleep (Doze only)": {
+   "unsupported": "no per-container sleep"
+  }
+ },
+ "seconds": 5.9,
+ "env_end": {
+  "at": "2026-12-03 19:05:16",
+  "uptime": "19:05:16 up 39 min,  1 user,  load average: 0.93, 0.30, 0.11",
+  "load1": 0.93,
+  "load5": 0.3,
+  "load15": 0.11,
+  "top5": [
+   [
+    689,
+    1.0,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

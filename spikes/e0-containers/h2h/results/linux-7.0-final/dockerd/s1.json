@@ -1,0 +1,216 @@
+{
+ "section": "1",
+ "title": "Idle",
+ "product": "dockerd",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": "not needed: no registry"
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "caches": "page cache dropped at the section's start (sync; drop_caches=3)",
+ "env_start": {
+  "at": "2026-12-03 17:20:38",
+  "uptime": "17:20:38 up  2:00,  1 user,  load average: 0.03, 0.10, 0.10",
+  "load1": 0.03,
+  "load5": 0.1,
+  "load15": 0.1,
+  "top5": [
+   [
+    96669,
+    0.3,
+    "[kworker/u16:4-events_power_efficient]"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "rows": {
+  "processes, agent stopped (count)": {
+   "n": 1,
+   "median": 2,
+   "worst": 2,
+   "best": 2,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    2
+   ],
+   "mac": {
+    "load1": 0.03,
+    "free_mb": 3148,
+    "available_mb": 3267,
+    "cached_mb": 243,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:20:46"
+   },
+   "note": "never sleeps: nothing was stopped; containerd 334345, dockerd 334368"
+  },
+  "memory, agent stopped": {
+   "n": 1,
+   "median": 175.4,
+   "worst": 175.4,
+   "best": 175.4,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    175.4
+   ],
+   "mac": {
+    "load1": 0.03,
+    "free_mb": 3148,
+    "available_mb": 3267,
+    "cached_mb": 243,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:20:46"
+   },
+   "note": "never sleeps: nothing was stopped; engine processes 175.4 MB (containerd 73.6, dockerd 101.8), containers 0 MB (0 cgroups)"
+  },
+  "agent state at 'stopped'": {
+   "value": "awake (never sleeps)"
+  },
+  "processes, engine up, nothing running (count)": {
+   "n": 1,
+   "median": 2,
+   "worst": 2,
+   "best": 2,
+   "mad": 0.0,
+   "unit": "processes",
+   "better": "lower",
+   "runs": [
+    2
+   ],
+   "mac": {
+    "load1": 0.16,
+    "free_mb": 3152,
+    "available_mb": 3286,
+    "cached_mb": 257,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:21:46"
+   },
+   "note": "containerd 334345, dockerd 334368"
+  },
+  "memory, engine up, nothing running, 60 s settle": {
+   "n": 1,
+   "median": 175.5,
+   "worst": 175.5,
+   "best": 175.5,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    175.5
+   ],
+   "mac": {
+    "load1": 0.16,
+    "free_mb": 3152,
+    "available_mb": 3286,
+    "cached_mb": 257,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:21:46"
+   },
+   "note": "agent awake (never sleeps) at measurement; engine processes 175.5 MB (containerd 73.6, dockerd 101.9), containers 0 MB (0 cgroups)"
+  },
+  "CPU, idle 60 s (% of one core)": {
+   "n": 1,
+   "median": 0.13,
+   "worst": 0.13,
+   "best": 0.13,
+   "mad": 0.0,
+   "unit": "% core",
+   "better": "lower",
+   "runs": [
+    0.13
+   ],
+   "mac": {
+    "load1": 0.06,
+    "free_mb": 3154,
+    "available_mb": 3288,
+    "cached_mb": 257,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:22:46"
+   },
+   "note": "utime+stime from /proc/<pid>/stat of the engine's processes; agent awake (never sleeps) at the end"
+  },
+  "energy impact (top POWER, idle, summed)": {
+   "unsupported": "not applicable on Linux"
+  },
+  "energy (powermetrics)": {
+   "unsupported": "not applicable on Linux"
+  },
+  "background: default Colima (not ours) memory": {
+   "unsupported": "not on Linux"
+  },
+  "background: default Colima CPU over 10 s (% core)": {
+   "unsupported": "not on Linux"
+  }
+ },
+ "seconds": 125.2,
+ "env_end": {
+  "at": "2026-12-03 17:22:46",
+  "uptime": "17:22:46 up  2:02,  1 user,  load average: 0.06, 0.09, 0.09",
+  "load1": 0.06,
+  "load5": 0.09,
+  "load15": 0.09,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-sync_wq]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

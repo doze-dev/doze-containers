@@ -1,0 +1,306 @@
+{
+ "section": "3",
+ "title": "Memory over a workload",
+ "product": "dockerd",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": "not needed: no registry"
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "caches": "page cache dropped at the section's start (sync; drop_caches=3)",
+ "env_start": {
+  "at": "2026-12-03 19:02:14",
+  "uptime": "19:02:14 up 36 min,  1 user,  load average: 0.27, 0.11, 0.04",
+  "load1": 0.27,
+  "load5": 0.11,
+  "load15": 0.04,
+  "top5": [
+   [
+    70,
+    0.3,
+    "[kworker/3:1H-kblockd]"
+   ],
+   [
+    212711,
+    0.3,
+    "/usr/bin/containerd"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "rows": {
+  "memory before (engine up, nothing running)": {
+   "n": 1,
+   "median": 127.7,
+   "worst": 127.7,
+   "best": 127.7,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    127.7
+   ],
+   "mac": {
+    "load1": 0.27,
+    "free_mb": 3377,
+    "available_mb": 3433,
+    "cached_mb": 181,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:02:17"
+   },
+   "note": "engine processes 127.7 MB (containerd 50.3, dockerd 77.4), containers 0 MB (0 cgroups)"
+  },
+  "workload time (1,000,000 rows: create, index, query)": {
+   "n": 10,
+   "median": 1632.313,
+   "worst": 1708.994,
+   "best": 1607.193,
+   "mad": 16.042,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    1708.994,
+    1611.93,
+    1625.211,
+    1641.153,
+    1650.971,
+    1653.45,
+    1618.887,
+    1629.439,
+    1635.188,
+    1607.193
+   ],
+   "mac": {
+    "load1": 0.55,
+    "free_mb": 1872,
+    "available_mb": 3222,
+    "cached_mb": 1502,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:02:34"
+   }
+  },
+  "memory, highest while the workload ran": {
+   "n": 10,
+   "median": 1259.2,
+   "worst": 1498.6,
+   "best": 588.4,
+   "mad": 239.15,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    588.4,
+    755.1,
+    904.0,
+    1052.4,
+    1185.7,
+    1332.7,
+    1481.6,
+    1498.3,
+    1498.4,
+    1498.6
+   ],
+   "mac": {
+    "load1": 0.55,
+    "free_mb": 1872,
+    "available_mb": 3222,
+    "cached_mb": 1502,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:02:34"
+   },
+   "note": "the highest: engine processes 144.7 MB (containerd 52.0, dockerd 81.3, shim 11.4), containers 1353.9 MB (1 cgroups)"
+  },
+  "memory, postgres idle after the workload": {
+   "n": 1,
+   "median": 1498.1,
+   "worst": 1498.1,
+   "best": 1498.1,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1498.1
+   ],
+   "mac": {
+    "load1": 0.55,
+    "free_mb": 1872,
+    "available_mb": 3222,
+    "cached_mb": 1502,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:02:34"
+   },
+   "note": "engine processes 144.7 MB (containerd 52.0, dockerd 81.3, shim 11.4), containers 1353.4 MB (1 cgroups)"
+  },
+  "memory 0 s after the container was removed": {
+   "n": 1,
+   "median": 135.1,
+   "worst": 135.1,
+   "best": 135.1,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    135.1
+   ],
+   "mac": {
+    "load1": 0.55,
+    "free_mb": 3142,
+    "available_mb": 3324,
+    "cached_mb": 300,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:02:34"
+   },
+   "note": "agent awake (never sleeps); engine processes 135.1 MB (containerd 53.7, dockerd 81.4), containers 0 MB (0 cgroups)"
+  },
+  "memory 15 s after the container was removed": {
+   "n": 1,
+   "median": 135.2,
+   "worst": 135.2,
+   "best": 135.2,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    135.2
+   ],
+   "mac": {
+    "load1": 0.43,
+    "free_mb": 3272,
+    "available_mb": 3457,
+    "cached_mb": 302,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:02:49"
+   },
+   "note": "agent awake (never sleeps); engine processes 135.2 MB (containerd 53.8, dockerd 81.4), containers 0 MB (0 cgroups)"
+  },
+  "memory 30 s after the container was removed": {
+   "n": 1,
+   "median": 135.2,
+   "worst": 135.2,
+   "best": 135.2,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    135.2
+   ],
+   "mac": {
+    "load1": 0.33,
+    "free_mb": 3274,
+    "available_mb": 3459,
+    "cached_mb": 302,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:03:04"
+   },
+   "note": "agent awake (never sleeps); engine processes 135.2 MB (containerd 53.8, dockerd 81.4), containers 0 MB (0 cgroups)"
+  },
+  "memory 60 s after the container was removed": {
+   "n": 1,
+   "median": 135.2,
+   "worst": 135.2,
+   "best": 135.2,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    135.2
+   ],
+   "mac": {
+    "load1": 0.26,
+    "free_mb": 3274,
+    "available_mb": 3459,
+    "cached_mb": 302,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:03:34"
+   },
+   "note": "agent awake (never sleeps); engine processes 135.2 MB (containerd 53.8, dockerd 81.4), containers 0 MB (0 cgroups)"
+  },
+  "memory 120 s after the container was removed": {
+   "n": 1,
+   "median": 135.2,
+   "worst": 135.2,
+   "best": 135.2,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    135.2
+   ],
+   "mac": {
+    "load1": 0.1,
+    "free_mb": 3274,
+    "available_mb": 3458,
+    "cached_mb": 302,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:04:34"
+   },
+   "note": "agent awake (never sleeps); engine processes 135.2 MB (containerd 53.8, dockerd 81.4), containers 0 MB (0 cgroups)"
+  }
+ },
+ "seconds": 137.3,
+ "env_end": {
+  "at": "2026-12-03 19:04:34",
+  "uptime": "19:04:34 up 39 min,  1 user,  load average: 0.10, 0.13, 0.06",
+  "load1": 0.1,
+  "load5": 0.13,
+  "load15": 0.06,
+  "top5": [
+   [
+    689,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

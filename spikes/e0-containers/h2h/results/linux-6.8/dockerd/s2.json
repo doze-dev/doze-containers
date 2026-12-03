@@ -1,0 +1,492 @@
+{
+ "section": "2",
+ "title": "Start",
+ "product": "dockerd",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": "not needed: no registry"
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-03 18:36:03",
+  "uptime": "18:36:03 up 10 min,  1 user,  load average: 0.11, 0.18, 0.12",
+  "load1": 0.11,
+  "load5": 0.18,
+  "load15": 0.12,
+  "top5": [
+   [
+    689,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    206299,
+    0.3,
+    "/usr/bin/containerd"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "rows": {
+  "warm: docker run --rm alpine true": {
+   "n": 10,
+   "median": 119.095,
+   "worst": 135.995,
+   "best": 105.095,
+   "mad": 8.305,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    126.797,
+    118.022,
+    109.772,
+    120.168,
+    112.831,
+    116.211,
+    129.08,
+    135.995,
+    128.003,
+    105.095
+   ],
+   "mac": {
+    "load1": 0.11,
+    "free_mb": 380,
+    "available_mb": 3394,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:07"
+   },
+   "mac_start": {
+    "load1": 0.11,
+    "free_mb": 382,
+    "available_mb": 3393,
+    "cached_mb": 3026,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:06"
+   }
+  },
+  "warm: docker run --rm alpine true: CLI launch -> first connect": {
+   "n": 10,
+   "median": 4.305,
+   "worst": 4.58,
+   "best": 3.94,
+   "mad": 0.112,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    4.16,
+    4.54,
+    4.307,
+    4.29,
+    4.384,
+    4.265,
+    4.58,
+    3.94,
+    4.303,
+    4.479
+   ],
+   "mac": {
+    "load1": 0.11,
+    "free_mb": 380,
+    "available_mb": 3394,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:07"
+   }
+  },
+  "warm: docker run --rm alpine true: engine, first connect -> last byte": {
+   "n": 10,
+   "median": 112.807,
+   "worst": 130.275,
+   "best": 98.758,
+   "mad": 8.536,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    120.917,
+    111.707,
+    103.609,
+    113.907,
+    106.614,
+    110.092,
+    122.738,
+    130.275,
+    121.77,
+    98.758
+   ],
+   "mac": {
+    "load1": 0.11,
+    "free_mb": 380,
+    "available_mb": 3394,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:07"
+   }
+  },
+  "after 30 s idle": {
+   "n": 10,
+   "median": 149.219,
+   "worst": 161.326,
+   "best": 139.544,
+   "mad": 5.801,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    161.326,
+    143.963,
+    150.519,
+    139.544,
+    140.523,
+    149.064,
+    152.876,
+    149.375,
+    160.782,
+    142.872
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 411,
+    "available_mb": 3427,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:41:09"
+   },
+   "mac_start": {
+    "load1": 0.11,
+    "free_mb": 380,
+    "available_mb": 3394,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:36:07"
+   },
+   "note": "VM state after each run: awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps)"
+  },
+  "after 30 s idle: CLI launch -> first connect": {
+   "n": 10,
+   "median": 13.24,
+   "worst": 13.816,
+   "best": 6.529,
+   "mad": 0.321,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    12.611,
+    13.324,
+    13.451,
+    13.155,
+    6.529,
+    13.359,
+    13.816,
+    12.946,
+    9.173,
+    13.588
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 411,
+    "available_mb": 3427,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:41:09"
+   }
+  },
+  "after 30 s idle: engine, first connect -> last byte": {
+   "n": 10,
+   "median": 134.163,
+   "worst": 149.589,
+   "best": 124.524,
+   "mad": 4.324,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    146.84,
+    128.533,
+    135.101,
+    124.524,
+    132.096,
+    133.837,
+    137.18,
+    134.489,
+    149.589,
+    127.436
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 411,
+    "available_mb": 3427,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:41:09"
+   }
+  },
+  "after 120 s idle": {
+   "n": 10,
+   "median": 149.464,
+   "worst": 163.226,
+   "best": 132.321,
+   "mad": 4.998,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    143.48,
+    153.85,
+    132.321,
+    153.322,
+    163.226,
+    143.854,
+    147.845,
+    143.164,
+    153.367,
+    151.082
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 394,
+    "available_mb": 3412,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:01:10"
+   },
+   "mac_start": {
+    "load1": 0.0,
+    "free_mb": 411,
+    "available_mb": 3427,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "18:41:09"
+   },
+   "note": "VM state after each run: awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps), awake (never sleeps)"
+  },
+  "after 120 s idle: CLI launch -> first connect": {
+   "n": 10,
+   "median": 13.28,
+   "worst": 16.142,
+   "best": 9.611,
+   "mad": 0.513,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    13.745,
+    13.22,
+    9.611,
+    16.142,
+    13.506,
+    12.796,
+    12.532,
+    12.667,
+    13.822,
+    13.34
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 394,
+    "available_mb": 3412,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:01:10"
+   }
+  },
+  "after 120 s idle: engine, first connect -> last byte": {
+   "n": 10,
+   "median": 134.355,
+   "worst": 147.882,
+   "best": 120.838,
+   "mad": 4.891,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    127.826,
+    138.917,
+    120.838,
+    135.318,
+    147.882,
+    129.135,
+    133.392,
+    128.646,
+    137.676,
+    135.869
+   ],
+   "mac": {
+    "load1": 0.0,
+    "free_mb": 394,
+    "available_mb": 3412,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:01:10"
+   }
+  },
+  "cold: agent stopped -> run exits": {
+   "unsupported": "never sleeps: no agent to stop (see 'cold: service stopped')"
+  },
+  "cold: service stopped -> run exits": {
+   "n": 10,
+   "median": 479.034,
+   "worst": 498.287,
+   "best": 457.56,
+   "mad": 12.872,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    485.615,
+    496.394,
+    466.287,
+    482.032,
+    466.037,
+    477.403,
+    465.44,
+    480.665,
+    498.287,
+    457.56
+   ],
+   "mac": {
+    "load1": 0.42,
+    "free_mb": 376,
+    "available_mb": 3398,
+    "cached_mb": 3030,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:01:36"
+   },
+   "mac_start": {
+    "load1": 0.0,
+    "free_mb": 394,
+    "available_mb": 3412,
+    "cached_mb": 3027,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:01:10"
+   },
+   "note": "`systemctl stop docker.service docker.socket containerd.service`, then `systemctl start docker.socket`: the run's first connection starts dockerd (socket activation), which starts containerd (the split is of the run alone)"
+  },
+  "cold: service stopped -> run exits: CLI launch -> first connect": {
+   "n": 10,
+   "median": 13.011,
+   "worst": 14.625,
+   "best": 9.373,
+   "mad": 0.796,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    13.348,
+    12.116,
+    13.329,
+    12.006,
+    9.373,
+    13.707,
+    12.693,
+    13.514,
+    14.625,
+    9.664
+   ],
+   "mac": {
+    "load1": 0.42,
+    "free_mb": 376,
+    "available_mb": 3398,
+    "cached_mb": 3030,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:01:36"
+   }
+  },
+  "cold: service stopped -> run exits: engine, first connect -> last byte": {
+   "n": 10,
+   "median": 463.584,
+   "worst": 482.452,
+   "best": 445.968,
+   "mad": 10.637,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    470.388,
+    482.452,
+    451.017,
+    468.077,
+    454.877,
+    461.787,
+    450.825,
+    465.382,
+    481.936,
+    445.968
+   ],
+   "mac": {
+    "load1": 0.42,
+    "free_mb": 376,
+    "available_mb": 3398,
+    "cached_mb": 3030,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:01:36"
+   }
+  }
+ },
+ "seconds": 1531.5,
+ "env_end": {
+  "at": "2026-12-03 19:01:37",
+  "uptime": "19:01:37 up 36 min,  1 user,  load average: 0.42, 0.11, 0.04",
+  "load1": 0.42,
+  "load5": 0.11,
+  "load15": 0.04,
+  "top5": [
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_g]"
+   ],
+   [
+    5,
+    0.0,
+    "[kworker/R-rcu_p]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

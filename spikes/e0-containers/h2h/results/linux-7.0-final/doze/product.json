@@ -1,0 +1,19 @@
+{
+ "version": {
+  "binaries sha256/16": {
+   "doze-containersd": "6214c8a67fe3075e",
+   "doze-guest": "1cc2c4be685e8139",
+   "dzc": "65bbc9fbbe8f4a79"
+  },
+  "installed": {
+   "doze-containersd": "2026-12-03 15:20",
+   "doze-guest": "2026-12-03 15:20",
+   "dzc": "2026-12-03 15:20"
+  },
+  "repository HEAD (read-only mount)": "?",
+  "run as": "systemd socket activation; drop-in `--inherit --idle-exit-secs never` for the run",
+  "source": "spikes/e0-containers/linux/install.sh"
+ },
+ "started in s": 0.2,
+ "images": "pulled once before measuring"
+}

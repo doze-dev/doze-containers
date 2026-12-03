@@ -1,0 +1,13 @@
+{
+ "version": {
+  "docker engine": "29.1.3",
+  "packages": "containerd 2.2.2-0ubuntu1.2, docker.io 29.1.3-0ubuntu4.1, runc 1.4.0-0ubuntu1",
+  "containerd": "containerd github.com/containerd/containerd/v2 2.2.2",
+  "runc": "runc version 1.4.0-0ubuntu1",
+  "cgroup driver": "systemd",
+  "source": "the distribution's docker.io package",
+  "run as": "systemd: docker.socket, docker.service, containerd.service"
+ },
+ "started in s": 0.4,
+ "images": "pulled once before measuring"
+}

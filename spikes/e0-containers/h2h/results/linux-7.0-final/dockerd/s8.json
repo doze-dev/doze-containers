@@ -1,0 +1,415 @@
+{
+ "section": "8",
+ "title": "Correctness",
+ "product": "dockerd",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-03 17:58:15",
+  "uptime": "17:58:15 up  2:38,  1 user,  load average: 0.10, 0.22, 0.10",
+  "load1": 0.1,
+  "load5": 0.22,
+  "load15": 0.1,
+  "top5": [
+   [
+    882,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    342145,
+    0.3,
+    "/usr/bin/containerd"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "rows": {
+  "battery": {
+   "steps": {
+    "basics": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "pull": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-detached-everything": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-tty": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-stdin": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-pty-interactive": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-hardened": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "run-privileged": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "networks": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "exec": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "logs": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "attach": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "inspect-and-stats": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "lifecycle": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "cp": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "image-ops": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "image-ops-tag-history": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "volumes": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "events": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "build-legacy": {
+     "verdict": "FAIL",
+     "detail": " | docker build --label dev.doze.h2h=1 -t h2h-s2/legacy:1 /home/srini.gue -> rc 1: the --mount option requires BuildKit. Refer to https://docs.docker.com/go/buildkit/ to learn how to build images with BuildKit enabled"
+    },
+    "build-buildkit-docker-driver": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "build-output-local": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "buildx-container-driver": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "registry-push": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "compose-up": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "compose-run-profile": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "compose-down": {
+     "verdict": "pass",
+     "detail": ""
+    },
+    "testcontainers": {
+     "verdict": "n/a",
+     "detail": ""
+    }
+   },
+   "seconds": 50.1,
+   "tail": "requires BuildKit. Refer to https://docs.docker.com/go/buildkit/ to learn how to build images with BuildKit enabled\nbuild-buildkit-docker-driver   pass     (1 commands)\nbuild-output-local             pass     (1 commands)\nbuildx-container-driver        pass     (1 commands)\nregistry-push                  pass     (6 commands)\ncompose-up                     pass     (7 commands)\ncompose-run-profile            pass     (4 commands)\ncompose-down                   pass     (1 commands)\ntestcontainers                 n/a      no testcontainers venv at ../engine/out/tcvenv\n\nn/a 1  pass 26  FAIL 1  \n"
+  },
+  "S2 battery: steps passed": {
+   "n": 1,
+   "median": 26,
+   "worst": 26,
+   "best": 26,
+   "mad": 0.0,
+   "unit": "steps",
+   "better": "higher",
+   "runs": [
+    26
+   ],
+   "mac": {
+    "load1": 0.2,
+    "free_mb": 2504,
+    "available_mb": 3187,
+    "cached_mb": 770,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "17:59:08"
+   },
+   "note": "of 28"
+  },
+  "differential": {
+   "run --rm echo": {
+    "rc": 0,
+    "out": "hi",
+    "err": "",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "exit code 3 with out and err": {
+    "rc": 3,
+    "out": "out",
+    "err": "err",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "exit 127 no such program": {
+    "rc": 127,
+    "out": "",
+    "err": "docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: exec: \"nosuchprogram\": executable file not found in $PATH\n\nRun 'docker run --help' for more information",
+    "compare": [
+     "rc"
+    ]
+   },
+   "exit 126 not executable": {
+    "rc": 126,
+    "out": "",
+    "err": "docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: exec: \"/etc/passwd\": permission denied\n\nRun 'docker run --help' for more information",
+    "compare": [
+     "rc"
+    ]
+   },
+   "exit 125 refused (--memory 1k)": {
+    "rc": 125,
+    "out": "",
+    "err": "docker: Error response from daemon: Minimum memory limit allowed is 6MB\n\nRun 'docker run --help' for more information",
+    "compare": [
+     "rc"
+    ]
+   },
+   "exit 137 killed": {
+    "rc": 0,
+    "out": "",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "stop without init: 137": {
+    "rc": 0,
+    "out": "137",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "--name conflict": {
+    "rc": 0,
+    "out": "rc=125",
+    "err": "docker: Error response from daemon: Conflict. The container name \"/h2h-ddup\" is already in use by container \"<ID>\". You have to remove (or rename) that container to be able to reuse that name.\n\nRun 'docker run --help' for more information",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "-e -w -u --entrypoint": {
+    "rc": 0,
+    "out": "1\n/tmp\n1000\n1000",
+    "err": "",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "--read-only": {
+    "rc": 0,
+    "out": "rc=1",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "--tmpfs": {
+    "rc": 0,
+    "out": "ok",
+    "err": "",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "-v named volume kept": {
+    "rc": 0,
+    "out": "kept",
+    "err": "",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "--memory --cpus in the cgroup": {
+    "rc": 0,
+    "out": "67108864\n50000 100000",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "--restart on-failure:2": {
+    "rc": 0,
+    "out": "2 exited 1",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "stdin piping": {
+    "rc": 0,
+    "out": "x",
+    "err": "",
+    "compare": [
+     "rc",
+     "out",
+     "err"
+    ]
+   },
+   "1 MB through stdin": {
+    "rc": 0,
+    "out": "<ID> -",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "interleaved out/err": {
+    "rc": 0,
+    "out": "o1\no2\no3",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "exec env, dir, user, exit, stdin": {
+    "rc": 0,
+    "out": "2\n/tmp\n1000\nrc=9\nhi",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "logs of a stopped container": {
+    "rc": 0,
+    "out": "one\nthree\nthree",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   },
+   "what is not there": {
+    "rc": 0,
+    "out": "1\n1\n1",
+    "err": "",
+    "compare": [
+     "rc",
+     "out"
+    ]
+   }
+  }
+ },
+ "seconds": 58.4,
+ "env_end": {
+  "at": "2026-12-03 17:59:16",
+  "uptime": "17:59:16 up  2:39,  1 user,  load average: 0.26, 0.22, 0.11",
+  "load1": 0.26,
+  "load5": 0.22,
+  "load15": 0.11,
+  "top5": [
+   [
+    882,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    342145,
+    0.3,
+    "/usr/bin/containerd"
+   ],
+   [
+    350542,
+    0.3,
+    "[kworker/1:0-events]"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

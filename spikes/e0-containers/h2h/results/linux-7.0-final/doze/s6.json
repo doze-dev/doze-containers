@@ -1,0 +1,168 @@
+{
+ "section": "6",
+ "title": "Network between containers",
+ "product": "doze",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": "not needed: no registry"
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-03 16:21:34",
+  "uptime": "16:21:34 up  1:01,  1 user,  load average: 0.33, 0.20, 0.07",
+  "load1": 0.33,
+  "load5": 0.2,
+  "load15": 0.07,
+  "top5": [
+   [
+    882,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    98095,
+    0.3,
+    "/usr/local/lib/doze-containers/doze-containersd --inherit --idle-exit-secs never"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "rows": {
+  "ping round trip by name (average of 20)": {
+   "n": 10,
+   "median": 0.138,
+   "worst": 0.196,
+   "best": 0.107,
+   "mad": 0.008,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    0.137,
+    0.107,
+    0.196,
+    0.145,
+    0.136,
+    0.144,
+    0.138,
+    0.15,
+    0.128,
+    0.117
+   ],
+   "mac": {
+    "load1": 0.23,
+    "free_mb": 2832,
+    "available_mb": 3311,
+    "cached_mb": 389,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "16:22:19"
+   },
+   "mac_start": {
+    "load1": 0.31,
+    "free_mb": 2797,
+    "available_mb": 3277,
+    "cached_mb": 389,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "16:21:39"
+   }
+  },
+  "TCP throughput, 1024 MiB container to container": {
+   "n": 10,
+   "median": 6229.747,
+   "worst": 6002.73,
+   "best": 6547.272,
+   "mad": 108.483,
+   "unit": "MB/s",
+   "better": "higher",
+   "runs": [
+    6510.154,
+    6164.433,
+    6547.272,
+    6374.942,
+    6164.843,
+    6373.575,
+    6156.61,
+    6002.73,
+    6187.707,
+    6271.786
+   ],
+   "mac": {
+    "load1": 0.23,
+    "free_mb": 2788,
+    "available_mb": 3268,
+    "cached_mb": 390,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "16:22:21"
+   },
+   "mac_start": {
+    "load1": 0.23,
+    "free_mb": 2832,
+    "available_mb": 3311,
+    "cached_mb": 389,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "16:22:19"
+   }
+  }
+ },
+ "seconds": 43.9,
+ "env_end": {
+  "at": "2026-12-03 16:22:21",
+  "uptime": "16:22:21 up  1:02,  1 user,  load average: 0.23, 0.18, 0.07",
+  "load1": 0.23,
+  "load5": 0.19,
+  "load15": 0.07,
+  "top5": [
+   [
+    882,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    1,
+    0.0,
+    "/usr/lib/systemd/systemd --switched-root --system --deserialize=55"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ],
+   [
+    4,
+    0.0,
+    "[kworker/R-rcu_gp]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}

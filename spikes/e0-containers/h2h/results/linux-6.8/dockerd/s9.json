@@ -1,0 +1,183 @@
+{
+ "section": "9",
+ "title": "Images and disk",
+ "product": "dockerd",
+ "dry_run": false,
+ "dns": {
+  "ok": true,
+  "waited_s": 0,
+  "reason": ""
+ },
+ "idle_wait": {
+  "ok": true,
+  "waited_s": 30,
+  "reason": "",
+  "threshold": 3.0,
+  "allowed busy": []
+ },
+ "env_start": {
+  "at": "2026-12-03 19:12:33",
+  "uptime": "19:12:33 up 47 min,  1 user,  load average: 0.03, 0.30, 0.21",
+  "load1": 0.03,
+  "load5": 0.3,
+  "load15": 0.21,
+  "top5": [
+   [
+    689,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    212734,
+    0.3,
+    "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ],
+   [
+    3,
+    0.0,
+    "[pool_workqueue_release]"
+   ]
+  ]
+ },
+ "rows": {
+  "pull postgres:16, cold image cache": {
+   "n": 3,
+   "median": 18061.961,
+   "worst": 18820.815,
+   "best": 17842.213,
+   "mad": 219.747,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    18820.815,
+    17842.213,
+    18061.961
+   ],
+   "mac": {
+    "load1": 0.32,
+    "free_mb": 2146,
+    "available_mb": 3346,
+    "cached_mb": 1241,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:13:32"
+   },
+   "note": "from public.ecr.aws: the registry and the network are in this number"
+  },
+  "first run of postgres:16 after the pull (postgres --version)": {
+   "n": 3,
+   "median": 220.736,
+   "worst": 266.291,
+   "best": 197.886,
+   "mad": 22.849,
+   "unit": "ms",
+   "better": "lower",
+   "runs": [
+    266.291,
+    220.736,
+    197.886
+   ],
+   "mac": {
+    "load1": 0.32,
+    "free_mb": 2146,
+    "available_mb": 3346,
+    "cached_mb": 1241,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:13:32"
+   }
+  },
+  "disk used on the host (du, allocated), images of the run present": {
+   "n": 1,
+   "median": 1996.0,
+   "worst": 1996.0,
+   "best": 1996.0,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    1996.0
+   ],
+   "mac": {
+    "load1": 0.32,
+    "free_mb": 2069,
+    "available_mb": 3304,
+    "cached_mb": 1241,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:13:33"
+   },
+   "note": "/var/lib/docker, /var/lib/containerd"
+  },
+  "install size on the host": {
+   "n": 1,
+   "median": 139.9,
+   "worst": 139.9,
+   "best": 139.9,
+   "mad": 0.0,
+   "unit": "MB",
+   "better": "lower",
+   "runs": [
+    139.9
+   ],
+   "mac": {
+    "load1": 0.32,
+    "free_mb": 2069,
+    "available_mb": 3304,
+    "cached_mb": 1241,
+    "compressor_mb": 0,
+    "swap_used_mb": 0,
+    "at": "19:13:33"
+   }
+  },
+  "docker system df": {
+   "value": "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          12        0         2.089GB   575.6kB (0%)\nContainers      0         0         0B        0B\nLocal Volumes   0         0         0B        0B\nBuild Cache     7         0         10.73MB   16.38kB"
+  }
+ },
+ "seconds": 56.3,
+ "env_end": {
+  "at": "2026-12-03 19:13:33",
+  "uptime": "19:13:33 up 48 min,  1 user,  load average: 0.32, 0.33, 0.22",
+  "load1": 0.32,
+  "load5": 0.33,
+  "load15": 0.22,
+  "top5": [
+   [
+    783,
+    0.7,
+    "/usr/lib/systemd/systemd --user"
+   ],
+   [
+    689,
+    0.3,
+    "/usr/local/bin/lima-guestagent daemon --vsock-port 2222 --runtime-dir=/run/lima-guestagent"
+   ],
+   [
+    691,
+    0.3,
+    "/usr/lib/polkit-1/polkitd --no-debug"
+   ],
+   [
+    1,
+    0.0,
+    "/sbin/init"
+   ],
+   [
+    2,
+    0.0,
+    "[kthreadd]"
+   ]
+  ]
+ },
+ "dns_end_ok": true
+}
