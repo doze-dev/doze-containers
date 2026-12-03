@@ -20,13 +20,13 @@
 //                                                           time unless told otherwise: how a daemon that exits
 //                                                           leaves a warm VM to sleep on time with nobody watching;
 //                                                           `stopping` says a deadline had fired already
-//   DIR/agent-control.sock  the guest agent's vsock port 10240 (the guest protocol)
-//   DIR/agent-streams.sock  port 10241 (one connection per process's streams)
 //   DIR/vsock.sock          vsock connections handed over whole: a client writes "PORT COUNT\n" lines; for each
 //                           of the COUNT connections to the guest's PORT it reads `k` and the connection's
 //                           number (8 bytes, big-endian) with its descriptor (SCM_RIGHTS), or `x` alone (it
 //                           failed); "c NUMBER\n" says it is done with one. Nothing of this process stays on the
-//                           path of the bytes (the published ports' vsock road)
+//                           path of the bytes. The daemon's control connection (port 10240) and every
+//                           connection to the agent's dial port (10242: processes' streams, published ports)
+//                           come this way
 //   DIR/console.log         the kernel's messages and the agent's log
 //
 // The VM: our kernel and the agent as its initramfs; DISK read-write with the serial `doze-data`; the directory
@@ -73,7 +73,7 @@ guard let run = options["--run"], let kernel = options["--kernel"], let initrd =
     FileHandle.standardError.write("usage: doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--cpus N] [--no-net]\n".data(using: .utf8)!)
     exit(64)
 }
-let sockets = ["vmm.sock", "agent-control.sock", "agent-streams.sock", "vsock.sock"].map { run + "/" + $0 }
+let sockets = ["vmm.sock", "vsock.sock"].map { run + "/" + $0 }
 var owner = false
 func cleanup() { if owner { for path in sockets { unlink(path) } } }
 
@@ -128,7 +128,7 @@ if VZLinuxRosettaDirectoryShare.availability == .installed, let rosetta = try? V
 cfg.directorySharingDevices = devices
 do {
     // The data disk: its writes are on the host's disk when the guest is told so (fsync); the host's cache may
-    // hold the rest (crates/doze-guest/NOTES.md, "The transport", point 5).
+    // hold the rest (crates/doze-guest/notes/HISTORY.md, "The transport", point 5).
     let attachment = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: data), readOnly: false, cachingMode: .cached, synchronizationMode: .fsync)
     let disk = VZVirtioBlockDeviceConfiguration(attachment: attachment)
     disk.blockDeviceIdentifier = "doze-data"
@@ -138,7 +138,7 @@ do {
 
 // The data disk's writes sit in the Mac's cache until something writes them out. When the guest then asks for a
 // flush (an fsync in a container), the framework's fsync of the image waits for all of them: after a 1 GiB write
-// that was 150-200 ms of an otherwise idle disk, most of the time a large fsync took (crates/doze-containers/NOTES.md,
+// that was 150-200 ms of an otherwise idle disk, most of the time a large fsync took (crates/doze-containers/notes/HISTORY.md,
 // "1 Dec: the data disk, large files"). So while the guest writes, this starts the write-out early: at most every 20 ms
 // after a write, `F_FLUSH_DATA` (the start of a write-out, not a wait for it, and not a promise of anything: the
 // guest's own flush is still the framework's fsync). Woken by the file's write events only: nothing runs while the
@@ -213,54 +213,8 @@ func memoryPressure() -> Int {
     return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 ? Int(level) : 0
 }
 
-// ---- vsock ports as Unix sockets (as spikes/e0-containers/guest-boot/boot.swift) -----------------------------
+// ---- vsock connections and Unix sockets -------------------------------------------------------------------
 
-func copy(_ from: Int32, _ to: Int32) {
-    let size = 256 * 1024
-    let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
-    defer { buffer.deallocate() }
-    outer: while true {
-        let n = read(from, buffer, size)
-        if n == 0 { break }
-        if n < 0 { if errno == EINTR { continue }; break }
-        var sent = 0
-        while sent < n {
-            let w = write(to, buffer + sent, n - sent)
-            if w < 0 { if errno == EINTR { continue }; break outer }
-            sent += w
-        }
-    }
-    shutdown(to, SHUT_WR)
-}
-final class Flag { var set = false; var gone = false }
-/// After the client's bytes have ended: if the client is gone altogether, closes the guest's connection both ways
-/// so the agent keeps the output for whoever connects next. macOS reports a hang-up only to a poll that asks for
-/// something, so this asks whether it may write and looks again 20 ms later.
-func watchForGone(_ client: Int32, _ guest: Int32, _ over: Flag) {
-    while !over.set {
-        usleep(20_000)
-        var p = pollfd(fd: client, events: Int16(POLLOUT), revents: 0)
-        if poll(&p, 1, 0) > 0 && (p.revents & Int16(POLLHUP | POLLERR | POLLNVAL)) != 0 {
-            over.gone = true
-            shutdown(guest, SHUT_RDWR)
-            return
-        }
-    }
-}
-func bridge(_ client: Int32, _ connection: VZVirtioSocketConnection) {
-    let guest = dup(connection.fileDescriptor)
-    let both = DispatchGroup()
-    let over = Flag()
-    both.enter()
-    Thread.detachNewThread { copy(client, guest); both.leave(); watchForGone(client, guest, over) }
-    both.enter()
-    Thread.detachNewThread { copy(guest, client); both.leave() }
-    both.notify(queue: .main) {
-        over.set = true
-        let end = { close(client); close(guest); connection.close() }
-        if over.gone { end() } else { DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120), execute: end) }
-    }
-}
 /// One vsock connection to the guest's port, tried again every 2 ms while the guest does not listen yet
 /// (the framework has no event for "the guest now listens").
 func dial(_ port: UInt32, until deadline: Date, _ done: @escaping (VZVirtioSocketConnection?) -> Void) {
@@ -289,19 +243,6 @@ func listenUnix(_ path: String) -> Int32 {
     chmod(path, 0o600)
     return listener
 }
-func expose(_ port: UInt32, at path: String) {
-    let listener = listenUnix(path)
-    Thread.detachNewThread {
-        while true {
-            let client = accept(listener, nil, nil)
-            if client < 0 { continue }
-            dial(port, until: Date().addingTimeInterval(15)) { connection in
-                if let connection = connection { bridge(client, connection) } else { close(client) }
-            }
-        }
-    }
-}
-
 // ---- vsock connections handed over whole ---------------------------------------------------------------------
 
 /// Sends `k` and the connection's number with `fd` as SCM_RIGHTS, or `x` alone (no descriptor).
@@ -365,7 +306,7 @@ final class Handover {
         }
     }
     /// The client is done with a connection: its descriptors are closed, so the framework's may be. A moment
-    /// later, as the copying bridge did: what the client wrote last may still be on its way into the guest.
+    /// later: what the client wrote last may still be on its way into the guest.
     func release(_ number: UInt64) {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { self.held.removeValue(forKey: number)?.close() }
     }
@@ -454,7 +395,7 @@ func stop(graceMs: Int) {
         dial(10240, until: Date().addingTimeInterval(Double(graceMs) / 1000)) { connection in
             guard let connection = connection else { return }
             let fd = connection.fileDescriptor
-            let text = "{\"proto\":1,\"peer\":\"vmm\"}\n{\"id\":1,\"op\":\"shutdown\"}\n"
+            let text = "{\"proto\":2,\"peer\":\"vmm\"}\n{\"id\":1,\"op\":\"shutdown\"}\n"
             _ = text.withCString { write(fd, $0, strlen($0)) }
             // Keep the connection until the guest is gone: the agent answers `done` on it as its last frame.
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(graceMs)) { connection.close() }
@@ -513,7 +454,7 @@ func beat() {
         Thread.detachNewThread {
             var timeout = timeval(tv_sec: 1, tv_usec: 0)
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-            let hello = "{\"proto\":1,\"peer\":\"engine\",\"stream\":\"heartbeat\"}\n"
+            let hello = "{\"proto\":2,\"peer\":\"engine\",\"stream\":\"heartbeat\"}\n"
             _ = hello.withCString { write(fd, $0, strlen($0)) }
             var buffer = [UInt8](repeating: 0, count: 512)
             _ = read(fd, &buffer, buffer.count)
@@ -616,11 +557,9 @@ func serveAdmin(_ path: String) {
     }
 }
 
-expose(10240, at: sockets[1])
-expose(10241, at: sockets[2])
-serveHandover(sockets[3])
-// The one line on standard output, which the daemon that started this process reads through a pipe: the agent's
-// sockets are bound, so it may connect now (the connection waits in the bridge until the agent listens).
+serveHandover(sockets[1])
+// The one line on standard output, which the daemon that started this process reads through a pipe: vsock.sock is
+// bound, so it may ask for connections now (each is tried again until the agent listens).
 print("!listening")
 fflush(stdout)
 for s in [SIGTERM, SIGINT] {

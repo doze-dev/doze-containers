@@ -371,7 +371,11 @@ fn labels_over(
 
 /// The image a classic build made this one from, as Moby shows it; empty for any other image.
 fn parent_of(image: &ImageRecord) -> String {
-    image.parent.as_ref().map(ToString::to_string).unwrap_or_default()
+    image
+        .parent
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_default()
 }
 
 /// An image's names as Docker lists them: tags (`alpine:3.20`) and digests (`alpine@sha256:...`).

@@ -300,7 +300,7 @@ pub(crate) struct Setup {
     pub(crate) block_layers: bool,
     pub(crate) control: Listener,
     pub(crate) streams: Listener,
-    /// The dial port (the VM), or none.
+    /// The dial port (the VM); none on a Linux host.
     pub(crate) dial: Option<Listener>,
     /// The data disk: where it is mounted, none, or why the one that is there was refused.
     pub(crate) data: Result<Option<PathBuf>, Fault>,
@@ -339,6 +339,7 @@ fn converse(reader: &Conn, shared: &Shared, channel: &Channel, refusal: Option<&
 /// Serves until the engine says `shutdown` (true), or there will never be another control connection (false:
 /// the agent was on standard input, and it ended). A control connection that closes is not an end: the
 /// containers run on, their exits are kept, and the next connection is greeted afresh.
+#[allow(clippy::too_many_lines)] // WHY: the agent's main loop, read top to bottom; 70 lines before rustfmt laid it out
 pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
     let Setup {
         layout,
@@ -378,7 +379,10 @@ pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
         let (shared, channel) = (shared.clone(), channel.clone());
         std::thread::spawn(move || reaper(&shared, &channel, &woken));
     }
-    accept_streams((streams, dial), Handlers::of(registry, (dials, sockets, transfers)));
+    accept_streams(
+        (streams, dial),
+        Handlers::of(registry, (dials, sockets, transfers)),
+    );
     loop {
         let (reader, writer) = match control.accept() {
             Ok(Some(conn)) => conn,
@@ -454,9 +458,12 @@ pub(crate) fn pid1() -> ExitCode {
             ))
         })
     };
-    let (Ok(control), Ok(streams)) = (
+    // The dial port carries every process's stream and every published port's connection (guest protocol 2): an
+    // agent without it is of no use to the engine. The stream port stays for the agent's own VM tests' harness.
+    let (Ok(control), Ok(streams), Ok(dial)) = (
         listen(CONTROL_PORT, "the engine"),
         listen(STREAM_PORT, "streams"),
+        listen(DIAL_PORT, "the dial port"),
     ) else {
         power_off();
     };
@@ -474,8 +481,7 @@ pub(crate) fn pid1() -> ExitCode {
         block_layers: true,
         control,
         streams,
-        // Without it the engine carries published ports by the other roads.
-        dial: listen(DIAL_PORT, "published ports").ok(),
+        dial: Some(dial),
         data: crate::linux::datadisk::mount_disk(),
         uplink,
     };

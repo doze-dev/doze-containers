@@ -9,7 +9,7 @@
 //! **What the kernel sees of a translated program is an arm64 process.** The translator is an arm64 program
 //! that reads the x86-64 one and makes arm64 system calls on its behalf, so the system-call filter of an
 //! x86-64 container is the arm64 one (`seccomp::Arch::host`), and so are its capabilities, device rules and
-//! cgroup. `NOTES.md` ("Other architectures: Rosetta") has the evidence.
+//! cgroup. `notes/HISTORY.md` ("Other architectures: Rosetta") has the evidence.
 
 /// The virtio-fs tag the host shares Rosetta under.
 pub const TAG: &str = "rosetta";

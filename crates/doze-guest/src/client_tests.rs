@@ -15,7 +15,7 @@ fn line<T: serde::Serialize>(value: &T) -> Vec<u8> {
 
 fn agents_hello() -> Vec<u8> {
     line(&Hello {
-        proto: 1,
+        proto: doze_containers_proto::GUEST_PROTO,
         peer: "agent".into(),
         version: "0".into(),
         stream: None,
@@ -73,7 +73,7 @@ fn answers_events_and_streams_are_sorted_out() {
             requests.read_line(&mut text).unwrap();
             text
         };
-        assert_eq!(next(), "{\"proto\":1,\"peer\":\"engine\"}\n");
+        assert_eq!(next(), "{\"proto\":2,\"peer\":\"engine\"}\n");
         control.write_all(&agents_hello()).unwrap();
         control.write_all(b"not a frame\n").unwrap();
         control

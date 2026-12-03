@@ -73,7 +73,9 @@ pub(crate) fn mount_file(file: &Path, at: &Path) -> Result<(), Fault> {
     if METHOD.load(Ordering::Relaxed) != LOOP {
         // Direct I/O: without it every page is held twice, once as the file's and once as EROFS's.
         // `DOZE_LAYERS_CACHED=1` reads the file through the host's page cache instead, for a measurement only.
-        let direct = std::env::var_os("DOZE_LAYERS_CACHED").is_none().then_some(c"directio");
+        let direct = std::env::var_os("DOZE_LAYERS_CACHED")
+            .is_none()
+            .then_some(c"directio");
         let mounted = match mount(file, at, "erofs", READ_ONLY, direct) {
             Err(Errno::INVAL) => mount(file, at, "erofs", READ_ONLY, None::<&std::ffi::CStr>),
             other => other,

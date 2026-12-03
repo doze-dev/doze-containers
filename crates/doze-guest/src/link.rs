@@ -93,7 +93,7 @@ pub fn dial_targets(
     targets
 }
 
-/// Whether a dial-port session's first line opens a stream session (`guest::STREAM_SESSIONS`): a hello with a
+/// Whether a dial-port session's first line opens a stream session (see `guest::PortDial`): a hello with a
 /// stream ticket, and not a `PortDial` line. If so, the ticket, or why it is refused (as [`stream_hello`]).
 #[must_use]
 pub fn stream_session(line: &[u8]) -> Option<Result<StreamTicket, Fault>> {
@@ -197,13 +197,19 @@ mod tests {
 
     #[test]
     fn a_dial_port_line_with_a_stream_hello_opens_a_stream_session() {
-        let line = br#"{"proto":1,"peer":"engine","stream":"x-0123"}"#;
+        let line = br#"{"proto":2,"peer":"engine","stream":"x-0123"}"#;
         assert_eq!(
             stream_session(line).unwrap().unwrap(),
             StreamTicket("x-0123".into())
         );
-        assert!(stream_session(br#"{"container":"c1","port":80}"#).is_none(), "a port's line");
-        assert!(stream_session(br#"{"proto":1,"peer":"engine"}"#).is_none(), "no ticket: not a stream");
+        assert!(
+            stream_session(br#"{"container":"c1","port":80}"#).is_none(),
+            "a port's line"
+        );
+        assert!(
+            stream_session(br#"{"proto":2,"peer":"engine"}"#).is_none(),
+            "no ticket: not a stream"
+        );
         let other = stream_session(br#"{"proto":9,"peer":"engine","stream":"x-1"}"#).unwrap();
         assert_eq!(other.unwrap_err().code, ErrorCode::Protocol);
         assert!(stream_session(b"not json").is_none());
@@ -212,26 +218,27 @@ mod tests {
     #[test]
     fn a_stream_opens_with_a_hello_that_carries_a_ticket() {
         assert_eq!(
-            hello(r#"{"proto":1,"peer":"engine","stream":"t1"}"#).unwrap(),
+            hello(r#"{"proto":2,"peer":"engine","stream":"t1"}"#).unwrap(),
             StreamTicket("t1".into())
         );
         let code = |text| hello(text).unwrap_err().code;
         assert_eq!(
-            code(r#"{"proto":1,"peer":"engine"}"#),
+            code(r#"{"proto":2,"peer":"engine"}"#),
             ErrorCode::Invalid,
             "no ticket"
         );
         assert_eq!(
-            code(r#"{"proto":2,"peer":"engine","stream":"t1"}"#),
-            ErrorCode::Protocol
+            code(r#"{"proto":1,"peer":"engine","stream":"t1"}"#),
+            ErrorCode::Protocol,
+            "an engine of guest protocol 1 is refused"
         );
         assert_eq!(
-            code(r#"{"proto":1,"peer":"engine","stream":"a b"}"#),
+            code(r#"{"proto":2,"peer":"engine","stream":"a b"}"#),
             ErrorCode::Invalid,
             "not a ticket"
         );
         assert_eq!(
-            code(r#"{"proto":1,"peer":"engine","stream":"../x"}"#),
+            code(r#"{"proto":2,"peer":"engine","stream":"../x"}"#),
             ErrorCode::Invalid
         );
         assert_eq!(
@@ -284,7 +291,13 @@ mod tests {
         assert_eq!(outbox.connect(), Vec::<Vec<u8>>::new());
     }
 
-    fn published(container: &str, host_ip: &str, ip: &str, port: u16, protocol: Protocol) -> Published {
+    fn published(
+        container: &str,
+        host_ip: &str,
+        ip: &str,
+        port: u16,
+        protocol: Protocol,
+    ) -> Published {
         Published {
             container: container.into(),
             host_ip: host_ip.parse().unwrap(),
@@ -307,7 +320,11 @@ mod tests {
         let targets = dial_targets(&policy);
         assert_eq!(targets.len(), 3);
         let at = |c: &str, p: u16| targets.get(&(c.to_owned(), p)).map(ToString::to_string);
-        assert_eq!(at("web", 80).as_deref(), Some("172.17.0.2"), "IPv4 first, in any order");
+        assert_eq!(
+            at("web", 80).as_deref(),
+            Some("172.17.0.2"),
+            "IPv4 first, in any order"
+        );
         assert_eq!(at("db", 5432).as_deref(), Some("172.17.0.3"));
         assert_eq!(at("v6", 81).as_deref(), Some("fd00::4"));
         assert_eq!(at("web", 53), None, "UDP is not dialled here");

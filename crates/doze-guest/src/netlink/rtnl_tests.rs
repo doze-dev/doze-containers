@@ -258,7 +258,9 @@ fn a_neighbour_is_replaced_whole_and_left_stale() {
     let stale = 4u16.to_ne_bytes();
     assert_eq!(
         &payload[..12],
-        &[2, 0, 0, 0, index[0], index[1], index[2], index[3], stale[0], stale[1], 0, 0]
+        &[
+            2, 0, 0, 0, index[0], index[1], index[2], index[3], stale[0], stale[1], 0, 0
+        ]
     );
     assert_eq!(
         attributes(&payload[12..]),
@@ -266,5 +268,8 @@ fn a_neighbour_is_replaced_whole_and_left_stale() {
     );
     let v6 = IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 2));
     let (_, _, _, payload) = one(&set_neighbour(1, 5, v6, mac));
-    assert_eq!((payload[0], attributes(&payload[12..])[0].1.len()), (10, 16));
+    assert_eq!(
+        (payload[0], attributes(&payload[12..])[0].1.len()),
+        (10, 16)
+    );
 }

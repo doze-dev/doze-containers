@@ -155,13 +155,18 @@ pub(crate) fn checksum(sources: &[Source]) -> String {
                 Kind::Dir => "d".to_owned(),
                 Kind::File => format!(
                     "f{}",
-                    node.data.as_ref().map(|d| Digest::of(d).to_string()).unwrap_or_default()
+                    node.data
+                        .as_ref()
+                        .map(|d| Digest::of(d).to_string())
+                        .unwrap_or_default()
                 ),
                 Kind::Symlink(t) | Kind::Hardlink(t) => format!("l{}", String::from_utf8_lossy(t)),
                 Kind::Char(a, b) | Kind::Block(a, b) => format!("c{a}.{b}"),
                 Kind::Fifo => "p".to_owned(),
             };
-            text.extend_from_slice(format!("\0{kind}\0{:o}\0{}\n", node.mode, node.size).as_bytes());
+            text.extend_from_slice(
+                format!("\0{kind}\0{:o}\0{}\n", node.mode, node.size).as_bytes(),
+            );
             if source.owners {
                 text.extend_from_slice(format!("{}:{}\n", node.uid, node.gid).as_bytes());
             }
@@ -194,7 +199,13 @@ pub(crate) struct Placement<'a> {
 
 pub(crate) type Planned = BTreeMap<Vec<u8>, Node>;
 
-fn place(placement: &Placement<'_>, source: &Source, base: &[u8], into_dir: bool, out: &mut Planned) {
+fn place(
+    placement: &Placement<'_>,
+    source: &Source,
+    base: &[u8],
+    into_dir: bool,
+    out: &mut Planned,
+) {
     let owned = |node: &Node| {
         let mut node = node.clone();
         if !source.archive {
@@ -212,7 +223,11 @@ fn place(placement: &Placement<'_>, source: &Source, base: &[u8], into_dir: bool
         for (rel, node) in &source.items {
             if rel.is_empty() {
                 if !placement.target.is_dir(base) && !base.is_empty() {
-                    let node = if source.archive { made_dir(placement) } else { owned(node) };
+                    let node = if source.archive {
+                        made_dir(placement)
+                    } else {
+                        owned(node)
+                    };
                     out.insert(base.to_vec(), node);
                 }
                 continue;
@@ -221,7 +236,11 @@ fn place(placement: &Placement<'_>, source: &Source, base: &[u8], into_dir: bool
         }
         return;
     }
-    let path = if into_dir { join(base, &source.name) } else { base.to_vec() };
+    let path = if into_dir {
+        join(base, &source.name)
+    } else {
+        base.to_vec()
+    };
     if let Some((_, node)) = source.items.first() {
         out.insert(path, owned(node));
     }
@@ -248,7 +267,8 @@ pub(crate) fn fill_parents(placement: &Placement<'_>, planned: &mut Planned) -> 
         let mut at = path.as_slice();
         loop {
             let (parent, _) = split_last(at);
-            if parent.is_empty() || planned.contains_key(parent) || placement.target.is_dir(parent) {
+            if parent.is_empty() || planned.contains_key(parent) || placement.target.is_dir(parent)
+            {
                 break;
             }
             if placement.target.get(parent).is_some() {
@@ -271,8 +291,13 @@ pub(crate) fn fill_parents(placement: &Placement<'_>, planned: &mut Planned) -> 
 ///
 /// # Errors
 /// Moby's words for more than one source and a destination that is not a directory, and for a path in the way.
-pub(crate) fn plan(placement: &Placement<'_>, sources: &[Source], keyword: &str) -> Result<Planned, String> {
-    let slash = placement.dest.ends_with('/') || placement.dest.ends_with("/.") || placement.dest == ".";
+pub(crate) fn plan(
+    placement: &Placement<'_>,
+    sources: &[Source],
+    keyword: &str,
+) -> Result<Planned, String> {
+    let slash =
+        placement.dest.ends_with('/') || placement.dest.ends_with("/.") || placement.dest == ".";
     if sources.len() > 1 && !slash {
         return Err(format!(
             "When using {keyword} with more than one source file, the destination must be a directory and end with a /"
@@ -312,7 +337,8 @@ pub(crate) fn tar(planned: &Planned) -> Result<Vec<u8>, String> {
         match &node.kind {
             Kind::Dir => {
                 header.set_entry_type(tar::EntryType::Directory);
-                out.append_data(&mut header, format!("{name}/"), std::io::empty()).map_err(io)?;
+                out.append_data(&mut header, format!("{name}/"), std::io::empty())
+                    .map_err(io)?;
             }
             Kind::Symlink(target) => {
                 header.set_entry_type(tar::EntryType::Symlink);
@@ -324,7 +350,8 @@ pub(crate) fn tar(planned: &Planned) -> Result<Vec<u8>, String> {
                 let data = node.data.as_ref().unwrap_or(&empty);
                 header.set_entry_type(tar::EntryType::Regular);
                 header.set_size(data.len() as u64);
-                out.append_data(&mut header, &name, data.as_slice()).map_err(io)?;
+                out.append_data(&mut header, &name, data.as_slice())
+                    .map_err(io)?;
             }
             Kind::Char(major, minor) | Kind::Block(major, minor) => {
                 header.set_entry_type(if matches!(node.kind, Kind::Char(..)) {
@@ -334,11 +361,13 @@ pub(crate) fn tar(planned: &Planned) -> Result<Vec<u8>, String> {
                 });
                 header.set_device_major(*major).map_err(io)?;
                 header.set_device_minor(*minor).map_err(io)?;
-                out.append_data(&mut header, &name, std::io::empty()).map_err(io)?;
+                out.append_data(&mut header, &name, std::io::empty())
+                    .map_err(io)?;
             }
             Kind::Fifo => {
                 header.set_entry_type(tar::EntryType::Fifo);
-                out.append_data(&mut header, &name, std::io::empty()).map_err(io)?;
+                out.append_data(&mut header, &name, std::io::empty())
+                    .map_err(io)?;
             }
         }
     }

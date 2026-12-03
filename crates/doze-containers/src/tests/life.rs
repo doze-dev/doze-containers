@@ -378,16 +378,25 @@ fn engine_stop_after_the_daemon_exited_idle_stops_the_vm_it_left_warm() {
         crate::agent::Agent::close(&*engine.agent().unwrap());
         drop(engine);
         let state = world.state.lock().unwrap();
-        assert!(state.vm_up && state.deadline.is_some(), "a warm VM with its deadline");
+        assert!(
+            state.vm_up && state.deadline.is_some(),
+            "a warm VM with its deadline"
+        );
     };
     leave(engine);
     // The stop before `resume` has run.
     let engine = crate::testkit::engine(&fs.process_restart(), &world, config());
     engine.stop_engine().unwrap();
-    assert!(!world.state.lock().unwrap().vm_up, "the VM left warm is stopped");
+    assert!(
+        !world.state.lock().unwrap().vm_up,
+        "the VM left warm is stopped"
+    );
     engine.resume();
     let state = world.state.lock().unwrap();
-    assert!(!state.vm_up && state.boots == 1, "and not booted again by `resume`");
+    assert!(
+        !state.vm_up && state.boots == 1,
+        "and not booted again by `resume`"
+    );
     drop(state);
     // Again, with `resume` under way at the same time as the stop.
     engine.agent().unwrap();
@@ -595,7 +604,10 @@ fn an_exec_that_just_ended_is_still_known_among_hundreds() {
 #[test]
 fn a_request_waits_until_the_engine_has_taken_up_what_the_last_daemon_left() {
     use std::io::{Read, Write};
-    let (fs, world) = (doze_fs::sim::SimFs::new(), std::sync::Arc::new(crate::testkit::World::default()));
+    let (fs, world) = (
+        doze_fs::sim::SimFs::new(),
+        std::sync::Arc::new(crate::testkit::World::default()),
+    );
     let engine = crate::testkit::engine(&fs, &world, crate::testkit::config());
     engine.hold_until_resumed();
     let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
@@ -607,11 +619,18 @@ fn a_request_waits_until_the_engine_has_taken_up_what_the_last_daemon_left() {
         .set_read_timeout(Some(std::time::Duration::from_millis(300)))
         .unwrap();
     let mut buffer = [0u8; 256];
-    assert!(client.read(&mut buffer).is_err(), "answered before the engine resumed");
+    assert!(
+        client.read(&mut buffer).is_err(),
+        "answered before the engine resumed"
+    );
     engine.resume();
     client
         .set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .unwrap();
     let n = client.read(&mut buffer).unwrap();
-    assert!(buffer[..n].starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&buffer[..n]));
+    assert!(
+        buffer[..n].starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&buffer[..n])
+    );
 }

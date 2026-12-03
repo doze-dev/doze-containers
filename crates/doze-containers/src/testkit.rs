@@ -341,7 +341,6 @@ impl FakeAgent {
 impl FakeAgent {
     /// A stream as the stream port gives it: the engine's end of a pair, the world holding the guest's.
     fn open_raw(&self, ticket: &StreamTicket) -> Result<UnixStream, Fault> {
-
         let (ours, theirs) =
             UnixStream::pair().map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
         if ticket.0.starts_with("d-") && ticket.0.contains("-u") {
@@ -446,7 +445,8 @@ impl Agent for FakeAgent {
                 held.exited = None;
                 if state.ends_racing {
                     let world = Arc::clone(&self.0);
-                    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                    static NEXT: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(1);
                     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let after = Duration::from_micros(n.wrapping_mul(7_919) % 300);
                     let container = container.clone();
@@ -584,7 +584,9 @@ impl Agent for FakeAgent {
             let _ = doze_guest::session::relay(&wire, &[], &raw);
             world.state.lock().unwrap().wires.push(wire);
         });
-        Ok(Box::new(crate::framed::Framed::over(engine_end, None).map_err(fail)?))
+        Ok(Box::new(
+            crate::framed::Framed::over(engine_end, None).map_err(fail)?,
+        ))
     }
 
     fn capabilities(&self) -> Capabilities {

@@ -94,44 +94,45 @@ impl<F: Fs> Engine<F> {
         let began = std::time::Instant::now();
         let via = Via(&*self.transport);
         let mut puller = Puller::new(&via, self.blobs()).with_tap(&streams);
-        let pulled = puller.pull_parallel(
-            &parsed,
-            &platform,
-            self.config.pull_workers,
-            &mut |step| match step {
-                Progress::Resolved { layers, bytes } => {
-                    progress(PullEvent::Resolved { layers, bytes })
-                }
-                Progress::Cached(digest) => {
-                    progress(PullEvent::Layer {
-                        digest: digest.clone(),
-                        state: "cached",
-                        bytes: 0,
-                    });
-                    converter.layer(&digest, progress);
-                }
-                Progress::Fetching(digest, bytes) => progress(PullEvent::Layer {
-                    digest,
-                    state: "fetching",
-                    bytes,
-                }),
-                Progress::Fetched(digest) => {
-                    progress(PullEvent::Layer {
-                        digest: digest.clone(),
-                        state: "fetched",
-                        bytes: 0,
-                    });
-                    let converting = std::time::Instant::now();
-                    converter.layer(&digest, progress);
-                    if crate::util::tracing() {
-                        crate::util::trace(
-                            format_args!("pull fetched and converted {}", digest.hex().get(..12).unwrap_or_default()),
-                            converting,
-                        );
+        let pulled =
+            puller.pull_parallel(&parsed, &platform, self.config.pull_workers, &mut |step| {
+                match step {
+                    Progress::Resolved { layers, bytes } => {
+                        progress(PullEvent::Resolved { layers, bytes })
+                    }
+                    Progress::Cached(digest) => {
+                        progress(PullEvent::Layer {
+                            digest: digest.clone(),
+                            state: "cached",
+                            bytes: 0,
+                        });
+                        converter.layer(&digest, progress);
+                    }
+                    Progress::Fetching(digest, bytes) => progress(PullEvent::Layer {
+                        digest,
+                        state: "fetching",
+                        bytes,
+                    }),
+                    Progress::Fetched(digest) => {
+                        progress(PullEvent::Layer {
+                            digest: digest.clone(),
+                            state: "fetched",
+                            bytes: 0,
+                        });
+                        let converting = std::time::Instant::now();
+                        converter.layer(&digest, progress);
+                        if crate::util::tracing() {
+                            crate::util::trace(
+                                format_args!(
+                                    "pull fetched and converted {}",
+                                    digest.hex().get(..12).unwrap_or_default()
+                                ),
+                                converting,
+                            );
+                        }
                     }
                 }
-            },
-        );
+            });
         let pulled = pulled.map_err(|e| pull_fault(&e))?;
         self.log_pull(reference, began, &converter);
         if let Some(why) = converter.failed {
@@ -152,7 +153,11 @@ impl<F: Fs> Engine<F> {
 
     /// What converts a pull's largest layer while it downloads.
     fn streams(&self) -> super::convert::Streams<F> {
-        super::convert::Streams::new(self.fs.clone(), self.config.layers(), self.config.stream_min_bytes)
+        super::convert::Streams::new(
+            self.fs.clone(),
+            self.config.layers(),
+            self.config.stream_min_bytes,
+        )
     }
 
     /// A converter that knows which layers were converted before.

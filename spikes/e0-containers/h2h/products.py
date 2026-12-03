@@ -100,21 +100,17 @@ class Doze(Product):
         return e
 
     def prepare(self, refresh_assets=False):
-        """Our copy of the assets. --refresh-assets takes the current ones: kernel and helper from engine/out/assets,
-        the agent from whichever of engine/out/initramfs.cpio and engine/out/assets/initramfs.cpio is newer, then the
-        helper is rebuilt into our copy by crates/doze-containers/vmm/build.sh if vmm.swift is newer than it."""
+        """Our copy of the assets. --refresh-assets takes the newest set `cargo xtask containers-assets` built
+        (target/containers-assets/*/, the one with the newest manifest.json), manifest included."""
         os.makedirs(self.data, exist_ok=True)
-        out = os.path.join(H, "..", "engine", "out")
-        src = os.path.join(out, "assets")
+        sets = glob.glob(os.path.join(REPO, "target", "containers-assets", "*", "manifest.json"))
         if refresh_assets or not os.path.exists(os.path.join(self.assets, "doze-vmm")):
+            if not sets:
+                raise SystemExit("no asset set: cargo xtask containers-assets")
+            src = os.path.dirname(max(sets, key=os.path.getmtime))
             os.makedirs(self.assets, exist_ok=True)
-            for f in ("doze-vmm", "Image"):
+            for f in ("doze-vmm", "Image", "initramfs.cpio", "manifest.json"):
                 shutil.copy2(os.path.join(src, f), os.path.join(self.assets, f))
-            agents = [x for x in (os.path.join(out, "initramfs.cpio"), os.path.join(src, "initramfs.cpio")) if os.path.exists(x)]
-            shutil.copy2(max(agents, key=os.path.getmtime), os.path.join(self.assets, "initramfs.cpio"))
-            rc, o, e, _ = run(["sh", os.path.join(REPO, "crates", "doze-containers", "vmm", "build.sh"), self.assets], nice=10)
-            if rc != 0:
-                raise SystemExit("building the helper failed: " + (e or o)[-300:])
         if not os.path.exists(self.dzc):
             raise SystemExit(f"{self.dzc} missing: cargo build --release -p doze-containers --target-dir target-h2h -j 4")
 

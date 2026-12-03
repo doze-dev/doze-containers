@@ -10,7 +10,7 @@ publish.workspace = true
 
 # The workspace table forbids `unsafe`, and a forbidden lint cannot be relaxed per crate, so this crate repeats the
 # table with `unsafe_code = "deny"`, as doze-os does. Every unsafe block is in `src/sys/`, allowed there block by
-# block with a SAFETY line; NOTES.md lists them all. Keep the rest in step with the workspace table.
+# block with a SAFETY line; notes/HISTORY.md lists them all. Keep the rest in step with the workspace table.
 [lints.rust]
 unsafe_code = "deny"
 missing_debug_implementations = "warn"

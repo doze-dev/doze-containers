@@ -1,51 +1,4 @@
-//! Ring (c): the agent as process 1 of a real VM, on our kernel, driven through the guest protocol.
-//!
-//! ```text
-//! spikes/e0-containers/guest-boot/build.sh
-//! cargo run -p doze-guest --example vmtest -- all      # every scenario
-//! cargo run -p doze-guest --example vmtest -- bench    # the timings, 10 runs each
-//! DOZE_SH='id; mount' cargo run -p doze-guest --example vmtest -- sh   # a script in an alpine container
-//! ```
-//!
-//! It starts `guest-boot/out/boot` (Virtualization.framework), whose standard input and output are the guest's
-//! control console, and speaks to the agent with [`doze_guest::client::Client`]. The layer images are the EROFS
-//! files `doze-oci` made (`DOZE_LAYERS`, one directory per image); the specs come from each image's real config
-//! through `doze_runspec::resolve`.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    missing_docs
-)]
-// WHY: each scenario is one scripted session with a VM, read top to bottom.
-#![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
-
-mod agentasks;
-mod bench;
-mod binds;
-mod boundary;
-mod cuts;
-mod dialport;
-mod dialsoak;
-mod diskfull;
-mod engineops;
-mod lifecycle;
-mod net;
-mod netbench;
-mod netmore;
-mod netnames;
-mod netsec;
-mod netudp;
-mod pgvolume;
-mod rosetta;
-mod rosettabench;
-mod scenarios;
-mod servers;
-mod streamsession;
-mod transport;
-mod ttyexec;
-mod volumes;
+//! The harness: the VM, the images, the requests every scenario shares (Unix only: it runs on the Mac).
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -73,7 +26,7 @@ pub fn repo() -> PathBuf {
         .unwrap()
 }
 
-fn layers_dir() -> PathBuf {
+pub(crate) fn layers_dir() -> PathBuf {
     std::env::var_os("DOZE_LAYERS").map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from("/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/real")
     })
@@ -479,10 +432,10 @@ pub fn shell(script: &str) -> ContainerRequest {
     }
 }
 
-fn main() {
+pub(crate) fn main() {
     let what = std::env::args().nth(1).unwrap_or_else(|| "all".to_owned());
     match what.as_str() {
-        "bench" => bench::run(),
-        name => scenarios::run(name),
+        "bench" => crate::bench::run(),
+        name => crate::scenarios::run(name),
     }
 }

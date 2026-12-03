@@ -320,7 +320,11 @@ fn half_closes_seen_at_once(rounds: usize) -> std::time::Duration {
         .collect();
     // Each thread's every wait is bounded (the end within 5 s, its writer within `PATIENCE`); the stress form
     // runs longer than `PATIENCE` in all, so these joins are not given that bound.
-    threads.into_iter().map(|t| t.join().unwrap()).max().unwrap()
+    threads
+        .into_iter()
+        .map(|t| t.join().unwrap())
+        .max()
+        .unwrap()
 }
 
 #[test]

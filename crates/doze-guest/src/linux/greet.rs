@@ -74,10 +74,6 @@ pub(crate) fn greeting(
     if layout.data.is_some() {
         capabilities.features.push("data-disk".to_owned());
     }
-    // The dial port carries stream sessions; an engine that finds no dial port uses the stream port.
-    capabilities
-        .features
-        .push(doze_containers_proto::guest::STREAM_SESSIONS.to_owned());
     let kernel = grounded
         .and_then(|()| probe::check(&capabilities, block_layers))
         .err();

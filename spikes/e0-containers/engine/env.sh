@@ -11,6 +11,9 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 export DOZE_CONTAINERS_DATA="${DOZE_CONTAINERS_DATA:-$HOME/.doze-engine-dev/data}"
 export DOZE_CONTAINERS_RUN="${DOZE_CONTAINERS_RUN:-/tmp/dze-$(id -u)}"
-export DOZE_CONTAINERS_ASSETS="${DOZE_CONTAINERS_ASSETS:-$here/out/assets}"
+# The newest asset set `cargo xtask containers-assets` built in this tree (each set is its own directory, with a
+# manifest the daemon checks), unless DOZE_CONTAINERS_ASSETS names one.
+newest=$(ls -td "$repo"/target/containers-assets/*/manifest.json 2>/dev/null | head -1)
+export DOZE_CONTAINERS_ASSETS="${DOZE_CONTAINERS_ASSETS:-${newest%/manifest.json}}"
 export DZC="${DZC:-$repo/target/release/dzc}"
 export DOZE_DOCKER_HOST="unix://$DOZE_CONTAINERS_RUN/docker.sock"

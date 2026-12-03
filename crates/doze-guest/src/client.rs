@@ -143,7 +143,7 @@ fn gone(what: &str, why: impl std::fmt::Display) -> Fault {
 /// sometimes does not wake a read asleep on a Unix socket when the other end shuts down its writing side
 /// straight after writing: the end of the stream is there for the next read, but the sleeper is not told. A
 /// read that gives up every so often and tries again cannot hang on that. (`spikes/e0-containers/guest-boot/
-/// eof-wakeup.c` shows the fault with nothing of ours; NOTES.md, "The stall".)
+/// eof-wakeup.c` shows the fault with nothing of ours; notes/HISTORY.md, "The stall".)
 pub(crate) const LOOK_AGAIN: Duration = Duration::from_millis(250);
 
 /// Whether a read failed only because its time was up or a signal came: the caller reads again.

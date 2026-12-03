@@ -32,7 +32,9 @@ fn mount(text: &str) -> Step<Option<Mount>> {
         .or_else(|| fields.get("dst"))
         .or_else(|| fields.get("destination"))
         .cloned();
-    let required = fields.get("required").is_some_and(|r| r == "true" || r == "1");
+    let required = fields
+        .get("required")
+        .is_some_and(|r| r == "true" || r == "1");
     match kind {
         "cache" | "tmpfs" => {
             let Some(target) = target else {
@@ -101,7 +103,9 @@ impl Output<'_> {
                 text
             };
             if !self.quiet {
-                let _ = self.out.write_all(&ProgressMessage::stream(&text).to_line());
+                let _ = self
+                    .out
+                    .write_all(&ProgressMessage::stream(&text).to_line());
                 let _ = self.out.flush();
             }
         }
@@ -121,7 +125,13 @@ impl Write for Output<'_> {
 }
 
 impl<F: Fs> Builder<'_, F> {
-    fn request_for(&self, stage: &Stage, argv: Vec<String>, mounts: &[String], network: Option<&str>) -> Step<ContainerRequest> {
+    fn request_for(
+        &self,
+        stage: &Stage,
+        argv: Vec<String>,
+        mounts: &[String],
+        network: Option<&str>,
+    ) -> Step<ContainerRequest> {
         let mut env = stage.arg_env();
         for name in BUILTIN_ARGS {
             if let Some(Some(value)) = self.request.build_args.get(*name)
@@ -157,7 +167,13 @@ impl<F: Fs> Builder<'_, F> {
     }
 
     /// RUN.
-    pub(crate) fn run(&mut self, stage: &mut Stage, form: &Form, mounts: &[String], network: Option<&str>) -> Step<()> {
+    pub(crate) fn run(
+        &mut self,
+        stage: &mut Stage,
+        form: &Form,
+        mounts: &[String],
+        network: Option<&str>,
+    ) -> Step<()> {
         let argv = super::steps::argv(stage, form);
         let saved = saved_command(stage, &argv);
         let extra = format!("mounts={mounts:?};network={network:?}");
@@ -196,7 +212,10 @@ impl<F: Fs> Builder<'_, F> {
                 let _ = self.engine.remove(&id, true, true);
             }
             return Err(Failure {
-                message: format!("The command '{}' returned a non-zero code: {code}", argv.join(" ")),
+                message: format!(
+                    "The command '{}' returned a non-zero code: {code}",
+                    argv.join(" ")
+                ),
                 code: Some(i64::from(code)),
             });
         }
@@ -213,7 +232,10 @@ impl<F: Fs> Builder<'_, F> {
         self.commit(stage, config, layer.as_deref(), &saved, &key)?;
         if self.request.rm || self.request.force_rm {
             let _ = self.engine.remove(&id, true, true);
-            self.arrow(&format!("Removed intermediate container {}", id.get(..12).unwrap_or(&id)));
+            self.arrow(&format!(
+                "Removed intermediate container {}",
+                id.get(..12).unwrap_or(&id)
+            ));
         }
         Ok(())
     }
@@ -256,7 +278,9 @@ impl<F: Fs> Builder<'_, F> {
 
 impl std::fmt::Debug for Output<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Output").field("pending", &self.pending.len()).finish()
+        f.debug_struct("Output")
+            .field("pending", &self.pending.len())
+            .finish()
     }
 }
 
@@ -267,8 +291,13 @@ mod tests {
 
     #[test]
     fn mounts_beyond_moby() {
-        assert!(matches!(mount("type=cache,target=/var/cache/apk").unwrap(), Some(Mount::Tmpfs { target, .. }) if target == "/var/cache/apk"));
-        assert!(matches!(mount("type=tmpfs,dst=/t").unwrap(), Some(Mount::Tmpfs { .. })));
+        assert!(
+            matches!(mount("type=cache,target=/var/cache/apk").unwrap(), Some(Mount::Tmpfs { target, .. }) if target == "/var/cache/apk")
+        );
+        assert!(matches!(
+            mount("type=tmpfs,dst=/t").unwrap(),
+            Some(Mount::Tmpfs { .. })
+        ));
         assert!(mount("type=secret,id=tok").unwrap().is_none());
         assert!(mount("type=secret,id=tok,required=true").is_err());
         assert!(mount("type=bind,source=x,target=/x").is_err());

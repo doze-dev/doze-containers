@@ -1,6 +1,6 @@
 //! Every `unsafe` block of the crate. Nothing here decides anything: each function is one system call (or the few
 //! that cannot be separated) that `rustix` has no safe form of, with the reason it is sound written on the block.
-//! `NOTES.md` lists them. The rest of the crate is safe code that calls these.
+//! `notes/HISTORY.md` lists them. The rest of the crate is safe code that calls these.
 
 mod filters;
 mod host;

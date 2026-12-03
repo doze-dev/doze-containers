@@ -113,7 +113,11 @@ mod tests {
         ]);
         let mut tree = read(&body).unwrap();
         assert_eq!(dockerfile(&tree, None).unwrap(), "FROM a\n");
-        assert!(dockerfile(&tree, Some("other")).unwrap_err().contains("Cannot locate"));
+        assert!(
+            dockerfile(&tree, Some("other"))
+                .unwrap_err()
+                .contains("Cannot locate")
+        );
         apply_ignore(&mut tree);
         assert!(tree.get(b"x.log").is_none());
         assert!(tree.get(b"secret/key").is_none());
@@ -126,6 +130,9 @@ mod tests {
         assert_eq!(dockerfile(&tree, None).unwrap(), "FROM b\n");
         let tree = read(b"FROM c\nRUN true\n").unwrap();
         assert_eq!(dockerfile(&tree, None).unwrap(), "FROM c\nRUN true\n");
-        assert!(read(&[0u8, 1, 2, 3, 0, 9]).is_err() || read(&[0u8, 1, 2, 3, 0, 9]).unwrap().nodes.is_empty());
+        assert!(
+            read(&[0u8, 1, 2, 3, 0, 9]).is_err()
+                || read(&[0u8, 1, 2, 3, 0, 9]).unwrap().nodes.is_empty()
+        );
     }
 }

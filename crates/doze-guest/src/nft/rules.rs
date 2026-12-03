@@ -330,7 +330,7 @@ fn host_forward(policy: &Policy) -> Vec<Rule> {
 
 /// The firewall of an agent on a real Linux host (the module's documentation, "On a Linux host"): table
 /// [`HOST_TABLE`], the same guard, an input chain that drops only what an internal network sends, the forward
-/// chain of [`host_forward`] with policy accept, and masquerade for whatever leaves a network by anything but its
+/// chain of `host_forward` with policy accept, and masquerade for whatever leaves a network by anything but its
 /// own bridge. No published port is translated.
 #[must_use]
 pub fn ruleset_host(policy: &Policy, uplink: &Uplink) -> Ruleset {

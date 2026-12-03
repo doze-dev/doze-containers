@@ -286,7 +286,7 @@ fn appeared(device: &std::path::Path, name: Option<&str>) -> bool {
 }
 
 /// How far ahead the kernel reads a file of a share that is being read in order, in kB. The default of 128
-/// gave about 1 GB/s reading 1 GiB through a share; 4096 gave about 2.4 GB/s (NOTES.md, "Bind mounts from
+/// gave about 1 GB/s reading 1 GiB through a share; 4096 gave about 2.4 GB/s (notes/HISTORY.md, "Bind mounts from
 /// the host").
 const READ_AHEAD_KB: &str = "4096";
 

@@ -53,7 +53,9 @@ impl Cache {
 
     /// Notes the image a step made. A failure to write loses only the cache entry.
     pub(crate) fn put<F: Fs>(&mut self, fs: &F, key: &str, image: &Digest) {
-        let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = WRITING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut steps = load(fs, &self.path);
         steps.insert(key.to_owned(), image.to_string());
         if let Ok(text) = serde_json::to_vec(&steps) {
@@ -65,7 +67,9 @@ impl Cache {
 
 /// Takes out the entries that name one of `images` (config digests): their images were deleted.
 pub(crate) fn forget<F: Fs>(fs: &F, state: &Path, images: &[String]) {
-    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = state.join("build-cache.json");
     let mut steps = load(fs, &path);
     let before = steps.len();
@@ -79,7 +83,9 @@ pub(crate) fn forget<F: Fs>(fs: &F, state: &Path, images: &[String]) {
 
 /// Takes every entry out.
 pub(crate) fn forget_all<F: Fs>(fs: &F, state: &Path) {
-    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let _ = crate::state::write_soft(fs, &state.join("build-cache.json"), b"{}");
 }
 
@@ -96,7 +102,10 @@ mod tests {
         assert_eq!(k, key(Some(&a), "/bin/sh -c #(nop)  ENV A=1", ""));
         assert_ne!(k, key(Some(&b), "/bin/sh -c #(nop)  ENV A=1", ""));
         assert_ne!(k, key(Some(&a), "/bin/sh -c #(nop)  ENV A=2", ""));
-        assert_ne!(k, key(Some(&a), "/bin/sh -c #(nop)  ENV A=1", "network=none"));
+        assert_ne!(
+            k,
+            key(Some(&a), "/bin/sh -c #(nop)  ENV A=1", "network=none")
+        );
         assert_ne!(k, key(None, "/bin/sh -c #(nop)  ENV A=1", ""));
         assert_eq!(k.len(), 64);
     }

@@ -2,20 +2,22 @@
 
 The engine on Linux has no VM: `doze-containersd` starts the agent (`doze-guest --host`) on the host's kernel as a
 root child, and containers run on the host. The design and how each piece of the VM maps is in
-`crates/doze-containers/NOTES.md` ("Linux host"); the results are below and in `docs/port/containers/STATUS.md`.
+`crates/doze-containers/ARCHITECTURE.md` and `crates/doze-containers/notes/HISTORY.md` ("Linux host"); the results are below and in `docs/port/containers/STATUS.md`.
 
 ## Build (on the Mac, or any machine with rustup)
 
 ```sh
 rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
-CLANG=/usr/bin/clang LLVM_AR=$(command -v llvm-ar) spikes/e0-containers/linux/build.sh          # both arches
-# -> spikes/e0-containers/linux/out/doze-containers-linux-{aarch64,x86_64}.tar.gz
+LLVM_AR=$(command -v llvm-ar) cargo xtask containers-assets --only kernel,agent,helper --linux   # both arches
+# -> target/containers-assets/<version>-<commit>/doze-containers-linux-{aarch64,x86_64}.tar.gz (with the VM's set)
 ```
 
 Static binaries (musl, linked by rust-lld): `doze-containersd`, `dzc`, `doze-guest`, about 4.6 MB (aarch64) and
 5.0 MB (x86_64) per tarball. The one C dependency (ring, under rustls) is compiled by clang as freestanding code
 (`RING_CORE_NOSTDLIBINC`), so no musl C toolchain is needed; an LLVM `ar` is (`llvm-ar`, e.g. from a Swift or LLVM
-toolchain). Set `CARGO_JOBS` and `DOZE_LINUX_TARGET_DIR` (default `target-linux`) as wanted.
+toolchain). `-j N` sets cargo's jobs; the builds go to `target/containers-assets/cargo-linux`. Each tarball holds a
+`manifest.json` (commit, guest protocol, each binary's size and sha256) that `install.sh` installs beside the
+binaries and the daemon checks at start. The install files are in `crates/doze-containers/assets/linux/`.
 
 ## Install, use, uninstall (on the Linux host, as root)
 
@@ -82,7 +84,7 @@ s2, idle). `reinstall.sh` installs a new build in a VM (as root). Everything bel
 4.8 GB): `~/.lima/dzlin-*`, arm64, vz, 4 CPUs, 4 GiB, Rosetta on, containerd off. In each: `docker.io`,
 `docker-compose-v2`, `docker-buildx` (29.1.3 / 2.40.3 / 0.30.1), `python3`, `nftables`, `iptables`, `socat`, `jq`,
 `strace`. The distro's dockerd is installed and disabled (`systemctl start docker.socket docker.service` for the
-oracle; stop it again afterwards). Doze is installed from `out/` (`reinstall.sh`). Kiri 0.2.2's Linux engine is in
+oracle; stop it again afterwards). Doze is installed from the newest tarball under `target/containers-assets/` (`reinstall.sh`). Kiri 0.2.2's Linux engine is in
 `/opt/kiri-h2h` (built from the v0.2.2 tag by `target-kiri-linux/build.sh`; the official `kiri-lite` debs, checked
 against the release's SHA256SUMS, are in `target-kiri-linux/release-v0.2.2/`). The harness copy is in
 `~/e0` (h2h, engine, s2, idle). Start a VM with `limactl start dzlin-new`; run only one at a time, at most one
@@ -157,11 +159,11 @@ change, Fedora, a real x86-64 Linux host, WSL itself.
 
 ## Results (3 Dec): fourth session
 
-Built from ffbd92ebb plus the fourth session's fixes (`crates/doze-containers/NOTES.md`, "Linux host, fourth
+Built from ffbd92ebb plus the fourth session's fixes (`crates/doze-containers/notes/HISTORY.md`, "Linux host, fourth
 session"). Both kernels' head-to-heads are in `h2h/results/linux-7.0-final` (all three products, n = 10,
 `--idle-short`) and `h2h/results/linux-6.8` (Doze's and Kiri's sections 4 and 9 and Doze's 8 measured again,
 dockerd's 2-9 added). The harness has a second request row, from 8 client processes: the 8-thread row is held by
-the client's interpreter lock (NOTES).
+the client's interpreter lock (notes/HISTORY.md).
 
 | | kernel 7.0 | kernel 6.8 |
 |---|---|---|
@@ -177,10 +179,10 @@ Fedora 44 (`dzlin-fedora`, kernel 6.19, btrfs, SELinux enforcing): doctor all ok
 pass, 1 n/a; differential against moby-engine 52 of 54 (plus SELinux labels: Moby's containers are `container_t`,
 ours unlabelled); exec stress 0 wrong, 0 hung; ports stress 12.6-14.0k req/s flat; scenarios 31 pass; ports.sh all
 pass. Every pull failed until `install.sh` labelled the binaries `bin_t` (systemd ran the daemon as `init_t`,
-denied `name_connect` to port 443); details in the NOTES.
+denied `name_connect` to port 443); details in `crates/doze-containers/notes/HISTORY.md`.
 
 Rows behind Kiri, both kernels: memory of the engine's processes (daemon about 6.4 MB PSS against 3.9, agent 2.0
 against 0.7-1.3), ping by name (0.14 against 0.11 ms), postgres's first run after a pull against Kiri warm, the
 engine's part of a cold service start (the whole row ours); on 7.0 also the warm start's engine part (the whole row
 equal), 1 GiB through a port (18.1 against 19.8 GB/s) and container-to-container TCP (6.2 against 6.6 GB/s); on 6.8
-the 8-thread request row and disk (convert at pull against Kiri's unpack at first run). Causes in the NOTES.
+the 8-thread request row and disk (convert at pull against Kiri's unpack at first run). Causes in `crates/doze-containers/notes/HISTORY.md`.

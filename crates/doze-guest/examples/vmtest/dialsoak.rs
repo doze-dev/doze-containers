@@ -177,7 +177,7 @@ fn diagnose(vm: &Vm) {
     let probe = UnixStream::connect(vm.sockets.join("streams.sock")).and_then(|mut conn| {
         conn.set_read_timeout(Some(Duration::from_secs(10)))?;
         conn.write_all(
-            b"{\"proto\":1,\"peer\":\"engine\",\"version\":\"\",\"stream\":\"nosuch\"}\n",
+            b"{\"proto\":2,\"peer\":\"engine\",\"version\":\"\",\"stream\":\"nosuch\"}\n",
         )?;
         let mut answer = [0u8; 200];
         let read = conn.read(&mut answer)?;

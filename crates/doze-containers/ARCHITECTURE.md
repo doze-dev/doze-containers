@@ -1,0 +1,335 @@
+# Doze Containers: the architecture
+
+The engine as it is built: what runs, how the parts talk, where data lives, and what was measured. The reasons
+for each major choice are in [docs/port/containers/decisions/](../../docs/port/containers/decisions/README.md);
+what is built and checked is in [docs/port/containers/STATUS.md](../../docs/port/containers/STATUS.md); the dated
+working notes it was built from are in [notes/HISTORY.md](notes/HISTORY.md) and
+[../doze-guest/notes/HISTORY.md](../doze-guest/notes/HISTORY.md). `RUN` is the run directory (`--run`), `DATA` the
+data directory (`--data`).
+
+The engine is standalone. Nothing outside the containers crates depends on it, and it is not wired into the doze
+CLI, the doze daemon, the app or doze-aws. No Docker engine, containerd or runc is involved.
+
+## Processes
+
+| Process | What it is | Lives |
+|---|---|---|
+| `doze-containersd` | The engine. State, blob store, image pulls and conversion, logs, timers, the sleep and wake policy, the control protocol and the Docker Engine API. Threads and blocking I/O, no async runtime | Started by the first client (`dzc`) or by socket activation (`--inherit` takes the listening socket on standard input). Exits after 30 s idle (`--idle-exit-secs`), but stays while any port is published |
+| `doze-vmm` (macOS only) | A Swift helper that owns one VM through Virtualization.framework (`vmm/vmm.swift`). Holds `RUN/vmm.lock` while it lives | Outlives the daemon. A daemon that exits hands it the VM's sleep deadline; at the deadline the helper asks the agent to shut down. A daemon that starts finds it by its lock and takes the VM over |
+| `doze-guest` | The agent and the container runtime: PID 1 in the VM, or `doze-guest --host` as the daemon's root child on a Linux host. Namespaces, cgroup v2, overlayfs over EROFS, seccomp, the device filter, networking, volumes, exec, file copy. All `unsafe` is in `doze-guest/src/sys/` | As long as the VM, or until the engine stops it on a host |
+| `dzc` | The test client for the control protocol (`src/bin/dzc/`). `dzc launch -- docker ...` starts the daemon and sets `DOCKER_HOST`. Not to be shipped | One command |
+
+The daemon's modules:
+
+| Module | What it is |
+|---|---|
+| `state/` | Everything remembered, through `doze_fs::fs::Fs` (see "Crash safety") |
+| `engine/` | The operations: create and start, stop and the rest of a life, exits and restart policies, exec, health, per-container sleep, the VM's wake and sleep, reconcile, pulls and conversion, volumes, networks, published ports, binds, reclaim, push, save and load, `rmi` |
+| `control/` | The control protocol's server |
+| `docker/` | Our HTTP/1.1 server (`http.rs`) and `doze-dockerapi`'s routes mapped onto the engine |
+| `streams.rs`, `framed.rs` | Logs, attach and exec as byte streams; a stream session over a handed-over connection |
+| `agent.rs`, `vmm.rs` | Clients of the guest protocol (trait `Agent`) and of the helper (trait `Vmm`) |
+| `handover.rs` | The pool of vsock connections the helper hands over |
+| `hostagent.rs`, `host.rs` | The `Vmm` of a Linux host: the agent as a child process, the host's checks and `dzc doctor` |
+| `registry.rs`, `transport.rs` | `doze-registry` served on `127.0.0.1:5050`; HTTPS to registries (`ureq`, `rustls`) |
+| `logs.rs`, `logs/` | Containers' output on the host |
+
+## Protocols
+
+### The control protocol and the Docker Engine API, on one socket
+
+The daemon listens on `RUN/engine.sock`; `RUN/docker.sock` is a second name for the same socket. One accept loop
+serves both and tells them apart by a connection's first byte: `{` is the control protocol, anything else is HTTP.
+One activated socket is then enough for launchd or systemd.
+
+**The control protocol** (`doze-containers-proto`, `control.rs`, `CONTROL_PROTO = 1`) is newline-delimited JSON.
+Each side sends a `Hello {proto, peer, version, stream}`; then `Request {id, op}` and `Frame {id, ok|err|event|end}`,
+multiplexed by id, with `cancel` to end a stream. A process's bytes (logs, attach, exec) use a second connection
+opened with a one-time `StreamTicket`. The ops: `engine.status` (never wakes the VM), `engine.wake`, `engine.stop`,
+`events {since}` (resumable by sequence number, never wakes), `image.pull|list|remove`,
+`container.create|start|stop|signal|remove|list|inspect|logs|exec|attach`, `stream.resize`,
+`volume.create|list|remove`, `disk.usage`. Events include `Wake {cause, took_ms, stages}` and `NeedsYou`.
+
+**The Docker Engine API** is served by our own HTTP/1.1 server (`docker/http.rs`) over `doze-dockerapi`'s routes
+(API 1.54). A hijacked connection (`attach`, `exec`, `Upgrade: tcp`) is handed over whole. JSON bodies are read
+within 16 MiB; archive uploads, image loads and registry uploads are streamed. Lists, inspects and pings answer
+from the engine's state and never wake the VM.
+
+### The guest protocol
+
+The engine talks to the agent over three channels:
+
+| Channel | macOS (vsock port) | Linux host | Carries |
+|---|---|---|---|
+| control | 10240 | `RUN/agent/control.sock` | NDJSON requests and answers (`prepare`, `start`, `exec`, `signal`, `freeze`, `release`, `list`, `set-clock`, `network-create`, `firewall`, `dns-replace`, `dial`, `share-add`, `archive-get`/`-put`, `top`, `update`, `trim`, `shutdown`, ...) and the agent's events (`exited`, `pressure`, `disk`, `socket-connection`, ...). One connection; the agent greets each new one with `ready` and replays what happened while nobody was connected |
+| streams | 10241 | `RUN/agent/streams.sock` | One connection per process: a hello line with the ticket, the agent's one-line answer, then the bytes. Non-terminal output uses Docker's 8-byte stdout/stderr framing, so a hijacked Docker connection gets the agent's bytes unchanged |
+| dial port | 10242 | (none) | Sessions, one after another on a kept connection: a published-port session (`PortDial` line) or a stream session (a stream hello) |
+
+The guest protocol's version is 2 (`GUEST_PROTO`). An engine and an agent must be built together; the asset
+manifest records the version.
+
+### The connections on macOS
+
+The helper exposes two sockets and is on no byte path:
+
+- `RUN/vmm.sock`, admin: `status`, `stop`, `balloon`, `binds`, `heartbeat`, `deadline`.
+- `RUN/vsock.sock`, descriptor handover: "PORT COUNT" asks for vsock connections; each comes back as a descriptor
+  (SCM_RIGHTS) with a number; "c NUMBER" says one is done with, and the helper closes the framework's object
+  100 ms later. The helper keeps that object until then: closing it while the descriptor is in use breaks the
+  connection, and a socket that is only in flight can be collected by macOS.
+
+The daemon's control connection (10240) is handed over this way and kept. A pool of connections to the dial
+port (10242) is kept made in advance (8 asked for when fewer than 8 are idle, at most 64 idle). Each carries
+sessions:
+
+- **A published-port session** opens with a `PortDial {container, port, wait_ms}` line. The agent connects to the
+  address the last `firewall` policy publishes for that pair, and only to one it publishes, answers one byte,
+  and both directions are frames.
+- **A stream session** (logs, attach, exec, archives) opens with the stream connection's hello in place of the
+  `PortDial` line; every byte after it, both ways, is frames. Archives are served by the agent straight on the
+  frames; process streams go through a socket pair to the usual stream handler.
+
+A frame is a 4-byte big-endian length and that many bytes; each direction ends with an empty frame. The end is a
+frame and not a half-close because Virtualization.framework now and then does not pass a half-close across a
+vsock connection (1 connection in 2,000 to 4,000; [HISTORY, "1 Dec, 04:05-05:35"](notes/HISTORY.md)). After both
+end frames the connection goes back to the pool for the next session; a session cut short closes it.
+
+The agent still listens on 10241 in the VM, for the agent's own VM test harness
+(`spikes/e0-containers/guest-boot/boot.swift`) and the helper's optional heartbeat. The helper's old copying
+bridges (`agent-control.sock`, `agent-streams.sock`) and the engine's fallbacks to them are removed.
+
+### The connections on a Linux host
+
+The agent listens on `RUN/agent/control.sock` and `RUN/agent/streams.sock`, plain Unix sockets. Linux keeps a
+half-close on a Unix socket, so there are no framed sessions and no dial port.
+
+## The VM on macOS
+
+One VM per engine, under Virtualization.framework, started by the helper: our kernel (Linux 6.18.58, arm64, built
+from `allnoconfig` and our fragments, with `TRANSPARENT_HUGEPAGE` in madvise mode and the balloon), an initramfs
+holding the agent, and these devices:
+
+| Device | What it is |
+|---|---|
+| data disk | `DATA/vm/data.img`, read-write, serial `doze-data`, `.cached` with `.fsync` (a guest fsync is an fsync of the image) |
+| `doze-layers` | the converted-layers directory, a read-only virtio-fs share, mounted at `/layers` |
+| `doze-binds` | a second virtio-fs share holding the host directories containers bind; starts empty and is replaced at run time (`binds` admin op, `share-add` to the agent) |
+| Rosetta | a share at `/run/rosetta` with its binfmt_misc entry, for `linux/amd64` images |
+| network | Virtualization.framework's NAT; the agent runs DHCP. The last lease is kept (`state/uplink.json`) and used at once on later boots |
+| vsock, balloon, entropy, console | |
+
+The guest is 2 GiB and 4 CPUs in the measurements (`--memory`, `--cpus`). The helper also starts a write-out of
+the data disk's image (`F_FLUSH_DATA`) at most every 20 ms while the guest writes, so the guest's own fsync finds
+little left to write. The guest's fsync is still the framework's fsync.
+
+## The Linux host mode
+
+On Linux there is no VM. `doze-containersd` runs as root and starts `doze-guest --host` as a child in its own
+process group, behind the same `Vmm` trait (`hostagent.rs`); everything above the trait is the code macOS runs.
+
+| VM piece on macOS | On a Linux host |
+|---|---|
+| the helper and `vmm.lock` | the agent holds `RUN/agent/agent.lock` itself and is found again by a daemon that comes back |
+| VM sleep and wake | "sleep" is the agent shutting down (its containers end, its bridges and tables go); "wake" is a new agent, a few ms |
+| the helper keeping the warm deadline | none: a daemon that exits idle with nothing running stops the agent with it |
+| the data disk | `DATA/host/containers` and `DATA/host/volumes` on the host's file system; no trim (the host trims its own) |
+| the layers share | the layers directory itself; each layer file mounted file-backed where the kernel can, else through a loop device; decided by a probe mount on the data directory's file system at start |
+| the bind share | the host's paths, bound directly |
+| the agent's mounts | in a mount namespace of its own, receive-only propagation; they never show in the host's table |
+| `set-clock`, DHCP | ignored; resolvers from the host |
+
+The daemon refuses to start, naming each missing piece, when it is not root or the kernel lacks cgroup v2 with
+memory, pids and the freezer, overlayfs, EROFS, nftables with NAT, veth, bridges, namespaces, seccomp or cgroup BPF.
+`dzc doctor` prints the same checks without root. Static builds for aarch64 and x86_64 (musl) are installed with
+systemd socket activation (`spikes/e0-containers/linux/`).
+
+## Storage
+
+| What | Where and how |
+|---|---|
+| Blobs | `doze-oci`'s content-addressed store on `doze-fs`. A blob is staged in the directory it will live in and renamed into place. The engine's registry uses the same store: a blob stays while an image of the engine names it or a repository of the registry links it |
+| Layers | Converted at pull, by our own EROFS writer in `doze-oci`, one uncompressed EROFS image per layer, keyed by chain id (the layer and everything under it), with the directory index after each chain beside it (`<chain>.dirs`) and a durable map from blob to diff id (`diffids.json`). The converter carries the lower layers' directory metadata forward. The largest layer of a pull (16 MiB or more) is converted while it downloads |
+| A container's root | overlayfs with one `lowerdir+` per layer (each layer file mounted read-only as EROFS with `directio` in the VM) and a writable layer `containers/<id>/{upper,work}` on the data disk |
+| The data disk | An ext4 image formatted by `doze-ext4` on first use: 64 GiB sparse, 64 MiB journal, about 1.7 MB on the host when new. The agent trims (`syncfs`, then `FITRIM`) 2 s after a container's process ends or a container or volume is removed, when the disk was written since the last trim, and looks every 10 minutes |
+| Volumes | Directories on the data disk with Docker's copy-up. Anonymous volumes are named by the engine (64 hex digits). A `--rm` container's anonymous volumes are kept in memory only |
+| Logs | On the host, cut into records at line ends (16 KiB at most), two segments, 512 MiB per container by default |
+| File events | FSEvents on the bound directories, and small trees also polled; passed to the agent |
+
+## Networking
+
+The agent makes the networks: bridges and veths by netlink, an embedded DNS server, nftables rules written by
+hand. The engine keeps the network state (`doze_runspec::net::NetState`; networks in `net.json`, flushed,
+endpoints in `net.run`, not flushed), sends `network-create` when a container first needs a network, `firewall`
+only when the policy changed (one send at a time), and `dns-replace` to running containers when names change. The
+default bridge, user networks, `host`, `none` and `container:<id>` are built. `host.docker.internal` and
+`host-gateway` are the VM's router (the Mac) on macOS and the default bridge's gateway on a Linux host. Linux host
+networks are `dzc0` and `dz-<id>` on 10.208.0.0/12 and 10.224.0.0/12, off Docker's and Podman's ranges.
+
+### Published ports on macOS
+
+The daemon listens on the Mac for each binding. Each connection takes one of two roads (`engine/ports.rs`, `Road`):
+
+- **NAT**: the daemon connects over TCP to the VM's address, where the agent's DNAT publishes the port, and copies
+  with reads up to 4 MiB. It is the fastest for bulk. Each connection is a state in the Mac's packet filter, which
+  holds about 10,000 for the whole Mac ([HISTORY, "1 Dec, 04:05-05:35"](notes/HISTORY.md)). So NAT is used only for
+  a connection the container has alone, within a token bucket of 512 at once then 32 a second, paused 10 s after
+  two NAT connections in a row got no answer.
+- **Dial port**: everything else goes as a published-port session on a pooled connection, with the client's bytes
+  already there sent in the same write as the `PortDial` line.
+
+A connection to a sleeping container wakes it (and the VM). Its first connection is a session with `wait_ms`
+30 s; a browser-shaped `GET` that waits more than 1 s gets a 503 page with `Refresh: 1`. UDP bindings use the
+agent's `dial` op with `"protocol":"udp"` and length-framed datagrams, one session per client address, ended after
+60 s without traffic. Each `::` binding is an IPv6-only socket of its own. Ports under 1024 are bound on the
+wildcard address (macOS allows that without root) and other addresses are refused.
+
+### Published ports on a Linux host
+
+IPv4 ports are translated by the kernel in a table of our own (`ip doze_containers_ports`: DNAT by
+`fib daddr type local` or the published address, in prerouting and output; `route_localnet` on our bridges only).
+The daemon still listens on every port and carries what the table does not take (IPv6, containers with a sleep
+rule, kernels without `nft_fib_ipv4`) by connecting to the container's address; the agent's `dial` op is used for
+a container just woken and for UDP. Where another program's `FORWARD` policy drops, three rules go in Docker's
+`DOCKER-USER` chain (or `FORWARD`) for our bridges only.
+
+## Sleep, wake and memory
+
+The VM is in one of: asleep, waking, awake, stopping, failed. Containers hold it awake.
+
+**A wake** spawns the helper, starts the VM, waits for the agent's `ready`, sets the clock (only when the Mac's
+wall clock moved away from its monotonic clock, or 10 minutes after the last setting), reconciles with the agent's
+`list`, uses the kept DHCP lease, makes the bridge and sends the firewall, then prepares and starts the container.
+A wake begins early, at `create`, on its own thread. Each wake is an event with its cause and stage times, and the
+last twenty wakes calibrate what `engine.status` says (`wakes_in_ms`). Nothing on a wake path retries by itself,
+with one exception: the first connection to a published port of a container just woken waits for the program to
+listen. The agent tries the connect again after 2 ms, then 4, 8, up to 100 ms between tries, for at most 30 s
+(`doze-guest/src/linux/net/dialwait.rs`).
+
+**When the VM sleeps:**
+
+| Rule | Default |
+|---|---|
+| Warm window: an idle VM stays up this long after its last container | 30 min (`--warm-secs`) |
+| A heavy idle VM sleeps: one that holds more than a fresh VM plus 128 MB | after 60 s (`--sleep-heavy-secs N\|never`) |
+| macOS memory pressure | warn shortens the window to a quarter; critical sleeps now |
+| `engine.stop` | stops every container, marked stopped by the user, then the VM |
+
+**Sleep is a shutdown.** The agent ends, the VM stops, and the next start is a cold boot. The VM is not saved to
+disk: a restored VM holds the guest's whole memory (see decision 0009).
+
+**Memory back to macOS.** Virtualization.framework frees a ballooned page only once macOS has compressed or swapped
+it. The engine inflates the balloon to its floor 10 s after the last container (`--reclaim-idle-secs`), then
+looks every 30 s and does it again once macOS has compressed at least 32 MB of the VM. Under load it looks every
+30 s and takes the VM down to what the containers use plus 256 MB. Never during a start, never more than once a
+minute, and the balloon lets go at once when the guest reports memory pressure (`engine/reclaim.rs`). On a Mac
+with free memory nothing is compressed and nothing comes back: sleeping is what returns memory, which is why a
+heavy VM sleeps after 60 s ([memory/REPORT.md](../../spikes/e0-containers/engine/memory/REPORT.md), "1 Dec").
+
+**Per-container sleep** is asked for with the label `dev.doze.sleep=<seconds>` (`Sleep::After` on the control
+protocol); the default never sleeps. A sleeping container is frozen, then stopped; Docker clients see it `running`
+with `dev.doze.state=sleeping`. `exec`, `start`, `attach` or a connection to its published port wakes it. It does
+not sleep under a carried connection or a running exec. Restart policy `always` starts with the VM, not with the
+daemon.
+
+## Crash safety
+
+| What | How |
+|---|---|
+| A container's record | Two files: `containers/<id>.json`, written with a full flush (F_FULLFSYNC), and `<id>.run`, the unflushed moves (start, exit). The flushed record is never replaced without a flush. A `--rm` container's record stays in memory |
+| Other state | `images.json`, `volumes.json`, `net.json` (flushed), `net.run`, `garbage.json`, `diffids.json` |
+| The event log | Keeps a container event's id, not its state. Sequence numbers are promised to disk 4,096 at a time, so none repeats after a power cut |
+| Blobs and layers | A blob is staged in its final directory and renamed. A conversion is staged under a `.convert-` name that the engine clears at start |
+| Leftovers | A container removed while no agent runs is kept in `garbage.json` with its anonymous volumes and released at the next wake; `rm` of a container the agent does not hold still asks the agent to release it. A new agent on a host releases writable layers no record owns |
+| A daemon that died | The next daemon finds the helper (or the host agent) by its lock and takes the VM and its containers over; requests wait until that has ended |
+
+Checked by power cuts on the simulated disk after every operation of the state and the blob store, a soak of
+29,384 runs with 30 daemon kills ([HISTORY, "Pass 2"](notes/HISTORY.md)), SIGKILL of the VM's process during
+fsynced volume writes (8 of 8 rounds), and on Linux 6.8, 20 kills of the daemon and of the agent per operation
+and 5 power cuts of the VM ([HISTORY, "Linux host, second session"](notes/HISTORY.md)).
+
+## The asset build
+
+One command builds every asset, from pinned inputs, into a directory of its own:
+
+```sh
+cargo xtask containers-assets [--out DIR] [--force] [--only kernel,agent,helper] [--linux [aarch64,x86_64]] [-j N]
+```
+
+| Asset | From | How |
+|---|---|---|
+| `Image` | Linux 6.18.58 from kernel.org, its sha256 checked | `allnoconfig` plus `assets/kernel/{mini,run,boundary,engine}.config`, arm64, in a Debian 12 container pinned by digest on the local Docker engine (whatever `docker` context is current). The resulting `.config` must equal `assets/kernel/config.lock` option for option (toolchain lines aside). Cached in `target/containers-assets/kernel-<key>`, keyed by every input: about 3 minutes on this Mac (4 CPUs of Colima's VM) the first time |
+| `initramfs.cpio` | `doze-guest` for `aarch64-unknown-linux-musl` | static, `opt-level = "z"`, fat LTO, `panic = "abort"`, stripped, linked by `rust-lld`; a `newc` archive with it as `/init` and `/dev/console`, written by the xtask |
+| `doze-vmm` (macOS) | `vmm/vmm.swift` | `swiftc -O`, signed with `vmm/ent.plist` (`com.apple.security.virtualization`), ad hoc unless `DOZE_SIGN_ID` |
+| `doze-containers-linux-<arch>.tar.gz` (`--linux`) | `doze-containersd`, `dzc`, `doze-guest` for musl | static, `rust-lld`, ring's C by `clang` freestanding; with `assets/linux/` (install, uninstall, systemd units) and a manifest |
+| `manifest.json` | | the engine's version, the source commit and whether the tree was clean, the guest protocol, the kernel's inputs, each file's size and sha256 |
+
+The set is written to `DIR.partial` and renamed when whole; an existing `DIR` is refused without `--force`. The default
+`DIR` is `target/containers-assets/<version>-<commit>[-dirty]`, and `spikes/e0-containers/engine/env.sh` takes the
+newest. At start the daemon reads the manifest (`src/assets.rs`): it **refuses** a set of another guest protocol, a
+set that does not name a file it needs, and a needed file whose size is not the manifest's (a file copied over the
+set); it **warns** of a set with no manifest and of a set built for another engine version. It does not hash the
+files at start (12 MB on every start after idle); the sizes catch a file put in another's place.
+
+## Measured against Kiri
+
+From the final head-to-heads, n = 10: macOS [final-1201](../../spikes/e0-containers/h2h/results/final-1201/REPORT.md)
+(Apple M5 Max, macOS 27.0, both guests 4 CPUs and 2 GiB), Linux 7.0
+[linux-7.0-final](../../spikes/e0-containers/h2h/results/linux-7.0-final/REPORT.md), Linux 6.8
+[linux-6.8](../../spikes/e0-containers/h2h/results/linux-6.8/REPORT.md); summarised in STATUS.md, "Against Kiri, by
+factor". Doze against Kiri 0.2.2; factor = Doze / Kiri where lower is better.
+
+| Row | macOS | Linux 7.0 | Linux 6.8 |
+|---|---|---|---|
+| warm `docker run --rm alpine true` | 16 vs 48 ms (0.33) | 20 vs 17 ms (~1.2, noise) | engine part 0.39 |
+| start after long idle (300 s on macOS) | 39 vs 439 ms (0.09) | 0.68 | ~1 |
+| cold start | 218 vs 291 ms (0.75) | 76 vs 122 ms (0.62) | 55 vs 149 ms (0.37) |
+| idle memory, engine up | 105 vs 128 MB (0.82) | 8 vs 5 MB (1.6) | 8 vs 5 MB (1.6) |
+| idle CPU | 0.5 | 0.42 | 0.15 |
+| memory 2 min after a heavy workload | 6.5 vs 1,609 MB (~0.004) | ~1 | ~1 |
+| disk used, images of the run | 2.0 vs 26.2 GB (0.08) | 0.88 | 1.58 vs 1.08 GB (1.46) |
+| published port, requests/s | 9,785 vs 9,140 (0.93) | 54k vs 14.5k, 8 processes (0.27) | 63k vs 17.7k, 8 processes (0.28) |
+| soak, battery, differential | equal or better | equal or better | equal or better |
+
+On Linux the head-to-head's verdicts against Kiri were 15 worse, 13 better, 40 equal on 7.0 and 13 worse, 14
+better, 38 equal on 6.8; against dockerd, 3 rows worse on 7.0 and 1 on 6.8. The rows behind Kiri and their causes are in
+STATUS.md and [HISTORY, "Linux host, fourth session"](notes/HISTORY.md). On macOS the rows behind Kiri are after
+30 s idle (38.3 vs 32.9 ms), the VM's footprint after a heavy workload until the heavy sleep (1,801 vs 1,609 MB),
+the container layer's small-file rows (50.4 vs 44.8 ms for a walk of 20,000 files), the pull (15.8 vs 13.6 s) and
+one more process (3 vs 2).
+
+## Known workarounds
+
+Each is kept on purpose and scoped; the cause is outside our code unless said.
+
+| Workaround | Why | Where |
+|---|---|---|
+| A port this engine let go of less than 5 s ago is tried again for up to 1 s when "in use" | macOS lets go of a closed listener's address a moment late under load (36 µs to 40 ms measured), with no event to wait on. Root cause not pinned down. A port another process holds still fails at once | `engine/listen.rs`; [HISTORY, "3 Dec"](notes/HISTORY.md) |
+| Wait in `poll` before reading a taken-over client connection, with a 1 s safety bound | macOS 27 sometimes does not wake a blocking `read` on a Unix socket for a half-close right after a write (79 lost in 696,000; 0 in 3.27 million with `poll`, `select` or kqueue) | `docker/mod.rs`, `Bounded`; `spikes/e0-containers/eofwake/` |
+| Framed sessions on vsock | Virtualization.framework now and then loses a half-close on a vsock connection | `framed.rs`; agent `session.rs`, `linux/net/dialport.rs` |
+| The helper keeps each `VZVirtioSocketConnection` until the daemon is done with it, then closes it 100 ms later | Closing it while the descriptor is used breaks the connection; a descriptor only in flight can be collected by macOS | `vmm.swift`, `handover.rs` |
+| The NAT road's budget | The Mac's packet filter state table (about 10,000 for the whole Mac, failures from 2,000 to 7,400 when other flows share it) | `engine/ports.rs` |
+| Early write-out of the data disk's image (`F_FLUSH_DATA`, at most every 20 ms after writes; `DOZE_VMM_NO_EARLY_FLUSH=1` turns it off) | Otherwise the guest's fsync waits for the Mac to write out everything it was given (145-165 ms per 1 GiB) | `vmm.swift` |
+| The agent replaces the bridge's neighbour entry when it attaches an interface | The VM's kernel ignores a gratuitous ARP within a second of the entry's last confirmation, so a restarted container's new MAC was not learned | agent `netlink/rtnl.rs`, `set_neighbour` |
+| Mount points on a full disk are made through a remount with the reserve group | overlayfs drops `CAP_SYS_RESOURCE` from the mounter | agent `mountpoints.rs` |
+| On a host, `release` answers at once and unmounts the root on a thread | Unmounting overlayfs syncs the whole host file system under it (6.4 ms) | agent `linux/rootfs.rs` |
+| Registry reads bounded: 60 s for a head, 30 min for a body | `ureq` has no per-read timeout; a stalled CDN connection hung pulls | `transport.rs` |
+| Small bound trees are polled as well as watched | FSEvents was slow on the measuring Mac | `engine/watch.rs` |
+| SELinux: the installed binaries are labelled `bin_t` | systemd starts a `lib_t` program as `init_t`, which may not connect to port 443 | `spikes/e0-containers/linux/install.sh` |
+
+## Open items
+
+- **One more process on macOS** (the helper): an open architecture question (STATUS.md, trades chosen).
+- **Pulls are about 1.16 times slower than Kiri's** on both platforms (0.5-2 s on a 15 s pull), in the download
+  itself; no handling of a registry's 429 or `Retry-After`.
+- **Linux**: the engine's processes use about 3 MB PSS more than Kiri's (daemon 6.4 vs 3.9 MB, agent 2.0 vs
+  0.7-1.3); disk against Kiri's unpack at first run (compressed EROFS is not built); postgres's first run after a
+  pull against Kiri's warm unpack cache (46 vs 26 ms on 7.0; Kiri cold 1.2-1.3 s); container-to-container TCP 6 %
+  behind on 7.0, not traced; 1 GiB through a port on 7.0 (18.1 vs 19.8 GB/s); the `TIME_WAIT` crossing of the
+  kernel and relay roads above about 14,000 connections a minute; containers are not SELinux-labelled; no real
+  x86-64 host and no WSL run.
+- **macOS**: the engine part of a start after 30 s idle (12.5 vs 6.4 ms; the owner called a few ms noise);
+  memory of a warm VM after a heavy workload until the heavy sleep.
+- **Not run**: launchd socket activation; a real power cut of the Mac; host sleep with containers running; the
+  helper outliving the daemon across a logout. The full list is under "Not verified" in both HISTORY files.
+- **Hooking into Doze** (launchd, `.doze` names, the app's pages, the CLI): after doze-kafka, doze-app and doze-aws
+  wrap up; [INTEGRATION-MAP.md](../../docs/port/containers/INTEGRATION-MAP.md).

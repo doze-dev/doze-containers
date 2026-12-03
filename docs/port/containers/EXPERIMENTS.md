@@ -165,7 +165,7 @@ the same generic machine identifier as the saved one. Do not build a sleep mode 
 
 Re-measured 1 Dec on macOS 27 with the engine's own helper and configuration (2 GB, balloon inflated before the save):
 restore to the agent's answer 264-301 ms against a cold boot's 183-227, and the restored VM holds **2,116 MB** (88 MB
-after a cold boot), flat for 2 minutes, not given back by the balloon (`crates/doze-containers/NOTES.md`).
+after a cold boot), flat for 2 minutes, not given back by the balloon (`crates/doze-containers/notes/HISTORY.md`, "1 Dec, 12:15-12:35: saving the VM to disk").
 
 ### 7. A bind-mounted source tree is 20 to 35 times slower, on Kiri and on Colima
 

@@ -65,30 +65,15 @@ const WAKE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 /// 5 and 6: 256 KiB reads 6,885 MB/s, 1 MiB 8,217, 4 MiB 8,672).
 const COPY_MOST: usize = 4 << 20;
 
-/// Which road a connection to an awake container takes first.
-///
-/// Every connection over the VM's NAT network is a state in the Mac's packet filter, which holds at most
-/// 10,000 for the whole Mac and keeps each about 30 s after the connection closes (10 s after a reset); when
-/// it is full the Mac drops new connections' first packets, ours and everybody's (measured: the 9,957th
-/// connection in 3 s failed, and connections went through again 30 s later; NOTES, "1 Dec"). The NAT road is
-/// the faster one for bulk (8.7 GB/s against vsock's 1.1), the dial port's sessions for many short connections
-/// (10,900 a second against 10,100) and the first byte; so NAT is given a budget, a burst then a rate, and the
-/// rest go by the dial port. `DOZE_PORTS_ROAD=nat` (NAT first always, as before) or `vsock` (never NAT while the
-/// dial port is there) for measurements.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Road {
-    Budget,
-    Nat,
-    Vsock,
-}
-
-fn road() -> Road {
-    match std::env::var("DOZE_PORTS_ROAD").as_deref() {
-        Ok("nat") => Road::Nat,
-        Ok("vsock") => Road::Vsock,
-        _ => Road::Budget,
-    }
-}
+// Which road a connection to an awake container takes first.
+//
+// Every connection over the VM's NAT network is a state in the Mac's packet filter, which holds at most
+// 10,000 for the whole Mac and keeps each about 30 s after the connection closes (10 s after a reset); when
+// it is full the Mac drops new connections' first packets, ours and everybody's (measured: the 9,957th
+// connection in 3 s failed, and connections went through again 30 s later; notes/HISTORY.md, "1 Dec"). The NAT road is
+// the faster one for bulk (8.7 GB/s against vsock's 1.1), the dial port's sessions for many short connections
+// (10,900 a second against 10,100) and the first byte; so NAT is given a budget, a burst then a rate, and the
+// rest go by the dial port.
 
 /// Connections the NAT road may take at once after a quiet time.
 const NAT_BURST: f64 = 512.0;
@@ -162,11 +147,7 @@ fn budget(act: impl FnOnce(&mut Budget, std::time::Instant) -> bool) -> bool {
 /// dial port is best at, and they would spend the NAT budget that a lone one (a download, say) needs: NAT only
 /// for a connection the container has alone.
 fn nat_first(alone: bool) -> bool {
-    match road() {
-        Road::Nat => true,
-        Road::Vsock => false,
-        Road::Budget => alone && budget(Budget::take),
-    }
+    alone && budget(Budget::take)
 }
 
 /// A read, tried again when a signal cut it short (that is not the connection's end).
@@ -344,7 +325,7 @@ impl<F: Fs> Engine<F> {
             if let Some(session) = agent.dial_port(id, port, &early, 0) {
                 return carry_session(client, session, &[]);
             }
-            // No dial port (an older agent or helper): NAT whatever the budget, as before it.
+            // No dial-port connection in time (the helper is slow to make them): NAT whatever the budget.
             if via_vm
                 && !nat_first
                 && let Some(server) = self.connect_vm(host_port)

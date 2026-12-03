@@ -61,7 +61,10 @@ pub(crate) fn config_of<F: Fs>(engine: &Engine<F>, image: &ImageRecord) -> Resul
 
 /// The `config` object of an image config, made if it is not one; `None` if the document is not an object.
 pub(crate) fn runtime(config: &mut Value) -> Option<&mut serde_json::Map<String, Value>> {
-    let entry = config.as_object_mut()?.entry("config").or_insert_with(|| json!({}));
+    let entry = config
+        .as_object_mut()?
+        .entry("config")
+        .or_insert_with(|| json!({}));
     if !entry.is_object() {
         *entry = json!({});
     }
@@ -151,16 +154,23 @@ mod tests {
 
     #[test]
     fn intermediate_names() {
-        assert!(is_intermediate("docker.io/library/doze-build-cache@sha256:00"));
+        assert!(is_intermediate(
+            "docker.io/library/doze-build-cache@sha256:00"
+        ));
         assert!(is_intermediate("doze-build-cache@sha256:00"));
         assert!(!is_intermediate("docker.io/library/app:1"));
-        assert!(!is_intermediate("docker.io/library/doze-build-cache-x@sha256:00"));
+        assert!(!is_intermediate(
+            "docker.io/library/doze-build-cache-x@sha256:00"
+        ));
     }
 
     #[test]
     fn a_scratch_config_has_the_default_path() {
         let config = scratch_config(&doze_oci::Platform::new("linux", "arm64", ""));
-        assert_eq!(config["config"]["Env"][0], "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+        assert_eq!(
+            config["config"]["Env"][0],
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        );
         assert_eq!(config["architecture"], "arm64");
     }
 }

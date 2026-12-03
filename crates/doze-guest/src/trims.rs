@@ -123,7 +123,10 @@ mod tests {
         let t0 = Instant::now();
         let mut trims = Trims::with(t0, Some(10), Q, E);
         assert_eq!(trims.look(t0, Some(10)), Next::Wait(E));
-        assert_eq!(trims.look(at(t0, 1000), Some(99)), Next::Wait(E - Duration::from_secs(1)));
+        assert_eq!(
+            trims.look(at(t0, 1000), Some(99)),
+            Next::Wait(E - Duration::from_secs(1))
+        );
     }
 
     #[test]
@@ -132,11 +135,17 @@ mod tests {
         let mut trims = Trims::with(t0, Some(10), Q, E);
         trims.kick(t0);
         assert_eq!(trims.look(t0, Some(20)), Next::Wait(Q));
-        assert_eq!(trims.look(at(t0, 1500), Some(20)), Next::Wait(Duration::from_millis(500)));
+        assert_eq!(
+            trims.look(at(t0, 1500), Some(20)),
+            Next::Wait(Duration::from_millis(500))
+        );
         assert_eq!(trims.look(at(t0, 2000), Some(20)), Next::Trim);
         trims.trimmed(Some(20));
         // Once: the next look waits for the periodic one.
-        assert_eq!(trims.look(at(t0, 2001), Some(20)), Next::Wait(E - Duration::from_millis(2001)));
+        assert_eq!(
+            trims.look(at(t0, 2001), Some(20)),
+            Next::Wait(E - Duration::from_millis(2001))
+        );
     }
 
     #[test]
@@ -155,7 +164,11 @@ mod tests {
             if trims.look(now, Some(written)) == Next::Trim {
                 trims_made += 1;
                 trims.trimmed(Some(written));
-                assert_eq!(ms, 9_500 + 2_000, "the trim comes the quiet time after the last kick");
+                assert_eq!(
+                    ms,
+                    9_500 + 2_000,
+                    "the trim comes the quiet time after the last kick"
+                );
             }
         }
         assert_eq!(trims_made, 1);
@@ -168,7 +181,10 @@ mod tests {
         trims.kick(t0);
         assert_eq!(trims.look(at(t0, 2000), Some(5)), Next::Wait(E - Q));
         // The kick is spent: a later write alone does not trim before the periodic look.
-        assert_eq!(trims.look(at(t0, 3000), Some(6)), Next::Wait(E - Duration::from_secs(3)));
+        assert_eq!(
+            trims.look(at(t0, 3000), Some(6)),
+            Next::Wait(E - Duration::from_secs(3))
+        );
     }
 
     #[test]
@@ -187,7 +203,10 @@ mod tests {
         let mut trims = Trims::with(t0, Some(1), Q, E);
         assert_eq!(trims.look(at(t0, 600_000), Some(2)), Next::Trim);
         trims.trimmed(Some(2));
-        assert_eq!(trims.look(at(t0, 600_001), Some(2)), Next::Wait(E - Duration::from_millis(1)));
+        assert_eq!(
+            trims.look(at(t0, 600_001), Some(2)),
+            Next::Wait(E - Duration::from_millis(1))
+        );
         // Nothing written by the next one: no trim, and the one after is still scheduled.
         assert_eq!(trims.look(at(t0, 1_200_000), Some(2)), Next::Wait(E));
     }
@@ -205,9 +224,15 @@ mod tests {
         let t0 = Instant::now();
         let mut trims = Trims::with(t0, Some(0), Q, E);
         trims.kick(t0);
-        assert_eq!(trims.look(at(t0, 1900), Some(1)), Next::Wait(Duration::from_millis(100)));
+        assert_eq!(
+            trims.look(at(t0, 1900), Some(1)),
+            Next::Wait(Duration::from_millis(100))
+        );
         trims.kick(at(t0, 1950));
-        assert_eq!(trims.look(at(t0, 2000), Some(1)), Next::Wait(Duration::from_millis(1950)));
+        assert_eq!(
+            trims.look(at(t0, 2000), Some(1)),
+            Next::Wait(Duration::from_millis(1950))
+        );
         assert_eq!(trims.look(at(t0, 3950), Some(1)), Next::Trim);
     }
 }

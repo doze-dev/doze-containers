@@ -1,5 +1,5 @@
 //! Bind mounts from the Mac (`-v /Users/me/app:/app`): the directory is shared with the VM when a container needs
-//! it, through the helper's one bind device, and the agent binds from it (`crates/doze-guest/NOTES.md`, "Bind mounts
+//! it, through the helper's one bind device, and the agent binds from it (`crates/doze-guest/notes/HISTORY.md`, "Bind mounts
 //! from the host").
 //!
 //! What a container can reach of the Mac is what it was given; what the VM can reach is the union of what its

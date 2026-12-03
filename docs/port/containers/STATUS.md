@@ -1,7 +1,8 @@
 # Doze Containers: status
 
 What is built, and how each piece was checked. The design is in [PLAN.md](PLAN.md); the experiments are in the other files of
-this folder. Last updated 2026-11-29.
+this folder; the design as it is now is in `crates/doze-containers/ARCHITECTURE.md`, the major choices in
+[decisions/](decisions/README.md). Last updated 2026-12-03 (the cleanup pass, below).
 
 ## Rule for this period
 
@@ -28,17 +29,46 @@ app yet").
 
 Subagents wrote every crate but `doze-oci` and `doze-containers-policy` from written briefs. Their tests and the
 checks named above were run again here; their code was not read line by line. Each has a `NOTES.md` with a "Not verified"
-list that is the honest edge of what is known.
+list that is the honest edge of what is known (for doze-containers and doze-guest, in `notes/HISTORY.md`).
 
 ## The pieces meet
 
 The stock `docker` CLI on the Mac, pointed at `doze-containers`' socket, pulls from public registries, runs containers in
 a VM of ours on a kernel of ours with `doze-guest` as PID 1, connects them on networks with names, publishes their ports on
-the Mac's `localhost`, and puts them to sleep when idle. No Docker engine, containerd or runc is involved. Run it with
-`spikes/e0-containers/engine/env.sh` and `dzc`; nothing of it is wired into Doze.
+the Mac's `localhost`, and puts them to sleep when idle. No Docker engine, containerd or runc is involved. Build its
+assets with `cargo xtask containers-assets`, then run it with `spikes/e0-containers/engine/env.sh` and `dzc`; nothing
+of it is wired into Doze.
 
 The wake from a fully stopped VM costs what the platform costs (about 0.3 to 0.7 s on an M5 Pro, most of it the kernel's
 boot and the Mac's DHCP answer). It is handled in the experience, not chased as a number: decision D20, UX.md section 8.
+
+## Cleanup pass (3 Dec), before wiring into Doze
+
+- **Old roads removed** (nothing has shipped): the helper's copying bridges `agent-control.sock` and
+  `agent-streams.sock` and the engine's fallbacks to them; the `stream-sessions` feature and its check (guest protocol
+  now **2**: an agent in a VM must serve every stream as a session on its dial port, which is now required, and the
+  helper's own `shutdown` and heartbeat hellos say 2); the `DOZE_STREAMS_ROAD`, `DOZE_PORTS_ROAD` and
+  `DOZE_VSOCK_BUF` switches (no current script used them). Kept: the agent's stream port 10241 (its VM test harness
+  and the helper's heartbeat), the agent's `dial` op (the Linux host and UDP), the NAT fallback when no dial-port
+  connection comes in 100 ms. The Linux host keeps its plain Unix sockets, now an explicit `agent::Road`.
+- **One asset build**: `cargo xtask containers-assets [--linux]` (kernel from `crates/doze-containers/assets/kernel/`
+  checked against `config.lock`, the agent's initramfs, the helper signed, the Linux tarballs) into
+  `target/containers-assets/<version>-<commit>[-dirty]/` with a `manifest.json` the daemon checks at start
+  (refuses another guest protocol, a part set or a changed file; warns of no manifest or another engine version).
+  The kernel's configuration is identical to the one measured since 1 Dec (`Image-storage`). The spike build scripts
+  it replaces are removed (`engine/build-kernel.sh`, `build-agent.sh`, `mkassets.sh`, `chosen.config`,
+  `linux/build.sh`, `vmm/build.sh`).
+- **CI**: the ten crates check for `x86_64-pc-windows-msvc` (Unix-only modules, binaries and the agent's VM harness
+  are `cfg(unix)`); cargo-deny passes; `cargo doc -D warnings` passes; `cargo fmt --check` passes except
+  `build/classic/{tests,tree}.rs` (formatting them pushes them over the size limit); **`xtask lint-size` fails on 38
+  files of these crates** (over 450 lines, older than the pass): to split before the merge. No containers crate is in
+  the dependency tree of `doze`, `doze-app`, `doze-aws` or the stack daemon, so the weight lines are untouched.
+- **Docs**: `crates/doze-containers/ARCHITECTURE.md`, [decisions/](decisions/README.md) 0001-0014; the dated notes
+  moved unchanged to `crates/doze-containers/notes/HISTORY.md` and `crates/doze-guest/notes/HISTORY.md`.
+- **Checked on the new assets** (macOS, own instance, daemon at nice 0, a loaded machine, load 3-4): `docker run`
+  warm about 10 ms, cold from a stopped VM 210 ms; a published nginx and `docker restart`; classic and buildx builds;
+  `exec_stress.py 300 300` 0 wrong, 0 hung (exec median 15.4 ms, run 30.7 ms); `portstress.py 3` 9,758-10,051
+  req/s; the VM powers off on the helper's `shutdown` (protocol 2). 1,043 tests pass.
 
 ## Found on the way
 
@@ -70,27 +100,27 @@ Owner's decisions: **never below Kiri** on any measured row, equal is acceptable
 handled in the experience (D20, 2026-11-29); anonymous volumes as Docker has them. **An idle VM that holds much memory sleeps after
 60 s** (2026-12-01): more than a fresh VM plus 128 MB (about 230 MB), as Kiri sleeps every idle VM after 60 s;
 a lighter VM stays warm. Virtualization.framework gives memory back to macOS only once macOS has compressed it, so
-sleep is the only sure return; the next start after it is cold (about 220 ms; Kiri's cold start 283 ms).
+sleep is the only sure return; the next start after it is cold (about 220 ms; Kiri's cold start 291 ms, final-1201).
 `--sleep-heavy-secs N|never`.
 
 Taken here, for the owner to confirm:
 - **Keep the sleep as a shutdown; do not save the VM to disk** (evaluated 1 Dec: supported by the framework for our
   configuration, but a restored VM holds the guest's whole 2 GiB, 2,116 MB against 88 MB after a cold boot, which the
-  balloon cannot return, and wakes slower, ~280 ms against ~200; `crates/doze-containers/NOTES.md`, "saving the VM to
+  balloon cannot return, and wakes slower, ~280 ms against ~200; `crates/doze-containers/notes/HISTORY.md`, "saving the VM to
   disk"). The NAT budget of published ports stays (measured limit 2,000-7,400 states, under it with margin).
 - **Our own EROFS writer**, not a carried tool, so nothing extra ships on three platforms.
 - **One EROFS image per layer, stacked with overlayfs**, not one flattened image per image: layers stay shared between images.
 - **Layers reach a running VM as files of a read-only virtio-fs share**, mounted as file-backed EROFS with `directio`
   (measured against boot-time disks, NBD over vsock, USB hot-attach and a pool disk: `spikes/e0-containers/engine/LAYERS.md`).
 - **The HTTP transport is not in `doze-oci`**: the engine supplies it, so the crate has no sockets and no TLS stack.
-- **Nothing on a wake path retries by itself**, with one exception: after a wake, a connection to a published port is
-  redialled every 3 ms until the program listens (at most 30 s).
+- **Nothing on a wake path retries by itself**, with one exception: after a wake, the agent connects a published port's
+  connection again until the program listens (after 2 ms, doubling to 100 ms between tries, at most 30 s).
 - **`host.docker.internal` and `host-gateway`** are the VM's router, which is the Mac.
 - **The engine daemon stays while any port is published**, so "no process of ours while idle" holds only with nothing
   published, until launchd holds the listening sockets.
 - **The engine names anonymous volumes** (64 hex digits); the agent keeps and removes them as Docker does.
 - **Journal size of the data disk: 64 MiB** (mke2fs's table would give 512 MiB at 64 GiB).
-- **Large folios in the guest's page cache** (`TRANSPARENT_HUGEPAGE`, madvise by default) and **an early write-out of the data disk's image** while the guest writes (`F_FLUSH_DATA` from the helper; the guest's fsync is still the framework's fsync): 1 GiB with fsync and right-after reads ahead of Kiri again (`crates/doze-containers/NOTES.md`, "1 Dec: the data disk, large files").
+- **Large folios in the guest's page cache** (`TRANSPARENT_HUGEPAGE`, madvise by default) and **an early write-out of the data disk's image** while the guest writes (`F_FLUSH_DATA` from the helper; the guest's fsync is still the framework's fsync): 1 GiB with fsync and right-after reads ahead of Kiri again (`crates/doze-containers/notes/HISTORY.md`, "1 Dec: the data disk, large files").
 
 ## Not built yet
 
@@ -99,7 +129,7 @@ Taken here, for the owner to confirm:
 | Bind mounts from the Mac (virtio-fs) | in progress in `doze-guest` |
 | The registry inside the engine, `docker build` (BuildKit), UDP and IPv6 port relays, the wake event, the waking page, calibration | in progress in `doze-containers` (pass 3) |
 | Returning a warm VM's memory to macOS (balloon, free-page reporting) | in progress; a warm VM grew to 405 MB in the soak and keeps it |
-| Hooking into Doze: launchd/systemd socket activation, `.doze` names, the app's pages, the CLI | after doze-kafka, doze-app and doze-aws wrap up; facts for it in `crates/doze-containers/NOTES.md` |
+| Hooking into Doze: launchd/systemd socket activation, `.doze` names, the app's pages, the CLI | after doze-kafka, doze-app and doze-aws wrap up; facts for it in `crates/doze-containers/notes/HISTORY.md` |
 | Linux host (no VM) | **built and tested in Lima VMs** (section below), head-to-heads on 7.0 and 6.8 done (3 Dec); Fedora 44 (SELinux enforcing) run, an install fix found; not yet: a real x86-64 host |
 | Windows (WSL 2) | the Linux engine is its base (section below); WSL itself not run: `spikes/e0-containers/WINDOWS.md` |
 | The ECS, ECR, ELBv2 and Lambda container faces in doze-aws | after the engine is hooked in |
@@ -148,7 +178,7 @@ The engine runs on Linux with no VM: `doze-containersd` (root) starts the agent 
 kernel, behind the same `Vmm` trait (`hostagent.rs`). Static builds for aarch64 and x86_64 (musl), a tarball per arch
 with install and uninstall scripts and systemd socket activation, `DOCKER_HOST=unix:///run/doze-containers/docker.sock`;
 `dzc doctor` for any host. How each VM piece maps, the refusals, the doctor, and what was found:
-`crates/doze-containers/NOTES.md` ("Linux host"); the agent's host mode: `crates/doze-guest/NOTES.md`
+`crates/doze-containers/notes/HISTORY.md` ("Linux host"); the agent's host mode: `crates/doze-guest/notes/HISTORY.md`
 ("on a real Linux host"); build, install, test and every result: `spikes/e0-containers/linux/README.md`.
 
 | | kernel 7.0 | kernel 6.8 |
@@ -161,7 +191,7 @@ with install and uninstall scripts and systemd socket activation, `DOCKER_HOST=u
 | agent ring b | 59 of 59 (3 Dec; the disk-full test was the kernel's large folios, test fixed) | 59 of 59 |
 | head-to-head (n = 10, 3 Dec) | against Kiri 15 WORSE, 13 better, 40 equal; against dockerd 3 WORSE, 41 better, 18 equal | against Kiri 13 WORSE, 14 better, 38 equal; against dockerd 1 WORSE, 46 better, 15 equal |
 
-Rows behind Kiri (3 Dec; causes in `crates/doze-containers/NOTES.md`, "Linux host, fourth session"): memory of the
+Rows behind Kiri (3 Dec; causes in `crates/doze-containers/notes/HISTORY.md`, "Linux host, fourth session"): memory of the
 engine's processes (about 3 MB: daemon 6.4 against 3.9 MB PSS, agent 2.0 against 0.7-1.3), ping by name (0.14
 against 0.11 ms), postgres's first run after a pull against Kiri's warm unpack cache (46 against 12-26 ms; Kiri
 cold 1.2-1.3 s), the engine's part of a cold service start (the whole row ours); on 7.0 the warm start's engine

@@ -5,8 +5,8 @@ use super::params::{
     NetworkInspectParams, RemoveParams, ResizeParams, StatsParams, StopParams, WaitCondition,
 };
 use super::params_image::{
-    BuildParams, BuildPruneParams, CommitParams, ImageCreateParams, ImageGetParams, ImageInspectParams,
-    ImageListParams, ImageLoadParams, ImageRemoveParams, ImageTagParams,
+    BuildParams, BuildPruneParams, CommitParams, ImageCreateParams, ImageGetParams,
+    ImageInspectParams, ImageListParams, ImageLoadParams, ImageRemoveParams, ImageTagParams,
 };
 use super::{Method, Route};
 use crate::error::ApiError;

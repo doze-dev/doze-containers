@@ -45,8 +45,13 @@ impl Writer {
 
     fn message(&mut self, kind: u16, flags: u16, inside: impl FnOnce(&mut Bytes)) {
         let kind = (SUBSYSTEM << 8) | kind;
-        self.bytes
-            .message(kind, REQUEST | ACK | flags, self.seq, (self.family, 0), inside);
+        self.bytes.message(
+            kind,
+            REQUEST | ACK | flags,
+            self.seq,
+            (self.family, 0),
+            inside,
+        );
         self.seq = self.seq.wrapping_add(1);
     }
 }

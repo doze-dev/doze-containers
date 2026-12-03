@@ -17,7 +17,12 @@ use crate::{Image, Vm, shell};
 
 /// One session: the line, `request` as a frame and the end frame, then the answer: the reply's bytes, or the
 /// refusal's message.
-fn session(conn: &mut UnixStream, container: &str, port: u16, request: &[u8]) -> Result<Vec<u8>, String> {
+fn session(
+    conn: &mut UnixStream,
+    container: &str,
+    port: u16,
+    request: &[u8],
+) -> Result<Vec<u8>, String> {
     waiting(conn, (container, port), 0, request)
 }
 
@@ -38,7 +43,8 @@ fn waiting(
     push_frame(&mut out, &[]);
     conn.write_all(&out).map_err(|e| e.to_string())?;
     let mut first = [0u8; 1];
-    conn.read_exact(&mut first).map_err(|e| format!("no answer: {e}"))?;
+    conn.read_exact(&mut first)
+        .map_err(|e| format!("no answer: {e}"))?;
     if first[0] != DIAL_CONNECTED {
         let mut line = first.to_vec();
         let mut byte = [0u8; 1];
@@ -47,7 +53,10 @@ fn waiting(
         }
         return match wire::decode::<Frame>(&line) {
             Ok(Frame::Err { fault, .. }) => Err(fault.message),
-            _ => Err(format!("not an answer: {:?}", String::from_utf8_lossy(&line))),
+            _ => Err(format!(
+                "not an answer: {:?}",
+                String::from_utf8_lossy(&line)
+            )),
         };
     }
     let mut frames = Deframer::new();
@@ -101,7 +110,8 @@ pub(crate) fn run(images: &[Image]) {
     );
     let mut conn = UnixStream::connect(vm.sockets.join("dial.sock"))
         .unwrap_or_else(|e| panic!("dial.sock (a harness built from this tree's boot.swift): {e}"));
-    conn.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let get = b"GET / HTTP/1.0\r\n\r\n";
     // The server may take a moment to listen.
     let mut first = session(&mut conn, "site", 80, get);
@@ -111,7 +121,8 @@ pub(crate) fn run(images: &[Image]) {
         }
         std::thread::sleep(Duration::from_millis(50));
         conn = UnixStream::connect(vm.sockets.join("dial.sock")).unwrap();
-        conn.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
         first = session(&mut conn, "site", 80, get);
     }
     let answered = |r: &Result<Vec<u8>, String>| {
@@ -147,11 +158,15 @@ pub(crate) fn run(images: &[Image]) {
         "",
     );
     let mut other = UnixStream::connect(vm.sockets.join("dial.sock")).unwrap();
-    other.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    other
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let stranger = session(&mut other, "quiet", 80, get);
     t.check(
         "a container that publishes nothing is not reached, though it listens",
-        stranger.as_ref().is_err_and(|m| m.contains("not published")),
+        stranger
+            .as_ref()
+            .is_err_and(|m| m.contains("not published")),
         &stranger,
     );
     // Many connections at once, each a few sessions: the agent's threads and descriptors come and go.
@@ -162,10 +177,14 @@ pub(crate) fn run(images: &[Image]) {
             std::thread::spawn(move || {
                 let mut ok = 0;
                 for _ in 0..25 {
-                    let Ok(mut conn) = UnixStream::connect(&path) else { continue };
+                    let Ok(mut conn) = UnixStream::connect(&path) else {
+                        continue;
+                    };
                     let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
                     for _ in 0..4 {
-                        if session(&mut conn, "site", 80, get).is_ok_and(|b| b.ends_with(b"hello from web\n")) {
+                        if session(&mut conn, "site", 80, get)
+                            .is_ok_and(|b| b.ends_with(b"hello from web\n"))
+                        {
                             ok += 1;
                         }
                     }
@@ -175,7 +194,11 @@ pub(crate) fn run(images: &[Image]) {
         })
         .collect();
     let ok: usize = workers.into_iter().map(|w| w.join().unwrap_or(0)).sum();
-    t.check("800 sessions on 200 connections, 8 at once, all answered", ok == 800, ok);
+    t.check(
+        "800 sessions on 200 connections, 8 at once, all answered",
+        ok == 800,
+        ok,
+    );
     // A container just started (woken) listens 1.5 s later: a session with a wait is answered once it does.
     let late = net.start(
         &mut vm,
@@ -196,7 +219,8 @@ pub(crate) fn run(images: &[Image]) {
     );
     let began = std::time::Instant::now();
     let mut conn = UnixStream::connect(&path).unwrap();
-    conn.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let woke = waiting(&mut conn, ("late", 80), 5000, get);
     let took = began.elapsed();
     t.check(
@@ -205,7 +229,8 @@ pub(crate) fn run(images: &[Image]) {
         (&woke, took),
     );
     let mut conn = UnixStream::connect(&path).unwrap();
-    conn.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let never = waiting(&mut conn, ("late", 81), 400, get);
     t.check(
         "a port the policy does not publish is refused at once, wait or not",

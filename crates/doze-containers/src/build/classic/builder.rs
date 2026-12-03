@@ -58,13 +58,27 @@ pub(crate) fn from_fault(fault: &doze_containers_proto::Fault) -> Failure {
 
 /// Build arguments every Dockerfile may use without declaring them (Moby's `builtinAllowedBuildArgs`).
 pub(crate) const BUILTIN_ARGS: &[&str] = &[
-    "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "FTP_PROXY", "ftp_proxy", "NO_PROXY", "no_proxy",
-    "ALL_PROXY", "all_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "FTP_PROXY",
+    "ftp_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "ALL_PROXY",
+    "all_proxy",
 ];
 
 /// The platform arguments BuildKit defines (the classic builder of Moby leaves them empty; they are given here).
 const PLATFORM_ARGS: &[&str] = &[
-    "TARGETPLATFORM", "TARGETOS", "TARGETARCH", "TARGETVARIANT", "BUILDPLATFORM", "BUILDOS", "BUILDARCH",
+    "TARGETPLATFORM",
+    "TARGETOS",
+    "TARGETARCH",
+    "TARGETVARIANT",
+    "BUILDPLATFORM",
+    "BUILDOS",
+    "BUILDARCH",
     "BUILDVARIANT",
 ];
 
@@ -122,7 +136,10 @@ impl Stage {
     /// The declared arguments with a value that no ENV of the stage overrides, as `name=value`, sorted.
     pub(crate) fn arg_env(&self) -> Vec<String> {
         let env = self.env();
-        let set = |name: &str| env.iter().any(|e| e.split_once('=').map_or(e.as_str(), |(k, _)| k) == name);
+        let set = |name: &str| {
+            env.iter()
+                .any(|e| e.split_once('=').map_or(e.as_str(), |(k, _)| k) == name)
+        };
         let mut out: Vec<String> = self
             .args
             .iter()
@@ -176,7 +193,9 @@ pub(crate) struct Builder<'a, F: Fs> {
 
 impl<F: Fs> std::fmt::Debug for Builder<'_, F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Builder").field("step", &self.step).finish_non_exhaustive()
+        f.debug_struct("Builder")
+            .field("step", &self.step)
+            .finish_non_exhaustive()
     }
 }
 
@@ -229,7 +248,11 @@ impl<F: Fs> Builder<'_, F> {
             return None;
         }
         let id = self.cache.get(key)?;
-        let image = self.engine.image(id).ok().filter(|i| i.config.to_string() == id)?;
+        let image = self
+            .engine
+            .image(id)
+            .ok()
+            .filter(|i| i.config.to_string() == id)?;
         let config = config_of(self.engine, &image).ok()?;
         Some((image, config))
     }
@@ -250,13 +273,25 @@ impl<F: Fs> Builder<'_, F> {
         created_by: &str,
         key: &str,
     ) -> Step<()> {
-        let parent_tree = stage.image.as_ref().and_then(|i| super::tree::remembered(&i.config));
-        let (record, config) = image::commit(self.engine, stage.image.as_ref(), config, layer, created_by)
-            .map_err(|f| from_fault(&f))?;
+        let parent_tree = stage
+            .image
+            .as_ref()
+            .and_then(|i| super::tree::remembered(&i.config));
+        let (record, config) =
+            image::commit(self.engine, stage.image.as_ref(), config, layer, created_by)
+                .map_err(|f| from_fault(&f))?;
         if let Some(layer) = layer {
             let index = record.layers.len().saturating_sub(1);
-            super::tree::extend(parent_tree.as_deref(), stage.image.is_none(), layer, index, &record.config);
-        } else if let Some(tree) = parent_tree.or_else(|| stage.image.is_none().then(|| Arc::new(Tree::default()))) {
+            super::tree::extend(
+                parent_tree.as_deref(),
+                stage.image.is_none(),
+                layer,
+                index,
+                &record.config,
+            );
+        } else if let Some(tree) =
+            parent_tree.or_else(|| stage.image.is_none().then(|| Arc::new(Tree::default())))
+        {
             super::tree::remember(&record.config, tree);
         }
         self.cache.put(&self.engine.fs, key, &record.config);
@@ -306,7 +341,9 @@ impl<F: Fs> Builder<'_, F> {
     pub(crate) fn declare(&mut self, stage: &mut Stage, name: &str, default: Option<String>) {
         self.referenced.insert(name.to_owned());
         let given = self.request.build_args.get(name).cloned().flatten();
-        let value = given.or(default).or_else(|| self.meta.get(name).cloned().flatten());
+        let value = given
+            .or(default)
+            .or_else(|| self.meta.get(name).cloned().flatten());
         stage.args.retain(|(k, _)| k != name);
         stage.args.push((name.to_owned(), value));
     }
@@ -336,7 +373,14 @@ impl<F: Fs> Builder<'_, F> {
         for (name, default) in args {
             let lookup = self.meta_lookup();
             let default = match default {
-                Some(text) => Some(process_word(text, &lookup, self.escape).map_err(|m| Failure { message: m, code: None })?),
+                Some(text) => {
+                    Some(
+                        process_word(text, &lookup, self.escape).map_err(|m| Failure {
+                            message: m,
+                            code: None,
+                        })?,
+                    )
+                }
                 None => None,
             };
             self.referenced.insert(name.clone());
@@ -348,9 +392,10 @@ impl<F: Fs> Builder<'_, F> {
 
     /// The image of a FROM or a `--from`: here already, or pulled (always with `pull`).
     pub(crate) fn base_image(&mut self, name: &str, platform: &Platform) -> Step<ImageRecord> {
-        let reference: doze_oci::Reference = name
-            .parse()
-            .map_err(|_| Failure { message: format!("invalid reference format: {name}"), code: None })?;
+        let reference: doze_oci::Reference = name.parse().map_err(|_| Failure {
+            message: format!("invalid reference format: {name}"),
+            code: None,
+        })?;
         let full = reference.to_string();
         if !self.request.pull
             && let Ok(image) = self.engine.image(&full)
@@ -363,18 +408,33 @@ impl<F: Fs> Builder<'_, F> {
 
     /// FROM: the stage's start.
     fn from(&mut self, instruction: &Instruction) -> Step<Stage> {
-        let Command::From { image, name, platform } = &instruction.command else {
+        let Command::From {
+            image,
+            name,
+            platform,
+        } = &instruction.command
+        else {
             return fail("a stage begins with FROM");
         };
         self.step_line(&instruction.original);
         let lookup = self.meta_lookup();
-        let word = |text: &str| process_word(text, &lookup, self.escape).map_err(|m| Failure { message: m, code: None });
+        let word = |text: &str| {
+            process_word(text, &lookup, self.escape).map_err(|m| Failure {
+                message: m,
+                code: None,
+            })
+        };
         let image_name = word(image)?;
         let platform = match platform {
-            Some(text) => word(text)?
-                .parse::<Platform>()
-                .map_err(|e| Failure { message: e.to_string(), code: None })?,
-            None => self.request.platform.clone().unwrap_or_else(Platform::host_linux),
+            Some(text) => word(text)?.parse::<Platform>().map_err(|e| Failure {
+                message: e.to_string(),
+                code: None,
+            })?,
+            None => self
+                .request
+                .platform
+                .clone()
+                .unwrap_or_else(Platform::host_linux),
         };
         let mut stage = Stage {
             name: name.clone(),
@@ -390,7 +450,13 @@ impl<F: Fs> Builder<'_, F> {
         }
         // The id is shown after the base image's triggers ran, as Moby shows it.
         let named = image_name.to_ascii_lowercase();
-        if let Some(done) = self.done.iter().rev().find(|d| d.name.as_deref() == Some(named.as_str())).cloned() {
+        if let Some(done) = self
+            .done
+            .iter()
+            .rev()
+            .find(|d| d.name.as_deref() == Some(named.as_str()))
+            .cloned()
+        {
             stage.image = done.image;
             stage.config = done.config;
             stage.platform = done.platform;
@@ -414,11 +480,17 @@ impl<F: Fs> Builder<'_, F> {
             runtime.remove("OnBuild");
         }
         let plural = if triggers.len() == 1 { "" } else { "s" };
-        self.say(&format!("# Executing {} build trigger{plural}", triggers.len()));
+        self.say(&format!(
+            "# Executing {} build trigger{plural}",
+            triggers.len()
+        ));
         self.say("\n");
         for trigger in &triggers {
-            let parsed = super::dockerfile::parse(&format!("{trigger}\n"))
-                .map_err(|e| Failure { message: e.message, code: None })?;
+            let parsed =
+                super::dockerfile::parse(&format!("{trigger}\n")).map_err(|e| Failure {
+                    message: e.message,
+                    code: None,
+                })?;
             for instruction in &parsed.instructions {
                 self.dispatch(stage, instruction)?;
             }
@@ -430,7 +502,11 @@ impl<F: Fs> Builder<'_, F> {
     pub(crate) fn dispatch(&mut self, stage: &mut Stage, instruction: &Instruction) -> Step<()> {
         self.check_gone()?;
         match &instruction.command {
-            Command::Run { form, mounts, network } => self.run(stage, form, mounts, network.as_deref()),
+            Command::Run {
+                form,
+                mounts,
+                network,
+            } => self.run(stage, form, mounts, network.as_deref()),
             Command::Copy(spec) => self.copy(stage, spec, false),
             Command::Add(spec) => self.copy(stage, spec, true),
             Command::Workdir(dir) => self.workdir(stage, dir),
@@ -464,7 +540,11 @@ impl<F: Fs> Builder<'_, F> {
     pub(crate) fn build(&mut self, file: &Dockerfile) -> Step<Digest> {
         let (meta, stages) = plan(self.request, file)?;
         self.total = meta.len() + stages.iter().map(Vec::len).sum::<usize>();
-        let target = self.request.platform.clone().unwrap_or_else(Platform::host_linux);
+        let target = self
+            .request
+            .platform
+            .clone()
+            .unwrap_or_else(Platform::host_linux);
         self.platform_args(&target);
         for warning in &file.warnings {
             let text = format!(
@@ -505,13 +585,17 @@ impl<F: Fs> Builder<'_, F> {
             .cloned()
             .collect();
         if !unused.is_empty() {
-            self.say(&format!("[Warning] One or more build-args [{}] were not consumed\n", unused.join(" ")));
+            self.say(&format!(
+                "[Warning] One or more build-args [{}] were not consumed\n",
+                unused.join(" ")
+            ));
         }
         self.say(&format!("Successfully built {}\n", short(id)));
         for tag in &self.request.tags {
-            let parsed: doze_oci::Reference = tag
-                .parse()
-                .map_err(|_| Failure { message: format!("invalid reference format: {tag}"), code: None })?;
+            let parsed: doze_oci::Reference = tag.parse().map_err(|_| Failure {
+                message: format!("invalid reference format: {tag}"),
+                code: None,
+            })?;
             self.engine
                 .tag(&id.to_string(), &parsed.to_string())
                 .map_err(|f| from_fault(&f))?;
@@ -557,7 +641,10 @@ fn stages(file: &Dockerfile) -> Step<(Vec<Instruction>, Vec<Vec<Instruction>>)> 
 ///
 /// # Errors
 /// Moby's words for a target that is not there.
-pub(crate) fn plan(request: &Request, file: &Dockerfile) -> Step<(Vec<Instruction>, Vec<Vec<Instruction>>)> {
+pub(crate) fn plan(
+    request: &Request,
+    file: &Dockerfile,
+) -> Step<(Vec<Instruction>, Vec<Vec<Instruction>>)> {
     let (meta, mut stages) = stages(file)?;
     if let Some(target) = request.target.as_deref().filter(|t| !t.is_empty()) {
         let at = stages.iter().position(|s| {
@@ -565,7 +652,11 @@ pub(crate) fn plan(request: &Request, file: &Dockerfile) -> Step<(Vec<Instructio
         });
         match at {
             Some(at) => stages.truncate(at + 1),
-            None => return fail(format!("failed to reach build target {target} in Dockerfile")),
+            None => {
+                return fail(format!(
+                    "failed to reach build target {target} in Dockerfile"
+                ));
+            }
         }
     }
     if let Some(last) = stages.last_mut() {

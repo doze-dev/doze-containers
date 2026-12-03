@@ -1,0 +1,33 @@
+# Doze Containers: decision records
+
+One record per major choice in the engine: the context, the decision, its consequences and the evidence. The
+design as it is now is in [crates/doze-containers/ARCHITECTURE.md](../../../../crates/doze-containers/ARCHITECTURE.md);
+what is built is in [STATUS.md](../STATUS.md). A record whose status says "for the owner to confirm" was taken
+while building and stands until the owner says otherwise.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-our-own-engine.md) | Our own engine: no Docker engine, containerd or runc | owner's direction |
+| [0002](0002-threads-and-our-own-http.md) | Threads and blocking I/O, and our own HTTP/1.1 server | for the owner to confirm |
+| [0003](0003-the-helper-owns-the-vm.md) | On macOS a helper owns the VM and outlives the daemon | for the owner to confirm |
+| [0004](0004-one-socket-two-protocols.md) | One socket for the control protocol and the Docker API, told apart by the first byte | for the owner to confirm |
+| [0005](0005-layers-as-erofs-files-on-a-share.md) | One EROFS image per layer, stacked with overlayfs, delivered as files of a read-only virtio-fs share | for the owner to confirm |
+| [0006](0006-our-own-erofs-writer.md) | Our own EROFS writer | for the owner to confirm |
+| [0007](0007-our-own-ext4-formatter.md) | Our own ext4 formatter | owner, 29 Nov |
+| [0008](0008-heavy-idle-vm-sleeps.md) | A light idle VM stays warm; a heavy one sleeps after 60 s | owner, 1 Dec |
+| [0009](0009-sleep-is-a-shutdown.md) | Sleep is a shutdown, not a saved VM | for the owner to confirm |
+| [0010](0010-published-ports-nat-budget-and-dial-port.md) | Published ports on macOS: NAT under a budget, the rest by dial-port sessions | for the owner to confirm |
+| [0011](0011-descriptor-handover-and-stream-sessions.md) | Descriptor handover and framed stream sessions replace the copying bridges | for the owner to confirm |
+| [0012](0012-linux-host-mode.md) | The Linux host mode: no VM, and its networks and ports | no VM: plan; the rest for the owner to confirm |
+| [0013](0013-two-files-per-container-record.md) | Crash safety: two files per container record | for the owner to confirm |
+| [0014](0014-no-retry-on-the-wake-path.md) | Nothing on a wake path retries by itself, with one exception | rule: plan and D20; exception for the owner to confirm |
+
+Smaller choices taken while building have no record of their own; they are listed in STATUS.md ("Decisions taken
+while building") and in [notes/HISTORY.md](../../../../crates/doze-containers/notes/HISTORY.md), "Decisions the
+owner may want to change": the HTTP transport supplied by the engine and not in `doze-oci`;
+`host.docker.internal` as the VM's router; the daemon staying while a port is published; the engine naming
+anonymous volumes; the data disk's 64 MiB journal; large folios and the early write-out of the data disk; logs cut
+into lines on the host with a 512 MiB bound; the image id as the config digest; per-container sleep only by label;
+restart policy `always` starting with the VM; the waking page; the wake beginning at `create`.
+
+To add a record: the next number, a short slug, the four sections, and a line here.

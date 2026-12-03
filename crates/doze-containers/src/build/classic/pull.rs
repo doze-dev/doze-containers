@@ -9,7 +9,12 @@ use crate::engine::PullEvent;
 use crate::state::ImageRecord;
 
 fn line(event: &PullEvent) -> Option<ProgressMessage> {
-    let PullEvent::Layer { digest, state, bytes } = event else {
+    let PullEvent::Layer {
+        digest,
+        state,
+        bytes,
+    } = event
+    else {
         return None;
     };
     let id = digest.hex().get(..12).unwrap_or_default().to_owned();
@@ -24,9 +29,15 @@ fn line(event: &PullEvent) -> Option<ProgressMessage> {
 }
 
 /// Pulls `reference` for `platform`, telling the client as `docker pull` would.
-pub(crate) fn pull<F: Fs>(builder: &mut Builder<'_, F>, reference: &Reference, platform: &Platform) -> Step<ImageRecord> {
+pub(crate) fn pull<F: Fs>(
+    builder: &mut Builder<'_, F>,
+    reference: &Reference,
+    platform: &Platform,
+) -> Step<ImageRecord> {
     let quiet = builder.request.quiet;
-    let tag = reference.tag().map_or_else(|| reference.manifest_id(), str::to_owned);
+    let tag = reference
+        .tag()
+        .map_or_else(|| reference.manifest_id(), str::to_owned);
     let mut first = ProgressMessage::status(&format!("Pulling from {}", reference.repository()));
     first.id = tag;
     if !quiet {
@@ -34,12 +45,19 @@ pub(crate) fn pull<F: Fs>(builder: &mut Builder<'_, F>, reference: &Reference, p
     }
     let engine = std::sync::Arc::clone(builder.engine);
     let had = engine.image(&reference.to_string()).ok().map(|i| i.digest);
-    let pulled = engine.pull(&reference.to_string(), Some(platform.clone()), &mut |event| {
-        if let (Some(message), false) = (line(&event), quiet) {
-            builder.send(&message);
-        }
-    });
-    let image = pulled.map_err(|f| Failure { message: f.message, code: None })?;
+    let pulled = engine.pull(
+        &reference.to_string(),
+        Some(platform.clone()),
+        &mut |event| {
+            if let (Some(message), false) = (line(&event), quiet) {
+                builder.send(&message);
+            }
+        },
+    );
+    let image = pulled.map_err(|f| Failure {
+        message: f.message,
+        code: None,
+    })?;
     if !quiet {
         builder.send(&ProgressMessage::status(&format!("Digest: {}", image.top)));
         let word = if had.as_ref() == Some(&image.digest) {
@@ -47,7 +65,10 @@ pub(crate) fn pull<F: Fs>(builder: &mut Builder<'_, F>, reference: &Reference, p
         } else {
             "Downloaded newer image for"
         };
-        builder.send(&ProgressMessage::status(&format!("Status: {word} {}", reference.familiar())));
+        builder.send(&ProgressMessage::status(&format!(
+            "Status: {word} {}",
+            reference.familiar()
+        )));
     }
     Ok(image)
 }

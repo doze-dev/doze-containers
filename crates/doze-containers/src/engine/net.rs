@@ -227,7 +227,9 @@ impl<F: Fs> Engine<F> {
                     .filter(|c| !matches!(c.sleep, doze_containers_proto::control::Sleep::Default))
                     .map(|c| &c.id)
                     .collect();
-                state.published.retain(|p| !sleepers.contains(&&p.container));
+                state
+                    .published
+                    .retain(|p| !sleepers.contains(&&p.container));
             }
             for published in state.published.iter_mut().filter(|_| !self.config.hosted) {
                 if published.host_ip.is_loopback() {

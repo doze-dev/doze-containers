@@ -27,6 +27,8 @@ mkdir -p "$lib" "$prefix/bin"
 install -m 0755 "$here/doze-containersd" "$here/doze-guest" "$lib/"
 install -m 0755 "$here/dzc" "$lib/"
 [ -f "$here/VERSION" ] && install -m 0644 "$here/VERSION" "$lib/VERSION"   # the build's commit, for reports
+# The set's manifest: the daemon checks doze-guest against it at start (doze_containers::assets).
+[ -f "$here/manifest.json" ] && install -m 0644 "$here/manifest.json" "$lib/manifest.json"
 ln -sf "$lib/dzc" "$prefix/bin/dzc"
 # SELinux (Fedora, RHEL): a file under .../lib is lib_t, and systemd starts a lib_t program in its own domain
 # (init_t), which may not connect to a registry (Fedora 44, 3 Dec: `avc: denied { name_connect } ... init_t ...

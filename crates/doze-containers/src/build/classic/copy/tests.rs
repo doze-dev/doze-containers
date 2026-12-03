@@ -17,22 +17,37 @@ fn node(kind: Kind, mode: u32, data: Option<&[u8]>) -> Node {
 
 fn context() -> Tree {
     let mut tree = Tree::default();
-    tree.nodes.insert(b"src".to_vec(), node(Kind::Dir, 0o755, None));
-    tree.nodes.insert(b"src/a.txt".to_vec(), node(Kind::File, 0o644, Some(b"a\n")));
-    tree.nodes.insert(b"src/b.md".to_vec(), node(Kind::File, 0o644, Some(b"b\n")));
-    tree.nodes.insert(b"src/sub".to_vec(), node(Kind::Dir, 0o700, None));
-    tree.nodes.insert(b"src/sub/c.txt".to_vec(), node(Kind::File, 0o644, Some(b"c\n")));
-    tree.nodes.insert(b"src/link".to_vec(), node(Kind::Symlink(b"a.txt".to_vec()), 0o777, None));
+    tree.nodes
+        .insert(b"src".to_vec(), node(Kind::Dir, 0o755, None));
+    tree.nodes
+        .insert(b"src/a.txt".to_vec(), node(Kind::File, 0o644, Some(b"a\n")));
+    tree.nodes
+        .insert(b"src/b.md".to_vec(), node(Kind::File, 0o644, Some(b"b\n")));
+    tree.nodes
+        .insert(b"src/sub".to_vec(), node(Kind::Dir, 0o700, None));
+    tree.nodes.insert(
+        b"src/sub/c.txt".to_vec(),
+        node(Kind::File, 0o644, Some(b"c\n")),
+    );
+    tree.nodes.insert(
+        b"src/link".to_vec(),
+        node(Kind::Symlink(b"a.txt".to_vec()), 0o777, None),
+    );
     tree
 }
 
 fn image() -> Tree {
     let mut tree = Tree::default();
     for dir in ["usr", "usr/lib", "etc", "run", "var"] {
-        tree.nodes.insert(dir.as_bytes().to_vec(), node(Kind::Dir, 0o755, None));
+        tree.nodes
+            .insert(dir.as_bytes().to_vec(), node(Kind::Dir, 0o755, None));
     }
-    tree.nodes.insert(b"var/run".to_vec(), node(Kind::Symlink(b"../run".to_vec()), 0o777, None));
-    tree.nodes.insert(b"etc/hosts".to_vec(), node(Kind::File, 0o644, Some(b"x")));
+    tree.nodes.insert(
+        b"var/run".to_vec(),
+        node(Kind::Symlink(b"../run".to_vec()), 0o777, None),
+    );
+    tree.nodes
+        .insert(b"etc/hosts".to_vec(), node(Kind::File, 0o644, Some(b"x")));
     tree
 }
 
@@ -40,7 +55,11 @@ fn placed(dest: &str, patterns: &[&str], identity: Identity) -> Result<Vec<Strin
     let ctx = context();
     let image = image();
     let patterns: Vec<String> = patterns.iter().map(|p| (*p).to_owned()).collect();
-    let sources = collect(&ctx, &patterns, "file not found in build context or excluded by .dockerignore")?;
+    let sources = collect(
+        &ctx,
+        &patterns,
+        "file not found in build context or excluded by .dockerignore",
+    )?;
     let placement = Placement {
         target: &image,
         dest,
@@ -57,7 +76,13 @@ fn placed(dest: &str, patterns: &[&str], identity: Identity) -> Result<Vec<Strin
                 Kind::Symlink(_) => "l",
                 _ => "f",
             };
-            format!("{} {kind} {:o} {}:{}", String::from_utf8_lossy(p), n.mode, n.uid, n.gid)
+            format!(
+                "{} {kind} {:o} {}:{}",
+                String::from_utf8_lossy(p),
+                n.mode,
+                n.uid,
+                n.gid
+            )
         })
         .collect())
 }
@@ -83,22 +108,47 @@ fn a_directory_gives_its_contents_owned_by_root() {
 fn files_into_a_directory_and_onto_a_name() {
     assert_eq!(
         placed("/multi/", &["src/a.txt", "src/b.md"], Identity::default()).unwrap(),
-        vec!["multi d 755 0:0", "multi/a.txt f 644 0:0", "multi/b.md f 644 0:0"]
+        vec![
+            "multi d 755 0:0",
+            "multi/a.txt f 644 0:0",
+            "multi/b.md f 644 0:0"
+        ]
     );
     // An existing directory takes the file inside it even without a slash.
-    assert_eq!(placed("/etc", &["src/a.txt"], Identity::default()).unwrap(), vec!["etc/a.txt f 644 0:0"]);
+    assert_eq!(
+        placed("/etc", &["src/a.txt"], Identity::default()).unwrap(),
+        vec!["etc/a.txt f 644 0:0"]
+    );
     // A name that is not there is the file's new name; a symlink as the source is followed.
-    assert_eq!(placed("/linkcopy", &["src/link"], Identity::default()).unwrap(), vec!["linkcopy f 644 0:0"]);
+    assert_eq!(
+        placed("/linkcopy", &["src/link"], Identity::default()).unwrap(),
+        vec!["linkcopy f 644 0:0"]
+    );
     // Parents are made 0755, owned as --chown says.
     assert_eq!(
-        placed("/opt/app/a.txt", &["src/a.txt"], Identity { uid: 1000, gid: 1000 }).unwrap(),
-        vec!["opt d 755 1000:1000", "opt/app d 755 1000:1000", "opt/app/a.txt f 644 1000:1000"]
+        placed(
+            "/opt/app/a.txt",
+            &["src/a.txt"],
+            Identity {
+                uid: 1000,
+                gid: 1000
+            }
+        )
+        .unwrap(),
+        vec![
+            "opt d 755 1000:1000",
+            "opt/app d 755 1000:1000",
+            "opt/app/a.txt f 644 1000:1000"
+        ]
     );
 }
 
 #[test]
 fn a_destination_through_a_symlink_lands_where_it_points() {
-    assert_eq!(placed("/var/run/", &["src/a.txt"], Identity::default()).unwrap(), vec!["run/a.txt f 644 0:0"]);
+    assert_eq!(
+        placed("/var/run/", &["src/a.txt"], Identity::default()).unwrap(),
+        vec!["run/a.txt f 644 0:0"]
+    );
 }
 
 #[test]
@@ -107,15 +157,24 @@ fn wildcards_and_moby_errors() {
         placed("/w/", &["src/*.txt"], Identity::default()).unwrap(),
         vec!["w d 755 0:0", "w/a.txt f 644 0:0"]
     );
-    assert!(placed("/one", &["src/a.txt", "src/b.md"], Identity::default())
-        .unwrap_err()
-        .contains("must be a directory and end with a /"));
+    assert!(
+        placed("/one", &["src/a.txt", "src/b.md"], Identity::default())
+            .unwrap_err()
+            .contains("must be a directory and end with a /")
+    );
     assert_eq!(
         placed("/x", &["nothere"], Identity::default()).unwrap_err(),
         "file not found in build context or excluded by .dockerignore: stat nothere: file does not exist"
     );
-    assert_eq!(placed("/x/", &["*.none"], Identity::default()).unwrap_err(), "no source files were specified");
-    assert!(placed("/etc/hosts/x", &["src/a.txt"], Identity::default()).unwrap_err().contains("not a directory"));
+    assert_eq!(
+        placed("/x/", &["*.none"], Identity::default()).unwrap_err(),
+        "no source files were specified"
+    );
+    assert!(
+        placed("/etc/hosts/x", &["src/a.txt"], Identity::default())
+            .unwrap_err()
+            .contains("not a directory")
+    );
 }
 
 #[test]
@@ -128,12 +187,21 @@ fn the_checksum_follows_contents_not_times_or_owners() {
         node.mtime += 100;
         node.uid = 7;
     }
-    assert_eq!(first, checksum(&collect(&touched, &["src".to_owned()], "x").unwrap()));
+    assert_eq!(
+        first,
+        checksum(&collect(&touched, &["src".to_owned()], "x").unwrap())
+    );
     let mut changed = ctx.clone();
     changed.nodes.get_mut(b"src/a.txt".as_slice()).unwrap().data = Some(Arc::new(b"A\n".to_vec()));
-    assert_ne!(first, checksum(&collect(&changed, &["src".to_owned()], "x").unwrap()));
+    assert_ne!(
+        first,
+        checksum(&collect(&changed, &["src".to_owned()], "x").unwrap())
+    );
     assert!(checksum(&collect(&ctx, &["src/a.txt".to_owned()], "x").unwrap()).starts_with("file:"));
-    assert!(checksum(&collect(&ctx, &["src/a.txt".to_owned(), "src/b.md".to_owned()], "x").unwrap()).starts_with("multi:"));
+    assert!(
+        checksum(&collect(&ctx, &["src/a.txt".to_owned(), "src/b.md".to_owned()], "x").unwrap())
+            .starts_with("multi:")
+    );
 }
 
 #[test]
@@ -141,15 +209,36 @@ fn the_tar_reads_back_as_the_plan() {
     let ctx = context();
     let image = image();
     let sources = collect(&ctx, &["src".to_owned()], "x").unwrap();
-    let placement = Placement { target: &image, dest: "/app/", identity: Some(Identity::default()), chmod: Some(0o640), now: 5 };
+    let placement = Placement {
+        target: &image,
+        dest: "/app/",
+        identity: Some(Identity::default()),
+        chmod: Some(0o640),
+        now: 5,
+    };
     let planned = plan(&placement, &sources, "COPY").unwrap();
     let bytes = tar(&planned).unwrap();
     let mut back = Tree::default();
-    back.read(bytes.as_slice(), doze_oci::LayerKind::Tar, 0, &|_| true).unwrap();
+    back.read(bytes.as_slice(), doze_oci::LayerKind::Tar, 0, &|_| true)
+        .unwrap();
     assert_eq!(back.get(b"app/a.txt").unwrap().mode, 0o640);
-    assert_eq!(back.get(b"app/a.txt").unwrap().data.as_deref().map(Vec::as_slice), Some(b"a\n".as_slice()));
-    assert_eq!(back.get(b"app/link").unwrap().kind, Kind::Symlink(b"a.txt".to_vec()));
-    assert_eq!(back.get(b"app").unwrap().mode, 0o640, "--chmod applies to the directories copied too");
+    assert_eq!(
+        back.get(b"app/a.txt")
+            .unwrap()
+            .data
+            .as_deref()
+            .map(Vec::as_slice),
+        Some(b"a\n".as_slice())
+    );
+    assert_eq!(
+        back.get(b"app/link").unwrap().kind,
+        Kind::Symlink(b"a.txt".to_vec())
+    );
+    assert_eq!(
+        back.get(b"app").unwrap().mode,
+        0o640,
+        "--chmod applies to the directories copied too"
+    );
     assert_eq!(parse_chmod("755"), Ok(0o755));
     assert!(parse_chmod("u+x").is_err());
 }
@@ -160,10 +249,20 @@ fn copy_from_an_image_keeps_the_owners_unless_chown_says() {
     let ctx = context();
     let image = image();
     let sources = collect(&ctx, &["src/a.txt".to_owned()], "x").unwrap();
-    let placement = Placement { target: &image, dest: "/opt/b.txt", identity: None, chmod: None, now: 1 };
+    let placement = Placement {
+        target: &image,
+        dest: "/opt/b.txt",
+        identity: None,
+        chmod: None,
+        now: 1,
+    };
     let planned = plan(&placement, &sources, "COPY").unwrap();
     let file = &planned[b"opt/b.txt".as_slice()];
     assert_eq!((file.uid, file.gid), (501, 20));
     let made = &planned[b"opt".as_slice()];
-    assert_eq!((made.uid, made.gid), (0, 0), "what is made on the way is root's");
+    assert_eq!(
+        (made.uid, made.gid),
+        (0, 0),
+        "what is made on the way is root's"
+    );
 }

@@ -24,9 +24,10 @@ pub(crate) fn argv(stage: &Stage, form: &Form) -> Vec<String> {
 /// The signals STOPSIGNAL takes: a name (with or without `SIG`), a number, `SIGRTMIN+n`.
 fn valid_signal(text: &str) -> bool {
     const NAMES: &[&str] = &[
-        "ABRT", "ALRM", "BUS", "CHLD", "CLD", "CONT", "FPE", "HUP", "ILL", "INT", "IO", "IOT", "KILL", "PIPE", "POLL",
-        "PROF", "PWR", "QUIT", "SEGV", "STKFLT", "STOP", "SYS", "TERM", "TRAP", "TSTP", "TTIN", "TTOU", "URG", "USR1",
-        "USR2", "VTALRM", "WINCH", "XCPU", "XFSZ", "RTMIN", "RTMAX",
+        "ABRT", "ALRM", "BUS", "CHLD", "CLD", "CONT", "FPE", "HUP", "ILL", "INT", "IO", "IOT",
+        "KILL", "PIPE", "POLL", "PROF", "PWR", "QUIT", "SEGV", "STKFLT", "STOP", "SYS", "TERM",
+        "TRAP", "TSTP", "TTIN", "TTOU", "URG", "USR1", "USR2", "VTALRM", "WINCH", "XCPU", "XFSZ",
+        "RTMIN", "RTMAX",
     ];
     if text.parse::<u32>().is_ok_and(|n| (1..=64).contains(&n)) {
         return true;
@@ -51,7 +52,9 @@ fn ports(words: &[String]) -> Result<Vec<String>, String> {
         let lo: u16 = lo.parse().map_err(|_| bad())?;
         let hi: u16 = hi.parse().map_err(|_| bad())?;
         if hi < lo {
-            return Err(format!("invalid range specified for container port: {ports}"));
+            return Err(format!(
+                "invalid range specified for container port: {ports}"
+            ));
         }
         out.extend((lo..=hi).map(|p| format!("{p}/{proto}")));
     }
@@ -93,7 +96,10 @@ fn set_env(runtime: &mut serde_json::Map<String, Value>, pairs: &[(String, Strin
         .unwrap_or_default();
     for (key, value) in pairs {
         let item = format!("{key}={value}");
-        match env.iter_mut().find(|e| e.split_once('=').map_or(e.as_str(), |(k, _)| k) == key) {
+        match env
+            .iter_mut()
+            .find(|e| e.split_once('=').map_or(e.as_str(), |(k, _)| k) == key)
+        {
             Some(slot) => *slot = item,
             None => env.push(item),
         }
@@ -114,7 +120,10 @@ fn add_keys(runtime: &mut serde_json::Map<String, Value>, field: &str, keys: &[S
 }
 
 fn lexed(result: Result<String, String>) -> Step<String> {
-    result.map_err(|message| Failure { message, code: None })
+    result.map_err(|message| Failure {
+        message,
+        code: None,
+    })
 }
 
 impl<F: Fs> Builder<'_, F> {
@@ -154,7 +163,8 @@ impl<F: Fs> Builder<'_, F> {
                     .chain(pairs.iter().map(|(k, v)| format!("{k}={v}")))
                     .collect::<Vec<_>>()
                     .join(" ");
-                let labels: Vec<(String, Value)> = pairs.into_iter().map(|(k, v)| (k, json!(v))).collect();
+                let labels: Vec<(String, Value)> =
+                    pairs.into_iter().map(|(k, v)| (k, json!(v))).collect();
                 self.metadata(stage, &comment, |r| {
                     let set = r.entry("Labels").or_insert_with(|| json!({}));
                     if !set.is_object() {
@@ -167,7 +177,9 @@ impl<F: Fs> Builder<'_, F> {
             }
             Command::User(text) => {
                 let user = self.word(stage, text)?;
-                self.metadata(stage, &format!("USER {user}"), |r| drop(r.insert("User".into(), json!(user))))
+                self.metadata(stage, &format!("USER {user}"), |r| {
+                    drop(r.insert("User".into(), json!(user)))
+                })
             }
             Command::StopSignal(text) => {
                 let signal = self.word(stage, text)?;
@@ -203,7 +215,9 @@ impl<F: Fs> Builder<'_, F> {
                 let argv = argv(stage, form);
                 stage.cmd_set = true;
                 let comment = format!("CMD {}", gofmt::quote_list(&argv));
-                self.metadata(stage, &comment, |r| drop(r.insert("Cmd".into(), json!(argv))))
+                self.metadata(stage, &comment, |r| {
+                    drop(r.insert("Cmd".into(), json!(argv)))
+                })
             }
             Command::Entrypoint(form) => {
                 let argv = argv(stage, form);
@@ -219,13 +233,17 @@ impl<F: Fs> Builder<'_, F> {
             Command::Shell(shell) => {
                 let comment = format!("SHELL {}", gofmt::list(shell));
                 let shell = shell.clone();
-                self.metadata(stage, &comment, |r| drop(r.insert("Shell".into(), json!(shell))))
+                self.metadata(stage, &comment, |r| {
+                    drop(r.insert("Shell".into(), json!(shell)))
+                })
             }
             Command::Expose(words) => self.expose(stage, words),
             Command::Volume(items) => self.volume(stage, items),
             Command::Healthcheck(h) => {
                 let (value, comment) = healthcheck(h);
-                self.metadata(stage, &comment, |r| drop(r.insert("Healthcheck".into(), value)))
+                self.metadata(stage, &comment, |r| {
+                    drop(r.insert("Healthcheck".into(), value))
+                })
             }
             Command::Onbuild(trigger) => {
                 let trigger = trigger.clone();
@@ -263,9 +281,17 @@ impl<F: Fs> Builder<'_, F> {
         let lookup = stage.lookup();
         let mut expanded = Vec::new();
         for word in words {
-            expanded.extend(process_words(word, &lookup, self.escape).map_err(|message| Failure { message, code: None })?);
+            expanded.extend(
+                process_words(word, &lookup, self.escape).map_err(|message| Failure {
+                    message,
+                    code: None,
+                })?,
+            );
         }
-        let keys = ports(&expanded).map_err(|message| Failure { message, code: None })?;
+        let keys = ports(&expanded).map_err(|message| Failure {
+            message,
+            code: None,
+        })?;
         let comment = format!("EXPOSE {}", expanded.join(" "));
         self.metadata(stage, &comment, |r| add_keys(r, "ExposedPorts", &keys))
     }
@@ -327,8 +353,14 @@ impl<F: Fs> Builder<'_, F> {
                 chmod: None,
                 now: super::now_secs(),
             };
-            super::copy::fill_parents(&placement, &mut planned).map_err(|message| Failure { message, code: None })?;
-            Some(super::copy::tar(&planned).map_err(|message| Failure { message, code: None })?)
+            super::copy::fill_parents(&placement, &mut planned).map_err(|message| Failure {
+                message,
+                code: None,
+            })?;
+            Some(super::copy::tar(&planned).map_err(|message| Failure {
+                message,
+                code: None,
+            })?)
         };
         let mut config = stage.config.clone();
         if let Some(runtime) = super::image::runtime(&mut config) {
@@ -354,7 +386,12 @@ mod tests {
             vec!["80/tcp", "53/udp", "8000/tcp", "8001/tcp", "8002/tcp"]
         );
         assert!(ports(&["http".into()]).is_err());
-        assert!(valid_signal("SIGTERM") && valid_signal("term") && valid_signal("9") && valid_signal("SIGRTMIN+3"));
+        assert!(
+            valid_signal("SIGTERM")
+                && valid_signal("term")
+                && valid_signal("9")
+                && valid_signal("SIGRTMIN+3")
+        );
         assert!(!valid_signal("SIGNOPE") && !valid_signal("99"));
     }
 
@@ -371,14 +408,23 @@ mod tests {
             comment,
             "HEALTHCHECK &{Test:[CMD-SHELL true] Interval:5s Timeout:2s StartPeriod:0s StartInterval:0s Retries:0}"
         );
-        assert_eq!(value, json!({ "Test": ["CMD-SHELL", "true"], "Interval": 5_000_000_000_i64, "Timeout": 2_000_000_000_i64 }));
+        assert_eq!(
+            value,
+            json!({ "Test": ["CMD-SHELL", "true"], "Interval": 5_000_000_000_i64, "Timeout": 2_000_000_000_i64 })
+        );
     }
 
     #[test]
     fn env_replaces_in_place() {
         let mut runtime = serde_json::Map::new();
         runtime.insert("Env".into(), json!(["PATH=/bin", "A=1"]));
-        set_env(&mut runtime, &[("PATH".into(), "/opt:/bin".into()), ("B".into(), "2".into())]);
+        set_env(
+            &mut runtime,
+            &[
+                ("PATH".into(), "/opt:/bin".into()),
+                ("B".into(), "2".into()),
+            ],
+        );
         assert_eq!(runtime["Env"], json!(["PATH=/opt:/bin", "A=1", "B=2"]));
     }
 }

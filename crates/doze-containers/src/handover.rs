@@ -21,8 +21,8 @@ use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg}
 pub(crate) const LOW: usize = 8;
 /// More idle than this, and one given back is closed instead.
 const MOST_IDLE: usize = 64;
-/// Failed hand-overs in a row, with none ever made, after which the road is taken for absent: an agent without
-/// the port (an older one) refuses every connection to it.
+/// Failed hand-overs in a row, with none ever made, after which the port is taken for absent (the agent is not
+/// listening: it failed, or the VM is going), so that a caller does not wait out its whole patience each time.
 const NEVER_MADE: u32 = 8;
 
 #[derive(Debug, Default)]
@@ -75,13 +75,16 @@ impl Handed {
     #[must_use]
     #[allow(clippy::expect_used)] // WHY: an invariant of the type, stated above
     pub fn stream(&self) -> &UnixStream {
-        self.stream.as_ref().expect("a handed connection has its socket")
+        self.stream
+            .as_ref()
+            .expect("a handed connection has its socket")
     }
 
     /// The session ended whole (both end frames): the connection waits for the next one, unless enough wait.
     pub fn give_back(mut self) {
         let mut state = self.shared.lock();
-        if state.idle.len() < MOST_IDLE && !state.gone
+        if state.idle.len() < MOST_IDLE
+            && !state.gone
             && let Some(stream) = self.stream.take()
         {
             state.idle.push((stream, self.number));
@@ -155,11 +158,6 @@ fn receive(socket: &UnixStream, shared: &Shared) {
         state.asked = state.asked.saturating_sub(1);
         match handed {
             Some(connection) => {
-                if let Some(bytes) = std::env::var("DOZE_VSOCK_BUF").ok().and_then(|v| v.parse::<usize>().ok()) {
-                    let socket = socket2::SockRef::from(&connection.0);
-                    let _ = socket.set_recv_buffer_size(bytes);
-                    let _ = socket.set_send_buffer_size(bytes);
-                }
                 state.made += 1;
                 state.failed_in_a_row = 0;
                 state.idle.push(connection);
@@ -180,7 +178,7 @@ fn receive(socket: &UnixStream, shared: &Shared) {
 
 impl Handover {
     /// Connects to the helper's socket and asks for the first connections to `port`. `None` without the socket
-    /// (an older helper).
+    /// (the helper is gone).
     #[must_use]
     pub fn open(path: &Path, port: u32) -> Option<Self> {
         let socket = UnixStream::connect(path).ok()?;
@@ -264,7 +262,7 @@ pub struct Kept {
 
 impl Kept {
     /// A connection to `port`, asked for again every 2 ms while the guest does not listen yet, for at most
-    /// `patience`. `None` without the helper's socket (an older helper) or when none was made in that time.
+    /// `patience`. `None` without the helper's socket (the helper is gone) or when none was made in that time.
     #[must_use]
     pub fn connect(path: &Path, port: u32, patience: Duration) -> Option<(UnixStream, Self)> {
         let until = Instant::now() + patience;
@@ -322,7 +320,12 @@ pub(crate) mod fake {
             fds = [std::os::fd::AsFd::as_fd(end)];
             control.push(SendAncillaryMessage::ScmRights(&fds));
         }
-        sendmsg(socket, &[IoSlice::new(&bytes)], &mut control, SendFlags::empty())?;
+        sendmsg(
+            socket,
+            &[IoSlice::new(&bytes)],
+            &mut control,
+            SendFlags::empty(),
+        )?;
         Ok(())
     }
 
@@ -333,7 +336,9 @@ pub(crate) mod fake {
         guest: &Sender<UnixStream>,
         released: &Sender<u64>,
     ) {
-        let Ok(reading) = client.try_clone() else { return };
+        let Ok(reading) = client.try_clone() else {
+            return;
+        };
         let mut number = 0u64;
         // Our end of every pair stays open here, as the real helper keeps the framework's descriptor until it is
         // told the connection is done with: a socket that is only in flight (SCM_RIGHTS), its sender's descriptor
@@ -429,7 +434,8 @@ mod tests {
         first.stream().write_all(b"one").unwrap();
         let mut guest = None;
         for end in &ends {
-            end.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+            end.set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
             let mut got = [0u8; 3];
             if (&*end).read_exact(&mut got).is_ok() {
                 assert_eq!(&got, b"one");
@@ -447,7 +453,10 @@ mod tests {
         assert!(helper.released.try_recv().is_err(), "nothing released yet");
         // Dropped, the helper is told its number, and once it has closed its own the guest's end reads its end.
         drop(second);
-        let number = helper.released.recv_timeout(Duration::from_secs(5)).unwrap();
+        let number = helper
+            .released
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
         assert!(number >= 1);
         // (macOS refuses the option on a socket whose peer is gone; the read below needs none then.)
         let _ = guest.set_read_timeout(Some(Duration::from_secs(5)));
@@ -457,16 +466,22 @@ mod tests {
 
     #[test]
     #[allow(clippy::unwrap_used)] // WHY: a test
-    fn a_port_nobody_listens_on_makes_the_road_absent_at_once() {
+    fn a_port_nobody_listens_on_is_taken_for_absent_at_once() {
         let dir = dir("absent");
         let helper = super::fake::helper(&dir, false);
         let handover = Handover::open(&helper.path, 10_242).unwrap();
         let began = std::time::Instant::now();
         assert!(handover.take(Duration::from_secs(10)).is_none());
-        assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
         assert!(NEVER_MADE as usize <= 2 * super::LOW);
-        assert!(Handover::open(&dir.join("none.sock"), 10_242).is_none(), "an older helper");
+        assert!(
+            Handover::open(&dir.join("none.sock"), 10_242).is_none(),
+            "no helper"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-

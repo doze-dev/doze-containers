@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,9 +16,12 @@ use doze_containers_proto::guest::{Answer, Capabilities, Event, Frame, Op, PortD
 
 /// The agent's dial port (vsock).
 const DIAL_PORT: u32 = 10_242;
-/// The agent's control port (vsock).
-const CONTROL_PORT: u32 = 10_240;
 use doze_containers_proto::{ErrorCode, Fault, GUEST_PROTO, Hello, StreamTicket, wire};
+
+mod road;
+
+pub use road::Road;
+use road::{SESSION_PATIENCE, Streams, control};
 
 /// What the agent says unasked, and the end of its connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,8 +80,8 @@ pub trait Agent: Send + Sync {
     /// A session to `port` of a container on the agent's dial port, its `PortDial` line written (with
     /// `wait_ms`, how long the port may take to listen) and `first` (the client's first bytes, if any) as its
     /// first frame: no request per connection. What it reads first is the agent's answer, [`DIAL_CONNECTED`]
-    /// or an `err` line. `None` when there is no such road (an older helper or agent, or a fake one), or no
-    /// connection could be had in time: the caller takes another road.
+    /// or an `err` line. `None` when there is no dial port (a Linux host, or a fake agent), or no connection
+    /// could be had in time: the caller takes another road.
     ///
     /// [`DIAL_CONNECTED`]: doze_containers_proto::guest::DIAL_CONNECTED
     fn dial_port(
@@ -99,16 +101,12 @@ pub trait Agent: Send + Sync {
 
 type Waiting = Mutex<HashMap<u64, Sender<Result<Answer, Fault>>>>;
 
-/// The real agent, over the two Unix sockets the VMM helper puts in front of the guest's vsock ports.
+/// The real agent: in the VM through the VMM helper, on a Linux host over its Unix sockets.
 pub struct AgentLink {
     control: Mutex<UnixStream>,
-    streams: PathBuf,
-    /// Connections to the agent's dial port, made by the helper ahead of need.
-    ports: Option<crate::handover::Handover>,
-    /// The helper's hold on the control connection, when it handed it over.
+    streams: Streams,
+    /// The helper's hold on the control connection (the VM only).
     _control: Option<crate::handover::Kept>,
-    /// Whether streams go as sessions on the dial port (the agent says it takes them).
-    sessions: bool,
     waiting: Arc<Waiting>,
     next: AtomicU64,
     capabilities: Capabilities,
@@ -116,8 +114,12 @@ pub struct AgentLink {
 
 impl std::fmt::Debug for AgentLink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let road = match &self.streams {
+            Streams::Sessions(_) => "vsock",
+            Streams::Unix(_) => "unix",
+        };
         f.debug_struct("AgentLink")
-            .field("streams", &self.streams)
+            .field("road", &road)
             .finish_non_exhaustive()
     }
 }
@@ -158,8 +160,7 @@ impl AgentLink {
     /// `wake-failed` if the agent cannot be reached or does not answer within `patience`; the agent's own fault
     /// if it says `not-ready`.
     pub fn connect(
-        control: &Path,
-        streams: &Path,
+        road: Road<'_>,
         patience: Duration,
         events: Sender<AgentEvent>,
     ) -> Result<Arc<Self>, Fault> {
@@ -169,19 +170,7 @@ impl AgentLink {
                 format!("cannot reach the agent: {e}"),
             )
         };
-        // The control connection handed over by the helper, so that no copy of the helper's is on it (two thread
-        // wake-ups a message, each way); through its copying bridge with an older helper. Its messages are
-        // lines and it never half-closes, so the framework's lost half-close does not touch it; the helper keeps
-        // its own descriptor of it for as long as `kept` lives.
-        let handed = crate::handover::Kept::connect(
-            &streams.with_file_name("vsock.sock"),
-            CONTROL_PORT,
-            patience,
-        );
-        let (mut stream, kept) = match handed {
-            Some((stream, kept)) => (stream, Some(kept)),
-            None => (UnixStream::connect(control).map_err(wake)?, None),
-        };
+        let (mut stream, kept) = control(road, patience)?;
         stream.set_read_timeout(Some(patience)).map_err(wake)?;
         stream.write_all(&wire::encode(&hello())?).map_err(wake)?;
         let mut reader = BufReader::with_capacity(64 * 1024, stream.try_clone().map_err(wake)?);
@@ -207,19 +196,22 @@ impl AgentLink {
                 }
             };
         stream.set_read_timeout(None).map_err(wake)?;
-        // `DOZE_STREAMS_ROAD=bridge` keeps streams on the helper's bridge, for measurements.
-        let sessions = capabilities
-            .features
-            .iter()
-            .any(|f| f == doze_containers_proto::guest::STREAM_SESSIONS)
-            && std::env::var("DOZE_STREAMS_ROAD").as_deref() != Ok("bridge");
+        let streams = match road {
+            Road::Vsock(helper) => Streams::Sessions(
+                crate::handover::Handover::open(helper, DIAL_PORT).ok_or_else(|| {
+                    Fault::new(
+                        ErrorCode::WakeFailed,
+                        "cannot reach the agent's dial port: the VM helper's socket is gone",
+                    )
+                })?,
+            ),
+            Road::Unix { streams, .. } => Streams::Unix(streams.to_owned()),
+        };
         let waiting: Arc<Waiting> = Arc::default();
         let link = Arc::new(Self {
             control: Mutex::new(stream),
-            streams: streams.to_owned(),
-            ports: crate::handover::Handover::open(&streams.with_file_name("vsock.sock"), DIAL_PORT),
+            streams,
             _control: kept,
-            sessions,
             waiting: Arc::clone(&waiting),
             next: AtomicU64::new(1),
             capabilities,
@@ -338,9 +330,8 @@ impl Agent for AgentLink {
         answer
     }
 
-    /// A session on the agent's dial port when the agent takes them and a connection is had in time (framed:
-    /// the ends do not depend on the framework's half-close; no copy of the helper's in the way); else a
-    /// connection to the stream port through the helper's bridge.
+    /// In the VM a session on the agent's dial port (framed: the ends do not depend on the framework's
+    /// half-close; no copy of the helper's in the way); on a Linux host a connection to the stream socket.
     fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
         let host = |e: io::Error| {
             Fault::new(
@@ -351,18 +342,26 @@ impl Agent for AgentLink {
         let mut ours = hello();
         ours.stream = Some(ticket.clone());
         let opening = wire::encode(&ours)?;
-        let session = self
-            .sessions
-            .then(|| self.ports.as_ref()?.take(Duration::from_millis(100)))
-            .flatten();
-        if let Some(session) = session {
-            session.stream().write_all(&opening).map_err(host)?;
-            let stream = crate::framed::Framed::new(session).map_err(host)?;
-            return answered(Box::new(stream), host);
+        match &self.streams {
+            Streams::Sessions(ports) => {
+                let session = ports.take(SESSION_PATIENCE).ok_or_else(|| {
+                    Fault::new(
+                        ErrorCode::Internal,
+                        format!(
+                            "cannot open a stream to the agent: no connection to its dial port within {SESSION_PATIENCE:?}"
+                        ),
+                    )
+                })?;
+                session.stream().write_all(&opening).map_err(host)?;
+                let stream = crate::framed::Framed::new(session).map_err(host)?;
+                answered(Box::new(stream), host)
+            }
+            Streams::Unix(path) => {
+                let mut stream = UnixStream::connect(path).map_err(host)?;
+                stream.write_all(&opening).map_err(host)?;
+                answered(Box::new(stream), host)
+            }
         }
-        let mut stream = UnixStream::connect(&self.streams).map_err(host)?;
-        stream.write_all(&opening).map_err(host)?;
-        answered(Box::new(stream), host)
     }
 
     fn dial_port(
@@ -372,7 +371,10 @@ impl Agent for AgentLink {
         first: &[u8],
         wait_ms: u64,
     ) -> Option<crate::handover::Handed> {
-        let session = self.ports.as_ref()?.take(Duration::from_millis(100))?;
+        let Streams::Sessions(ports) = &self.streams else {
+            return None;
+        };
+        let session = ports.take(Duration::from_millis(100))?;
         let mut opening = wire::encode(&PortDial {
             container: container.to_owned(),
             port,

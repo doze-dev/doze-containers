@@ -197,7 +197,7 @@ impl<F: Fs> Engine<F> {
     /// `close_ports` returned: the serving thread's `accept` had returned and its listener was closed (`released`),
     /// the copies too, SO_REUSEADDR is set, and no descriptor of the port was left in this process (a scan of
     /// `/dev/fd` at the failed bind), nor any socket of it in `lsof` 80 ms later; the port bound again 36 us to
-    /// 40 ms after the failure (NOTES, 3 Dec). With nothing to wait on, a `docker restart` that binds at once found
+    /// 40 ms after the failure (notes/HISTORY.md, 3 Dec). With nothing to wait on, a `docker restart` that binds at once found
     /// its own port "already in use". So an address this engine let go of in the last few seconds is tried again
     /// for up to a second; one held by another process fails at once.
     fn bind_serving(&self, address: SocketAddr, udp: bool) -> std::io::Result<Serving> {

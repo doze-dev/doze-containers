@@ -1,4 +1,4 @@
-//! A stream session on the dial port (`guest::STREAM_SESSIONS`), as the agent carries it: the dial-port
+//! A stream session on the dial port (see `guest::PortDial`), as the agent carries it: the dial-port
 //! connection on one side, in frames, and on the other a socket pair whose far end is handed to the stream's
 //! usual handler (a process's stream, an archive, a dialled connection, a connection to the engine's socket) as if
 //! it were a stream connection of the stream port. The handler's half-close becomes the agent's end frame and the
@@ -220,7 +220,7 @@ impl<'a, W: Wire> Framed<'a, W> {
         }
     }
 
-    /// Writes all of `bytes` as frames of at most [`CHUNK`].
+    /// Writes all of `bytes` as frames of at most `CHUNK` bytes.
     ///
     /// # Errors
     /// The end frame was written already, or the connection failed.
@@ -524,7 +524,11 @@ mod tests {
         want.extend_from_slice(&vec![5u8; 300 * 1024]);
         want.extend_from_slice(b"cd");
         assert_eq!(got, want);
-        assert_eq!(framed.read(&mut buffer).unwrap(), 0, "the end stays the end");
+        assert_eq!(
+            framed.read(&mut buffer).unwrap(),
+            0,
+            "the end stays the end"
+        );
         let reader = std::thread::spawn(move || frames_from(&mut engine));
         framed.write_all(&vec![1u8; 600 * 1024]).unwrap();
         assert_eq!(framed.finish().unwrap(), b"{\"next\":2}\n");

@@ -336,11 +336,17 @@ fn build_prune_parameters_have_their_values() {
     assert!(prune.all);
     assert_eq!(prune.filters.get("until"), ["24h"]);
     assert_eq!(prune.keep_storage, Some(1_000_000_000));
-    let Route::BuildPrune(prune) = routed("POST", "/v1.51/build/prune?reserved-space=5&max-used-space=7") else {
+    let Route::BuildPrune(prune) = routed(
+        "POST",
+        "/v1.51/build/prune?reserved-space=5&max-used-space=7",
+    ) else {
         panic!()
     };
     assert!(!prune.all && prune.filters.get("until").is_empty());
-    assert_eq!((prune.keep_storage, prune.max_used_space), (Some(5), Some(7)));
+    assert_eq!(
+        (prune.keep_storage, prune.max_used_space),
+        (Some(5), Some(7))
+    );
     let Route::Build(_) = routed("POST", "/build") else {
         panic!("/build is still the build")
     };

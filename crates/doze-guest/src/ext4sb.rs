@@ -7,7 +7,7 @@
 //!
 //! The lists are what Linux 6.18 with `CONFIG_EXT4_FS` (and no quota, encryption, verity or Unicode support, as
 //! the guest kernel is built) can mount read-write, cut down to what a data disk has any reason to have.
-//! `NOTES.md`, "What the data disk must be", says what the formatter should produce.
+//! `notes/HISTORY.md`, "What the data disk must be", says what the formatter should produce.
 
 /// Where the superblock starts on the device, and how much of it is read.
 pub const OFFSET: u64 = 1024;

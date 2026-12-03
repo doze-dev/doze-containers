@@ -5,7 +5,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 arch=$(uname -m)
-tarball=$here/out/doze-containers-linux-$arch.tar.gz
+tarball=$(ls -t "$here"/../../../target/containers-assets/*/doze-containers-linux-$arch.tar.gz 2>/dev/null | head -1)
 # The first argument is the tarball unless it is an option; the rest go to install.sh.
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then tarball=$1; shift; fi
 if [ -S /run/doze-containers/docker.sock ]; then

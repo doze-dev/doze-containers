@@ -62,7 +62,7 @@ fn device() -> Option<PathBuf> {
 
 fn refusal(message: String) -> Fault {
     let mut fault = Fault::new(ErrorCode::Host, message);
-    fault.hint = Some("the host makes the data disk's file system; see doze-guest's NOTES.md, \"What the data disk must be\"".to_owned());
+    fault.hint = Some("the host makes the data disk's file system; see doze-guest's notes/HISTORY.md, \"What the data disk must be\"".to_owned());
     fault
 }
 

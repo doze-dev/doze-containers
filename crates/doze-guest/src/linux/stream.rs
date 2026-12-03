@@ -110,7 +110,7 @@ impl Stream {
     /// Reads the process's outputs to their ends, each as it has something. Standard output and standard error
     /// are two pipes, and nothing says which was written first once both hold something: then standard output
     /// is read first. (Docker has the same two pipes and two readers; the same three quick writes arrive in
-    /// the order written about 5 times in 100 there. See NOTES.md.)
+    /// the order written about 5 times in 100 there. See notes/HISTORY.md.)
     fn pump(&self, outputs: Vec<(Channel, OwnedFd)>) {
         let mut open: Vec<(Channel, File)> = outputs
             .into_iter()

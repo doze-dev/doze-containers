@@ -21,7 +21,11 @@ impl fmt::Display for ParseError {
         if self.line == 0 {
             f.write_str(&self.message)
         } else {
-            write!(f, "dockerfile parse error on line {}: {}", self.line, self.message)
+            write!(
+                f,
+                "dockerfile parse error on line {}: {}",
+                self.line, self.message
+            )
         }
     }
 }
@@ -264,7 +268,10 @@ fn json_form(rest: &str) -> Result<Option<Vec<String>>, String> {
             .into_iter()
             .map(|v| match v {
                 serde_json::Value::String(s) => Ok(s),
-                _ => Err("when using JSON array syntax, arrays must be comprised of strings only".to_owned()),
+                _ => Err(
+                    "when using JSON array syntax, arrays must be comprised of strings only"
+                        .to_owned(),
+                ),
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Some),
@@ -272,7 +279,14 @@ fn json_form(rest: &str) -> Result<Option<Vec<String>>, String> {
 }
 
 /// Flags of BuildKit's Dockerfile frontend that the classic builder has nothing for.
-const BUILDKIT_ONLY: &[&str] = &["checksum", "keep-git-dir", "parents", "exclude", "security", "unpack"];
+const BUILDKIT_ONLY: &[&str] = &[
+    "checksum",
+    "keep-git-dir",
+    "parents",
+    "exclude",
+    "security",
+    "unpack",
+];
 
 /// The flags an instruction accepts, parsed: `--name=value` or `--name`.
 struct Flags {
@@ -291,7 +305,9 @@ impl Flags {
             if BUILDKIT_ONLY.contains(&name.as_str()) {
                 return Err(error(
                     line,
-                    format!("the --{name} option requires BuildKit. Refer to https://docs.docker.com/go/buildkit/ to learn how to build images with BuildKit enabled"),
+                    format!(
+                        "the --{name} option requires BuildKit. Refer to https://docs.docker.com/go/buildkit/ to learn how to build images with BuildKit enabled"
+                    ),
                 ));
             }
             if !allowed.contains(&name.as_str()) {
@@ -335,7 +351,10 @@ fn name_values(
 ) -> Result<Vec<(String, String)>, ParseError> {
     let words = split_words(rest, escape);
     let Some(first) = words.first() else {
-        return Err(error(line, format!("{keyword} requires at least one argument")));
+        return Err(error(
+            line,
+            format!("{keyword} requires at least one argument"),
+        ));
     };
     if !first.contains('=') {
         let mut parts = rest.trim().splitn(2, char::is_whitespace);
@@ -372,7 +391,10 @@ fn health(flags: &Flags, rest: &str, line: usize) -> Result<Health, ParseError> 
         });
     }
     if kind != "CMD" {
-        return Err(error(line, format!("Unknown type \"{kind}\" in HEALTHCHECK (try CMD)")));
+        return Err(error(
+            line,
+            format!("Unknown type \"{kind}\" in HEALTHCHECK (try CMD)"),
+        ));
     }
     if after.is_empty() {
         return Err(error(line, "Missing command after HEALTHCHECK CMD"));
@@ -387,15 +409,21 @@ fn health(flags: &Flags, rest: &str, line: usize) -> Result<Health, ParseError> 
         };
         let nanos = super::gofmt::parse_duration(&text).map_err(|m| error(line, m))?;
         if nanos != 0 && nanos < 1_000_000 {
-            return Err(error(line, format!("Interval \"{name}\" cannot be less than 1ms")));
+            return Err(error(
+                line,
+                format!("Interval \"{name}\" cannot be less than 1ms"),
+            ));
         }
         Ok(nanos)
     };
     let retries = match flags.one("retries") {
         None => 0,
-        Some(text) => text
-            .parse::<i64>()
-            .map_err(|_| error(line, format!("strconv.ParseInt: parsing \"{text}\": invalid syntax")))?,
+        Some(text) => text.parse::<i64>().map_err(|_| {
+            error(
+                line,
+                format!("strconv.ParseInt: parsing \"{text}\": invalid syntax"),
+            )
+        })?,
     };
     if retries < 0 {
         return Err(error(line, "--retries cannot be negative"));
@@ -410,7 +438,12 @@ fn health(flags: &Flags, rest: &str, line: usize) -> Result<Health, ParseError> 
     })
 }
 
-fn copy_spec(keyword: &str, flags: &Flags, rest: &str, line: usize) -> Result<CopySpec, ParseError> {
+fn copy_spec(
+    keyword: &str,
+    flags: &Flags,
+    rest: &str,
+    line: usize,
+) -> Result<CopySpec, ParseError> {
     let (items, json) = match json_form(rest).map_err(|m| error(line, m))? {
         Some(items) => (items, true),
         None => (rest.split_whitespace().map(str::to_owned).collect(), false),
@@ -418,7 +451,9 @@ fn copy_spec(keyword: &str, flags: &Flags, rest: &str, line: usize) -> Result<Co
     if items.len() < 2 {
         return Err(error(
             line,
-            format!("{keyword} requires at least two arguments, but only one was provided. Destination could not be determined."),
+            format!(
+                "{keyword} requires at least two arguments, but only one was provided. Destination could not be determined."
+            ),
         ));
     }
     let mut sources = items;
@@ -437,7 +472,8 @@ fn copy_spec(keyword: &str, flags: &Flags, rest: &str, line: usize) -> Result<Co
 fn valid_stage_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
+        && chars
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
 }
 
 fn from(flags: &Flags, rest: &str, line: usize) -> Result<Command, ParseError> {
@@ -449,7 +485,9 @@ fn from(flags: &Flags, rest: &str, line: usize) -> Result<Command, ParseError> {
             if !valid_stage_name(&name) {
                 return Err(error(
                     line,
-                    format!("invalid name for build stage: \"{name}\", name can't start with a number or contain symbols"),
+                    format!(
+                        "invalid name for build stage: \"{name}\", name can't start with a number or contain symbols"
+                    ),
                 ));
             }
             ((*image).to_owned(), Some(name))
@@ -465,14 +503,20 @@ fn from(flags: &Flags, rest: &str, line: usize) -> Result<Command, ParseError> {
 
 fn exactly_one(keyword: &str, rest: &str, line: usize) -> Result<String, ParseError> {
     if rest.trim().is_empty() {
-        return Err(error(line, format!("{keyword} requires exactly one argument")));
+        return Err(error(
+            line,
+            format!("{keyword} requires exactly one argument"),
+        ));
     }
     Ok(rest.trim().to_owned())
 }
 
 fn at_least_one(keyword: &str, items: Vec<String>, line: usize) -> Result<Vec<String>, ParseError> {
     if items.is_empty() {
-        return Err(error(line, format!("{keyword} requires at least one argument")));
+        return Err(error(
+            line,
+            format!("{keyword} requires at least one argument"),
+        ));
     }
     Ok(items)
 }
@@ -483,7 +527,8 @@ fn refuse_heredoc(rest: &str, line: usize) -> Result<(), ParseError> {
     while let Some(i) = at.find("<<") {
         let after = at.get(i + 2..).unwrap_or_default();
         let after = after.strip_prefix('-').unwrap_or(after);
-        if after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '"' || c == '\'') {
+        if after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '"' || c == '\'')
+        {
             return Err(error(
                 line,
                 "heredocs (<<EOF) are not run by Doze Containers' legacy builder (Moby's skips their body): \
@@ -501,7 +546,13 @@ fn keyword_flags(keyword: &str) -> &'static [&'static str] {
         "copy" => &["from", "chown", "chmod", "link"],
         "add" => &["chown", "chmod", "link"],
         "run" => &["mount", "network"],
-        "healthcheck" => &["interval", "timeout", "start-period", "start-interval", "retries"],
+        "healthcheck" => &[
+            "interval",
+            "timeout",
+            "start-period",
+            "start-interval",
+            "retries",
+        ],
         _ => &[],
     }
 }
@@ -535,7 +586,12 @@ fn command(keyword: &str, text: &str, escape: char, line: usize) -> Result<Comma
         "entrypoint" => Command::Entrypoint(form(rest, line)?),
         "shell" => match json_form(rest).map_err(|m| error(line, m))? {
             Some(items) if !items.is_empty() => Command::Shell(items),
-            _ => return Err(error(line, "SHELL requires the arguments to be in JSON form")),
+            _ => {
+                return Err(error(
+                    line,
+                    "SHELL requires the arguments to be in JSON form",
+                ));
+            }
         },
         "expose" => Command::Expose(at_least_one(
             "EXPOSE",
@@ -565,7 +621,11 @@ fn command(keyword: &str, text: &str, escape: char, line: usize) -> Result<Comma
     })
 }
 
-fn args(rest: &str, escape: char, line: usize) -> Result<Vec<(String, Option<String>)>, ParseError> {
+fn args(
+    rest: &str,
+    escape: char,
+    line: usize,
+) -> Result<Vec<(String, Option<String>)>, ParseError> {
     let words = split_words(rest, escape);
     if words.is_empty() {
         return Err(error(line, "ARG requires at least one argument"));
@@ -589,22 +649,50 @@ fn onbuild(text: &str, escape: char, line: usize) -> Result<Command, ParseError>
         .unwrap_or((trigger, ""));
     let inner = word.to_ascii_lowercase();
     match inner.as_str() {
-        "onbuild" => return Err(error(line, "Chaining ONBUILD via `ONBUILD ONBUILD` isn't allowed")),
+        "onbuild" => {
+            return Err(error(
+                line,
+                "Chaining ONBUILD via `ONBUILD ONBUILD` isn't allowed",
+            ));
+        }
         "from" | "maintainer" => {
             return Err(error(
                 line,
-                format!("{} isn't allowed as an ONBUILD trigger", inner.to_ascii_uppercase()),
+                format!(
+                    "{} isn't allowed as an ONBUILD trigger",
+                    inner.to_ascii_uppercase()
+                ),
             ));
         }
         _ => {}
     }
     command(&inner, rest, escape, line)?;
-    Ok(Command::Onbuild(format!("{} {}", inner.to_ascii_uppercase(), rest.trim_start())))
+    Ok(Command::Onbuild(format!(
+        "{} {}",
+        inner.to_ascii_uppercase(),
+        rest.trim_start()
+    )))
 }
 
 const KEYWORDS: &[&str] = &[
-    "add", "arg", "cmd", "copy", "entrypoint", "env", "expose", "from", "healthcheck", "label",
-    "maintainer", "onbuild", "run", "shell", "stopsignal", "user", "volume", "workdir",
+    "add",
+    "arg",
+    "cmd",
+    "copy",
+    "entrypoint",
+    "env",
+    "expose",
+    "from",
+    "healthcheck",
+    "label",
+    "maintainer",
+    "onbuild",
+    "run",
+    "shell",
+    "stopsignal",
+    "user",
+    "volume",
+    "workdir",
 ];
 
 fn distance(a: &str, b: &str) -> usize {
@@ -638,7 +726,10 @@ fn unknown(keyword: &str, line: usize) -> ParseError {
     match near {
         Some((_, k)) => error(
             line,
-            format!("unknown instruction: {upper} (did you mean {}?)", k.to_ascii_uppercase()),
+            format!(
+                "unknown instruction: {upper} (did you mean {}?)",
+                k.to_ascii_uppercase()
+            ),
         ),
         None => error(line, format!("unknown instruction: {upper}")),
     }

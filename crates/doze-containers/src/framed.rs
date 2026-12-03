@@ -1,4 +1,4 @@
-//! A process's stream as a session on the agent's dial port (`guest::STREAM_SESSIONS`): the connection is one
+//! A process's stream as a session on the agent's dial port (see `guest::PortDial`): the connection is one
 //! the helper handed over (no copy of the helper's on the bytes' path), and every byte after the hello line is
 //! in frames, each direction ended by its empty frame and not by a half-close. Virtualization.framework now and
 //! then loses a half-close on a vsock connection, either way: through the helper's bridge the end of a
@@ -410,7 +410,7 @@ mod tests {
             std::thread::spawn(move || {
                 let mut handler = handler;
                 handler
-                    .write_all(b"{\"proto\":1,\"peer\":\"agent\"}\n")
+                    .write_all(b"{\"proto\":2,\"peer\":\"agent\"}\n")
                     .unwrap();
                 let mut input = Vec::new();
                 handler.read_to_end(&mut input).unwrap();

@@ -139,7 +139,7 @@ What this says:
   touches it again within a minute; every run ends at 325 to 420 MB. What churn holds is page cache and slab of
   containers that come and go, which the guest uses again at once. Reclaim under load is therefore kept, rate-limited
   to one a minute, as a ceiling-keeper, and the real return is the idle reclaim when the churn stops (133–157 MB).
-- Not measured: the soak with 30 kills and the reclaim on for 10 minutes (that is in the final run, NOTES.md).
+- Not measured: the soak with 30 kills and the reclaim on for 10 minutes (that is in the final run, `crates/doze-containers/notes/HISTORY.md`, "Summary for the owner (30 Nov, 15:40)").
 
 ## 1 Dec: why the balloon stopped giving memory back, and what does
 

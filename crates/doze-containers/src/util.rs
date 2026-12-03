@@ -279,11 +279,14 @@ mod tests {
     fn a_pipelined_copy_writes_filled_pieces_in_order_and_ends_on_a_failed_write() {
         let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
         let mut to = Pieces(Vec::new(), Vec::new(), usize::MAX);
-        let copied =
-            copy_pipelined(&mut Dribble(&data, 65_536), &mut to, 256 * 1024, 4).unwrap();
+        let copied = copy_pipelined(&mut Dribble(&data, 65_536), &mut to, 256 * 1024, 4).unwrap();
         assert_eq!(copied, data.len() as u64);
         assert_eq!(to.1, data);
-        assert!(to.0[..to.0.len() - 1].iter().all(|n| *n == 256 * 1024), "{:?}", to.0);
+        assert!(
+            to.0[..to.0.len() - 1].iter().all(|n| *n == 256 * 1024),
+            "{:?}",
+            to.0
+        );
         let mut failing = Pieces(Vec::new(), Vec::new(), 600 * 1024);
         assert!(copy_pipelined(&mut Dribble(&data, 65_536), &mut failing, 256 * 1024, 4).is_err());
     }

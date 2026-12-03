@@ -92,11 +92,18 @@ fn matches(tokens: &[Token], name: &[char]) -> bool {
         return name.is_empty();
     };
     match first {
-        Token::Char(c) => name.first() == Some(c) && matches(rest, name.get(1..).unwrap_or_default()),
-        Token::One => name.first().is_some_and(|c| *c != '/') && matches(rest, name.get(1..).unwrap_or_default()),
-        Token::Class(ranges, negated) => name.first().is_some_and(|c| {
-            *c != '/' && ranges.iter().any(|(lo, hi)| lo <= c && c <= hi) != *negated
-        }) && matches(rest, name.get(1..).unwrap_or_default()),
+        Token::Char(c) => {
+            name.first() == Some(c) && matches(rest, name.get(1..).unwrap_or_default())
+        }
+        Token::One => {
+            name.first().is_some_and(|c| *c != '/')
+                && matches(rest, name.get(1..).unwrap_or_default())
+        }
+        Token::Class(ranges, negated) => {
+            name.first().is_some_and(|c| {
+                *c != '/' && ranges.iter().any(|(lo, hi)| lo <= c && c <= hi) != *negated
+            }) && matches(rest, name.get(1..).unwrap_or_default())
+        }
         Token::Star => {
             let run = name.iter().take_while(|c| **c != '/').count();
             (0..=run).any(|n| matches(rest, name.get(n..).unwrap_or_default()))
@@ -104,7 +111,8 @@ fn matches(tokens: &[Token], name: &[char]) -> bool {
         Token::Dirs => {
             matches(rest, name)
                 || (0..name.len()).any(|n| {
-                    name.get(n) == Some(&'/') && matches(rest, name.get(n + 1..).unwrap_or_default())
+                    name.get(n) == Some(&'/')
+                        && matches(rest, name.get(n + 1..).unwrap_or_default())
                 })
         }
         // `**` at the end: anything (`.*`).
@@ -207,7 +215,12 @@ impl Ignore {
             let mut hit = matches(&rule.tokens, &name);
             if !hit && parents.len() > 1 {
                 hit = (1..parents.len()).any(|n| {
-                    let parent: Vec<char> = parents.get(..n).unwrap_or_default().join("/").chars().collect();
+                    let parent: Vec<char> = parents
+                        .get(..n)
+                        .unwrap_or_default()
+                        .join("/")
+                        .chars()
+                        .collect();
                     matches(&rule.tokens, &parent)
                 });
             }
@@ -238,12 +251,17 @@ mod tests {
 
     #[test]
     fn dockerignore_is_mobys() {
-        let ignore = Ignore::parse("# comment\n*.log\n!keep.log\nnode_modules\n**/*.tmp\n/build/\nsecret*\n");
+        let ignore = Ignore::parse(
+            "# comment\n*.log\n!keep.log\nnode_modules\n**/*.tmp\n/build/\nsecret*\n",
+        );
         assert!(ignore.excludes("x.log"));
         assert!(!ignore.excludes("keep.log"));
         assert!(!ignore.excludes("dir/x.log"), "*.log is only the top level");
         assert!(ignore.excludes("node_modules"));
-        assert!(ignore.excludes("node_modules/a/b.js"), "a parent that matches");
+        assert!(
+            ignore.excludes("node_modules/a/b.js"),
+            "a parent that matches"
+        );
         assert!(ignore.excludes("a/b/c.tmp"));
         assert!(ignore.excludes("c.tmp"));
         assert!(ignore.excludes("build/out"));

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use doze_containers_proto::{ErrorCode, Fault};
 
-use crate::agent::{Agent, AgentEvent, AgentLink};
+use crate::agent::{Agent, AgentEvent, AgentLink, Road};
 use crate::config::Config;
 use crate::vmm::{VmStatus, Vmm};
 
@@ -240,11 +240,11 @@ impl Vmm for HostAgent {
     }
 
     fn connect(&self, events: Sender<AgentEvent>) -> Result<Arc<dyn Agent>, Fault> {
-        // There is no `vsock.sock` beside these: the link finds no helper to hand connections over, and uses the
-        // sockets as they are.
         let link = AgentLink::connect(
-            &self.path("control.sock"),
-            &self.path("streams.sock"),
+            Road::Unix {
+                control: &self.path("control.sock"),
+                streams: &self.path("streams.sock"),
+            },
             Duration::from_secs(20),
             events,
         )?;

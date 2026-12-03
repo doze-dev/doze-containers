@@ -126,7 +126,7 @@ fn refusals(vm: &mut Vm, image: &Image, t: &mut Tally) {
         .wait_output(&main, |o| o.stdout == b"before\n")
         .unwrap();
     let hello = |ticket: &str| {
-        format!("{{\"proto\":1,\"peer\":\"engine\",\"stream\":\"{ticket}\"}}\n").into_bytes()
+        format!("{{\"proto\":2,\"peer\":\"engine\",\"stream\":\"{ticket}\"}}\n").into_bytes()
     };
     let cases: Vec<(&str, Vec<u8>, &str)> = vec![
         ("a ticket in use", hello(&main.0), "conflict"),
@@ -138,7 +138,7 @@ fn refusals(vm: &mut Vm, image: &Image, t: &mut Tally) {
         ),
         (
             "a hello with no ticket",
-            b"{\"proto\":1,\"peer\":\"engine\"}\n".to_vec(),
+            b"{\"proto\":2,\"peer\":\"engine\"}\n".to_vec(),
             "invalid",
         ),
         ("garbage", b"GET / HTTP/1.1\r\n\r\n".to_vec(), "invalid"),
@@ -348,7 +348,7 @@ fn open_close(vm: &mut Vm, image: &Image, t: &mut Tally) {
         let mut conn = UnixStream::connect(vm.sockets.join("streams.sock")).unwrap();
         conn.write_all(
             format!(
-                "{{\"proto\":1,\"peer\":\"engine\",\"stream\":\"{}\"}}\n",
+                "{{\"proto\":2,\"peer\":\"engine\",\"stream\":\"{}\"}}\n",
                 main.0
             )
             .as_bytes(),

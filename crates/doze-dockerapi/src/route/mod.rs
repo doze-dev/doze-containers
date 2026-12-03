@@ -9,8 +9,8 @@ pub use params::{
     NetworkInspectParams, RemoveParams, ResizeParams, StatsParams, StopParams, WaitCondition,
 };
 pub use params_image::{
-    BuildParams, BuildPruneParams, CommitParams, ImageCreateParams, ImageGetParams, ImageInspectParams,
-    ImageListParams, ImageLoadParams, ImageRemoveParams, ImageTagParams,
+    BuildParams, BuildPruneParams, CommitParams, ImageCreateParams, ImageGetParams,
+    ImageInspectParams, ImageListParams, ImageLoadParams, ImageRemoveParams, ImageTagParams,
 };
 pub use table::{ENDPOINTS, Endpoint, EndpointInfo, Upgrade};
 

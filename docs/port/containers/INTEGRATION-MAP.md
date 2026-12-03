@@ -3,7 +3,7 @@
 Status: research only, 2026-12-03. Nothing in this file is built or decided by it. It maps where the standalone engine
 (branch `containers-plan`, 85 commits ahead of `origin/main` 1619cf444 and 0 behind) has to meet the rest of Doze, so an
 integration plan can be written. Paths are relative to the repository root. **(inferred)** marks a conclusion drawn here;
-everything else was read in the files named. Note: the local `main` ref in the shared checkout is stale (4e76a0da3,
+everything else was read in the files named. Section 2 was updated by the cleanup pass of 3 Dec (bridges, assets). Note: the local `main` ref in the shared checkout is stale (4e76a0da3,
 24 Nov); `origin/main` is the reference.
 
 ## 1. What was decided about how containers appear in Doze
@@ -19,7 +19,7 @@ everything else was read in the files named. Note: the local `main` ref in the s
 | **⌘K:** every container verb ("open web", "logs db", "wake engine") | UX.md §5 "Doze things" |
 | **Default Docker offer, in context (D15, G2):** the first time a container is run **from the app**, one sheet "Make Doze the default Docker?" (reversible, one password); Settings › Docker keeps it; a stacks-only person is never asked. Otherwise the `doze` Docker context, `doze engine env`, `doze engine shell-init`, a Tools check | UX.md G2, D15; PLAN.md §6, §9; JOURNEYS §1, J13, D2 |
 | **Nothing about `docker` is automatic:** pinned docker CLI/Compose/buildx in `~/.doze/bin`, a `doze` context, never PATH, never `/usr/local/bin`, never `/var/run/docker.sock` unless asked | JOURNEYS §1; cli/proposal.md §"containers add-on" |
-| **Sleeping services look running (D11):** a declared service asleep reads `running` to Docker clients with label `dev.doze.state=sleeping`; exec/start/attach/a request wakes it. Ad-hoc `docker run` containers never sleep (rule 1); opt-in by label `dev.doze.sleep=<secs>`. **Built** in the engine (`ContainerPhase::Asleep`) | UX.md G3/D11; JOURNEYS rule 1, D5; crates/doze-containers/NOTES.md "Decisions" |
+| **Sleeping services look running (D11):** a declared service asleep reads `running` to Docker clients with label `dev.doze.state=sleeping`; exec/start/attach/a request wakes it. Ad-hoc `docker run` containers never sleep (rule 1); opt-in by label `dev.doze.sleep=<secs>`. **Built** in the engine (`ContainerPhase::Asleep`) | UX.md G3/D11; JOURNEYS rule 1, D5; crates/doze-containers/notes/HISTORY.md "Decisions the owner may want to change" |
 | **Declared `container` in `doze.hcl`** sleeps by default (`sleep = "idle"`, `"never"` for a worker), appears in its stack, Map, Needs you, and also on the Containers tab tagged with the stack; without an engine `doze up` says `needs … Install it: doze engine install`, never an unknown-block error | JOURNEYS J7; PLAN.md §9, §10 |
 | **`.doze` names:** from `doze-names` only, never a scheme of the engine's; stackless container `name.containers.doze` (D7, proposal); stacked containers and Compose services `svc.stack.doze` (X4). The engine links doze-names and claims its names; trust setup is one prompt run also from the engine's own doctor/install | PLAN.md §2, §9 "Names"; JOURNEYS D7; UX.md §5 |
 | **Cold wake (D20):** experience over optimisation. Never look broken (lists answer from state, held connections, no retry on the wake path); say it only where a person waits (CLI/app one line over the "noticeable" tier, a `Wake` event in `docker events`/Activity, the waking page for browsers over 1 s, menu bar "Asleep/Waking/Awake"); pre-wake on a `.doze` lookup, `doze up`, opening the Containers page or menu bar, Docker `_ping`, Mac unlock; Settings › Engine warm window (Off, 5, 30 default, 60 min, Always) priced on this Mac; numbers measured per machine | UX.md §8; PLAN.md §4.2; STATUS.md "Decisions" |
@@ -36,26 +36,29 @@ There are no separate storyboard or mockup files: the storyboards are the ASCII 
 
 Stale statements to correct when the plan is written: `docs/port/cli/proposal.md:130-135` still says containers are an
 add-on "not part of the first release" (superseded by D17); UX.md §1 and §6 D17 predate parts of the revision;
-NOTES.md "What hooking into Doze will need" (l.293-324) predates networking (`hostname` and ports have since been built
+`crates/doze-containers/notes/HISTORY.md` (the engine's dated notes, moved from NOTES.md unchanged, so its line
+numbers hold) "What hooking into Doze will need" (l.293-324) predates networking (`hostname` and ports have since been built
 in pass 2/3, the `.doze` name has not).
 
 ## 2. The engine's integration surface
 
-**Binaries** (`crates/doze-containers/Cargo.toml`): `doze-containersd` (`src/bin/daemon.rs`) and `dzc`
-(`src/bin/dzc/`, a test client, "not to be shipped", NOTES.md:319). macOS helper `doze-vmm` (Swift,
+**Binaries** (`crates/doze-containers/Cargo.toml`): `doze-containersd` (`src/bin/daemon/`) and `dzc`
+(`src/bin/dzc/`, a test client, "not to be shipped", notes/HISTORY.md:319). macOS helper `doze-vmm` (Swift,
 `crates/doze-containers/vmm/vmm.swift`, built and ad-hoc signed with `vmm/ent.plist` =
-`com.apple.security.virtualization` by `vmm/build.sh`); one per VM, outlives the daemon, holds the warm-window deadline.
+`com.apple.security.virtualization` by `cargo xtask containers-assets`); one per VM, outlives the daemon, holds the warm-window deadline.
 
 **Sockets** (`src/config.rs:104-113`): `RUN/engine.sock` (control protocol) and `RUN/docker.sock` (Docker Engine API).
 One accept loop speaks both, told apart by the first byte (`{` = control), so one activated socket is enough and the
-Docker socket can be a symlink (NOTES.md:113, 297). Also `RUN/vmm.sock`, `RUN/vmm.lock`, `RUN/agent-*.sock`,
+Docker socket can be a symlink (notes/HISTORY.md:113, 297). Also `RUN/vmm.sock`, `RUN/vmm.lock`, `RUN/vsock.sock`
+(the helper's vsock descriptor handover; the old `RUN/agent-*.sock` bridges are removed),
 `RUN/daemon.lock` (one daemon per run dir). A loopback registry port (`--registry-port`).
 
 **Directories** (`src/bin/daemon.rs:44-60`, `src/host.rs:556`): `--data`/`DOZE_CONTAINERS_DATA` (store, layers, state,
 logs, `vm/data.img`; must be APFS on macOS for free clones), `--run`/`DOZE_CONTAINERS_RUN` (≤103-byte socket paths,
 user-private), `--assets`/`DOZE_CONTAINERS_ASSETS` (helper, kernel `Image`, `initramfs.cpio`). macOS has **no
 default**: all three are required. Linux defaults `/var/lib/doze-containers`, `/run/doze-containers`, the exe's dir.
-Dev setup: `spikes/e0-containers/engine/env.sh` (`~/.doze-engine-dev/data`, `/tmp/dze-$UID`, `engine/out/assets`).
+Dev setup: `spikes/e0-containers/engine/env.sh` (`~/.doze-engine-dev/data`, `/tmp/dze-$UID`, the newest set under
+`target/containers-assets/`).
 
 **Flags** (`daemon.rs:73-120`): `--memory --cpus --warm-secs --idle-exit-secs N|never --reclaim-idle-secs
 --sleep-heavy-secs N|never --waking-page-ms --registry-port --pull-workers --no-net --socket-group --inherit
@@ -63,17 +66,18 @@ Dev setup: `spikes/e0-containers/engine/env.sh` (`~/.doze-engine-dev/data`, `/tm
 
 **Starting** today: `dzc` starts the daemon when the socket does not answer; `dzc launch -- docker …` also sets
 `DOCKER_HOST`. `--inherit` takes one listening socket on stdin (launchd `inetdCompatibility` Wait=true; systemd
-`StandardInput=socket`), with no FFI. Linux: `spikes/e0-containers/linux/doze-containers.{socket,service}` and
+`StandardInput=socket`), with no FFI. Linux: `crates/doze-containers/assets/linux/doze-containers.{socket,service}` and
 `install.sh` (root, group `doze-containers`, `/usr/local/lib/doze-containers`, SELinux `bin_t` labels) — built and
-tested. **launchd activation has never been run** (NOTES.md:277). No signal handlers; SIGTERM via `signal-hook` flag,
+tested. **launchd activation has never been run** (notes/HISTORY.md:277). No signal handlers; SIGTERM via `signal-hook` flag,
 `engine.hand_over()` leaves the VM with its deadline. The daemon exits when idle but **stays while any port is
 published** (STATUS.md "Decisions").
 
-**Assets** are built by spikes, not by xtask: kernel `spikes/e0-containers/engine/build-kernel.sh` (Linux 6.18.58,
-arm64 `allnoconfig` + fragments `chosen.config`, in a Debian container on a local Docker; ~4 min); agent
-`engine/build-agent.sh` (git-archives doze-guest & deps into a private workspace, `opt-level = "z"`, makes
-`initramfs.cpio`); `engine/mkassets.sh` assembles `out/assets`. Data disk: formatted by the engine with `doze-ext4`
-(no asset). Linux tarballs: `spikes/e0-containers/linux/build.sh` (static musl, aarch64/x86_64).
+**Assets** (updated 2026-12-03): one entry point, `cargo xtask containers-assets` (`xtask/src/containers_assets.rs`):
+kernel Linux 6.18.58 (tarball sha256 pinned) from the fragments in `crates/doze-containers/assets/kernel/`, checked
+against `config.lock`, built in a Debian container pinned by digest on the local Docker; the agent's static build
+(`opt-level = "z"`) as `initramfs.cpio`; the helper built and ad hoc signed; `--linux` adds the Linux tarballs; a
+`manifest.json` the daemon checks at start (`src/assets.rs`). Output `target/containers-assets/<version>-<commit>/`.
+Data disk: formatted by the engine with `doze-ext4` (no asset).
 
 **Control protocol** (`crates/doze-containers-proto/src/control.rs`, `CONTROL_PROTO = 1` in `lib.rs:120`): NDJSON over
 the Unix socket, a `Hello {proto, peer, version, stream}` each way, `Request {id, op}`, `Frame {id, ok|err|event|end}`,
@@ -211,7 +215,7 @@ with Doze: only `doze-fs`. `doze-compose` has no dependent yet (it is for E4c).
   daemons over. The engine's "update when idle, one step back" (J17, G12) has no home yet.
 - Needed **(inferred)**: build kernel/initramfs/helper in CI (today a local Docker + `xcrun swiftc`); a signed helper
   with `com.apple.security.virtualization` under the product identity (its self re-exec "responsible process" untested
-  when notarised, NOTES.md:308); a LaunchAgent (user, not root) with a `Sockets` entry for `engine.sock`; per PLAN.md §1
+  when notarised, notes/HISTORY.md:308); a LaunchAgent (user, not root) with a `Sockets` entry for `engine.sock`; per PLAN.md §1
   the engine is "a separate signed artifact underneath (cached, pinned, updated on its own)", via `doze-fetch` as a
   third artifact kind (unverified, PLAN.md §14) — or bundled in Doze.app (Q1).
 
@@ -228,16 +232,18 @@ with Doze: only `doze-fs`. `doze-compose` has no dependent yet (it is for E4c).
   doze-app`), `windows-kafka`, `macos` (app, bundle, screenshots), weights, web/console, `supply-chain`, `fuzz`,
   `all-green`. No containers job.
 - **Because `default-members = ["crates/*", …]` (Cargo.toml:9), merging puts every containers crate into `check`,
-  `windows`, cargo-deny and lint-size at once (inferred).** `doze-containers` uses `std::os::unix` in 16 files without
-  a cfg gate, so the Windows `cargo check --workspace` would fail **(inferred, not built)**; doze-guest's real tests
-  need Linux privileges/VMs; the Swift helper needs Xcode. A `vendor`-style exclusion or cfg gating and a dedicated
-  Linux containers job are needed before or with the merge.
+  `windows`, cargo-deny and lint-size at once.** State after the cleanup pass (3 Dec): `cargo check --workspace
+  --all-targets --target x86_64-pc-windows-msvc` passes (the engine's Unix-only modules, its binaries and the agent's
+  VM harness are `cfg(unix)`; on Windows the binaries say they run in WSL); cargo-deny passes; `cargo doc -D warnings`
+  passes for the ten crates; **lint-size does not**: 38 files of the containers crates are over the 450-line hard
+  limit (they predate the pass), and `cargo fmt --check` was made clean for them except `build/classic/{tests,tree}.rs` (formatting them would push them over the size limit). doze-guest's ring (b) tests are
+  `#[ignore]` (root, a kernel); the Swift helper needs Xcode and is built only by `cargo xtask containers-assets`.
 
 ## 4. Collisions with in-flight work
 
 | Work | What it touches | Collides with |
 |---|---|---|
-| `fixd-phase1` (PR #204, merge queue) and `fixd-linux-fix` | doze-names (`fixd*.rs`, `helper_build.rs`, `netd.rs`, `setup/mac.rs`, `setup/mod.rs`), new `crates/doze-os/src/launchd.rs` (`launch_activate_socket`, a socket-activated root job `dev.doze.fixd`), doze-cli, tools/machine-test | name claims for containers; launchd socket activation for the engine (it may supersede NOTES.md's stdin `inetdCompatibility` plan); helper install/reinstall |
+| `fixd-phase1` (PR #204, merge queue) and `fixd-linux-fix` | doze-names (`fixd*.rs`, `helper_build.rs`, `netd.rs`, `setup/mac.rs`, `setup/mod.rs`), new `crates/doze-os/src/launchd.rs` (`launch_activate_socket`, a socket-activated root job `dev.doze.fixd`), doze-cli, tools/machine-test | name claims for containers; launchd socket activation for the engine (it may supersede notes/HISTORY.md's stdin `inetdCompatibility` plan); helper install/reinstall |
 | `origin/release-gone-connections` | doze-cli, doze-daemon, doze-module-host | the CLI and daemon hooks |
 | `containers-windows` (wt-containers-windows) | containers docs + `spikes/e0-containers/windows/` | containers-plan only (rebase order) |
 | `windows-kafka-ci` | `.github/workflows` | any new containers CI job |
@@ -265,7 +271,7 @@ with Doze: only `doze-fs`. `doze-compose` has no dependent yet (it is for E4c).
    initramfs; every install pays the disk) or a separate signed artifact fetched by `doze engine install`/`doze-fetch`
    (PLAN.md §1 says the latter; T5 forbids a visible second step)? Which binary is `doze-containersd`: its own, or a
    hidden word of the `doze` binary like `__daemon`/`__doze-netd` (weight vs. one signed binary)?
-2. **Launch mechanism:** user LaunchAgent with `Sockets` + `--inherit` (NOTES.md) or the `doze-os::launchd`
+2. **Launch mechanism:** user LaunchAgent with `Sockets` + `--inherit` (notes/HISTORY.md, "What hooking into Doze will need") or the `doze-os::launchd`
    `launch_activate_socket` path from PR #204? Linux: system service (root, as built) vs. rootless user service
    (JOURNEYS J16 says rootless)?
 3. **Default directories:** under `~/.doze` (`DOZE_HOME`) e.g. `~/.doze/containers/{data,assets}` and a short run dir
@@ -286,6 +292,6 @@ with Doze: only `doze-fs`. `doze-compose` has no dependent yet (it is for E4c).
     where kernel/initramfs/helper are built and signed; engine weight lines and the PLAN 4.2 gates in CI.
 11. **Proposals still marked as such:** the CLI surface (cli/proposal.md, still worded as an add-on), `doze stack
     import`, the `container` block's attributes (J7 shows `image`, `ports`, `env`, `sleep`), the Settings pages, the
-    compat kernel (D16), D18 export, the NOTES.md "for the owner to confirm" list (STATUS.md "Decisions").
+    compat kernel (D16), D18 export, the "for the owner to confirm" list (STATUS.md "Decisions"; one record each in `decisions/`).
 12. **Order:** which hook comes first while doze-app/doze-aws/doze-kafka wrap up — e.g. the client crate and `doze
     engine` CLI (no app change), then `container` in doze.hcl (E4d), then the app (E11/E11a)?

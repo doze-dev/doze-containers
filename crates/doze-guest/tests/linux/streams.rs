@@ -151,7 +151,7 @@ fn on_standard_input_the_end_of_input_is_the_end_of_the_engine() {
         output.read_line(&mut line).unwrap();
         line
     };
-    assert!(next().starts_with(r#"{"proto":1,"peer":"agent""#));
+    assert!(next().starts_with(r#"{"proto":2,"peer":"agent""#));
     assert!(next().starts_with(r#"{"ready":{"kernel":""#));
     let mut ask = |id: u64, op: Op| {
         let request = doze_containers_proto::guest::Request { id, op };

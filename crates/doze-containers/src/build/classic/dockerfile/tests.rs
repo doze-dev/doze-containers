@@ -18,13 +18,19 @@ fn fails(text: &str) -> String {
 #[test]
 fn continuations_join_as_moby_shows_them() {
     let file = parse("FROM alpine\nENV APP_HOME=/app \\\n    MODE=prod\nRUN a && \\\n  # a comment inside\n  b\n").unwrap();
-    assert_eq!(file.instructions[1].original, "ENV APP_HOME=/app     MODE=prod");
+    assert_eq!(
+        file.instructions[1].original,
+        "ENV APP_HOME=/app     MODE=prod"
+    );
     assert_eq!(file.instructions[1].line, 2);
     assert_eq!(file.instructions[2].original, "RUN a &&   b");
     assert_eq!(file.instructions[2].line, 4);
     assert_eq!(
         file.instructions[1].command,
-        Command::Env(vec![("APP_HOME".into(), "/app".into()), ("MODE".into(), "prod".into())])
+        Command::Env(vec![
+            ("APP_HOME".into(), "/app".into()),
+            ("MODE".into(), "prod".into())
+        ])
     );
 }
 
@@ -42,7 +48,10 @@ fn the_escape_directive_changes_the_continuation_character() {
     assert_eq!(file.instructions[1].original, "RUN dir c:\\   && echo");
     assert!(fails("# escape=x\nFROM a\n").contains("invalid escape token"));
     // A directive after an instruction is a comment.
-    assert_eq!(parse("FROM a\n# escape=`\nRUN x \\\n y\n").unwrap().escape, '\\');
+    assert_eq!(
+        parse("FROM a\n# escape=`\nRUN x \\\n y\n").unwrap().escape,
+        '\\'
+    );
 }
 
 #[test]
@@ -94,7 +103,10 @@ fn forms_and_flags() {
 
 #[test]
 fn a_bad_json_array_is_shell_form_but_an_array_of_numbers_is_refused() {
-    assert_eq!(commands("FROM a\nCMD [oops\n")[1], Command::Cmd(Form::Shell("[oops".into())));
+    assert_eq!(
+        commands("FROM a\nCMD [oops\n")[1],
+        Command::Cmd(Form::Shell("[oops".into()))
+    );
     assert!(fails("FROM a\nCMD [1, 2]\n").contains("comprised of strings only"));
 }
 
@@ -105,9 +117,16 @@ fn env_label_and_arg_words() {
     );
     assert_eq!(
         c[0],
-        Command::Arg(vec![("A".into(), None), ("B".into(), Some("2".into())), ("C".into(), Some("\"x y\"".into()))])
+        Command::Arg(vec![
+            ("A".into(), None),
+            ("B".into(), Some("2".into())),
+            ("C".into(), Some("\"x y\"".into()))
+        ])
     );
-    assert_eq!(c[2], Command::Env(vec![("OLD".into(), "form value here".into())]));
+    assert_eq!(
+        c[2],
+        Command::Env(vec![("OLD".into(), "form value here".into())])
+    );
     assert_eq!(
         c[3],
         Command::Label(vec![
@@ -122,7 +141,9 @@ fn env_label_and_arg_words() {
 
 #[test]
 fn healthcheck_options() {
-    let c = commands("FROM a\nHEALTHCHECK --interval=5s --timeout=2s --retries=3 CMD curl -f x || exit 1\nHEALTHCHECK NONE\nHEALTHCHECK CMD [\"/probe\"]\n");
+    let c = commands(
+        "FROM a\nHEALTHCHECK --interval=5s --timeout=2s --retries=3 CMD curl -f x || exit 1\nHEALTHCHECK NONE\nHEALTHCHECK CMD [\"/probe\"]\n",
+    );
     assert_eq!(
         c[1],
         Command::Healthcheck(Health {
@@ -133,10 +154,19 @@ fn healthcheck_options() {
             ..Health::default()
         })
     );
-    assert_eq!(c[2], Command::Healthcheck(Health { test: vec!["NONE".into()], ..Health::default() }));
+    assert_eq!(
+        c[2],
+        Command::Healthcheck(Health {
+            test: vec!["NONE".into()],
+            ..Health::default()
+        })
+    );
     assert_eq!(
         c[3],
-        Command::Healthcheck(Health { test: vec!["CMD".into(), "/probe".into()], ..Health::default() })
+        Command::Healthcheck(Health {
+            test: vec!["CMD".into(), "/probe".into()],
+            ..Health::default()
+        })
     );
     assert!(fails("FROM a\nHEALTHCHECK --interval=1s NONE\n").contains("takes no arguments"));
     assert!(fails("FROM a\nHEALTHCHECK RUN x\n").contains("Unknown type"));
@@ -159,11 +189,16 @@ fn moby_errors_by_line() {
         fails("FROM alpine:3.20\nFOO bar\n"),
         "dockerfile parse error on line 2: unknown instruction: FOO (did you mean FROM?)"
     );
-    assert_eq!(fails("FROM a\nXYZZY q\n"), "dockerfile parse error on line 2: unknown instruction: XYZZY");
+    assert_eq!(
+        fails("FROM a\nXYZZY q\n"),
+        "dockerfile parse error on line 2: unknown instruction: XYZZY"
+    );
     assert!(fails("FROM a b\n").contains("FROM requires either one or three arguments"));
     assert!(fails("FROM a AS 1x\n").contains("invalid name for build stage"));
     assert!(fails("FROM a\nCOPY x\n").contains("COPY requires at least two arguments"));
-    assert!(fails("FROM a\nSHELL sh -c\n").contains("SHELL requires the arguments to be in JSON form"));
+    assert!(
+        fails("FROM a\nSHELL sh -c\n").contains("SHELL requires the arguments to be in JSON form")
+    );
     assert!(fails("FROM a\nCOPY --nope=1 a b\n").contains("Unknown flag: nope"));
     assert!(fails("FROM a\nRUN <<EOF\necho\nEOF\n").contains("heredocs"));
     assert!(fails("# only a comment\n\n").contains("cannot be empty"));
@@ -171,9 +206,18 @@ fn moby_errors_by_line() {
 
 #[test]
 fn comments_blank_lines_and_a_byte_order_mark() {
-    let c = commands("\u{feff}# syntax=docker/dockerfile:1\n\n  # indented comment\nFROM a\n\n   RUN x # not a comment\n");
+    let c = commands(
+        "\u{feff}# syntax=docker/dockerfile:1\n\n  # indented comment\nFROM a\n\n   RUN x # not a comment\n",
+    );
     assert_eq!(c.len(), 2);
-    assert_eq!(c[1], Command::Run { form: Form::Shell("x # not a comment".into()), mounts: vec![], network: None });
+    assert_eq!(
+        c[1],
+        Command::Run {
+            form: Form::Shell("x # not a comment".into()),
+            mounts: vec![],
+            network: None
+        }
+    );
 }
 
 #[test]
@@ -200,7 +244,9 @@ fn real_dockerfiles_on_this_machine() {
     let mut stack = vec![std::path::PathBuf::from(root)];
     let (mut read, mut failed) = (0, Vec::new());
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -210,13 +256,22 @@ fn real_dockerfiles_on_this_machine() {
                 }
                 continue;
             }
-            if !(name == "Dockerfile" || name.starts_with("Dockerfile.") || name.ends_with(".Dockerfile")) {
+            if !(name == "Dockerfile"
+                || name.starts_with("Dockerfile.")
+                || name.ends_with(".Dockerfile"))
+            {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
             read += 1;
             match parse(&text) {
-                Ok(file) => println!("ok {} ({} instructions)", path.display(), file.instructions.len()),
+                Ok(file) => println!(
+                    "ok {} ({} instructions)",
+                    path.display(),
+                    file.instructions.len()
+                ),
                 Err(e) => failed.push(format!("{}: {e}", path.display())),
             }
         }

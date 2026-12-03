@@ -58,7 +58,7 @@ proptest = "1"
 
 [[bin]]
 name = "doze-containersd"
-path = "src/bin/daemon.rs"
+path = "src/bin/daemon/main.rs"
 test = false
 doc = false
 

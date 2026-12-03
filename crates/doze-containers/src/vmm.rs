@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use doze_containers_proto::{ErrorCode, Fault};
 
-use crate::agent::{Agent, AgentEvent, AgentLink};
+use crate::agent::{Agent, AgentEvent, AgentLink, Road};
 use crate::config::Config;
 
 /// The data disk's size: sparse, so this is a ceiling and not a cost.
@@ -181,7 +181,7 @@ impl Helper {
     }
 
     fn spawn(&self) -> Result<(), Fault> {
-        for name in ["vmm.sock", "agent-control.sock", "agent-streams.sock"] {
+        for name in ["vmm.sock", "vsock.sock"] {
             let _ = std::fs::remove_file(self.path(name));
         }
         let data = self.data_disk()?;
@@ -275,8 +275,7 @@ impl Vmm for Helper {
 
     fn connect(&self, events: Sender<AgentEvent>) -> Result<Arc<dyn Agent>, Fault> {
         let link = AgentLink::connect(
-            &self.path("agent-control.sock"),
-            &self.path("agent-streams.sock"),
+            Road::Vsock(&self.path("vsock.sock")),
             Duration::from_secs(20),
             events,
         )?;
@@ -344,7 +343,7 @@ impl Vmm for Helper {
             }
             Ok(_) => Err(Fault::new(
                 ErrorCode::Host,
-                "the VM has no device for bind mounts (an older helper)",
+                "the VM has no device for bind mounts",
             )),
             Err(e) => Err(Fault::new(
                 ErrorCode::Host,

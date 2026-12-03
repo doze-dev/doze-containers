@@ -1,4 +1,4 @@
-//! Streams as sessions on the agent's dial port (`guest::STREAM_SESSIONS`): framed both ways, carried on the
+//! Streams as sessions on the agent's dial port (see `guest::PortDial`): framed both ways, carried on the
 //! fake guest's side by the agent's own relay, whose end of the connection is never closed, as when
 //! Virtualization.framework loses a half-close. A stream must end by its end frames alone.
 

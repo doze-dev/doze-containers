@@ -51,8 +51,8 @@ fn last_errors(path: &Path) -> Vec<String> {
 fn engine(run: &Path) -> Value {
     // engine.sock, or (under systemd, one socket) docker.sock, but only while a daemon holds its lock: a
     // connection to an activation socket would start one, and the doctor only looks.
-    let daemon_runs = std::fs::File::open(run.join("daemon.lock"))
-        .is_ok_and(|f| f.try_lock_shared().is_err());
+    let daemon_runs =
+        std::fs::File::open(run.join("daemon.lock")).is_ok_and(|f| f.try_lock_shared().is_err());
     let socket = if run.join("engine.sock").exists() || !daemon_runs {
         run.join("engine.sock")
     } else {

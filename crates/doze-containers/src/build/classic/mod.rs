@@ -8,7 +8,7 @@
 //! errors' words; the image config, its history (`#(nop)` lines, `|N args` before a RUN, `COPY file:<sum> in`);
 //! the cache keyed as Moby keys it. Where Moby's classic builder refuses (`--mount`, `--chmod`) this one does what
 //! BuildKit does, short of what needs a session (secrets, SSH, bind mounts of the context). Heredocs and ADD of a
-//! URL are refused by name. See `NOTES.md` (the classic builder) for what is still unlike Moby.
+//! URL are refused by name. See `notes/HISTORY.md` ("the classic builder") for what is still unlike Moby.
 
 mod builder;
 mod cache;
@@ -32,15 +32,19 @@ mod words;
 use std::io::Read;
 use std::sync::Arc;
 
+use doze_dockerapi::ApiError;
 use doze_dockerapi::route::BuildParams;
 use doze_dockerapi::stream::{ErrorDetail, ProgressMessage};
-use doze_dockerapi::ApiError;
 use doze_fs::fs::Fs;
 
 pub use image::{INTERMEDIATE, is_intermediate, only_intermediate};
 
 /// Takes the build cache's entries for images that were deleted (config digests) out of its file.
-pub(crate) fn forget_cached<F: doze_fs::fs::Fs>(fs: &F, state: &std::path::Path, images: &[String]) {
+pub(crate) fn forget_cached<F: doze_fs::fs::Fs>(
+    fs: &F,
+    state: &std::path::Path,
+    images: &[String],
+) {
     cache::forget(fs, state, images);
 }
 
@@ -130,7 +134,9 @@ fn run<F: Fs>(
         meta: std::collections::BTreeMap::new(),
         referenced: std::collections::BTreeSet::new(),
     };
-    let built = builder.build(file).and_then(|id| builder.conclude(&id).map(|()| id));
+    let built = builder
+        .build(file)
+        .and_then(|id| builder.conclude(&id).map(|()| id));
     if let Err(failure) = &built {
         builder.send(&error_line(failure));
     }
@@ -180,13 +186,16 @@ pub(crate) fn answer<F: Fs>(x: &mut Exchange<'_, F>, params: BuildParams) -> Res
             .body(&x.head)
             .map_err(|e| ApiError::BadRequest(e.to_string()))?;
         let mut bytes = Vec::new();
-        let read = (&mut body).take(context::MAX_BYTES + 1).read_to_end(&mut bytes);
+        let read = (&mut body)
+            .take(context::MAX_BYTES + 1)
+            .read_to_end(&mut bytes);
         (read.map(|_| bytes), body.drain(1 << 20))
     };
     if whole {
         x.conn = Some(conn);
     }
-    let body = body.map_err(|e| ApiError::BadRequest(format!("the build context could not be read: {e}")))?;
+    let body = body
+        .map_err(|e| ApiError::BadRequest(format!("the build context could not be read: {e}")))?;
     if body.len() as u64 > context::MAX_BYTES {
         return Err(ApiError::BadRequest(
             "the build context is larger than 4 GiB: leave out what the build does not need with .dockerignore"
@@ -199,7 +208,14 @@ pub(crate) fn answer<F: Fs>(x: &mut Exchange<'_, F>, params: BuildParams) -> Res
     let mut tree = Some(tree);
     x.stream("application/json", |out, probe| {
         let gone = || crate::docker::http::peer_gone(probe);
-        let _ = run(engine, &request, &file, tree.take().unwrap_or_default(), out, &gone);
+        let _ = run(
+            engine,
+            &request,
+            &file,
+            tree.take().unwrap_or_default(),
+            out,
+            &gone,
+        );
         Ok(())
     });
     Ok(())

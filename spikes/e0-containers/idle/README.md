@@ -120,7 +120,8 @@ Inferred, not shown:
   15 s, about the speed of decompression. It was measured on this same Mac, already under pressure.
 - On a Mac with free memory the penalty should mostly vanish, for both products. I could not test that here (the memory
   is not mine to free).
-- The older NOTES result that a `docker version` loop every second brings the after-idle run to 45 ms fits: launching
+- The older result in the engine's notes (`crates/doze-containers/notes/HISTORY.md`, "2. Heartbeat: what removes the
+  start penalty after 10-20 s of idle") that a `docker version` loop every second brings the after-idle run to 45 ms fits: launching
   docker every second keeps its pages in the page cache. The `-H nowhere` loop that "did not help" (100 ms) was measured at
   load 10–12 and probably did not either way.
 
@@ -141,7 +142,7 @@ Inferred, not shown:
    Cost: none at idle. Risk: a `--rm` container's record can be lost or torn in a power cut (it is then simply gone).
 2. **Optional: a 1 Hz heartbeat while containers may be started soon** (`--heartbeat-ms 1000` exists; Kiri does the same
    with its balloon poll). Measured gain: ~4 ms of the engine part after idle (29.1 → 24.9), no effect on the total here.
-   Measured cost (NOTES, 2 s probe): about 0.02 % helper CPU and 0.15 % VM CPU, top power 0.1. At 1 s roughly double,
+   Measured cost (`crates/doze-containers/notes/HISTORY.md`, "2. Heartbeat", 2 s probe): about 0.02 % helper CPU and 0.15 % VM CPU, top power 0.1. At 1 s roughly double,
    and the VM never idles fully. Only the tick on the Mac side (24.5 ms) did as well as the heartbeat; it keeps the
    daemon's pages referenced. I would not ship it for 4 ms; if anything, tie it to the warm window's first minute.
 3. **No change for priority or QoS.** Launching the daemon at nice 0 (not inheriting a shell's 10 + BG_NICE 5) is still

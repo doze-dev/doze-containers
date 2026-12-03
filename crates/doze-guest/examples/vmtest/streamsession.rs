@@ -1,4 +1,4 @@
-//! `vmtest stream-sessions`: processes' streams as sessions on the agent's dial port (`guest::STREAM_SESSIONS`,
+//! `vmtest stream-sessions`: processes' streams as sessions on the agent's dial port (see `guest::PortDial`,
 //! `dial.sock` of the harness): the stream's hello opens the session, everything after it is frames each way,
 //! each end its empty frame and not a half-close; sessions follow one another on one connection, a refused
 //! ticket included.
@@ -8,7 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use doze_containers_proto::frames::{Deframer, push_frame};
-use doze_containers_proto::guest::{Frame, Op, STREAM_SESSIONS};
+use doze_containers_proto::guest::{Frame, Op};
 use doze_containers_proto::{GUEST_PROTO, Hello, StreamTicket, wire};
 
 use crate::scenarios::{Tally, signal, start};
@@ -158,9 +158,13 @@ fn archives(vm: &mut Vm, conn: &mut UnixStream, t: &mut Tally) {
     t.check(
         "a refused archive: its `err` line after all of its input, and the session still whole",
         got.as_ref().is_ok_and(|(_, rest)| {
-            matches!(wire::decode::<Frame>(rest.strip_suffix(b"\n").unwrap_or(rest)), Ok(Frame::Err { .. }))
+            matches!(
+                wire::decode::<Frame>(rest.strip_suffix(b"\n").unwrap_or(rest)),
+                Ok(Frame::Err { .. })
+            )
         }),
-        got.as_ref().map(|(f, r)| (f.clone(), String::from_utf8_lossy(r).into_owned())),
+        got.as_ref()
+            .map(|(f, r)| (f.clone(), String::from_utf8_lossy(r).into_owned())),
     );
 }
 
@@ -169,14 +173,6 @@ pub(crate) fn run(images: &[Image]) {
     let [alpine, ..] = images else { panic!() };
     let mut vm = Vm::boot(&[alpine], 1024);
     let mut t = Tally::new();
-    t.check(
-        "the agent says its dial port carries stream sessions",
-        vm.capabilities
-            .features
-            .iter()
-            .any(|f| f == STREAM_SESSIONS),
-        &vm.capabilities.features,
-    );
     let main = start(&mut vm, "box", alpine, &shell("sleep 300"));
     let mut conn = UnixStream::connect(vm.sockets.join("dial.sock"))
         .unwrap_or_else(|e| panic!("dial.sock (a harness built from this tree's boot.swift): {e}"));

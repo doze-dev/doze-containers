@@ -129,7 +129,10 @@ fn info<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         arch().1.to_owned()
     };
     let (os, warnings): (String, Vec<&str>) = if config.hosted {
-        (format!("Doze Containers on {}", crate::host::os_name()), Vec::new())
+        (
+            format!("Doze Containers on {}", crate::host::os_name()),
+            Vec::new(),
+        )
     } else {
         ("Doze Containers".to_owned(), vec![NETWORK_NOTE])
     };

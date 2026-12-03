@@ -266,7 +266,9 @@ impl<F: Fs> Engine<F> {
         if held <= fresh + HEAVY_MB {
             return;
         }
-        eprintln!("the VM sleeps early: idle and holding {held} MB of the Mac's memory (a fresh VM {fresh} MB)");
+        eprintln!(
+            "the VM sleeps early: idle and holding {held} MB of the Mac's memory (a fresh VM {fresh} MB)"
+        );
         let action = {
             let mut inner = self.lock();
             let action = inner.vm.set_warm(WarmWindow::Off, now_ms());

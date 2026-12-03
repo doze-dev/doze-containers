@@ -59,7 +59,7 @@ fn an_idle_vm_is_reclaimed_only_for_what_macos_has_compressed() {
     let mut settings = config();
     settings.reclaim_check_ms = 20;
     let (world, engine) = up(settings);
-    // An older helper: only the footprint.
+    // A status with no word on the VM's memory (the helper did not find the VM's process): only the footprint.
     world.state.lock().unwrap().memory = Some(VmStatus {
         pid: 1,
         footprint_bytes: 400 << 20,
@@ -115,9 +115,7 @@ fn a_heavy_idle_vm_sleeps_when_asked_and_a_light_one_stays_warm() {
     assert_eq!(engine.engine_view().vm, VmPhase::Awake);
     memory(&world, 600, 600, 1);
     run_once(&engine, &world, "heavy");
-    eventually("the VM sleeps", || {
-        world.state.lock().unwrap().stops == 1
-    });
+    eventually("the VM sleeps", || world.state.lock().unwrap().stops == 1);
     assert_eq!(engine.engine_view().vm, VmPhase::Asleep);
     // And it wakes again for the next run.
     run_once(&engine, &world, "after");
@@ -140,7 +138,15 @@ fn with_the_setting_off_a_heavy_idle_vm_stays_warm() {
 /// The default is the owner's: a heavy VM sleeps after 60 s idle.
 #[test]
 fn a_heavy_idle_vm_sleeps_after_sixty_seconds_by_default() {
-    assert_eq!(crate::config::Config::new(std::path::Path::new("/d"), std::path::Path::new("/r"), std::path::Path::new("/a")).sleep_heavy_ms, Some(60_000));
+    assert_eq!(
+        crate::config::Config::new(
+            std::path::Path::new("/d"),
+            std::path::Path::new("/r"),
+            std::path::Path::new("/a")
+        )
+        .sleep_heavy_ms,
+        Some(60_000)
+    );
 }
 
 /// The Mac's memory pressure reaches the warm window: "warn" shortens it to a quarter, "critical" puts an idle VM

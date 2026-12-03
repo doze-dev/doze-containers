@@ -1,21 +1,4 @@
-//! `doze-containersd`: the Doze Containers engine daemon.
-//!
-//! ```text
-//! doze-containersd --data DIR --run DIR --assets DIR [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--stream-min-mb N] [--heartbeat-ms N] [--balloon-continuous]
-//!                  [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net] [--inherit] [--socket-group NAME]
-//! ```
-//!
-//! On Linux there is no VM: the agent runs on the host's kernel (`hostagent`), the daemon must be root, and it
-//! refuses to start on a host that lacks a kernel feature it needs, naming each (`host::checks`). The directories
-//! default to `/var/lib/doze-containers`, `/run/doze-containers` and the daemon's own directory (where
-//! `doze-guest` is). `--socket-group` gives that group the sockets (mode 660), as Docker's `docker` group.
-//!
-//! It listens on `RUN/engine.sock` (the control protocol) and `RUN/docker.sock` (the Docker Engine API); each
-//! speaks both. With `--inherit` its standard input is a listening socket some supervisor held for it (launchd's
-//! or systemd's inetd-style activation) and it binds nothing. It exits by itself when nobody is connected,
-//! nothing runs and nothing is being pulled for `--idle-exit-secs` (30 by default), leaving a warm VM its
-//! deadline; whatever connects next starts it again.
-#![allow(clippy::print_stderr)] // WHY: a daemon's own failures go to its standard error, which its starter keeps
+//! The daemon itself (Unix only).
 
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -173,11 +156,16 @@ fn preflight(config: &Config) -> Result<Option<&'static str>, String> {
             && k.get("boot_id").and_then(serde_json::Value::as_str) == Some(boot.trim())
             && k.get("kernel").and_then(serde_json::Value::as_str) == Some(&host::kernel_release())
     }) {
-        return Ok(match known.get("layer_mounts").and_then(serde_json::Value::as_str) {
-            Some("file") => Some("file"),
-            Some("loop") => Some("loop"),
-            _ => None,
-        });
+        return Ok(
+            match known
+                .get("layer_mounts")
+                .and_then(serde_json::Value::as_str)
+            {
+                Some("file") => Some("file"),
+                Some("loop") => Some("loop"),
+                _ => None,
+            },
+        );
     }
     let checks = host::checks();
     let missing = host::missing(&checks);
@@ -221,6 +209,15 @@ fn preflight(config: &Config) -> Result<Option<&'static str>, String> {
         // Not told: the agent tries a file first and falls back to a loop device by the kernel's answer.
         Err(_) => Ok(None),
     }
+}
+
+/// The assets against their manifest (`doze_containers::assets`): a refusal stops the start, a warning is said.
+fn check_assets(config: &Config) -> Result<(), String> {
+    let version = env!("CARGO_PKG_VERSION");
+    if let Some(warning) = doze_containers::assets::check(&config.assets, HOSTED, version)? {
+        eprintln!("doze-containersd: {warning}");
+    }
+    Ok(())
 }
 
 /// The engine's own registry, on loopback only. A port that is taken is said and is not fatal.
@@ -271,6 +268,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
+    check_assets(&config)?;
     let vmm: Arc<dyn Vmm> = if HOSTED {
         let method = preflight(&config)?;
         Arc::new(doze_containers::hostagent::HostAgent::new(&config, method))
@@ -330,7 +328,7 @@ fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn main() -> ExitCode {
+pub(crate) fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,

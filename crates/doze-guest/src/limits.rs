@@ -250,6 +250,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // WHY: a file made unwritable by its Unix mode stands for the refusal
     fn a_refused_write_puts_back_what_was_written_before_it() {
         let dir = cgroup();
         apply(dir.path(), &files(&[("memory.max", "100000000")])).unwrap();

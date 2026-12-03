@@ -138,7 +138,10 @@ impl Lexer<'_> {
         loop {
             match self.next() {
                 None => {
-                    return Err("unexpected end of statement while looking for matching single-quote".into());
+                    return Err(
+                        "unexpected end of statement while looking for matching single-quote"
+                            .into(),
+                    );
                 }
                 Some('\'') => return Ok(out),
                 Some(c) => out.push(c),
@@ -151,12 +154,17 @@ impl Lexer<'_> {
         loop {
             match self.next() {
                 None => {
-                    return Err("unexpected end of statement while looking for matching double-quote".into());
+                    return Err(
+                        "unexpected end of statement while looking for matching double-quote"
+                            .into(),
+                    );
                 }
                 Some('"') => return Ok(out),
                 Some('$') => out.push_str(&self.dollar()?),
                 Some(c) if c == self.escape => match self.next() {
-                    Some(next) if next == '"' || next == '$' || next == self.escape => out.push(next),
+                    Some(next) if next == '"' || next == '$' || next == self.escape => {
+                        out.push(next)
+                    }
                     Some(next) => {
                         out.push(c);
                         out.push(next);
@@ -312,7 +320,11 @@ pub(crate) fn process_word(text: &str, lookup: Lookup<'_>, escape: char) -> Resu
 ///
 /// # Errors
 /// As [`process_word`].
-pub(crate) fn process_words(text: &str, lookup: Lookup<'_>, escape: char) -> Result<Vec<String>, String> {
+pub(crate) fn process_words(
+    text: &str,
+    lookup: Lookup<'_>,
+    escape: char,
+) -> Result<Vec<String>, String> {
     let mut lexer = Lexer {
         chars: text.chars().collect(),
         at: 0,

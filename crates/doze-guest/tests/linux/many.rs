@@ -136,7 +136,7 @@ fn two_hundred_connections_opened_and_closed_leave_nothing() {
         let mut conn = UnixStream::connect(agent.sockets.join("streams.sock")).unwrap();
         conn.write_all(
             format!(
-                "{{\"proto\":1,\"peer\":\"engine\",\"stream\":\"{}\"}}\n",
+                "{{\"proto\":2,\"peer\":\"engine\",\"stream\":\"{}\"}}\n",
                 main.0
             )
             .as_bytes(),

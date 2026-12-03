@@ -112,7 +112,13 @@ pub(crate) fn parse_duration(text: &str) -> Result<i64, String> {
             "s" => 1e9,
             "m" => 60e9,
             "h" => 3600e9,
-            _ => return Err(format!("time: unknown unit {} in duration {}", quote(unit), quote(text))),
+            _ => {
+                return Err(format!(
+                    "time: unknown unit {} in duration {}",
+                    quote(unit),
+                    quote(text)
+                ));
+            }
         };
         total += value * scale;
         rest = tail;
@@ -158,7 +164,11 @@ mod tests {
 
     #[test]
     fn slices_print_as_percent_q_and_percent_v() {
-        let shell = vec!["/bin/sh".to_owned(), "-c".to_owned(), "echo \"hi\"".to_owned()];
+        let shell = vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            "echo \"hi\"".to_owned(),
+        ];
         assert_eq!(quote_list(&shell), r#"["/bin/sh" "-c" "echo \"hi\""]"#);
         assert_eq!(list(&shell), r#"[/bin/sh -c echo "hi"]"#);
         assert_eq!(quote("a\tb\u{1}"), r#""a\tb\x01""#);

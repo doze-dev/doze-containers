@@ -6,7 +6,7 @@
 //! loses a guest's half-close), until each way's end frame. Then the next line. A refusal is one `err` frame,
 //! and the connection is closed. The engine opens these connections ahead of need and keeps them between
 //! sessions: one may wait here, unread, for as long as the engine holds it. A connection's thread is its own;
-//! the agent's lock is never taken. A session may instead be a process's stream (`guest::STREAM_SESSIONS`),
+//! the agent's lock is never taken. A session may instead be a process's stream (see `guest::PortDial`),
 //! opened by the stream's hello, carried by [`crate::session`].
 
 use std::io::{Read, Write};
@@ -92,7 +92,7 @@ pub(crate) struct Streams {
     pub(crate) direct: Box<Direct>,
 }
 
-/// One stream session (`guest::STREAM_SESSIONS`): served straight on its frames when its handler can (an
+/// One stream session (see `guest::PortDial`): served straight on its frames when its handler can (an
 /// archive); otherwise the stream's handler is given one end of a socket pair, on a thread of its own (it may
 /// block for the stream's life), and the session's frames are carried to and from the other end. What was read
 /// past the engine's end frame, if the session ended whole.

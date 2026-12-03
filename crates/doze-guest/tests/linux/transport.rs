@@ -223,7 +223,7 @@ fn a_stream_connection_that_should_not_be_is_refused_and_disturbs_nothing() {
         .unwrap();
 
     let hello = |ticket: &str| {
-        format!("{{\"proto\":1,\"peer\":\"engine\",\"stream\":\"{ticket}\"}}\n").into_bytes()
+        format!("{{\"proto\":2,\"peer\":\"engine\",\"stream\":\"{ticket}\"}}\n").into_bytes()
     };
     let refused = |line: String, code: &str| {
         assert!(
@@ -243,13 +243,13 @@ fn a_stream_connection_that_should_not_be_is_refused_and_disturbs_nothing() {
         "protocol",
     );
     refused(
-        knock(&agent, b"{\"proto\":1,\"peer\":\"engine\"}\n"),
+        knock(&agent, b"{\"proto\":2,\"peer\":\"engine\"}\n"),
         "invalid",
     ); // no ticket
     refused(
         knock(
             &agent,
-            b"{\"proto\":1,\"peer\":\"engine\",\"stream\":\"../etc\"}\n",
+            b"{\"proto\":2,\"peer\":\"engine\",\"stream\":\"../etc\"}\n",
         ),
         "invalid",
     );
