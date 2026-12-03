@@ -1,5 +1,5 @@
 # doze in Rust: one workspace, each part its own crate. doze-kafka is ported
-# first; the plan is docs/port/PLAN.md.
+# first.
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask", "codegen"]
@@ -62,7 +62,7 @@ panic = "abort"
 # hot path (kafka-broker, -wire, -storage, -meta, -server, redb, tokio, the codecs) stays at opt-level 3.
 [profile.release.package.kafka-console]
 opt-level = "z"
-# The schema registry is HTTP and schema text, answered a few times a second at most: built for size too (docs/port/phase10.md).
+# The schema registry is HTTP and schema text, answered a few times a second at most: built for size too.
 [profile.release.package.kafka-registry]
 opt-level = "z"
 [profile.release.package.axum]
@@ -397,6 +397,23 @@ lto = "fat"
 # at "z" is 8,754,344 B on Linux and 6,031,248 B on darwin/arm64 (7,171,888 B at "s"); a warm `doze status` moved by about
 # 0.4 ms (within noise). Per-package "z" on doze's own crates shrank Linux to 8,729,016 B but grew darwin to 9,009,552 B (fat
 # LTO with mixed levels, as C2b found), so the whole build moves (docs/port/weight.md, "D2").
+#
+# 2026-11-26 (headroom for doze): a custom profile inherits its parent's package overrides, so doze-hcl, doze-config and
+# hcl-edit were still at the "s" `release` gives them. At "z" like the rest: 9,022,944 to 8,822,832 B on x86_64 Linux (zig
+# cross build), 6,181,536 to 5,853,712 B on darwin/arm64. doze-config at "z" made the public suffix list's decode 2 ms
+# slower on a warm `doze status`; the list is now decoded one top-level label at a time, which is faster than before at
+# either level (docs/port/weight.md, "Headroom for doze").
 [profile.release-doze]
 inherits = "release"
 opt-level = "z"
+[profile.release-doze.package.doze-hcl]
+opt-level = "z"
+[profile.release-doze.package.doze-config]
+opt-level = "z"
+[profile.release-doze.package.hcl-edit]
+opt-level = "z"
+# Every S3 upload is MD5-summed (its ETag). At "z" MD5 ran at about 250 MB/s; at 3 it is about 2.2 times faster (256 MiB summed in
+# 1.02 s, then 0.45 s, release-aws, darwin/arm64) for 48 B of binary (docs/port/weight.md, "Workstream 3"). aws-s3 itself at 3 (for
+# the CRCs) was +412 KB and was not taken.
+[profile.release-aws.package.md-5]
+opt-level = 3

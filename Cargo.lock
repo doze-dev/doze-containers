@@ -728,6 +728,27 @@ dependencies = [
  "aws-kms",
  "aws-lambda",
  "aws-logs",
+ "aws-model-api-gateway",
+ "aws-model-apigatewaymanagementapi",
+ "aws-model-apigatewayv2",
+ "aws-model-cloudformation",
+ "aws-model-cloudwatch",
+ "aws-model-cloudwatch-logs",
+ "aws-model-dynamodb",
+ "aws-model-dynamodb-streams",
+ "aws-model-eventbridge",
+ "aws-model-iam",
+ "aws-model-kinesis",
+ "aws-model-kms",
+ "aws-model-lambda",
+ "aws-model-s3",
+ "aws-model-scheduler",
+ "aws-model-secrets-manager",
+ "aws-model-sfn",
+ "aws-model-sns",
+ "aws-model-sqs",
+ "aws-model-ssm",
+ "aws-model-sts",
  "aws-peers",
  "aws-s3",
  "aws-scheduler",
@@ -864,6 +885,11 @@ version = "0.0.0"
 dependencies = [
  "aws-auth",
  "aws-core",
+ "aws-model-dynamodb",
+ "aws-model-kms",
+ "aws-model-lambda",
+ "aws-model-secrets-manager",
+ "aws-model-sns",
  "aws-model-sqs",
  "aws-peers",
  "aws-schema",
@@ -998,6 +1024,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -1214,6 +1241,8 @@ dependencies = [
  "aws-model-dynamodb",
  "aws-model-eventbridge",
  "aws-model-s3",
+ "aws-model-sfn",
+ "aws-model-sqs",
  "aws-schema",
  "aws-seal",
  "aws-wire",
@@ -1327,6 +1356,7 @@ dependencies = [
  "aws-sns",
  "aws-sqs",
  "aws-testkit",
+ "aws-webhook",
  "aws-wire",
  "bytes",
  "doze-runtime",
@@ -1468,6 +1498,8 @@ name = "aws-sqs"
 version = "0.0.0"
 dependencies = [
  "aws-core",
+ "aws-gateway",
+ "aws-iam",
  "aws-model-sqs",
  "aws-peers",
  "aws-schema",
@@ -1521,6 +1553,7 @@ name = "aws-webhook"
 version = "0.0.0"
 dependencies = [
  "aws-core",
+ "doze-runtime",
  "p256",
  "p384",
  "p521",
@@ -1540,6 +1573,7 @@ version = "0.0.0"
 dependencies = [
  "aws-auth",
  "aws-core",
+ "aws-model-dynamodb",
  "aws-model-iam",
  "aws-model-lambda",
  "aws-model-s3",
@@ -1549,6 +1583,7 @@ dependencies = [
  "crc32fast",
  "getrandom 0.4.3",
  "http",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -2560,9 +2595,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -2833,17 +2868,23 @@ dependencies = [
  "aws-webhook",
  "aws-wire",
  "clap",
+ "crc32fast",
  "doze-bolt",
+ "doze-fs",
  "doze-module",
  "doze-module-proto",
  "doze-module-test",
+ "doze-names",
  "doze-runtime",
  "http",
+ "rlimit",
+ "rustls",
  "serde",
  "serde_json",
  "strsim",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
 ]
@@ -2871,6 +2912,7 @@ dependencies = [
  "doze-config",
  "doze-control",
  "doze-daemon",
+ "doze-desk",
  "doze-detect",
  "doze-display",
  "doze-doctor",
@@ -2972,6 +3014,7 @@ name = "doze-control"
 version = "0.0.0"
 dependencies = [
  "async-channel",
+ "base64ct",
  "doze-control",
  "doze-display",
  "doze-os",
@@ -2996,8 +3039,15 @@ dependencies = [
  "doze-module-proto",
  "doze-names",
  "doze-os",
+ "doze-projects",
+ "p256",
+ "rcgen",
+ "rlimit",
+ "rustls",
  "serde_json",
+ "time",
  "tokio",
+ "tokio-rustls",
  "tracing",
 ]
 
@@ -3008,9 +3058,9 @@ dependencies = [
  "async-channel",
  "doze-control",
  "doze-display",
- "doze-journal",
  "doze-map",
  "doze-module-proto",
+ "doze-names",
  "doze-os",
  "doze-projects",
  "regex",
@@ -3108,6 +3158,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tar",
+ "tempfile",
  "tokio",
  "ureq",
  "yaml-rust2",
@@ -3118,7 +3169,15 @@ name = "doze-fs"
 version = "0.0.0"
 dependencies = [
  "doze-fs",
+ "doze-fs-space",
  "rustix",
+]
+
+[[package]]
+name = "doze-fs-space"
+version = "0.0.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3296,10 +3355,12 @@ dependencies = [
 name = "doze-module-postgres"
 version = "0.0.0"
 dependencies = [
+ "doze-daemon",
  "doze-module",
  "doze-module-host",
  "doze-module-proto",
  "doze-module-test",
+ "doze-names",
  "doze-os",
  "getrandom 0.4.3",
  "rustls",
@@ -3314,6 +3375,7 @@ version = "0.0.0"
 dependencies = [
  "doze-os",
  "minicbor",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -3358,11 +3420,17 @@ dependencies = [
 name = "doze-module-valkey"
 version = "0.0.0"
 dependencies = [
+ "base64ct",
+ "doze-cli",
+ "doze-daemon",
+ "doze-fetch",
  "doze-module",
  "doze-module-proto",
  "doze-module-test",
  "doze-os",
+ "doze-projects",
  "doze-resp",
+ "ed25519-dalek",
  "serde_json",
  "tokio",
 ]
@@ -3451,6 +3519,7 @@ dependencies = [
 name = "doze-resp"
 version = "0.0.0"
 dependencies = [
+ "doze-module-proto",
  "tokio",
 ]
 
@@ -3479,6 +3548,7 @@ name = "doze-store"
 version = "0.0.0"
 dependencies = [
  "doze-fs",
+ "doze-runtime",
  "postcard",
  "redb",
  "serde",
@@ -5791,6 +5861,7 @@ dependencies = [
  "kafka-wire",
  "serde",
  "serde_json",
+ "stats_alloc",
  "tokio",
  "tokio-util",
  "tower",

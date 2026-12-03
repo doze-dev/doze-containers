@@ -14,7 +14,7 @@ than translated from Go.
 
 | Part | State | Where |
 |---|---|---|
-| doze-kafka: a Kafka broker for local development (one binary, single node, disk-backed) | being ported first | `crates/kafka-*`, `crates/doze-kafka`, plan in `docs/port/PLAN.md` |
+| doze-kafka: a Kafka broker for local development (one binary, single node, disk-backed) | being ported first | `crates/kafka-*`, `crates/doze-kafka`, docs in `docs/kafka` |
 | doze-aws: local AWS services | planned and measured against recordings from real AWS | `docs/port/aws/`, `conformance/` |
 | The doze CLI, daemon, desktop app and module SDK | planned | not in this repository yet |
 

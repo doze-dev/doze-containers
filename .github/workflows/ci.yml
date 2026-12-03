@@ -101,6 +101,32 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
       - run: cargo check --workspace --exclude doze-app --all-targets
 
+  # doze Kafka's own tests on Windows (PR #197: the first run found that the broker could neither start nor be stopped
+  # cleanly there). Five groups side by side; with a warm cache the slowest, broker, takes about 9 minutes.
+  windows-kafka:
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: storage
+            pkgs: -p doze-fs -p doze-fs-space -p kafka-storage -p kafka-meta
+          - group: wire-auth-registry
+            pkgs: -p kafka-wire -p kafka-auth -p kafka-registry
+          - group: broker
+            pkgs: -p kafka-broker
+          - group: server-console
+            pkgs: -p kafka-server -p kafka-console
+          - group: module
+            pkgs: -p doze-kafka
+    name: windows-kafka (${{ matrix.group }})
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - run: cargo test ${{ matrix.pkgs }} --no-fail-fast
+        shell: bash
+
   # The desktop app (apps/doze-app, docs/port/app/PLAN.md step 0.1): GPUI pulls in a few hundred crates and its macOS renderer
   # compiles Metal shaders, so the app is not a default member and has this job of its own. It lints and tests the app (with and
   # without offscreen capture) and doze-os's `ui` feature, holds the app to its own weight line (docs/port/weight.md, "The desktop
@@ -221,6 +247,8 @@ jobs:
         run: |
           target/debug/doze-app bench --fixture larder --idle 15 --closed 1 --check --per-minute 2
           target/debug/doze-app bench --fixture larder --idle 15 --closed 1 --check --hidden
+          # A console tab left open with a busy stream: its lines are measured once, then it draws no more than any page.
+          target/debug/doze-app bench --fixture consoles --screen service --select store --tab console:_ --idle 15 --closed 1 --check --per-minute 2
       - name: Screens inside a stack (instance, logs, consoles)
         run: |
           app=target/debug/doze-app
@@ -235,6 +263,14 @@ jobs:
           $app shot --fixture shop --screen instance --select api --tab logs --filter "/GET|slow/" --out shots/logs-api-pattern.png
           $app shot --fixture shop --screen logs --filter orders --find-mode --out shots/logs-all-find.png
           $app shot --fixture modules --screen instance --select db --tab console:activity --out shots/console-db.png
+          # The consoles fixture: every real module's console (from their pinned snapshots) and one newer than the app.
+          for c in store cache db events; do
+            $app shot --fixture consoles --screen instance --select $c --tab console:_ --out shots/console-$c-fixture.png
+          done
+          for t in overview requests errors; do
+            $app shot --fixture consoles --screen instance --select gauge --tab console:$t --out shots/console-gauge-$t.png
+          done
+          $app shot --fixture consoles --screen instance --select gauge --tab console:overview --sort 2:down --filter profile:with --out shots/console-gauge-sorted.png
           $app shot --fixture larder-portclash --screen instance --select gateway --hold 8000 --out shots/instance-portclash.png
           ls -la shots
       - uses: actions/upload-artifact@v4
@@ -301,6 +337,9 @@ jobs:
       # Session 11: regex without its perf engines (weight.md, "Session 11"): 8,607,968 B on x86_64 Linux (cross build), 233 packages.
       # 2026-11-19, D2 (names, the front door, TLS, downloads): 9,192,984 B at "s" (zig cross build), over the line; release-doze moved
       # to opt-level "z": 8,754,344 B, 234 packages (weight.md, "D2"). The line is unchanged.
+      # 2026-11-26, headroom: main had reached 8,993,656 B here. doze-hcl, doze-config and hcl-edit at "z" too (they kept
+      # release's "s"), serde_json read from bytes only, the wall clock without jiff's strftime: 9,022,944 to 8,607,376 B in
+      # the zig cross build (-415,568 B), 234 packages (weight.md, "Headroom for doze"). The line is unchanged.
       - name: doze (the CLI) under 9 MB
         run: |
           cargo build --profile release-doze -p doze-cli
@@ -411,7 +450,7 @@ jobs:
           # 11,324; run 44602805454), right at the old line, which the previous run of the same code passed. Line: that plus 5%.
           [ "$rss" -le 12092 ] || { echo "idle resident memory over 12,092 KB with TLS configured"; exit 1; }
 
-  # The React console (web/, docs/port/console/react-plan.md): its built bundle is committed in crates/kafka-console/web-dist
+  # The React console (web/): its built bundle is committed in crates/kafka-console/web-dist
   # so that `cargo build` needs no bun. This rebuilds it from the locked dependencies and fails if the result differs from what
   # is committed, then runs the type check, the lint and the unit tests. The Playwright gate (web/e2e) is a local gate: it needs
   # three browsers and the release binary (web/README.md).
@@ -434,16 +473,20 @@ jobs:
 
   # The console workspace (console/: @doze/ui, the gallery, the doze-aws console; docs/port/aws/console-react-plan.md). The
   # doze-aws bundle is committed in crates/aws-console/web-dist so that `cargo build` needs no bun, and the `check` job's Rust
-  # tests fail when it is stale against the console/ sources (aws-console's source-hash test). This job rebuilds it from the
-  # locked dependencies and fails if the result differs from what is committed, runs the lint and the unit tests, then the
-  # Playwright gate in Firefox, WebKit and Chromium: the gallery, and the doze-aws console against a real doze-aws (a debug
-  # build, made here) called with the real AWS CLI (on the runner image).
-  console:
+  # tests fail when it is stale against the console/ sources (aws-console's source-hash test).
+  #
+  # Three jobs, so that the Playwright run (about 70 minutes in one job, one browser after the other) is three runs side by side:
+  #   console-check: rebuilds the bundle from the locked dependencies and fails if the result differs from what is committed, runs the
+  #     lint and the unit tests.
+  #   console-e2e: the Playwright gate, one job a browser (Firefox, WebKit, Chromium): the gallery, and the doze-aws console against a
+  #     real doze-aws (a debug build, made in each job) called with the real AWS CLI (on the runner image). Each job starts its own
+  #     doze-aws, so no browser's run shares a Live record with another's.
+  # Both are in the `all-green` check, the one main's rules name.
+  console-check:
     needs: gate
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.0
@@ -454,6 +497,25 @@ jobs:
       - name: The committed bundle and types are the ones the sources build
         run: git diff --exit-code --stat -- crates/aws-console/web-dist console/apps/aws/src/api/types
       - run: bun run lint && bun run test
+        working-directory: console
+
+  console-e2e:
+    needs: gate
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit, chromium]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      - run: bun install --frozen-lockfile
+        working-directory: console
+      # The gallery is served from its build; the doze-aws console from the bundle committed (the console-check job says it is current).
+      - run: bun run build
         working-directory: console
       - name: doze-aws for the browser tests (debug, no debug info)
         run: cargo build -p doze-aws
@@ -466,12 +528,14 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      # The browsers come from the cache when it hit; their system libraries are installed every time (apt, not cached).
-      - run: bunx --bun playwright install --with-deps firefox webkit chromium
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ matrix.browser }}-${{ steps.playwright.outputs.version }}
+      # The browser comes from the cache when it hit; its system libraries are installed every time (apt, not cached).
+      - run: bunx --bun playwright install --with-deps ${{ matrix.browser }}
         working-directory: console/apps/aws
       - run: aws --version
-      - run: bun run e2e
+      - run: bun run --cwd apps/gallery e2e --project=${{ matrix.browser }}
+        working-directory: console
+      - run: bun run --cwd apps/aws e2e --project=${{ matrix.browser }}
         working-directory: console
 
   # deny.toml sets `all-features = true`, so this checks the `tls` feature's crates (ring, rustls) too.
@@ -685,7 +749,7 @@ jobs:
   # was skipped (a label other than `ci` skips them all), so a skipped run never counts as green.
   all-green:
     if: always()
-    needs: [gate, check, os, modules, windows, macos, weight, weight-doze, weight-lean, weight-tls-idle, web, console, supply-chain, fuzz]
+    needs: [gate, check, os, modules, windows, windows-kafka, macos, weight, weight-doze, weight-lean, weight-tls-idle, web, console-check, console-e2e, supply-chain, fuzz]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed
