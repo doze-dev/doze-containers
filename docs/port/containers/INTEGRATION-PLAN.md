@@ -448,6 +448,19 @@ declared container's sleep (M2); the light `doze-containers-client` crate (W1); 
 the same hello shape (W1); Activity as the bell plus an Engine page, decided with the app work (M3); the order client
 crate and CLI, then `container` blocks, then the app.
 
+### Owner's answers (2026-12-04)
+
+- **D1: the engine claims the `.doze` names** (std-only `claim` feature of doze-names), as recommended.
+- **D2: Doze does not provide a docker CLI.** People bring their own (Docker Desktop's, `brew install docker`, or a
+  distribution package). `doze docker …` and the fetch into `~/.doze/bin` are dropped from milestone 1; `doze containers
+  env`/`shell-init`/`default` work with whatever `docker` is on the PATH, and when none is found `doze containers doctor`
+  and the first-use message say so with the install command for this system (W7, W8, W9).
+- **D3: CLI-only macOS installs carry the engine**, as recommended.
+- **D4, D5: adopted as recommended** (no objection raised): a `doze-containers` Linux package recommended by `doze`,
+  `doze containers install` for script installs; the engine runs from a versioned copy in `~/.doze/containers/engine/`.
+- **D6: the app installs the engine's activation silently at first launch**, as recommended; Docker's defaults stay
+  behind consent.
+
 ## 7. Not verified
 
 launchd socket activation of this engine, and the helper outliving the daemon under launchd and across logout; a
