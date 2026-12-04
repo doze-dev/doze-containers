@@ -142,6 +142,8 @@ fn breaches(m: &Measure, limit: &Limit) -> Vec<String> {
 fn binary_of(package: &str) -> &str {
     match package {
         "doze-cli" => "doze",
+        // The containers engine's daemon (its package also builds `dzc`, the test client, which is not shipped).
+        "doze-containers" => "doze-containersd",
         other => other,
     }
 }
@@ -391,6 +393,27 @@ mod tests {
             rss_kb: 8193,
         };
         assert_eq!(breaches(&over, &limit).len(), 3);
+    }
+
+    #[test]
+    fn a_package_is_weighed_by_the_binary_it_ships() {
+        assert_eq!(binary_of("doze-cli"), "doze");
+        assert_eq!(binary_of("doze-containers"), "doze-containersd");
+        assert_eq!(binary_of("doze-kafka"), "doze-kafka");
+        assert_eq!(profile_of("doze-containers"), "release");
+    }
+
+    #[test]
+    fn the_limits_file_in_the_tree_reads() {
+        let text =
+            fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/weight-limits.txt")).unwrap();
+        let limits = parse_limits(&text).unwrap();
+        let engine = limits
+            .iter()
+            .find(|l| l.package == "doze-containers")
+            .unwrap();
+        // No idle server: the Linux daemon runs as root only, and the weight job does not (docs/port/weight.md).
+        assert!(engine.args.is_empty() && engine.max_rss_kb == 0);
     }
 
     #[test]

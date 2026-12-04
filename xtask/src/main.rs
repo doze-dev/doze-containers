@@ -8,15 +8,19 @@
 //! - `codegen`: regenerates the `aws-model-*` crates from the models (`--check` fails if they are stale).
 //! - `themes`: converts the Go app's design tokens into the desktop app's themes (`--check` fails if they are stale).
 //! - `gates`: the pre-commit checks, in order.
-//! - `app-bundle`: Doze.app around the desktop app, signed ad hoc (or with `DOZE_SIGN_ID`).
-//! - `containers-assets`: the Doze Containers engine's kernel, initramfs, VM helper and Linux tarballs, with a manifest.
+//! - `app-bundle`: Doze.app around the desktop app (and with `--containers`, the containers engine), signed ad hoc (or
+//!   with `DOZE_SIGN_ID`).
+//! - `containers-assets`: the Doze Containers engine's kernel, initramfs, VM helper, daemon and Linux tarballs, with a
+//!   manifest.
 
 mod app_bundle;
+mod app_containers;
 mod codegen;
 mod conformance;
 mod containers_assets;
 mod containers_kernel;
 mod containers_manifest;
+mod containers_parts;
 mod cpio;
 mod fuzz_check;
 mod gates;
@@ -54,8 +58,8 @@ fn usage(problem: &str) -> ExitCode {
          codegen [--check]                 regenerate the aws-model crates (or fail if they are stale)\n  \
          themes [--check]                  the desktop app's look from its tokens.css (or fail if stale)
          gates [--quick] [--keep-going]    fmt, clippy, lint-size, fuzz-check, tests
-         app-bundle [--profile P] [--out DIR] [--id ID] [--name N] [--no-scheme]   Doze.app, signed
-         containers-assets [--out DIR] [--force] [--only kernel,agent,helper] [--linux [ARCHES]] [-j N]   engine assets"
+         app-bundle [--profile P] [--out DIR] [--id ID] [--name N] [--no-scheme] [--containers DIR]   Doze.app, signed
+         containers-assets [--out DIR] [--force] [--only kernel,agent,helper,daemon] [--linux [ARCHES]] [-j N]   engine assets"
     );
     ExitCode::from(2)
 }

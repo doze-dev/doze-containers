@@ -183,6 +183,12 @@ Order and parallelism at a glance (→ is "needs"):
 
 ### W4. Packaging the engine into Doze.app
 
+**Built 2026-12-04** ([PACKAGING.md](PACKAGING.md)): the layout below plus two links in `Resources/containers` that make
+it a whole asset set; the size-check risk is resolved by signing the programs once, in `containers-assets` before its
+manifest is written, and never in `app-bundle` (which checks them instead); the macOS tarball, the formula, install.sh
+and the cask carry the engine (D3); the engine copy (D5) is W5's, with its interface written in PACKAGING.md §4;
+sizes measured in weight.md. The text below is the plan as written.
+
 - **Layout:** `Doze.app/Contents/Helpers/doze-containersd` and `Contents/Helpers/doze-vmm` (Apple's place for helper
   tools); `Contents/Resources/containers/{Image,initramfs.cpio,manifest.json}`. A separate `doze-containersd`, not a
   hidden word of `doze`: the engine is 4.7 MB (release build, 1 Dec) and `doze` has about 400 KB of room.
@@ -349,6 +355,11 @@ Order and parallelism at a glance (→ is "needs"):
 - **Risk:** medium: names and the network helper are the most sensitive shared code, and #204 is still moving.
 
 ### W11. CI and weight lines
+
+**Built 2026-12-04** ([PACKAGING.md](PACKAGING.md) §6): `containers-kernel`, `containers-guest-root` (reported until
+green on GitHub's kernel), the engine in the `macos` job with a daemon smoke, the `doze-containers` weight line, the
+asset size lines, and a guard that doze, the app, the stack daemon and doze-aws link no engine crate. The fuzz targets
+below are not done (they touch the containers crates: `containers-plan`).
 
 - **Jobs** (`ci.yml`, label-gated like the rest):
   - `containers-assets` (`ubuntu-24.04-arm`): kernel (cached by key), initramfs, Linux tarballs; checks the kernel

@@ -7,8 +7,10 @@
 #   keeps it as this run's artifacts only: nothing is uploaded anywhere else. `dry_run` defaults to true.
 #
 # What is built:
-# - doze_<v>_{darwin_arm64,linux_amd64,linux_arm64}.tar.gz: the CLI-only doze (profile release-doze), Go's names;
-# - Doze-<v>.dmg and Doze.app.zip: Doze.app with doze-app and doze inside, signed with the Developer ID and notarised;
+# - doze_<v>_{darwin_arm64,linux_amd64,linux_arm64}.tar.gz: the CLI-only doze (profile release-doze), Go's names; the
+#   macOS one also carries the Doze Containers engine as libexec/doze-containers (owner, 2026-12-04, D3);
+# - Doze-<v>.dmg and Doze.app.zip: Doze.app with doze-app, doze and the Doze Containers engine inside, signed with the
+#   Developer ID and notarised (docs/port/containers/PACKAGING.md);
 # - doze_<v>_<arch>.deb/.rpm (the CLI) and, behind the `linux_app` gate, doze-app_<v>_<arch>.deb/.rpm (the app);
 # - checksums.txt over all of them (sha256sum's format, which install.sh reads);
 # - Formula/doze.rb and Casks/doze.rb for doze-dev/homebrew-tap, rendered; a real release opens a pull request there.
@@ -163,14 +165,19 @@ jobs:
       - name: The newest glibc symbol it needs
         if: runner.os == 'Linux'
         run: objdump -T target/release-doze/doze | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+      - name: The binary
+        run: |
+          mkdir -p dist
+          cp target/release-doze/doze "dist/doze-${{ matrix.platform }}"
+      # macOS's tarball is made by `app-macos`, with the doze signed there and the containers engine beside it.
       - name: The tarball
+        if: runner.os == 'Linux'
         run: |
           mkdir -p dist/tar
           cp target/release-doze/doze dist/tar/doze
           cp LICENSE NOTICE dist/tar/
           name="doze_${VERSION}_${{ matrix.platform }}.tar.gz"
           tar -C dist/tar -czf "dist/$name" doze LICENSE NOTICE
-          cp target/release-doze/doze "dist/doze-${{ matrix.platform }}"
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:
@@ -180,10 +187,35 @@ jobs:
             dist/doze-${{ matrix.platform }}
           if-no-files-found: error
 
-  # Doze.app: doze-app (GUI and the whole CLI) and the CLI-only doze inside, signed and notarised when the secrets
-  # exist, as a disk image and a zip. ci.yml's `app` job is the pattern; a dry run without the secrets signs ad hoc.
+  # The Doze Containers engine's kernel (docs/port/containers/PACKAGING.md): Linux built in a container on Docker,
+  # which GitHub's macOS runners do not have, so here, natively on arm64. `cargo xtask containers-assets` checks its
+  # configuration against config.lock and its size against its line; `app-macos` takes it from the cache directory
+  # this uploads (keyed by every input) and builds the rest of the set there, where it is signed.
+  containers-kernel:
+    needs: plan
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-key: release-containers-kernel
+      - uses: actions/cache@v4
+        with:
+          path: target/containers-assets/kernel-*
+          key: containers-kernel-${{ hashFiles('crates/doze-containers/assets/kernel/**', 'xtask/src/containers_kernel.rs') }}
+      - name: The kernel
+        run: cargo xtask containers-assets --only kernel --out target/kernel-set
+      - uses: actions/upload-artifact@v4
+        with:
+          name: containers-kernel
+          path: target/containers-assets/kernel-*/
+          if-no-files-found: error
+
+  # Doze.app: doze-app (GUI and the whole CLI), the CLI-only doze and the Doze Containers engine inside, signed and
+  # notarised when the secrets exist, as a disk image and a zip; and the macOS CLI-only tarball, the same doze and
+  # engine. ci.yml's `macos` job is the pattern; a dry run without the secrets signs ad hoc.
   app-macos:
-    needs: [plan, cli]
+    needs: [plan, cli, containers-kernel]
     runs-on: macos-latest
     env:
       VERSION: ${{ needs.plan.outputs.version }}
@@ -195,12 +227,18 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           cache-key: release-app
+          # The containers engine's agent (initramfs.cpio) is a static Linux build, linked by the toolchain's rust-lld.
+          target: aarch64-unknown-linux-musl
       - name: Metal toolchain (Xcode ships it as a separate component)
         run: xcodebuild -downloadComponent MetalToolchain || true
       - uses: actions/download-artifact@v4
         with:
           name: cli-darwin_arm64
           path: dist/cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: containers-kernel
+          path: target/containers-assets
       - name: doze-app (release-app)
         run: cargo build --locked --profile release-app -p doze-app
       - name: No signing secrets (a dry run signs ad hoc)
@@ -223,7 +261,7 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" > /dev/null
           security list-keychains -d user -s "$kc"
           if [ -n "$NOTARY_KEY_P8" ]; then echo "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"; fi
-      - name: Doze.app, Doze-<version>.dmg, Doze.app.zip
+      - name: Doze.app, Doze-<version>.dmg, Doze.app.zip, the macOS tarball
         env:
           DOZE_SIGN_ID: ${{ secrets.DOZE_SIGN_ID }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
@@ -234,12 +272,24 @@ jobs:
           if [ "$HAS_NOTARY" = true ]; then export NOTARY_KEY_PATH="$RUNNER_TEMP/notary.p8"; fi
           chmod 0755 dist/cli/doze-darwin_arm64
           mkdir -p dist/app
-          cargo xtask app-bundle --no-build --id dev.doze.app --version "$VERSION" --cli dist/cli/doze-darwin_arm64 --out dist/app
+          # The whole engine (the kernel from containers-kernel, by its key), its programs signed with this identity
+          # before its manifest is written; app-bundle copies it unchanged and checks it (docs/port/containers/PACKAGING.md).
+          cargo xtask containers-assets --only kernel,agent,helper,daemon --out dist/engine
+          cargo xtask app-bundle --no-build --id dev.doze.app --version "$VERSION" --cli dist/cli/doze-darwin_arm64 --containers dist/engine --out dist/app
           plutil -p dist/app/Doze.app/Contents/Info.plist
           codesign -dv dist/app/Doze.app
           codesign -dv dist/app/Doze.app/Contents/MacOS/doze
           dist/app/Doze.app/Contents/MacOS/doze version | grep -q "^doze $VERSION " || { echo "::error::the doze inside Doze.app does not say $VERSION"; exit 1; }
           dist/app/Doze.app/Contents/MacOS/doze-app version | grep -q "^doze $VERSION " || { echo "::error::doze-app does not say $VERSION"; exit 1; }
+          codesign -d --entitlements - --xml dist/app/Doze.app/Contents/Helpers/doze-vmm
+          # The CLI-only tarball (Homebrew's formula, install.sh): the doze signed inside the bundle, the engine beside
+          # it as libexec/doze-containers, where `doze containers install` looks for it.
+          mkdir -p dist/tar/libexec/doze-containers
+          cp dist/app/Doze.app/Contents/MacOS/doze dist/tar/doze
+          for f in doze-containersd doze-vmm Image initramfs.cpio manifest.json; do cp "dist/engine/$f" dist/tar/libexec/doze-containers/; done
+          cp LICENSE NOTICE dist/tar/
+          tar -C dist/tar -czf "dist/app/doze_${VERSION}_darwin_arm64.tar.gz" doze libexec LICENSE NOTICE
+          dist/tar/doze version | grep -q "^doze $VERSION " || { echo "::error::the tarball's doze does not say $VERSION"; exit 1; }
           sh packaging/darwin/dmg.sh dist/app "$VERSION"
           # xtask leaves the notarised zip beside the bundle; a bundle signed without notarising has none yet.
           [ -f dist/app/Doze.app.zip ] || ditto -c -k --keepParent dist/app/Doze.app dist/app/Doze.app.zip
@@ -253,6 +303,7 @@ jobs:
           path: |
             dist/app/Doze-*.dmg
             dist/app/Doze.app.zip
+            dist/app/doze_*_darwin_arm64.tar.gz
           if-no-files-found: error
 
   # deb and rpm for each Linux architecture: `doze` (the CLI) always; `doze-app` only with the Linux app gate on.

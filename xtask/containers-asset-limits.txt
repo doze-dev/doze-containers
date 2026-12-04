@@ -1,0 +1,10 @@
+# Size lines of a Doze Containers asset set: `cargo xtask containers-assets` fails a set with a file over its line.
+# A line moves only with a written reason in docs/port/weight.md ("Doze Containers: the engine's lines").
+# Measured 2026-12-04 on darwin/arm64 (the kernel and the agent from pinned inputs; the programs signed ad hoc with
+# the hardened runtime), each line that plus 5%; the two programs' lines also hold 10,000 B for a Developer ID
+# signature (its certificate chain and timestamp; ad hoc carries neither).
+# name             max_bytes    measured
+Image              10109039   # 9,627,656
+initramfs.cpio     1568180    # 1,493,504
+doze-vmm           216200     # 196,368
+doze-containersd   5552200    # 5,278,224

@@ -74,6 +74,79 @@ impl Manifest {
     }
 }
 
+/// What a written `manifest.json` says, read back by `cargo xtask app-bundle` to check a set before packaging it.
+/// xtask has no JSON parser, so this reads only the shape [`Manifest::json`] writes (one file per line), and refuses
+/// anything else: a manifest from somewhere other than this task is not one to package.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Written {
+    pub(crate) engine: String,
+    pub(crate) commit: String,
+    pub(crate) dirty: bool,
+    /// Each file's name, size and sha256.
+    pub(crate) files: Vec<(String, u64, String)>,
+}
+
+impl Written {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        let value = |key: &str| {
+            let prefix = format!("\"{key}\": ");
+            text.lines()
+                .find_map(|l| l.trim().strip_prefix(prefix.as_str())?.strip_suffix(','))
+                .ok_or_else(|| format!("manifest.json has no \"{key}\""))
+        };
+        let string = |key: &str| -> Result<String, String> {
+            let v = value(key)?;
+            v.strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .filter(|v| !v.contains(['"', '\\']))
+                .map(str::to_owned)
+                .ok_or_else(|| format!("manifest.json: \"{key}\" is not a plain string: {v}"))
+        };
+        let mut files = Vec::new();
+        let mut inside = false;
+        for line in text.lines().map(str::trim) {
+            if line == "\"files\": {" {
+                inside = true;
+            } else if inside && line == "}" {
+                inside = false;
+            } else if inside {
+                files.push(
+                    file_line(line)
+                        .ok_or_else(|| format!("manifest.json: unreadable file line {line}"))?,
+                );
+            }
+        }
+        Ok(Self {
+            engine: string("engine")?,
+            commit: string("commit")?,
+            dirty: value("dirty")? == "true",
+            files,
+        })
+    }
+
+    /// A file's size and sha256, if the manifest names it.
+    pub(crate) fn file(&self, name: &str) -> Option<(u64, &str)> {
+        self.files
+            .iter()
+            .find(|(n, ..)| n == name)
+            .map(|(_, bytes, sha)| (*bytes, sha.as_str()))
+    }
+}
+
+/// `"name": {"bytes": N, "sha256": "hex"}`, with or without its comma.
+fn file_line(line: &str) -> Option<(String, u64, String)> {
+    let line = line.strip_suffix(',').unwrap_or(line);
+    let (name, rest) = line.strip_prefix('"')?.split_once("\": {\"bytes\": ")?;
+    let (bytes, rest) = rest.split_once(", \"sha256\": \"")?;
+    let sha = rest.strip_suffix("\"}")?;
+    let plain = !name.contains(['"', '\\']);
+    let hex = sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit());
+    if !(plain && hex) {
+        return None;
+    }
+    Some((name.to_owned(), bytes.parse().ok()?, sha.to_owned()))
+}
+
 /// A JSON string. The values here are versions, hex digests and file names; anything else is escaped anyway.
 fn quote(text: &str) -> String {
     let mut out = String::from("\"");
@@ -173,6 +246,36 @@ mod tests {
         ));
         assert!(text.contains(r#""init\"x""#));
         assert!(text.contains(r#""guest_proto": 2,"#) && text.contains(r#""dirty": true,"#));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)] // WHY: a test
+    fn a_written_manifest_reads_back_and_a_foreign_one_is_refused() {
+        let dir = std::env::temp_dir().join(format!("xtask-written-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a"), b"abc").unwrap();
+        let mut m = Manifest::new("0.1.0", "c0ffee", false, 2);
+        m.kernel("6.18.58", "aa", "bb");
+        m.file("Image", &dir.join("a")).unwrap();
+        m.file("doze-vmm", &dir.join("a")).unwrap();
+        let read = Written::parse(&m.json()).unwrap();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(
+            (read.engine.as_str(), read.commit.as_str(), read.dirty),
+            ("0.1.0", "c0ffee", false)
+        );
+        assert_eq!(read.files.len(), 2);
+        assert_eq!(read.file("doze-vmm"), Some((3, abc)));
+        assert_eq!(read.file("initramfs.cpio"), None);
+        // Not this task's shape: refused rather than half read.
+        assert!(Written::parse("{\"engine\": \"0.1.0\"}").is_err());
+        let odd = m.json().replace("\"bytes\": 3,", "\"bytes\": three,");
+        assert!(
+            Written::parse(&odd)
+                .unwrap_err()
+                .contains("unreadable file line")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

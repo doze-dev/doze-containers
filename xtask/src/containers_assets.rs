@@ -1,7 +1,8 @@
 //! `cargo xtask containers-assets`: the Doze Containers engine's assets, built in one place from pinned inputs.
 //!
 //! ```text
-//! cargo xtask containers-assets [--out DIR] [--force] [--only kernel,agent,helper] [--linux [aarch64,x86_64]] [-j N]
+//! cargo xtask containers-assets [--out DIR] [--force] [--only kernel,agent,helper,daemon] [--linux [aarch64,x86_64]]
+//!                               [-j N]
 //! ```
 //!
 //! - **kernel** (`Image`): Linux [`KERNEL`] from kernel.org (the tarball's sha256 is checked), `allnoconfig` plus the
@@ -14,13 +15,17 @@
 //!   `panic = "abort"`, stripped, linked by the toolchain's `rust-lld`; the archive holds it as `/init` and a
 //!   `/dev/console` node.
 //! - **helper** (`doze-vmm`, macOS only): `vmm/vmm.swift` by `swiftc -O`, signed with `vmm/ent.plist` (the
-//!   virtualization entitlement), ad hoc unless `DOZE_SIGN_ID` names an identity.
+//!   virtualization entitlement) and the hardened runtime, ad hoc unless `DOZE_SIGN_ID` names an identity.
+//! - **daemon** (`doze-containersd`, macOS only, not built unless named): the release build, signed the same way
+//!   with no entitlements. A set with it is the whole engine, what `cargo xtask app-bundle --containers` and the
+//!   CLI-only tarball carry (containers_parts.rs; docs/port/containers/PACKAGING.md).
 //! - **linux** (`doze-containers-linux-<arch>.tar.gz`): static musl builds of `doze-containersd`, `dzc` and
 //!   `doze-guest`, with `assets/linux/` (install, uninstall, the systemd units) and a manifest of their own. ring's C
 //!   is compiled by `clang` freestanding; an LLVM `ar` must be on the PATH (or `LLVM_AR`).
 //!
 //! Every set gets `manifest.json`: the engine's version, the source commit and whether the tree was clean, the
-//! guest protocol number, the kernel's inputs, and each file's size and sha256. The daemon reads it at start
+//! guest protocol number, the kernel's inputs, and each file's size and sha256, written after the programs are
+//! signed. Each file with a line in `xtask/containers-asset-limits.txt` must be within it. The daemon reads it at start
 //! (`doze_containers::assets`). The set is written to `DIR.partial` and renamed to `DIR` when whole; an existing
 //! `DIR` is refused without `--force`, so two builds never mix their files. The default `DIR` is
 //! `target/containers-assets/<version>-<commit>[-dirty]`.
@@ -68,8 +73,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         }
     }
     for part in &o.parts {
-        if !["kernel", "agent", "helper"].contains(&part.as_str()) {
-            return Err(format!("--only: no part `{part}` (kernel, agent, helper)"));
+        if !["kernel", "agent", "helper", "daemon"].contains(&part.as_str()) {
+            return Err(format!(
+                "--only: no part `{part}` (kernel, agent, helper, daemon)"
+            ));
         }
     }
     for arch in &o.linux {
@@ -177,9 +184,15 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
         manifest.file("initramfs.cpio", &partial.join("initramfs.cpio"))?;
     }
     if o.parts.iter().any(|p| p == "helper") {
-        helper(&partial.join("doze-vmm"))?;
+        crate::containers_parts::helper(&partial.join("doze-vmm"))?;
         manifest.file("doze-vmm", &partial.join("doze-vmm"))?;
     }
+    if o.parts.iter().any(|p| p == "daemon") {
+        crate::containers_parts::daemon(&partial.join("doze-containersd"), &o.jobs)?;
+        manifest.file("doze-containersd", &partial.join("doze-containersd"))?;
+    }
+    // Written last, over the files as they are now: the programs above are signed already and nothing signs them
+    // again (containers_parts.rs).
     std::fs::write(partial.join("manifest.json"), manifest.json()).map_err(|e| e.to_string())?;
     for arch in &o.linux {
         linux(
@@ -189,6 +202,7 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
             &Manifest::new(&version, &commit, dirty, guest_proto()?),
         )?;
     }
+    crate::containers_parts::check_sizes(&partial)?;
     if out.exists() {
         std::fs::remove_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
@@ -196,7 +210,7 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-fn copy(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn copy(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::copy(from, to)
         .map(|_| ())
         .map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))
@@ -252,7 +266,7 @@ fn rust_lld() -> Result<PathBuf, String> {
         .join("bin/rust-lld"))
 }
 
-fn cargo() -> Command {
+pub(crate) fn cargo() -> Command {
     let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cmd.current_dir(repo());
     cmd
@@ -294,23 +308,6 @@ fn vm_agent(jobs: &str) -> Result<PathBuf, String> {
         .args(["--config", "profile.release.strip=true", "--target-dir"])
         .arg(&target))?;
     Ok(target.join(triple).join("release/doze-guest"))
-}
-
-fn helper(out: &Path) -> Result<(), String> {
-    if !cfg!(target_os = "macos") {
-        return Err("the helper is built on macOS only (--only kernel,agent elsewhere)".into());
-    }
-    let vmm = repo().join("crates/doze-containers/vmm");
-    sh(Command::new("xcrun")
-        .args(["swiftc", "-O", "-swift-version", "5"])
-        .arg(vmm.join("vmm.swift"))
-        .arg("-o")
-        .arg(out))?;
-    let identity = std::env::var("DOZE_SIGN_ID").unwrap_or_else(|_| "-".into());
-    sh(Command::new("codesign")
-        .args(["--force", "--sign", &identity, "--entitlements"])
-        .arg(vmm.join("ent.plist"))
-        .arg(out))
 }
 
 /// The engine's static binaries for `arch`: where cargo put them.
@@ -409,6 +406,12 @@ mod tests {
         assert_eq!(
             parse(&args(&["--linux", "x86_64"])).unwrap().linux,
             ["x86_64"]
+        );
+        assert_eq!(
+            parse(&args(&["--only", "kernel,agent,helper,daemon"]))
+                .unwrap()
+                .parts,
+            ["kernel", "agent", "helper", "daemon"]
         );
         assert!(parse(&args(&["--only", "initrd"])).is_err());
         assert!(parse(&args(&["--linux", "riscv64"])).is_err());

@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo xtask app-bundle [--profile release-app] [--out DIR] [--version V] [--id ID] [--name NAME] [--no-scheme]
-//!                        [--no-build] [--features F] [--cli PATH]
+//!                        [--no-build] [--features F] [--cli PATH] [--containers DIR]
 //! ```
 //!
 //! - The binary is `doze-app`, built with `--profile` (default `release-app`) unless `--no-build`; `doze` beside it is
@@ -11,6 +11,8 @@
 //! - `--cli PATH` puts that `doze` (the CLI-only binary, `release-doze`) there instead of the link, signed first and
 //!   the same way, so the cask can link it onto the PATH (core PLAN.md §3.2: "Doze.app bundles the Rust `doze` and
 //!   `doze-app`"; the release workflow passes it).
+//! - `--containers DIR` puts the Doze Containers engine in, from an asset set `cargo xtask containers-assets --only
+//!   kernel,agent,helper,daemon` built (signed there, with the same `DOZE_SIGN_ID`): app_containers.rs.
 //! - `Info.plist` comes from `apps/doze-app/bundle/` (LSUIElement: a menu-bar app until a window opens; the `doze://`
 //!   scheme unless `--no-scheme`); the icon is the doze mark (`apps/doze-app/assets/brand/doze.svg`) rendered by `sips`
 //!   at every size `iconutil` wants.
@@ -36,6 +38,7 @@ struct Opts {
     build: bool,
     features: Option<String>,
     cli: Option<PathBuf>,
+    containers: Option<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -51,6 +54,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         build: true,
         features: None,
         cli: None,
+        containers: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -79,6 +83,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--no-build" => o.build = false,
             "--features" => o.features = Some(value()?),
             "--cli" => o.cli = Some(PathBuf::from(value()?)),
+            "--containers" => o.containers = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown flag {other}")),
         }
     }
@@ -164,11 +169,30 @@ fn make(o: &Opts) -> Result<PathBuf, String> {
     write(&app.join("Contents/Info.plist"), &plist)?;
     write(&app.join("Contents/PkgInfo"), "APPL????")?;
     icon(&res.join("doze.icns"))?;
+    if let Some(set) = &o.containers {
+        let release = std::env::var("DOZE_SIGN_ID").is_ok_and(|id| !id.is_empty());
+        crate::app_containers::add(&app, set, release)?;
+    }
     sh(Command::new("plutil")
         .arg("-lint")
         .arg(app.join("Contents/Info.plist")))?;
     sign(&app)?;
+    println!("app-bundle: {} B in the bundle", bytes(&app));
     Ok(app)
+}
+
+/// The bytes of every file in `dir`, links not followed: what the bundle weighs on disk before compression.
+fn bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .flatten()
+            .map(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => bytes(&e.path()),
+                Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+                _ => 0,
+            })
+            .sum()
+    })
 }
 
 /// `Contents/MacOS/doze`, a relative link to `doze-app` beside it.
@@ -277,11 +301,16 @@ fn sign(app: &Path) -> Result<(), String> {
                 .arg(t))?;
         }
         println!("app-bundle: signed with {id}");
-        notarise(app)?;
     }
     sh(Command::new("codesign")
         .args(["--verify", "--deep", "--strict"])
-        .arg(app))
+        .arg(app))?;
+    // The engine's programs were signed by `containers-assets`, not here: they must be signed as the app is.
+    crate::app_containers::check_signed(app)?;
+    if !id.is_empty() {
+        notarise(app)?;
+    }
+    Ok(())
 }
 
 /// The nested `doze` gets a stable identifier (`dev.doze.cli`) rather than the one codesign derives from its hash;
