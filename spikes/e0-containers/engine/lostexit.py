@@ -22,7 +22,7 @@ for i in range(N):
         hangs += 1
         print(f"{i}: HANG at {time.strftime('%H:%M:%S')}", flush=True)
         print(sh("docker", "ps", "-a", "--format", "{{.ID}} {{.Status}} {{.Command}}").stdout, flush=True)
-        print(sh("tail", "-5", env["DOZE_CONTAINERS_RUN"] + "/daemon.log").stdout, flush=True)
+        print(sh("tail", "-5", os.environ.get("DOZE_CONTAINERS_LOG", os.environ["DOZE_CONTAINERS_RUN"] + "/daemon.log")).stdout, flush=True)
         sh("docker", "rm", "-f", *sh("docker", "ps", "-aq").stdout.split())
     time.sleep(max(0, 10 - (time.time() - began)))
 slow.sort()

@@ -66,7 +66,7 @@ their times in `vm_events.json`: starting and stopping VMs reconfigures the Mac'
 
 | Product | Instance | Reached at |
 |---|---|---|
-| Doze | `target-h2h/release/dzc` and the daemon beside it; assets copied to `work/doze/assets`. `--refresh-assets` stops our engine and copies the current ones: kernel and helper from `../engine/out/assets`, the agent from the newer of `../engine/out/initramfs.cpio` and the assets' copy, then rebuilds the helper into our copy with `crates/doze-containers/vmm/build.sh` if `vmm.swift` is newer; the report says if the agent, helper or daemon is older than its sources; data in `work/doze/data`, run directory `/tmp/dzh-$UID`; `--cpus 4 --memory 2048`, `--idle-exit-secs never` (the Docker CLI cannot start the daemon; launchd will) | `/tmp/dzh-$UID/docker.sock` |
+| Doze | `target-h2h/release/dzc` and the daemon beside it; assets copied to `work/doze/assets`. `--refresh-assets` stops our engine and copies the current ones: kernel and helper from `../engine/out/assets`, the agent from the newer of `../engine/out/initramfs.cpio` and the assets' copy, then rebuilds the helper into our copy with `crates/doze-containers/vmm/build.sh` if `vmm.swift` is newer; the report says if the agent, helper or daemon is older than its sources; its own Doze home `work/doze/home` (`DOZE_H2H_HOME` names another) in the product's layout (W3): data in `work/doze/home/containers/data` (a store in the old `work/doze/data` is moved there once, when no engine uses it), run directory `$TMPDIR/doze-containers-<hash of the home>` (the home's own `containers/run` would pass a socket path's 103 bytes), the daemon's log `work/doze/home/containers/logs/engine.log`; `--cpus 4 --memory 2048`, `--idle-exit-secs never` (the Docker CLI cannot start the daemon; launchd will) | `<run directory>/docker.sock` |
 | Kiri 0.2.2 | `/Applications/Kiri.app` (Homebrew cask), run headless as `kiri daemon` with HOME, `KIRI_DATA_DIR` in `work/kiri`, `KIRI_SOCKET`, `KIRI_CPUS=4`, `KIRI_MEMORY_MIB=2048`; its own idle sleep (60 s) left as it ships | `/tmp/h2h-$UID/kiri.sock` |
 | Colima | profile `doze-h2h` (`--cpu 4 --memory 2 --vm-type vz --runtime docker`, default virtiofs mounts), started for its turn, stopped (not deleted) after | `~/.colima/doze-h2h/docker.sock` |
 | Podman 6.2.1 | machine `doze-h2h` (`--cpus 4 --memory 2048`, libkrun, rootless), started for its turn, stopped after | its API socket from `podman machine inspect` |
@@ -98,6 +98,7 @@ their times in `vm_events.json`: starting and stopping VMs reconfigures the Mac'
   and the battery's `networks` step fail for that reason.
 - Our engine logs `the registry is not served: 127.0.0.1:5050: Address already in use`: the engine agent's own
   daemon holds the port. It does not touch any row (the battery's built-in-registry half is not in this battery).
+  Since W2 the engine's registry is off unless `--registry-port` asks for it, so this no longer happens.
 - DNS on this Mac dropped several times during the dry run, each time within a minute or two of one of our VMs
   stopping (see `vm_events.json` and the `waiting for DNS` lines of `work/dry-*.log`); the cold starts' "uplink lease
   (DHCP)" stage took up to 48 s in that window. The harness waits it out instead of recording failures.

@@ -14,5 +14,5 @@ for i in range(5):
     after = sh("docker", "logs", N).stdout.count("\n")
     print(f"edit {i}: {'heard after %.1f s' % (time.time() - t) if after > before else 'NOT heard in 20 s'}", flush=True)
 print("container's log:", sh("docker", "logs", N).stdout[-300:])
-print("daemon's log:", [l for l in open(os.environ["DOZE_CONTAINERS_RUN"] + "/daemon.log").read().splitlines() if "file-events" in l][-5:])
+print("daemon's log:", [l for l in open(os.environ.get("DOZE_CONTAINERS_LOG", os.environ["DOZE_CONTAINERS_RUN"] + "/daemon.log")).read().splitlines() if "file-events" in l][-5:])
 sh("docker", "rm", "-f", N)

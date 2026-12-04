@@ -79,14 +79,32 @@ class Product:
 
 
 # ---------------------------------------------------------------------------------------------- Doze
+def dirs_under(home, tmp=None):
+    """doze-containers-client's Dirs::under: (DATA, RUN, the daemon's log) under a Doze home on macOS."""
+    containers = os.path.join(home, "containers")
+    run = os.path.join(containers, "run")
+    if len(os.fsencode(os.path.join(run, "engine.sock"))) > 103:   # a Unix socket's path on macOS
+        h = 0xcbf29ce484222325
+        for byte in os.fsencode(home):   # FNV-1a 64 of the home's bytes, as given
+            h = ((h ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+        run = os.path.join(tmp or os.environ.get("TMPDIR") or "/tmp", f"doze-containers-{h:016x}")
+    return os.path.join(containers, "data"), run, os.path.join(containers, "logs", "engine.log")
+
+
 class Doze(Product):
     name = "doze"
     sleep_label = True
 
     def __init__(self):
-        self.data = os.path.join(WORK, "doze", "data")
+        # Our own Doze home, in the product's layout under it (W3; doze-containers-client's Dirs::under): DATA
+        # <home>/containers/data, RUN <home>/containers/run or, when its socket's path would pass 103 bytes (it does
+        # here), $TMPDIR/doze-containers-<FNV-1a of the home>, the daemon's log <home>/containers/logs/engine.log.
+        # DOZE_H2H_HOME names another home; DOZE_CONTAINERS_DATA/RUN, when set, still win.
+        self.home = os.environ.get("DOZE_H2H_HOME", os.path.join(WORK, "doze", "home"))
+        data, rundir, self.log = dirs_under(self.home)
+        self.data = os.environ.get("DOZE_CONTAINERS_DATA", data)
+        self.rundir = os.environ.get("DOZE_CONTAINERS_RUN", rundir)
         self.assets = os.path.join(WORK, "doze", "assets")
-        self.rundir = f"/tmp/dzh-{UID}"
         self.dzc = os.path.join(REPO, "target-h2h", "release", "dzc")
 
     def docker_host(self):
@@ -94,7 +112,8 @@ class Doze(Product):
 
     def env(self):
         e = super().env()
-        e.update({"DOZE_CONTAINERS_DATA": self.data, "DOZE_CONTAINERS_RUN": self.rundir, "DOZE_CONTAINERS_ASSETS": self.assets,
+        e.update({"DOZE_HOME": self.home,
+                  "DOZE_CONTAINERS_DATA": self.data, "DOZE_CONTAINERS_RUN": self.rundir, "DOZE_CONTAINERS_ASSETS": self.assets,
                   # the Docker CLI cannot start the daemon (launchd will): told to stay; guest size given explicitly
                   "DOZE_CONTAINERS_DAEMON_ARGS": "--idle-exit-secs never --memory 2048 --cpus 4"})
         return e
@@ -102,6 +121,7 @@ class Doze(Product):
     def prepare(self, refresh_assets=False):
         """Our copy of the assets. --refresh-assets takes the newest set `cargo xtask containers-assets` built
         (target/containers-assets/*/, the one with the newest manifest.json), manifest included."""
+        self._move_old_store()
         os.makedirs(self.data, exist_ok=True)
         sets = glob.glob(os.path.join(REPO, "target", "containers-assets", "*", "manifest.json"))
         if refresh_assets or not os.path.exists(os.path.join(self.assets, "doze-vmm")):
@@ -113,6 +133,18 @@ class Doze(Product):
                 shutil.copy2(os.path.join(src, f), os.path.join(self.assets, f))
         if not os.path.exists(self.dzc):
             raise SystemExit(f"{self.dzc} missing: cargo build --release -p doze-containers --target-dir target-h2h -j 4")
+
+    def _move_old_store(self):
+        """The one-time move of the harness's store from before W3 (work/doze/data) into its home's layout: a rename
+        within work/, so the images fetched are kept. Only when nothing of ours runs on it."""
+        old = os.path.join(WORK, "doze", "data")
+        if old == self.data or not os.path.isdir(old) or os.path.exists(self.data):
+            return
+        if any(old in r["cmd"] for r in ps_table().values()) or vz_pids_with([old]):
+            raise SystemExit(f"{old} is in use: stop its engine, then run again to move it to {self.data}")
+        os.makedirs(os.path.dirname(self.data), exist_ok=True)
+        os.rename(old, self.data)
+        print(f"moved the store from before W3: {old} -> {self.data}", flush=True)
 
     def dzc_(self, *a, timeout=120):
         return run([self.dzc, *a], env=self.env(), timeout=timeout, nice=0)   # dzc starts the daemon: nice 0
