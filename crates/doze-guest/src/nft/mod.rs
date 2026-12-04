@@ -2,7 +2,7 @@
 //!
 //! Three steps, all pure: [`ruleset`] turns the policy into rule descriptions ([`Ruleset`]); [`evaluate`] walks
 //! those descriptions the way netfilter would, and is tested against `doze_runspec::net::allowed` on a generated
-//! table of packets (they must agree on every one); [`batch`] writes the descriptions as one nfnetlink batch. On
+//! table of packets (they must agree on every one); [`batch()`] writes the descriptions as one nfnetlink batch. On
 //! Linux the agent sends the batch and reads the kernel's answer; nothing here runs `nft` or `iptables`.
 //!
 //! The shape, as `nft list ruleset` would print it for two networks (`br-a` 172.18.0.0/16, `br-b` 172.19.0.0/16,

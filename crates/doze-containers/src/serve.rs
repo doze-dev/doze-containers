@@ -11,27 +11,44 @@ use doze_fs::fs::Fs;
 
 use crate::engine::Engine;
 
+/// A connection's work, handed to a thread.
+type Work = Box<dyn FnOnce() + Send + 'static>;
+
 /// Serves one accepted connection on a thread of its own.
-pub fn connection<F: Fs>(engine: &Arc<Engine<F>>, mut stream: UnixStream) {
-    let engine = Arc::clone(engine);
+pub fn connection<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream) {
+    connection_on(engine, stream, |work| {
+        std::thread::Builder::new()
+            .name("client".into())
+            .stack_size(512 * 1024)
+            .spawn(work)
+            .map(drop)
+    });
+}
+
+/// [`connection`], with the thread made by `spawn` (the tests' seam for a thread that cannot be made).
+fn connection_on<F: Fs>(
+    engine: &Arc<Engine<F>>,
+    mut stream: UnixStream,
+    spawn: impl FnOnce(Work) -> std::io::Result<()>,
+) {
     engine.busy();
-    let spawned = std::thread::Builder::new()
-        .name("client".into())
-        .stack_size(512 * 1024)
-        .spawn(move || {
-            engine.wait_resumed(std::time::Duration::from_secs(30));
-            let mut first = [0u8; 1];
-            if matches!(stream.read(&mut first), Ok(1)) {
-                if first == *b"{" {
-                    crate::control::serve(&engine, stream, first.to_vec());
-                } else {
-                    crate::docker::serve(&engine, stream, first.to_vec());
-                }
+    let served = Arc::clone(engine);
+    let work: Work = Box::new(move || {
+        served.wait_resumed(std::time::Duration::from_secs(30));
+        let mut first = [0u8; 1];
+        if matches!(stream.read(&mut first), Ok(1)) {
+            if first == *b"{" {
+                crate::control::serve(&served, stream, first.to_vec());
+            } else {
+                crate::docker::serve(&served, stream, first.to_vec());
             }
-            engine.idle();
-        });
-    if spawned.is_err() {
-        // The thread could not be made: the connection is dropped, and the count taken above is given back.
+        }
+        served.idle();
+    });
+    if spawn(work).is_err() {
+        // The thread could not be made: the connection is dropped (with the work that owned it), and the hold
+        // taken above is given back, or the daemon would never idle-exit.
+        engine.idle();
     }
 }
 
@@ -42,5 +59,47 @@ pub fn accept<F: Fs>(engine: &Arc<Engine<F>>, listener: &UnixListener) {
             Ok(stream) => connection(engine, stream),
             Err(_) => break,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+    use std::sync::Arc;
+
+    use doze_fs::sim::SimFs;
+
+    use crate::testkit::{World, config, engine};
+
+    #[test]
+    fn a_thread_that_cannot_be_made_gives_back_its_hold_and_drops_the_connection() {
+        let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+        let engine = engine(&fs, &world, config());
+        assert!(engine.may_exit());
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        super::connection_on(&engine, theirs, |_| {
+            Err(std::io::Error::other("no thread for you"))
+        });
+        assert!(!engine.in_use(), "the failed spawn kept its hold");
+        assert!(engine.may_exit());
+        // The connection was closed: the client reads its end.
+        let mut rest = Vec::new();
+        assert_eq!((&ours).read_to_end(&mut rest).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_served_connection_gives_back_its_hold_when_it_ends() {
+        let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+        let engine = engine(&fs, &world, config());
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        super::connection(&engine, theirs);
+        assert!(engine.in_use());
+        drop(ours);
+        crate::testkit::eventually("the connection's thread has given back its hold", || {
+            engine.may_exit()
+        });
     }
 }

@@ -5,7 +5,7 @@
 //! mounts the file itself. Any other kernel says `ENOTBLK`, and the file is then put behind a loop device
 //! (`LOOP_CONFIGURE`, Linux 5.8; read-only, direct I/O, autoclear: the device lets go of the file when the mount
 //! is gone) and the device is mounted. Which of the two this kernel does is learned from its first answer, by what
-//! it does and not by its version, and said once in the agent's log; [`method`] tells it afterwards.
+//! it does and not by its version, and said once in the agent's log; [`METHOD`] keeps it afterwards.
 //!
 //! **Shared.** In the VM each container mounts its own layers. On a host one mount per layer file serves every
 //! container that stacks it, under `<state>/layers/<n>`: one page cache per layer, not one per container, and

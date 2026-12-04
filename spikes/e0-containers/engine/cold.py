@@ -21,7 +21,7 @@ def restart(cpus, mem, extra):
 
 
 def stages_after(mark):
-    text = open(RUN + "/daemon.log", errors="replace").read()[mark:]
+    text = open(os.environ.get("DOZE_CONTAINERS_LOG", os.environ["DOZE_CONTAINERS_RUN"] + "/daemon.log"), errors="replace").read()[mark:]
     lines = [l for l in text.splitlines() if l.startswith("cold start stages:")]
     if not lines: return {}
     return {name.strip(): float(ms) for name, ms in re.findall(r"([^;:]+?) ([0-9.]+) ms;", lines[-1].split(":", 1)[1])}
@@ -38,7 +38,7 @@ for variant in VARIANTS:
         sh(DZC, "engine", "stop")
         time.sleep(max(0, 10 - (time.time() - last_start)))
         while os.getloadavg()[0] >= 4: time.sleep(5)
-        mark = os.path.getsize(RUN + "/daemon.log")
+        mark = os.path.getsize(os.environ.get("DOZE_CONTAINERS_LOG", os.environ["DOZE_CONTAINERS_RUN"] + "/daemon.log"))
         last_start = time.time(); t = time.perf_counter()
         r = sh("docker", "run", "--rm", IMG, "true", env={**e, "DOCKER_HOST": "unix://" + RUN + "/docker.sock"})
         totals.append((time.perf_counter() - t) * 1000 if r.returncode == 0 else float("nan"))

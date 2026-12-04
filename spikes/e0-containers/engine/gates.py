@@ -123,7 +123,7 @@ gate("cold wake not slower than the previous build", was is None or median <= wa
 json.dump({"cold_median_ms": median, "at": time.strftime("%Y-%m-%d %H:%M")}, open(previous_path, "w"))
 # where a cold start's time goes: the daemon logs the stages of each wake (the last ten are these runs')
 stages = {}
-for line in open(RUN + "/daemon.log").read().splitlines()[-200:]:
+for line in open(os.environ.get("DOZE_CONTAINERS_LOG", os.environ["DOZE_CONTAINERS_RUN"] + "/daemon.log")).read().splitlines()[-200:]:
     if line.startswith("cold start stages:"):
         for part in line.split(":", 1)[1].split(";"):
             name, _, ms = part.strip().rpartition(" ms")[0].rpartition(" ")
