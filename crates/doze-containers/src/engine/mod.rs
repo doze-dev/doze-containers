@@ -10,6 +10,7 @@ pub use commit::CommitSpec;
 mod binds;
 mod commit;
 mod convert;
+mod create;
 #[cfg(test)]
 pub(crate) use convert::STREAMED;
 mod exec;
@@ -20,6 +21,7 @@ mod hosted;
 pub use hosted::{HOST_BRIDGE, HOST_BRIDGE_PREFIX};
 pub mod hub;
 mod images;
+mod inner;
 pub mod life;
 mod listen;
 pub mod net;
@@ -33,6 +35,7 @@ mod rmi;
 mod saveload;
 mod sleep;
 mod start;
+mod tickets;
 mod timers;
 mod udp;
 mod views;
@@ -40,20 +43,18 @@ mod vm;
 mod volumes;
 mod watch;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use doze_containers_policy::{Service, Vm, WarmWindow};
-use doze_containers_proto::control::{Exec, Sleep};
-use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
+use doze_containers_policy::{Vm, WarmWindow};
+use doze_containers_proto::control::Sleep;
+use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
-use doze_oci::{BlobStore, ImageConfig, Transport};
-use doze_runspec::{ContainerRequest, Health, RestartState};
+use doze_oci::{BlobStore, Transport};
+use doze_runspec::ContainerRequest;
 
-use crate::agent::Agent;
 use crate::config::Config;
 use crate::logs::Logs;
 use crate::state::images::{clear_staging, settle};
@@ -64,28 +65,12 @@ use crate::vmm::Vmm;
 pub use exec::ExecView;
 pub use hub::Hub;
 pub use images::PullEvent;
+pub use inner::Calibration;
+pub(crate) use inner::{ExecState, Inner, Runtime};
 pub use push::PushEvent;
 pub use rmi::BuildCachePrune;
+pub use tickets::Ticket;
 pub use timers::Timers;
-
-/// What this machine's wakes cost, measured on it (UX section 8, point 5): kept in `calibration.json`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Calibration {
-    /// The last wakes, in milliseconds, oldest first; at most twenty.
-    pub wake_ms: Vec<u64>,
-    /// The warm VM's footprint with nothing running, as last sampled.
-    pub warm_bytes: Option<u64>,
-}
-
-impl Calibration {
-    /// The median of the kept wakes.
-    #[must_use]
-    pub fn wakes_in_ms(&self) -> Option<u64> {
-        let mut sorted = self.wake_ms.clone();
-        sorted.sort_unstable();
-        sorted.get(sorted.len() / 2).copied()
-    }
-}
 
 /// What `container.create` needs, in the engine's own terms: the control protocol's `Create` and what only a
 /// Docker client says.
@@ -107,203 +92,6 @@ pub struct CreateSpec {
     pub docker: Option<serde_json::Value>,
     /// Bind sources that must exist (`--mount`); a missing `-v` source is made instead.
     pub bind_must_exist: std::collections::BTreeSet<String>,
-}
-
-/// What the engine keeps about a container while the daemon lives and does not write down.
-#[derive(Debug, Default)]
-pub(crate) struct Runtime {
-    /// Counts the container's starts: a timer set for one start does nothing after the next.
-    pub generation: u64,
-    /// The agent's ticket of the running first process.
-    pub ticket: Option<StreamTicket>,
-    /// Its process id in the guest.
-    pub pid: u32,
-    /// When it last started, on this daemon's clock.
-    pub started: Option<Instant>,
-    /// Its restart policy's memory.
-    pub restart: RestartState,
-    /// Its health, when it has a check.
-    pub health: Option<Health>,
-    /// Its sleep policy, when it sleeps.
-    pub service: Option<Service>,
-    /// Frozen by the sleep policy (not by the user's `pause`).
-    pub frozen: bool,
-    /// Connections being carried to its published ports right now: it does not sleep under them.
-    pub carrying: u32,
-    /// `stop` was asked and its exit has not been seen yet.
-    pub stopping: bool,
-    /// Whether it has a DNS server of its own (it is on a user-defined network).
-    pub embedded_dns: bool,
-    /// The host ports its listeners hold, kept while it sleeps so that a wake binds the same ones.
-    pub bound: Vec<doze_runspec::net::Published>,
-    /// The hub's run number of the current process: what an exit waits for.
-    pub run: u64,
-    /// How many times it has exited while this daemon watched.
-    pub exits: u64,
-}
-
-/// An exec: made, perhaps started, perhaps ended.
-#[derive(Debug, Clone)]
-pub(crate) struct ExecState {
-    pub container: String,
-    pub spec: Exec,
-    pub ticket: StreamTicket,
-    pub running: bool,
-    pub pid: u32,
-    pub exit_code: Option<i32>,
-    pub detach_keys: Vec<u8>,
-    /// When it was made (milliseconds since the epoch): the oldest finished ones are forgotten first.
-    pub made_ms: u64,
-    /// The client asked for its standard input (Docker's `AttachStdin`); without it the process reads nothing.
-    pub stdin: bool,
-}
-
-/// What a control-protocol stream ticket opens.
-#[derive(Debug, Clone)]
-pub enum Ticket {
-    /// A container's log.
-    Logs {
-        /// The container's id.
-        container: String,
-        /// Stay open for more.
-        follow: bool,
-        /// Only this many records from the end.
-        tail: Option<u64>,
-    },
-    /// A container's first process.
-    Attach {
-        /// The container's id.
-        container: String,
-    },
-    /// An exec, by its id.
-    Exec {
-        /// The exec's id.
-        exec: String,
-    },
-}
-
-pub(crate) struct Inner<F: Fs> {
-    pub store: Store<F>,
-    pub vm: Vm,
-    pub agent: Option<Arc<dyn Agent>>,
-    pub step: Option<String>,
-    pub problem: Option<Fault>,
-    pub runtime: HashMap<String, Runtime>,
-    pub hubs: HashMap<String, Arc<Hub>>,
-    pub locks: HashMap<String, Arc<Mutex<()>>>,
-    pub execs: BTreeMap<String, ExecState>,
-    pub tickets: HashMap<String, Ticket>,
-    /// Containers the agent holds a prepared root for.
-    pub held: HashSet<String>,
-    pub subscribers: Vec<Sender<Arc<Happening>>>,
-    pub configs: HashMap<String, Arc<ImageConfig>>,
-    /// Clients connected, and things in flight that are nobody's connection (a pull, a start).
-    pub busy: u32,
-    pub last_use_ms: u64,
-    pub clock_set: Option<(Instant, std::time::SystemTime)>,
-    pub volumes_bytes: u64,
-    pub containers_bytes: u64,
-    /// The exit codes of containers removed a moment ago, for a `wait` that outlives its container.
-    pub departed: HashMap<String, i32>,
-    /// Each volume's size as the agent last measured it.
-    pub volume_sizes: HashMap<String, u64>,
-    /// When each reference was last resolved at its registry.
-    pub asked: HashMap<String, Instant>,
-    /// Why the next wake happens, said by whoever is about to ask for the VM.
-    pub wake_cause: Option<String>,
-    /// The last real wakes' milliseconds and the warm VM's footprint: what `status` quotes for this machine.
-    pub calibration: Calibration,
-    /// The balloon is inflated right now (a reclaim is under way): a start lets it go first.
-    pub reclaiming: bool,
-    /// The balloon inflated now is a reclaim under load (it keeps headroom, and starts do not let it go).
-    pub reclaim_under_load: bool,
-    /// The heartbeat runs ([`Engine::heartbeat`]).
-    pub heartbeating: bool,
-    /// The continuous balloon's ticks run ([`Engine::start_balloon`]).
-    pub ballooning: bool,
-    /// Exits that came before their start had recorded the process, by ticket ([`Engine::exited`]).
-    pub early_exits: HashMap<String, (i32, bool)>,
-    /// Containers whose ports on the Mac are being let go ([`Engine::close_ports`]).
-    pub ports_closing: std::collections::HashSet<String>,
-    /// Addresses of published ports this engine let go of, and when ([`Engine::close_ports`]): bound again
-    /// soon after, one the kernel has not let go of yet is tried again.
-    pub ports_let_go: HashMap<std::net::SocketAddr, Instant>,
-    /// What the continuous balloon lets the guest keep, in MB; `None`, all of it.
-    pub balloon_mb: Option<u64>,
-    /// No shrinking until then: the guest was short of memory.
-    pub balloon_hold_off: Option<Instant>,
-    /// The directories of the Mac the VM's bind device shows, by host path.
-    pub shares: binds::Shares,
-    /// Starts in flight: no reclaim while one is.
-    pub starting: u32,
-    /// When the last reclaim began.
-    pub last_reclaim_at: Option<Instant>,
-    /// What the last reclaim gave back.
-    pub last_reclaim: Option<doze_containers_proto::control::ReclaimView>,
-    /// The Mac's memory pressure as the warm window was last told it.
-    pub host_pressure: Option<doze_containers_policy::Pressure>,
-    /// A container has run since the guest's freed memory was last asked back.
-    pub touched: bool,
-    /// Networks whose bridge the agent has.
-    pub guest_nets: HashSet<String>,
-    /// The firewall policy the agent was last sent.
-    pub policy_sent: Option<doze_runspec::net::Policy>,
-    /// What the VM's own interface got from the Mac.
-    pub uplink: Option<doze_containers_proto::guest::UplinkInfo>,
-    /// `Config::hosted`, where the plans are made.
-    pub hosted: bool,
-    /// The listeners on the Mac of each container's published ports.
-    pub listeners: HashMap<String, Vec<listen::Bound>>,
-}
-
-impl<F: Fs> Inner<F> {
-    fn new(store: Store<F>, vm: Vm, calibration: Calibration) -> Self {
-        Self {
-            store,
-            vm,
-            agent: None,
-            hosted: false,
-            step: None,
-            problem: None,
-            runtime: HashMap::new(),
-            hubs: HashMap::new(),
-            locks: HashMap::new(),
-            execs: BTreeMap::new(),
-            tickets: HashMap::new(),
-            held: HashSet::new(),
-            subscribers: Vec::new(),
-            configs: HashMap::new(),
-            busy: 0,
-            last_use_ms: crate::util::now_ms(),
-            clock_set: None,
-            volumes_bytes: 0,
-            containers_bytes: 0,
-            departed: HashMap::new(),
-            volume_sizes: HashMap::new(),
-            asked: HashMap::new(),
-            wake_cause: None,
-            calibration,
-            reclaiming: false,
-            reclaim_under_load: false,
-            heartbeating: false,
-            ballooning: false,
-            early_exits: HashMap::new(),
-            ports_closing: std::collections::HashSet::new(),
-            ports_let_go: HashMap::new(),
-            balloon_mb: None,
-            balloon_hold_off: None,
-            touched: false,
-            starting: 0,
-            shares: binds::Shares::new(),
-            last_reclaim_at: None,
-            last_reclaim: None,
-            host_pressure: None,
-            guest_nets: HashSet::new(),
-            policy_sent: None,
-            uplink: None,
-            listeners: HashMap::new(),
-        }
-    }
 }
 
 /// See the module documentation.
@@ -577,27 +365,6 @@ impl<F: Fs> Engine<F> {
         let mut inner = self.lock();
         inner.busy = inner.busy.saturating_sub(1);
         inner.last_use_ms = crate::util::now_ms();
-    }
-
-    /// A stream ticket of the control protocol: the right to open one stream, once.
-    ///
-    /// # Errors
-    /// The system's random generator cannot be read.
-    pub fn issue(&self, ticket: Ticket) -> Result<StreamTicket, Fault> {
-        let name = crate::util::random_hex(16).map_err(host)?;
-        self.lock().tickets.insert(name.clone(), ticket);
-        Ok(StreamTicket(name))
-    }
-
-    /// The same under a name the caller chose (an exec's own ticket, so that the event of its end names it).
-    pub fn issue_as(&self, name: &StreamTicket, ticket: Ticket) {
-        self.lock().tickets.insert(name.0.clone(), ticket);
-    }
-
-    /// Takes a ticket: it opens nothing a second time.
-    #[must_use]
-    pub fn redeem(&self, ticket: &StreamTicket) -> Option<Ticket> {
-        self.lock().tickets.remove(&ticket.0)
     }
 
     /// The hub of a container: where its output is shared out and its input comes in.

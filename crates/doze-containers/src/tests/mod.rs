@@ -9,11 +9,14 @@
 
 mod framed;
 mod http;
+mod images;
 mod life;
 mod logs;
 mod memory;
 mod net;
 mod orderings;
+mod ports;
 mod rm_volumes;
 mod state;
 mod stream;
+mod vm;

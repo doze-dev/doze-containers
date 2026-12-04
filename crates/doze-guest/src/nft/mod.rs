@@ -71,6 +71,7 @@
 mod batch;
 mod eval;
 mod rules;
+mod rules_host;
 mod wire;
 
 #[cfg(test)]
@@ -89,7 +90,8 @@ use serde::{Deserialize, Serialize};
 
 pub use batch::{batch, messages, remove_batch, remove_family_batch, remove_table_batch};
 pub use eval::{Entry, Wire, evaluate};
-pub use rules::{ports_host, ruleset, ruleset_host};
+pub use rules::ruleset;
+pub use rules_host::{ports_host, ruleset_host};
 
 /// The table's name in the VM. Its family is `inet`.
 pub const TABLE: &str = "doze";

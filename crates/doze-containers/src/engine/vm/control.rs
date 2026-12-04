@@ -1,0 +1,189 @@
+//! The engine's own operations on the VM: `engine.wake`, `engine.stop`, `engine.status`, and the resume at
+//! daemon start.
+
+use std::sync::Arc;
+
+use doze_containers_policy::{VmAction, VmState, WarmWindow};
+use doze_containers_proto::control::{EngineView, VmPhase};
+use doze_containers_proto::{ErrorCode, Fault};
+use doze_fs::fs::Fs;
+
+use super::LOST;
+use crate::engine::{Engine, fault};
+use crate::state::Phase;
+use crate::util::now_ms;
+
+impl<F: Fs> Engine<F> {
+    /// `engine.wake`: the VM is started now.
+    ///
+    /// # Errors
+    /// `wake-failed`.
+    pub fn wake(self: &Arc<Self>) -> Result<EngineView, Fault> {
+        self.because("control: engine.wake");
+        self.agent()?;
+        Ok(self.engine_view())
+    }
+
+    /// `engine.stop`: every container is stopped, then the VM.
+    ///
+    /// # Errors
+    /// A container that would not stop, or a VM that would not.
+    pub fn stop_engine(self: &Arc<Self>) -> Result<EngineView, Fault> {
+        // A VM the last daemon left running (it exited idle and left the VM its warm window) is this one's to
+        // stop: taken over first, so its containers are stopped and the guest shut down as usual. Before, a
+        // daemon started just for `dzc engine stop` had not taken it over yet and stopped nothing.
+        let adopted = self.take_over_vm();
+        if !adopted && self.vmm.running() {
+            // Its agent could not be reached: the helper is stopped anyway (and killed if it will not go).
+            self.stop_vm()?;
+        }
+        let running: Vec<String> = {
+            let inner = self.lock();
+            let up = |c: &&crate::state::ContainerRecord| {
+                matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep
+            };
+            inner
+                .store
+                .containers
+                .values()
+                .filter(up)
+                .map(|c| c.id.clone())
+                .collect()
+        };
+        for id in running {
+            match self.stop(&id, None) {
+                Ok(_) => {}
+                Err(f) if f.code == ErrorCode::Unchanged => {}
+                Err(f) => return Err(f),
+            }
+        }
+        let action = {
+            let mut inner = self.lock();
+            let action = inner.vm.set_warm(WarmWindow::Off, now_ms());
+            let _ = inner
+                .vm
+                .set_warm(WarmWindow::For(self.config.warm_ms), now_ms());
+            action
+        };
+        if action == Some(VmAction::Stop) {
+            self.stop_vm()?;
+        } else if self.lock().vm.state() == VmState::Up {
+            return Err(fault(
+                ErrorCode::Conflict,
+                "the VM is still in use and was not stopped",
+            ));
+        }
+        Ok(self.engine_view())
+    }
+
+    /// `engine.status`, from what the engine holds; the VM is not asked anything but its footprint, and only
+    /// when it is awake.
+    #[must_use]
+    pub fn engine_view(&self) -> EngineView {
+        let (vm, step, problem, running, sleeps_at_ms, awake) = {
+            let inner = self.lock();
+            let vm = match inner.vm.state() {
+                VmState::Stopped if inner.vm.failed() => VmPhase::Failed,
+                VmState::Stopped => VmPhase::Asleep,
+                VmState::Starting => VmPhase::Waking,
+                VmState::Up => VmPhase::Awake,
+                VmState::Stopping => VmPhase::Stopping,
+            };
+            let up = |c: &&crate::state::ContainerRecord| {
+                matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep
+            };
+            let running = inner.store.containers.values().filter(up).count();
+            (
+                vm,
+                inner.step.clone(),
+                inner.problem.clone(),
+                running,
+                inner.vm.deadline(),
+                inner.agent.is_some(),
+            )
+        };
+        let (calibration, last_reclaim) = {
+            let inner = self.lock();
+            (inner.calibration.clone(), inner.last_reclaim)
+        };
+        let footprint_bytes = if awake {
+            self.vmm.status().map_or(0, |s| s.footprint_bytes)
+        } else {
+            0
+        };
+        EngineView {
+            vm,
+            step,
+            problem,
+            footprint_bytes,
+            running: u32::try_from(running).unwrap_or(u32::MAX),
+            sleeps_at_ms,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            wakes_in_ms: calibration.wakes_in_ms(),
+            warm_bytes: calibration.warm_bytes,
+            last_reclaim,
+        }
+    }
+
+    /// At daemon start: if a VM is still running from a daemon before, take it up (which reconciles); if none
+    /// is, nothing that the state says runs does, and restart policies say what starts with the engine.
+    pub fn resume(self: &Arc<Self>) {
+        self.resume_state();
+        self.resumed();
+    }
+
+    fn resume_state(self: &Arc<Self>) {
+        // Sleeping containers are running to their clients: their published ports are listened on again, and a
+        // connection wakes them. A `--rm` container whose daemon died before it could be removed is removed.
+        let (sleepers, finished): (Vec<_>, Vec<_>) = {
+            let inner = self.lock();
+            let all = inner.store.containers.values();
+            let sleepers = all
+                .clone()
+                .filter(|c| c.asleep && !c.bound.is_empty())
+                .cloned()
+                .collect();
+            (
+                sleepers,
+                all.filter(|c| c.auto_remove && c.phase == Phase::Exited)
+                    .map(|c| c.id.clone())
+                    .collect(),
+            )
+        };
+        for record in sleepers {
+            self.lock()
+                .runtime
+                .entry(record.id.clone())
+                .or_default()
+                .bound
+                .clone_from(&record.bound);
+            let _ = self.open_ports(&record.id, &record.name, &record.bound);
+        }
+        for id in finished {
+            let _ = self.remove(&id, true, true);
+        }
+        if self.take_over_vm() {
+            return;
+        }
+        {
+            let mut inner = self.lock();
+            self.net_reset(&mut inner);
+        }
+        let stale: Vec<String> = {
+            let inner = self.lock();
+            let alive = |c: &&crate::state::ContainerRecord| {
+                matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep
+            };
+            inner
+                .store
+                .containers
+                .values()
+                .filter(alive)
+                .map(|c| c.id.clone())
+                .collect()
+        };
+        for id in stale {
+            self.exited(&id, None, LOST, false);
+        }
+    }
+}

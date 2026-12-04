@@ -70,7 +70,10 @@ pub(crate) fn join(path: &[u8], name: &[u8]) -> Vec<u8> {
 /// The directory a path is in, and its last part.
 pub(crate) fn split_last(path: &[u8]) -> (&[u8], &[u8]) {
     match path.iter().rposition(|b| *b == b'/') {
-        Some(i) => (path.get(..i).unwrap_or_default(), path.get(i + 1..).unwrap_or_default()),
+        Some(i) => (
+            path.get(..i).unwrap_or_default(),
+            path.get(i + 1..).unwrap_or_default(),
+        ),
         None => (&[], path),
     }
 }
@@ -91,7 +94,10 @@ impl Tree {
     }
 
     /// Everything under `dir` (not `dir` itself), in path order.
-    pub(crate) fn under<'a>(&'a self, dir: &'a [u8]) -> impl Iterator<Item = (&'a Vec<u8>, &'a Node)> + 'a {
+    pub(crate) fn under<'a>(
+        &'a self,
+        dir: &'a [u8],
+    ) -> impl Iterator<Item = (&'a Vec<u8>, &'a Node)> + 'a {
         let mut from = dir.to_vec();
         if !dir.is_empty() {
             from.push(b'/');
@@ -253,12 +259,21 @@ impl<T: FsFile> Read for Blob<T> {
 }
 
 /// A layer blob of the engine's store as a reader, with its kind.
-fn open_layer<F: Fs>(engine: &Engine<F>, blob: &Digest) -> io::Result<(impl Read + use<F>, LayerKind)> {
-    let file = engine.blobs().open_blob(blob).map_err(|e| io::Error::other(e.to_string()))?;
+fn open_layer<F: Fs>(
+    engine: &Engine<F>,
+    blob: &Digest,
+) -> io::Result<(impl Read + use<F>, LayerKind)> {
+    let file = engine
+        .blobs()
+        .open_blob(blob)
+        .map_err(|e| io::Error::other(e.to_string()))?;
     let mut magic = [0u8; 4];
     let got = file.read_at(&mut magic, 0)?;
     let kind = kind_of(magic.get(..got).unwrap_or_default());
-    Ok((io::BufReader::with_capacity(1 << 20, Blob { file, at: 0 }), kind))
+    Ok((
+        io::BufReader::with_capacity(1 << 20, Blob { file, at: 0 }),
+        kind,
+    ))
 }
 
 /// Files whose contents an image's tree keeps: what `--chown` looks names up in.
@@ -272,7 +287,9 @@ const KEEP_TREES: usize = 16;
 
 /// Remembers the tree of an image.
 pub(crate) fn remember(config: &Digest, tree: Arc<Tree>) {
-    let mut trees = TREES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut trees = TREES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     trees.retain(|(d, _)| d != config);
     trees.push((config.clone(), tree));
     if trees.len() > KEEP_TREES {
@@ -292,7 +309,13 @@ pub(crate) fn remembered(config: &Digest) -> Option<Arc<Tree>> {
 
 /// The tree of an image made of a known one (or of nothing, `scratch`) and one layer more, remembered. Nothing
 /// is done when the parent's tree is not at hand: it is read from the layers when it is needed.
-pub(crate) fn extend(parent: Option<&Tree>, scratch: bool, layer: &[u8], index: usize, config: &Digest) {
+pub(crate) fn extend(
+    parent: Option<&Tree>,
+    scratch: bool,
+    layer: &[u8],
+    index: usize,
+    config: &Digest,
+) {
     let mut tree = match (parent, scratch) {
         (Some(tree), _) => tree.clone(),
         (None, true) => Tree::default(),
@@ -307,7 +330,10 @@ pub(crate) fn extend(parent: Option<&Tree>, scratch: bool, layer: &[u8], index: 
 ///
 /// # Errors
 /// A layer that is not in the store or cannot be read.
-pub(crate) fn of_image<F: Fs>(engine: &Engine<F>, image: &ImageRecord) -> Result<Arc<Tree>, String> {
+pub(crate) fn of_image<F: Fs>(
+    engine: &Engine<F>,
+    image: &ImageRecord,
+) -> Result<Arc<Tree>, String> {
     if let Some(tree) = remembered(&image.config) {
         return Ok(tree);
     }
@@ -376,74 +402,4 @@ pub(crate) fn contents<F: Fs>(
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
-    use super::*;
-
-    fn entry(path: &str, kind: EntryKind) -> LayerEntry {
-        LayerEntry {
-            path: path.as_bytes().to_vec(),
-            kind,
-            mode: 0o755,
-            uid: 0,
-            gid: 0,
-            mtime: 0,
-            xattrs: Vec::new(),
-        }
-    }
-
-    fn file(path: &str) -> LayerEntry {
-        entry(path, EntryKind::File { size: 1 })
-    }
-
-    #[test]
-    fn layers_stack_as_overlayfs_stacks_them() {
-        let mut tree = Tree::default();
-        tree.apply(&entry("a", EntryKind::Dir), None, 0);
-        tree.apply(&file("a/x"), None, 0);
-        tree.apply(&file("a/y"), None, 0);
-        tree.apply(&entry("b", EntryKind::Dir), None, 0);
-        tree.apply(&file("b/z"), None, 0);
-        tree.apply(&entry("a/x", EntryKind::Whiteout), None, 1);
-        tree.apply(&entry("b", EntryKind::Opaque), None, 1);
-        tree.apply(&file("b/new"), None, 1);
-        assert!(tree.get(b"a/x").is_none());
-        assert!(tree.get(b"a/y").is_some());
-        assert!(tree.get(b"b/z").is_none());
-        assert!(tree.get(b"b/new").is_some());
-        // A file over a directory hides what was under it.
-        tree.apply(&file("a"), None, 2);
-        assert!(tree.get(b"a/y").is_none());
-        assert!(!tree.is_dir(b"a"));
-    }
-
-    #[test]
-    fn symlinks_resolve_inside_the_root() {
-        let mut tree = Tree::default();
-        tree.apply(&entry("run", EntryKind::Dir), None, 0);
-        tree.apply(&entry("var", EntryKind::Dir), None, 0);
-        tree.apply(&entry("var/run", EntryKind::Symlink { target: b"../run".to_vec() }), None, 0);
-        tree.apply(&entry("abs", EntryKind::Symlink { target: b"/var/run".to_vec() }), None, 0);
-        tree.apply(&entry("up", EntryKind::Symlink { target: b"../../../etc".to_vec() }), None, 0);
-        tree.apply(&entry("loop", EntryKind::Symlink { target: b"loop".to_vec() }), None, 0);
-        assert_eq!(tree.resolve(b"var/run/x", false), b"run/x");
-        assert_eq!(tree.resolve(b"var/run", false), b"var/run");
-        assert_eq!(tree.resolve(b"var/run", true), b"run");
-        assert_eq!(tree.resolve(b"abs/y", false), b"run/y");
-        assert_eq!(tree.resolve(b"up/passwd", false), b"etc/passwd");
-        assert_eq!(tree.resolve(b"a/../b/./c", false), b"b/c");
-        let _ = tree.resolve(b"loop/x", true);
-        assert!(tree.is_dir(b""));
-    }
-
-    #[test]
-    fn under_lists_only_what_is_inside() {
-        let mut tree = Tree::default();
-        for p in ["a", "a/b", "a-c", "ab", "a/b/c"] {
-            tree.apply(&entry(p, EntryKind::Dir), None, 0);
-        }
-        let inside: Vec<_> = tree.under(b"a").map(|(p, _)| String::from_utf8(p.clone()).unwrap()).collect();
-        assert_eq!(inside, vec!["a/b", "a/b/c"]);
-        assert_eq!(tree.under(b"").count(), 5);
-    }
-}
+mod tests;

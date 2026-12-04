@@ -1,0 +1,294 @@
+//! The fake agent: the guest protocol's operations answered from the [`World`]'s maps.
+
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::time::Duration;
+
+use doze_containers_proto::guest::{
+    Answer, Capabilities, ContainerState, Listing, Op, ProcessListing,
+};
+use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
+
+use super::{State, World};
+use crate::agent::{Agent, Duplex};
+
+pub(super) struct FakeAgent(pub(super) Arc<World>);
+fn done() -> Result<Answer, Fault> {
+    Ok(Answer::Done {})
+}
+
+impl FakeAgent {
+    fn signal(state: &mut State, container: &str, signal: i32) {
+        let ignores = signal != 9 && state.stubborn.iter().any(|s| s == container);
+        if !ignores && matches!(signal, 9 | 15 | 2 | 3) {
+            World::end(state, container, 128 + signal);
+        }
+    }
+}
+
+impl FakeAgent {
+    /// A stream as the stream port gives it: the engine's end of a pair, the world holding the guest's.
+    fn open_raw(&self, ticket: &StreamTicket) -> Result<UnixStream, Fault> {
+        let (ours, theirs) =
+            UnixStream::pair().map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
+        if ticket.0.starts_with("d-") && ticket.0.contains("-u") {
+            // A UDP dial: the "server" echoes each framed datagram back with "echo:" before it.
+            let mut server = ours;
+            std::thread::spawn(move || {
+                loop {
+                    let mut length = [0u8; 2];
+                    if std::io::Read::read_exact(&mut server, &mut length).is_err() {
+                        return;
+                    }
+                    let mut datagram = vec![0u8; usize::from(u16::from_be_bytes(length))];
+                    if std::io::Read::read_exact(&mut server, &mut datagram).is_err() {
+                        return;
+                    }
+                    let mut back = b"echo:".to_vec();
+                    back.extend_from_slice(&datagram);
+                    let mut frame = u16::try_from(back.len()).unwrap().to_be_bytes().to_vec();
+                    frame.extend_from_slice(&back);
+                    if server.write_all(&frame).is_err() {
+                        return;
+                    }
+                }
+            });
+            return Ok(theirs);
+        }
+        if ticket.0.starts_with("d-") {
+            // A dialled connection: the "server" in the container answers once and closes.
+            let mut server = ours;
+            std::thread::spawn(move || {
+                let mut request = [0u8; 4];
+                let _ = std::io::Read::read(&mut server, &mut request);
+                let _ = server.write_all(b"pong");
+            });
+            return Ok(theirs);
+        }
+        let mut state = self.0.state.lock().unwrap();
+        if let Some(archive) = state.archives.remove(&ticket.0) {
+            let mut writer = ours;
+            std::thread::spawn(move || {
+                let _ = writer.write_all(&archive);
+            });
+            return Ok(theirs);
+        }
+        if state.ended.contains(&ticket.0) {
+            drop(ours);
+            return Ok(theirs);
+        }
+        state.streams.insert(ticket.0.clone(), ours);
+        Ok(theirs)
+    }
+}
+
+impl Agent for FakeAgent {
+    // WHY: the fake agent answers every request of the guest protocol in one match, read top to bottom.
+    #[allow(clippy::too_many_lines)]
+    fn call(&self, op: Op) -> Result<Answer, Fault> {
+        let mut state = self.0.state.lock().unwrap();
+        if World::enforce_deadline(&mut state) || !state.vm_up {
+            return Err(Fault::new(
+                ErrorCode::Internal,
+                "unexpected EOF: the guest powered off",
+            ));
+        }
+        if !state.vm_up {
+            return Err(Fault::new(ErrorCode::Internal, "the VM is down"));
+        }
+        let name = serde_json::to_value(&op).unwrap()["op"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        state.calls.push(name.clone());
+        if name == "start" {
+            state.last_start = serde_json::to_value(&op).ok();
+        }
+        if let Op::Prepare { layers, .. } = &op {
+            for layer in layers {
+                if let doze_containers_proto::guest::LayerSource::File { path } = layer {
+                    state.layers.push(path.clone());
+                }
+            }
+        }
+        match op {
+            Op::Prepare { container, .. } => {
+                state
+                    .held
+                    .entry(container)
+                    .or_default()
+                    .state
+                    .get_or_insert(ContainerState::Prepared);
+                done()
+            }
+            Op::Start {
+                container, stdio, ..
+            } => {
+                let held = state
+                    .held
+                    .get_mut(&container)
+                    .ok_or_else(|| Fault::new(ErrorCode::NotFound, "not prepared"))?;
+                held.state = Some(ContainerState::Running);
+                held.ticket = Some(stdio.0);
+                held.exited = None;
+                if state.ends_racing {
+                    let world = Arc::clone(&self.0);
+                    static NEXT: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(1);
+                    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let after = Duration::from_micros(n.wrapping_mul(7_919) % 300);
+                    let container = container.clone();
+                    std::thread::spawn(move || {
+                        let began = std::time::Instant::now();
+                        while began.elapsed() < after {
+                            std::hint::spin_loop();
+                        }
+                        World::end(&mut world.state.lock().unwrap(), &container, 0);
+                    });
+                }
+                if state.ends_at_once {
+                    World::end(&mut state, &container, 0);
+                    // The exit is handled before the answer arrives, as it was in the hang seen for real.
+                    drop(state);
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+                Ok(Answer::Started { pid: 42 })
+            }
+            Op::Exec {
+                container, stdio, ..
+            } => {
+                state.execs.insert(stdio.0, container);
+                Ok(Answer::Started { pid: 43 })
+            }
+            Op::Signal {
+                container, signal, ..
+            } => {
+                Self::signal(&mut state, &container, signal);
+                done()
+            }
+            Op::Freeze { container } | Op::Thaw { container } => {
+                let frozen = state.calls.last().is_some_and(|c| c == "freeze");
+                if let Some(held) = state.held.get_mut(&container) {
+                    held.state = Some(if frozen {
+                        ContainerState::Paused
+                    } else {
+                        ContainerState::Running
+                    });
+                }
+                done()
+            }
+            Op::Release { container, volumes } => {
+                state.held.remove(&container);
+                state.released.push((container, volumes));
+                done()
+            }
+            Op::List => Ok(Answer::Listed(
+                state
+                    .held
+                    .iter()
+                    .map(|(id, h)| Listing {
+                        container: id.clone(),
+                        state: h.state.unwrap_or(ContainerState::Prepared),
+                        exited: h.exited,
+                        processes: h
+                            .ticket
+                            .iter()
+                            .map(|t| ProcessListing {
+                                stdio: StreamTicket(t.clone()),
+                                pid: 42,
+                                first: true,
+                                buffered_bytes: 0,
+                                dropped_bytes: 0,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            )),
+            Op::VolumeCreate { name, .. } => {
+                state.volumes.push(name);
+                done()
+            }
+            Op::VolumeRemove { name } => {
+                state.volumes.retain(|v| *v != name);
+                done()
+            }
+            Op::Uplink => Ok(Answer::Uplink(doze_containers_proto::guest::UplinkInfo {
+                interface: "eth0".into(),
+                address: "192.168.64.2/24".parse().ok(),
+                router: "192.168.64.1".parse().ok(),
+                resolvers: vec!["192.168.64.1".parse().unwrap()],
+                ..Default::default()
+            })),
+            Op::NetworkCreate(spec) => {
+                state.networks.push(spec.name);
+                done()
+            }
+            Op::NetworkRemove { name } => {
+                state.networks.retain(|n| *n != name);
+                done()
+            }
+            Op::Dial { container, .. } => {
+                match state.held.get(&container).and_then(|h| h.ticket.as_ref()) {
+                    Some(_) => done(),
+                    None => Err(Fault::new(ErrorCode::Host, "connection refused")),
+                }
+            }
+            Op::Stats => Ok(Answer::Stats(Vec::new())),
+            Op::Changes { .. } => Ok(Answer::Changes(
+                state
+                    .writable
+                    .iter()
+                    .map(|(path, kind, _)| doze_containers_proto::guest::Change {
+                        path: path.clone(),
+                        kind: *kind,
+                    })
+                    .collect(),
+            )),
+            Op::ArchiveGet { path, stdio, .. } => {
+                let (stat, archive) = World::archive_of(&state, &path)?;
+                state.archives.insert(stdio.0, archive);
+                Ok(Answer::Path(stat))
+            }
+            Op::Firewall { policy } => {
+                state.firewall = Some(policy);
+                let takes = state.firewall_ms;
+                drop(state);
+                std::thread::sleep(Duration::from_millis(takes));
+                done()
+            }
+            _ => done(),
+        }
+    }
+
+    fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
+        let raw = self.open_raw(ticket)?;
+        if !self.0.state.lock().unwrap().framed {
+            return Ok(Box::new(raw));
+        }
+        let fail = |e: std::io::Error| Fault::new(ErrorCode::Internal, e.to_string());
+        let (engine_end, wire) = UnixStream::pair().map_err(fail)?;
+        let world = Arc::clone(&self.0);
+        std::thread::spawn(move || {
+            let _ = doze_guest::session::relay(&wire, &[], &raw);
+            world.state.lock().unwrap().wires.push(wire);
+        });
+        Ok(Box::new(
+            crate::framed::Framed::over(engine_end, None).map_err(fail)?,
+        ))
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            kernel: "fake".into(),
+            features: Vec::new(),
+            architectures: vec!["arm64".into()],
+            cpus: 2,
+            memory_bytes: 1 << 30,
+        }
+    }
+
+    fn close(&self) {
+        self.0.state.lock().unwrap().events = None;
+    }
+}

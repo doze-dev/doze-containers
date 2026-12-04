@@ -4,7 +4,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 
-use doze_containers_proto::guest::ContainerStats;
+use doze_containers_proto::guest::{ContainerStats, Event, Frame};
 
 use super::*;
 use crate::stdcopy;

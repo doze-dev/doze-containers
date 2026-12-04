@@ -9,9 +9,8 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use doze_containers_proto::guest::{Answer, NetworkSpec, Op, UplinkInfo};
+use doze_containers_proto::guest::{NetworkSpec, Op, UplinkInfo};
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_runspec::net::{
@@ -23,6 +22,9 @@ use doze_runspec::{ContainerRequest, DnsOverrides, NetworkMode, PortMapping};
 use super::{Engine, Inner, fault};
 use crate::agent::Agent;
 use crate::state::ContainerRecord;
+
+mod adopt;
+mod uplink;
 
 /// The name containers know the Mac by, as Docker Desktop and Lima have it.
 pub const HOST_NAME: &str = "host.docker.internal";
@@ -112,82 +114,6 @@ pub(crate) fn plan_of<F: Fs>(
 }
 
 impl<F: Fs> Engine<F> {
-    /// What the VM's own interface got from the Mac: its address, the router (which is the Mac) and the
-    /// resolvers. The lease arrives some 100 to 500 ms after the VM starts, on the Mac's schedule; a start that
-    /// comes before it waits for it here, once, for at most two seconds, and goes on without if there is none.
-    fn uplink(self: &Arc<Self>, agent: &Arc<dyn Agent>) -> UplinkInfo {
-        if let Some(known) = self.lock().uplink.clone() {
-            return known;
-        }
-        // A Linux host has no lease: its resolvers are read from it, as Docker reads them.
-        if self.config.hosted {
-            let info = UplinkInfo {
-                resolvers: crate::host::resolvers(),
-                ..UplinkInfo::default()
-            };
-            self.lock().uplink = Some(info.clone());
-            return info;
-        }
-        // The lease of the last boot, if there was one: the Mac gives the same router and resolvers every time,
-        // so a container is started with those at once and the real lease is looked at when it comes. Only the
-        // very first boot of a data directory waits (D20: nothing waits on DHCP that need not).
-        let path = self.config.state().join("uplink.json");
-        let cached: Option<UplinkInfo> = doze_fs::fs::read_file(&self.fs, &path)
-            .ok()
-            .flatten()
-            .and_then(|b| serde_json::from_slice(&b).ok());
-        if let Some(cached) = cached.filter(|c| c.address.is_some() && self.config.net) {
-            self.lock().uplink = Some(cached.clone());
-            let (engine, agent) = (Arc::clone(self), Arc::clone(agent));
-            let _ = std::thread::Builder::new()
-                .name("lease".into())
-                .stack_size(128 * 1024)
-                .spawn(move || {
-                    let real = engine.await_lease(&agent);
-                    if real.address.is_some() {
-                        engine.lock().uplink = Some(real);
-                        // The VM's own address is in the rules: sent again only if it is not what was assumed.
-                        let _ = engine.firewall(&agent);
-                    }
-                });
-            return cached;
-        }
-        self.await_lease(agent)
-    }
-
-    /// Asks the agent for the lease until it has one (or has given up, or the VM has no network device), for at
-    /// most two seconds, and keeps it for the next boot.
-    fn await_lease(&self, agent: &Arc<dyn Agent>) -> UplinkInfo {
-        let until = Instant::now() + Duration::from_secs(2);
-        let mut last = UplinkInfo::default();
-        while Instant::now() < until {
-            match agent.call(Op::Uplink) {
-                Ok(Answer::Uplink(info)) => last = info,
-                _ => break,
-            }
-            if last.address.is_some()
-                || last.failed.is_some()
-                || last.interface.is_empty()
-                || !self.config.net
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        if last.address.is_some() {
-            self.lock().uplink = Some(last.clone());
-            if let Ok(bytes) = serde_json::to_vec(&last) {
-                // A cache of the last lease: not flushed (a power cut only makes the next boot wait for DHCP).
-                let _ = crate::state::write_soft(
-                    &self.fs,
-                    &self.config.state().join("uplink.json"),
-                    &bytes,
-                );
-            }
-        }
-        last
-    }
-
     /// Sends the firewall if what it should be is not what was sent last.
     ///
     /// One send at a time, from the look at the state to the record of what was sent: two at once could have the
@@ -435,75 +361,6 @@ impl<F: Fs> Engine<F> {
         if let Some(agent) = agent {
             let _ = self.firewall(&agent);
             self.refresh_names(&agent, id);
-        }
-    }
-
-    /// The VM is gone (or new): nothing has an address, the agent holds no bridge and no rules.
-    pub(crate) fn net_reset(&self, inner: &mut Inner<F>) {
-        inner.store.net.state.endpoints.clear();
-        inner.store.net.state.published.clear();
-        inner.guest_nets.clear();
-        inner.policy_sent = None;
-        inner.uplink = None;
-        let _ = inner.store.save_net(false);
-    }
-
-    /// Which bridges the agent has, asked of it.
-    pub(crate) fn net_adopt_networks(&self, agent: &Arc<dyn Agent>) {
-        if let Ok(Answer::Networks(held)) = agent.call(Op::NetworkList) {
-            self.lock().guest_nets = held.iter().map(|n| n.spec.name.clone()).collect();
-        }
-    }
-
-    /// A daemon came back to a VM that kept running: which bridges the agent has is asked, not assumed, and the
-    /// firewall is sent again once (what the last daemon sent is not known).
-    pub(crate) fn net_adopt(self: &Arc<Self>, agent: &Arc<dyn Agent>) {
-        {
-            let mut inner = self.lock();
-            let running: Vec<String> = inner
-                .runtime
-                .iter()
-                .filter(|(_, r)| r.ticket.is_some())
-                .map(|(id, _)| id.clone())
-                .collect();
-            let known: Vec<String> = inner
-                .store
-                .net
-                .state
-                .endpoints
-                .iter()
-                .map(|e| e.container.clone())
-                .collect();
-            for id in known.into_iter().filter(|c| !running.contains(c)) {
-                inner.store.net.state.remove_container(&id);
-            }
-        }
-        self.uplink(agent);
-        let _ = self.firewall(agent);
-        // The listeners of published ports lived in the daemon that is gone: they are opened again.
-        let published: Vec<(String, String, Vec<doze_runspec::net::Published>)> = {
-            let inner = self.lock();
-            let of = |id: &String| {
-                inner
-                    .store
-                    .net
-                    .state
-                    .published
-                    .iter()
-                    .filter(|p| p.container == *id)
-                    .cloned()
-                    .collect::<Vec<_>>()
-            };
-            inner
-                .store
-                .containers
-                .values()
-                .map(|c| (c.id.clone(), c.name.clone(), of(&c.id)))
-                .filter(|(.., p)| !p.is_empty())
-                .collect()
-        };
-        for (id, name, ports) in published {
-            let _ = self.open_ports(&id, &name, &ports);
         }
     }
 }

@@ -1,0 +1,180 @@
+//! The dial port's sessions, against a fake helper and a fake agent's end.
+
+use super::carry_session;
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+use doze_containers_proto::frames::{Deframer, push_frame};
+use doze_containers_proto::guest::{DIAL_CONNECTED, Frame, PortDial};
+use doze_containers_proto::wire;
+
+/// A client connection as the daemon's listener has it, and the client's own end.
+fn client() -> (TcpStream, TcpStream) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+    let at = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let ours = TcpStream::connect(at).unwrap_or_else(|e| panic!("{e}"));
+    let (accepted, _) = listener.accept().unwrap_or_else(|e| panic!("{e}"));
+    // The client's reads give up after 10 s: a test fails, it does not hang.
+    ours.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    (accepted, ours)
+}
+
+/// The agent's side of one session, as the protocol says: its line, the engine's frames to their end, then
+/// `answer` (the answer byte and the reply's frames, or a refusal). Gives the line and what the client sent.
+#[allow(clippy::unwrap_used)] // WHY: a test
+fn agent_session(guest: &mut UnixStream, answer: &[u8]) -> (PortDial, Vec<u8>) {
+    let mut held = Vec::new();
+    let mut byte = [0u8; 1];
+    while !held.ends_with(b"\n") {
+        guest.read_exact(&mut byte).unwrap();
+        held.push(byte[0]);
+    }
+    let line: PortDial = wire::decode(&held[..held.len() - 1]).unwrap();
+    let mut frames = Deframer::new();
+    let mut sent = Vec::new();
+    let mut chunk = [0u8; 7];
+    while !frames.ended() {
+        let n = guest.read(&mut chunk).unwrap();
+        assert!(n > 0, "the engine's frames ended without their end frame");
+        let used = frames
+            .feed(&chunk[..n], |p| -> Result<(), ()> {
+                sent.extend_from_slice(p);
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(used, n, "nothing after the end frame before the reply");
+    }
+    guest
+        .write_all(answer)
+        .unwrap_or_else(|e| panic!("the engine's end is gone before the answer: {e}"));
+    (line, sent)
+}
+
+fn opening(session: &crate::handover::Handed, port: u16, first: &[u8]) {
+    let mut line = wire::encode(&PortDial {
+        container: "web".into(),
+        port,
+        wait_ms: 0,
+    })
+    .unwrap_or_default();
+    if !first.is_empty() {
+        push_frame(&mut line, first);
+    }
+    let _ = session.stream().write_all(&line);
+}
+
+#[test]
+#[allow(clippy::unwrap_used)] // WHY: a test
+fn a_session_carries_both_ways_ends_with_the_end_frames_and_its_connection_carries_the_next() {
+    let dir = std::env::temp_dir().join(format!("dzc-session-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let helper = crate::handover::fake::helper(&dir, true);
+    let handover = crate::handover::Handover::open(&helper.path, 10_242).unwrap();
+    let mut guests = Vec::new();
+    let mut reply = vec![DIAL_CONNECTED];
+    push_frame(&mut reply, b"HTTP/1.0 200 OK\r\n\r\n");
+    push_frame(&mut reply, b"hello");
+    push_frame(&mut reply, b"");
+    for _ in 0..3 {
+        let (accepted, mut user) = client();
+        let session = handover.take(Duration::from_secs(5)).unwrap();
+        // The first bytes go with the line; the rest, and the client's half-close, as frames after it.
+        opening(&session, 80, b"GET / HTTP/1.0\r\n");
+        user.write_all(b"\r\n").unwrap();
+        user.shutdown(Shutdown::Write).unwrap();
+        let carried = std::thread::spawn(move || carry_session(&accepted, session, &[]));
+        // Whichever guest end it is (the first round's is used again after: it ended whole).
+        let mut guest = with_line(&mut guests, &helper.guest);
+        let (line, sent) = agent_session(&mut guest, &reply);
+        assert_eq!((line.container.as_str(), line.port), ("web", 80));
+        assert_eq!(sent, b"GET / HTTP/1.0\r\n\r\n");
+        let mut got = Vec::new();
+        user.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"HTTP/1.0 200 OK\r\n\r\nhello");
+        crate::testkit::joined(carried, "the carried session").unwrap();
+    }
+    assert!(
+        helper.released.try_recv().is_err(),
+        "whole sessions keep their connection"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[allow(clippy::unwrap_used)] // WHY: a test
+fn a_refused_session_is_the_agents_fault_and_its_connection_is_closed() {
+    let dir = std::env::temp_dir().join(format!("dzc-refused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let helper = crate::handover::fake::helper(&dir, true);
+    let handover = crate::handover::Handover::open(&helper.path, 10_242).unwrap();
+    let (accepted, mut user) = client();
+    let session = handover.take(Duration::from_secs(5)).unwrap();
+    opening(&session, 81, b"");
+    user.shutdown(Shutdown::Write).unwrap();
+    let carried = std::thread::spawn(move || carry_session(&accepted, session, &[]));
+    let refusal = wire::encode(&Frame::Err {
+        id: 0,
+        fault: doze_containers_proto::Fault::new(
+            doze_containers_proto::ErrorCode::NotFound,
+            "port 81 of web is not published",
+        ),
+    })
+    .unwrap();
+    let mut guests = Vec::new();
+    let mut guest = with_line(&mut guests, &helper.guest);
+    let (line, _) = agent_session(&mut guest, &refusal);
+    assert_eq!(line.port, 81);
+    let fault = crate::testkit::joined(carried, "the refused session").unwrap_err();
+    assert_eq!(fault.message, "port 81 of web is not published");
+    let mut got = Vec::new();
+    let _ = user.read_to_end(&mut got);
+    assert!(got.is_empty());
+    // Not given back: the helper hears that it is done with.
+    assert!(helper.released.recv_timeout(Duration::from_secs(5)).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The guest end that has a line to read, of those the helper has made (kept in `ends`: a guest end
+/// dropped would close an idle connection of the pool), for up to 5 s.
+fn with_line(
+    ends: &mut Vec<UnixStream>,
+    more: &std::sync::mpsc::Receiver<UnixStream>,
+) -> UnixStream {
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        while let Ok(end) = more.try_recv() {
+            ends.push(end);
+        }
+        for end in ends.iter() {
+            let mut probe = [0u8; 1];
+            let _ = end.set_nonblocking(true);
+            let ready = matches!(end.peek_ready(&mut probe), Ok(1));
+            let _ = end.set_nonblocking(false);
+            if ready {
+                let end = end.try_clone().unwrap_or_else(|e| panic!("{e}"));
+                end.set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap_or_else(|e| panic!("{e}"));
+                return end;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("no guest end has a line");
+}
+
+trait PeekReady {
+    fn peek_ready(self, buffer: &mut [u8]) -> std::io::Result<usize>;
+}
+impl PeekReady for &UnixStream {
+    fn peek_ready(self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        rustix::net::recv(self, buffer, rustix::net::RecvFlags::PEEK)
+            .map(|(n, _)| n)
+            .map_err(std::io::Error::from)
+    }
+}

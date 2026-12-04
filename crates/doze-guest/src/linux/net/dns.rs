@@ -19,16 +19,16 @@
 //!
 //! **A new view** replaces the old between two questions. A forward on its way is finished as it was asked.
 
-use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use doze_runspec::net::{
-    DnsView, MAX_TCP, MAX_UDP, Query, Rcode, TTL, answer, build_response, error_response,
-    parse_query, reply_for,
+    DnsView, MAX_UDP, Query, Rcode, TTL, answer, build_response, error_response, parse_query,
+    reply_for,
 };
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::time::Timespec;
@@ -37,14 +37,16 @@ use super::inside;
 use crate::linux::uplink;
 use crate::nft::{Action, Chain, Family, Hook, Match, Rule, Ruleset};
 
+mod tcp;
+
+use tcp::serve_tcp;
+
 /// The address Docker's embedded server has in every container.
 const ADDRESS: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 11);
 /// How long one upstream resolver is waited for (Moby's `extIOTimeout`).
 const UPSTREAM_WAIT: Duration = Duration::from_secs(4);
 /// The most forwards on their way at once, per container.
 pub(crate) const MAX_IN_FLIGHT: usize = 100;
-/// The most TCP clients served at once, per container.
-const MAX_TCP_CLIENTS: usize = 16;
 
 struct Shared {
     view: RwLock<Arc<DnsView>>,
@@ -365,91 +367,6 @@ impl Udp {
                 self.question(&packet, client);
             }
             self.expire();
-        }
-    }
-}
-
-fn read_message(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
-    let mut length = [0u8; 2];
-    stream.read_exact(&mut length)?;
-    let mut packet = vec![0u8; usize::from(u16::from_be_bytes(length))];
-    stream.read_exact(&mut packet)?;
-    Ok(packet)
-}
-
-fn write_message(stream: &mut TcpStream, packet: &[u8]) -> io::Result<()> {
-    let length = u16::try_from(packet.len()).map_err(|_| io::ErrorKind::InvalidData)?;
-    let mut framed = length.to_be_bytes().to_vec();
-    framed.extend_from_slice(packet);
-    stream.write_all(&framed)
-}
-
-/// Asks the resolvers over TCP, each for 4 s, under a random id; `None` when none answered.
-fn ask_tcp(packet: &[u8], resolvers: &[IpAddr]) -> Option<Vec<u8>> {
-    for resolver in resolvers {
-        let sent_id = random_u16().to_be_bytes();
-        let mut ours = packet.to_vec();
-        ours.get_mut(..2)?.copy_from_slice(&sent_id);
-        let asked = TcpStream::connect_timeout(&SocketAddr::new(*resolver, 53), UPSTREAM_WAIT)
-            .and_then(|mut stream| {
-                stream.set_read_timeout(Some(UPSTREAM_WAIT))?;
-                stream.set_write_timeout(Some(UPSTREAM_WAIT))?;
-                write_message(&mut stream, &ours)?;
-                read_message(&mut stream)
-            });
-        if let Ok(mut reply) = asked
-            && reply.get(..2) == Some(&sent_id[..])
-        {
-            reply.get_mut(..2)?.copy_from_slice(packet.get(..2)?);
-            return Some(reply);
-        }
-    }
-    None
-}
-
-fn tcp_client(mut stream: TcpStream, shared: &Shared) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    while let Ok(packet) = read_message(&mut stream) {
-        let response = match shared.decide(&packet, MAX_TCP) {
-            Ok(response) => response,
-            Err((query, view)) => ask_tcp(&packet, &shared.upstream(&view))
-                .unwrap_or_else(|| build_response(&query, Rcode::ServFail, &[], MAX_TCP)),
-        };
-        if write_message(&mut stream, &response).is_err() {
-            break;
-        }
-    }
-}
-
-fn serve_tcp(listener: &TcpListener, shared: &Arc<Shared>, stop: &OwnedFd) {
-    loop {
-        let mut fds = [
-            PollFd::new(stop, PollFlags::IN),
-            PollFd::new(listener, PollFlags::IN),
-        ];
-        if poll(&mut fds, None).is_err() {
-            continue;
-        }
-        if fds.first().is_some_and(|fd| !fd.revents().is_empty()) {
-            return;
-        }
-        let Ok((stream, _)) = listener.accept() else {
-            continue;
-        };
-        if shared.tcp_clients.fetch_add(1, Ordering::SeqCst) >= MAX_TCP_CLIENTS {
-            shared.tcp_clients.fetch_sub(1, Ordering::SeqCst);
-            continue; // Dropped: the client sees the connection close and asks again.
-        }
-        let shared = shared.clone();
-        let spawned = std::thread::Builder::new()
-            .name("dns-tcp-client".into())
-            .spawn(move || {
-                tcp_client(stream, &shared);
-                shared.tcp_clients.fetch_sub(1, Ordering::SeqCst);
-            });
-        if spawned.is_err() {
-            // The closure was dropped with its count taken; give it back.
         }
     }
 }

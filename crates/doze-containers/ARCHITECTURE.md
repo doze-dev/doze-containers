@@ -167,7 +167,8 @@ networks are `dzc0` and `dz-<id>` on 10.208.0.0/12 and 10.224.0.0/12, off Docker
 
 ### Published ports on macOS
 
-The daemon listens on the Mac for each binding. Each connection takes one of two roads (`engine/ports.rs`, `Road`):
+The daemon listens on the Mac for each binding. Each connection takes one of two roads (`engine/ports.rs`; the NAT
+road's budget in `engine/ports/budget.rs`):
 
 - **NAT**: the daemon connects over TCP to the VM's address, where the agent's DNAT publishes the port, and copies
   with reads up to 4 MiB. It is the fastest for bulk. Each connection is a state in the Mac's packet filter, which
@@ -307,7 +308,7 @@ Each is kept on purpose and scoped; the cause is outside our code unless said.
 | Wait in `poll` before reading a taken-over client connection, with a 1 s safety bound | macOS 27 sometimes does not wake a blocking `read` on a Unix socket for a half-close right after a write (79 lost in 696,000; 0 in 3.27 million with `poll`, `select` or kqueue) | `docker/mod.rs`, `Bounded`; `spikes/e0-containers/eofwake/` |
 | Framed sessions on vsock | Virtualization.framework now and then loses a half-close on a vsock connection | `framed.rs`; agent `session.rs`, `linux/net/dialport.rs` |
 | The helper keeps each `VZVirtioSocketConnection` until the daemon is done with it, then closes it 100 ms later | Closing it while the descriptor is used breaks the connection; a descriptor only in flight can be collected by macOS | `vmm.swift`, `handover.rs` |
-| The NAT road's budget | The Mac's packet filter state table (about 10,000 for the whole Mac, failures from 2,000 to 7,400 when other flows share it) | `engine/ports.rs` |
+| The NAT road's budget | The Mac's packet filter state table (about 10,000 for the whole Mac, failures from 2,000 to 7,400 when other flows share it) | `engine/ports/budget.rs` |
 | Early write-out of the data disk's image (`F_FLUSH_DATA`, at most every 20 ms after writes; `DOZE_VMM_NO_EARLY_FLUSH=1` turns it off) | Otherwise the guest's fsync waits for the Mac to write out everything it was given (145-165 ms per 1 GiB) | `vmm.swift` |
 | The agent replaces the bridge's neighbour entry when it attaches an interface | The VM's kernel ignores a gratuitous ARP within a second of the entry's last confirmation, so a restarted container's new MAC was not learned | agent `netlink/rtnl.rs`, `set_neighbour` |
 | Mount points on a full disk are made through a remount with the reserve group | overlayfs drops `CAP_SYS_RESOURCE` from the mounter | agent `mountpoints.rs` |
