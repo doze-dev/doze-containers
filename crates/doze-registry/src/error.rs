@@ -86,7 +86,10 @@ pub(crate) struct ApiError {
     status: u16,
     code: ErrorCode,
     message: String,
-    detail: Value,
+    /// Boxed so the error stays small whatever `serde_json` features the build unifies: with `preserve_order`
+    /// (turned on by another crate in a workspace build) a `Value` alone makes every `Result` carrying this past
+    /// clippy's `result_large_err` line.
+    detail: Box<Value>,
     headers: Vec<(&'static str, String)>,
 }
 
@@ -96,14 +99,14 @@ impl ApiError {
             status,
             code,
             message: message.into(),
-            detail: Value::Null,
+            detail: Box::new(Value::Null),
             headers: Vec::new(),
         }
     }
 
     /// The same refusal with a `detail` for the client to read.
     pub(crate) fn detail(mut self, detail: Value) -> Self {
-        self.detail = detail;
+        self.detail = Box::new(detail);
         self
     }
 
@@ -118,7 +121,7 @@ impl ApiError {
         let body = json!({"errors": [{
             "code": self.code.as_str(),
             "message": self.message,
-            "detail": self.detail,
+            "detail": *self.detail,
         }]});
         let mut response = Response::json(self.status, &body);
         for (name, value) in self.headers {
