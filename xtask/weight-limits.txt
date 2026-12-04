@@ -12,7 +12,11 @@
 # D1 alone (no release-doze profile there) re-based its line to 10,160,000 B from CI's 9,674,976 B in `release`; with C2c's
 # release-doze profile and regex without its perf engines doze is 8,607,968 B on x86_64 Linux (weight.md, "Session 11"): the 9 MB line holds.
 # 2026-11-19 core-land: this block sits first, apart from the kafka and aws lines, so their moves never touch it.
-doze-cli 9000000 240 0
+# 2026-12-04 (owner): raised to 9.8 MB for the containers commands (M1 W7-W9: `doze containers`, the engine's light
+# client and the doze/v2 output core): x86_64 Linux 8,879,032 -> 9,433,688 B (+554,656), 433,688 B over 9 MB. 9.8 MB
+# keeps ~370 KB for the CLI backlog (docs/port/cli/BACKLOG.md, est. 100-170 KB) under the owner's ceiling (10 MB at the time; from 2026-12-04 20 MB, aim under 15 MB)
+# (weight.md, "doze's line raised for the containers commands").
+doze-cli 9800000 240 0
 #
 # doze-kafka (the default build, with the console). Re-based 2026-11-13 by the weight pass (docs/port/weight.md, "Phase 9, weight pass"):
 # darwin arm64 5,797,328 B, Linux aarch64 (the doze-ubuntu VM) 6,626,840 B, 158 packages, 7.1 MB idle in the VM. The ubuntu x86_64 estimate is

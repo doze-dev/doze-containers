@@ -414,13 +414,14 @@ jobs:
       # 2026-11-26, headroom: main had reached 8,993,656 B here. doze-hcl, doze-config and hcl-edit at "z" too (they kept
       # release's "s"), serde_json read from bytes only, the wall clock without jiff's strftime: 9,022,944 to 8,607,376 B in
       # the zig cross build (-415,568 B), 234 packages (weight.md, "Headroom for doze"). The line is unchanged.
-      - name: doze (the CLI) under 9 MB
+      # 2026-12-04 (owner): the line is 9.8 MB for the containers commands (M1 W7-W9; weight.md, "doze's line raised for the containers commands").
+      - name: doze (the CLI) under 9.8 MB
         run: |
           cargo build --profile release-doze -p doze-cli
           size=$(stat -c %s target/release-doze/doze)
           crates=$(cargo tree -p doze-cli --prefix none --edges normal | sort -u | wc -l)
           echo "doze: $size bytes, $crates packages"
-          [ "$size" -le 9000000 ] || { echo "doze over 9 MB (core plan §6.3)"; exit 1; }
+          [ "$size" -le 9800000 ] || { echo "doze over 9.8 MB (core plan §6.3; raised 2026-12-04 for the containers commands, weight.md)"; exit 1; }
           [ "$crates" -le 240 ] || { echo "doze over 240 packages (docs/port/weight.md)"; exit 1; }
       # Reported, not gated (a shared runner's timing is too noisy for a line): a warm `doze status` with the daemon down, on
       # the app's acme fixture (doze.hcl read, the table drawn), median of 50 after 5 warm-ups. Core plan §6.3: under 15 ms.
