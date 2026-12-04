@@ -1,27 +1,39 @@
 name: ci
 
-# Manual only, by the owner's call (2026-11-15): CI runs when someone starts it on purpose and reads the result.
+# When CI runs (the owner's call, 2026-11-15: on purpose, and someone reads the result):
 # - A pull request: add the `ci` label (`gh pr edit <n> --add-label ci`). After a new push, take the label off and put
-#   it back to run again; pushes alone start nothing. Any other label runs nothing and leaves a red `all-green`
-#   behind; put `ci` back to run for real.
-# - A branch, main included: `gh workflow run ci --ref <branch>`.
-# GitHub links only label-started runs to a pull request, so only they can satisfy main's protection, which requires
-# the one `all-green` check below. Automatic runs on push come back once main stays green and every job has an owner
-# (docs/port/ci-health.md).
-# - The merge queue (since 2026-11-18): once a pull request's `all-green` has passed, the GraphQL
-#   `enqueuePullRequest` mutation puts it in main's queue (`gh pr merge` refuses: auto-merge is off for the repo). GitHub runs CI once more on main plus the queued changes ahead of it, and merges only if that
-#   run is green too, so nobody brings a branch up to date with main by hand.
+#   it back to run again; pushes alone start nothing. Any other label runs nothing and leaves a red `all-green` behind.
+# - The merge queue: GitHub runs CI on main plus the queued changes and merges only if it is green.
+# - A branch by hand: `gh workflow run ci --ref <branch>` (everything; `-f full=false` plans from the branch's changes,
+#   `-f base=<commit>` from that commit).
+# - Every night on main (schedule): everything, with longer fuzzing. It is also the only run that saves the build caches,
+#   so every pull request and merge group starts from main's last night instead of from nothing.
+#
+# What runs is planned, not fixed (tools/ci-plan/README.md): the `plan` job reads what the change touches, through the crate
+# graph, and each job runs only if the change can reach it. A change to CI itself, the toolchain, or a file no rule
+# places runs everything. `bun tools/ci-plan/plan.ts` shows the plan for a branch before CI runs it.
 on:
   workflow_dispatch:
+    inputs:
+      full:
+        description: Run every job over every crate (false plans from the branch's changes against main)
+        type: boolean
+        default: true
+      base:
+        description: With full=false, plan from this commit instead of the branch's merge base with main
+        type: string
+        default: ""
   pull_request:
     types: [labeled]
   merge_group:
+  schedule:
+    - cron: "30 20 * * *" # 02:00 in India
 
 permissions:
   contents: read
 
-# A new run on the same branch or pull request replaces its older one, so runners (macOS above all) go to the newest
-# code. A label other than `ci` gets a group of its own, so it never cancels a real run.
+# A new run on the same branch or pull request replaces its older one. A label other than `ci` gets a group of its own, so
+# it never cancels a real run.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event.label.name || 'run' }}
   cancel-in-progress: true
@@ -29,123 +41,243 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Debug info is most of a debug build's size and of the cache; no CI job reads it.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  # Runs only for a manual start, the merge queue or the `ci` label; every job needs it, so any other label runs nothing.
+  # Runs only for a manual start, the merge queue, the nightly run or the `ci` label; every job needs it.
   gate:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || github.event.label.name == 'ci'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
     runs-on: ubuntu-24.04
     steps:
       - run: echo "CI started by ${{ github.event_name }} on ${{ github.ref }}"
 
-  # The workspace check on Linux (.github/ci/check.sh); macOS runs the same script in the one `macos` job below.
-  check:
+  # What this change needs (tools/ci-plan): the plan is in this job's summary, with the reason each job runs or not.
+  plan:
     needs: gate
+    runs-on: ubuntu-24.04
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      crates: ${{ steps.plan.outputs.crates }}
+      check_scope: ${{ steps.plan.outputs.check_scope }}
+      os_pkgs: ${{ steps.plan.outputs.os_pkgs }}
+      modules: ${{ steps.plan.outputs.modules }}
+      windows_kafka: ${{ steps.plan.outputs.windows_kafka }}
+      fuzz_matrix: ${{ steps.plan.outputs.fuzz_matrix }}
+      check_sim: ${{ steps.plan.outputs.check_sim }}
+      check_kafka: ${{ steps.plan.outputs.check_kafka }}
+      check_codegen: ${{ steps.plan.outputs.check_codegen }}
+      check_themes: ${{ steps.plan.outputs.check_themes }}
+      check_tools: ${{ steps.plan.outputs.check_tools }}
+      run_check: ${{ steps.plan.outputs.run_check }}
+      run_windows: ${{ steps.plan.outputs.run_windows }}
+      run_os: ${{ steps.plan.outputs.run_os }}
+      run_modules: ${{ steps.plan.outputs.run_modules }}
+      run_windows_kafka: ${{ steps.plan.outputs.run_windows_kafka }}
+      run_macos_app: ${{ steps.plan.outputs.run_macos_app }}
+      run_macos_check: ${{ steps.plan.outputs.run_macos_check }}
+      run_macos_os: ${{ steps.plan.outputs.run_macos_os }}
+      run_macos_modules: ${{ steps.plan.outputs.run_macos_modules }}
+      run_weight_kafka: ${{ steps.plan.outputs.run_weight_kafka }}
+      run_weight_aws: ${{ steps.plan.outputs.run_weight_aws }}
+      run_weight_doze: ${{ steps.plan.outputs.run_weight_doze }}
+      run_web: ${{ steps.plan.outputs.run_web }}
+      run_console_check: ${{ steps.plan.outputs.run_console_check }}
+      run_console_e2e: ${{ steps.plan.outputs.run_console_e2e }}
+      run_supply_chain: ${{ steps.plan.outputs.run_supply_chain }}
+      run_fuzz: ${{ steps.plan.outputs.run_fuzz }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL: ${{ inputs.full }}
+          BASE: ${{ inputs.base }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MG_BASE: ${{ github.event.merge_group.base_sha }}
+          MG_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) bun tools/ci-plan/plan.ts --base "$PR_BASE" --head "$PR_HEAD" ;;
+            merge_group) bun tools/ci-plan/plan.ts --base "$MG_BASE" --head "$MG_HEAD" ;;
+            schedule) bun tools/ci-plan/plan.ts --full "the nightly run" ;;
+            *)
+              if [ "$FULL" = false ]; then bun tools/ci-plan/plan.ts --base "${BASE:-$(git merge-base origin/main HEAD)}" --head HEAD
+              else bun tools/ci-plan/plan.ts --full "a run started by hand"; fi ;;
+          esac
+
+  # The workspace check on Linux (.github/ci/check.sh), over the crates the change reaches.
+  check:
+    needs: plan
+    if: needs.plan.outputs.run_check == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       # rust-toolchain.toml pins the version and components.
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      # Restored from main's nightly run; saved only by it (a pull request's or merge group's cache is one nobody can
+      # read again, and they used to fill the repository's 10 GB with entries that never hit).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-debug
+          save-if: ${{ github.event_name == 'schedule' }}
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
       - run: .github/ci/check.sh
+        env:
+          CI_SCOPE: ${{ needs.plan.outputs.check_scope }}
+          CI_CRATES: ${{ needs.plan.outputs.crates }}
+          CI_SIM: ${{ needs.plan.outputs.check_sim }}
+          CI_KAFKA: ${{ needs.plan.outputs.check_kafka }}
+          CI_CODEGEN: ${{ needs.plan.outputs.check_codegen }}
+          CI_THEMES: ${{ needs.plan.outputs.check_themes }}
+          CI_TOOLS: ${{ needs.plan.outputs.check_tools }}
 
-  # doze-os and the module protocol on all five targets (docs/port/modules/PLAN.md D10): the only platform code and
-  # the only `unsafe` in the workspace, and the protocol that runs over it. The Windows runners run elevated, so the postgres test there proves engines start under doze's restricted
-  # token (postgres refuses an elevated one: spikes/w0-windows/REPORT.md).
+  # doze-os and the module protocol on every target (docs/port/modules/PLAN.md D10): the only platform code and the only
+  # `unsafe` in the workspace, and the protocol that runs over it. The Windows runners run elevated, so the postgres test
+  # there proves engines start under doze's restricted token. On Linux x64 the plain tests are check's; this leg keeps
+  # what check does not run (the test-support lint, the live registry test, doze-names's features).
   os:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_os == 'true'
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs .github/ci/os.sh in the one `macos` job below.
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-latest, windows-11-arm]
+        include:
+          - os: ubuntu-24.04
+            plain: false
+          - os: ubuntu-24.04-arm
+            plain: true
+          - os: windows-latest
+            plain: true
+          - os: windows-11-arm
+            plain: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: os-${{ matrix.os }}
+          save-if: ${{ github.event_name == 'schedule' }}
       - run: .github/ci/os.sh
         shell: bash
+        env:
+          CI_OS_PKGS: ${{ needs.plan.outputs.os_pkgs }}
+          CI_OS_PLAIN: ${{ matrix.plain }}
       # The runner is elevated, so this is setup for real: the NRPT rule for .doze to the resolver on 127.0.0.53:53, a
-      # name answered through the system resolver (getaddrinfo, the DNS client, the rule), a declared domain routed and a
-      # throwaway doze CA trusted in the machine's Root store and removed, then uninstall (crates/doze-names/tests/setup_root.rs).
+      # name answered through the system resolver, a declared domain routed and a throwaway doze CA trusted in the
+      # machine's Root store and removed, then uninstall (crates/doze-names/tests/setup_root.rs).
       - name: doze-names setup and trust for real (Windows, elevated)
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && contains(format(' {0} ', needs.plan.outputs.os_pkgs), ' doze-names ')
         shell: bash
         run: DOZE_NAMES_ROOT_E2E=1 DOZE_HOME="$RUNNER_TEMP/doze-names-e2e" cargo test -p doze-names --features setup --test setup_root -- --nocapture
 
-  # Module acceptance (docs/port/modules/PLAN.md D12): each module boots the engine build doze-binaries publishes, on
-  # every target the module declares. DOZE_ACCEPTANCE turns a missing build into a failure, so a skip cannot pass for a
-  # pass; a release's `--accepted` may only come from this job.
+  # Module acceptance (docs/port/modules/PLAN.md D12): each module boots the engine build doze-binaries publishes, on every
+  # target it declares; only the modules the change reaches. DOZE_ACCEPTANCE turns a missing build into a failure.
   modules:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_modules == 'true'
     strategy:
       fail-fast: false
       matrix:
-        # macOS (aarch64-apple-darwin) runs .github/ci/modules.sh in the one `macos` job below.
         target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
     runs-on: ${{ matrix.target == 'aarch64-unknown-linux-gnu' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: modules-${{ matrix.target }}
+          save-if: ${{ github.event_name == 'schedule' }}
       - run: .github/ci/modules.sh ${{ matrix.target }}
         env:
           GH_TOKEN: ${{ github.token }}
+          CI_MODULE_PARTS: ${{ needs.plan.outputs.modules }}
 
-  # Windows (docs/port/aws/phase0.md, spike S2): the whole workspace must at least compile there. Tests join as crates are made
-  # portable; a red job here is information about what is still Unix-only, not noise.
+  # Windows: every crate the change reaches must at least compile there, aws's included (a Windows-only lint in aws-lambda
+  # was once caught here alone).
   windows:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_windows == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
-      - run: cargo check --workspace --exclude doze-app --all-targets
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-check
+          save-if: ${{ github.event_name == 'schedule' }}
+      - shell: bash
+        env:
+          SCOPE: ${{ needs.plan.outputs.check_scope }}
+          CRATES: ${{ needs.plan.outputs.crates }}
+        run: |
+          if [ "$SCOPE" = all ]; then cargo check --workspace --exclude doze-app --all-targets
+          else cargo check $CRATES --all-targets; fi
 
-  # doze Kafka's own tests on Windows (PR #197: the first run found that the broker could neither start nor be stopped
-  # cleanly there). Five groups side by side; with a warm cache the slowest, broker, takes about 9 minutes.
+  # doze Kafka's own tests on Windows (PR #197): the groups the change reaches, side by side.
   windows-kafka:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_windows_kafka == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - group: storage
-            pkgs: -p doze-fs -p doze-fs-space -p kafka-storage -p kafka-meta
-          - group: wire-auth-registry
-            pkgs: -p kafka-wire -p kafka-auth -p kafka-registry
-          - group: broker
-            pkgs: -p kafka-broker
-          - group: server-console
-            pkgs: -p kafka-server -p kafka-console
-          - group: module
-            pkgs: -p doze-kafka
+      matrix: ${{ fromJSON(needs.plan.outputs.windows_kafka) }}
     name: windows-kafka (${{ matrix.group }})
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-kafka-${{ matrix.group }}
+          save-if: ${{ github.event_name == 'schedule' }}
       - run: cargo test ${{ matrix.pkgs }} --no-fail-fast
         shell: bash
 
-  # The desktop app (apps/doze-app, docs/port/app/PLAN.md step 0.1): GPUI pulls in a few hundred crates and its macOS renderer
-  # compiles Metal shaders, so the app is not a default member and has this job of its own. It lints and tests the app (with and
-  # without offscreen capture) and doze-os's `ui` feature, holds the app to its own weight line (docs/port/weight.md, "The desktop
-  # app"), and renders the screens offscreen through a fixture daemon: the PNGs are this run's artifacts, to look at.
+  # The desktop app (apps/doze-app, docs/port/app/PLAN.md step 0.1): GPUI pulls in a few hundred crates and its macOS
+  # renderer compiles Metal shaders, so the app is not a default member and has this job of its own. It lints and tests the
+  # app (with and without offscreen capture) and doze-os's `ui` feature, holds the app to its own weight line, bundles
+  # Doze.app, and renders the screens offscreen through a fixture daemon: the PNGs are this run's artifacts, to look at.
   #
-  # macOS is one job (owner, 2026-11-19): macOS runners are the scarce ones, and four macOS jobs per run (check, os,
-  # modules, app) left pull requests waiting hours for runners. This job runs the app first, then the same scripts the
-  # Linux jobs run (.github/ci/{check,os,modules}.sh). Each of those three runs even when a step before it failed, so
-  # one red run reports everything that is red.
-  macos:
-    needs: gate
+  # macOS used to be one job that ran the app and then check.sh, os.sh and modules.sh one after another (about 89 minutes,
+  # the end of almost every run). They are four jobs side by side now, each only when the change reaches it; four is still
+  # under the five macOS runners an account gets at once.
+  macos-app:
+    needs: plan
+    if: needs.plan.outputs.run_macos_app == 'true'
     runs-on: macos-latest
-    timeout-minutes: 180
+    timeout-minutes: 120
     env:
       # Whether the signing secrets exist (a step cannot test a secret directly).
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-app
+          save-if: ${{ github.event_name == 'schedule' }}
       - name: Metal toolchain (Xcode ships it as a separate component)
         run: xcodebuild -downloadComponent MetalToolchain || true
       - run: cargo clippy -p doze-app --all-targets --features capture -- -D warnings
@@ -279,155 +411,100 @@ jobs:
           name: doze-app-shots
           path: shots/
 
+
+  # The workspace check on macOS: what can differ by platform (lint, tests, the storage simulation), over the crates the
+  # change reaches. The platform-free checks (fmt, generated files, docs…) are Linux's.
+  macos-check:
+    needs: plan
+    if: needs.plan.outputs.run_macos_check == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-debug
+          save-if: ${{ github.event_name == 'schedule' }}
       - uses: oven-sh/setup-bun@v2
-        if: ${{ !cancelled() }}
-      - name: The workspace check (.github/ci/check.sh)
-        if: ${{ !cancelled() }}
-        run: .github/ci/check.sh
-      - name: doze-os and the module protocol (.github/ci/os.sh)
-        if: ${{ !cancelled() }}
-        run: .github/ci/os.sh
-      - name: Module acceptance (.github/ci/modules.sh)
-        if: ${{ !cancelled() }}
+        with:
+          bun-version: 1.4.0
+      - run: .github/ci/check.sh
+        env:
+          CI_PLATFORM_ONLY: true
+          CI_SCOPE: ${{ needs.plan.outputs.check_scope }}
+          CI_CRATES: ${{ needs.plan.outputs.crates }}
+          CI_SIM: ${{ needs.plan.outputs.check_sim }}
+          CI_KAFKA: ${{ needs.plan.outputs.check_kafka }}
+
+  macos-os:
+    needs: plan
+    if: needs.plan.outputs.run_macos_os == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-os
+          save-if: ${{ github.event_name == 'schedule' }}
+      - run: .github/ci/os.sh
+        env:
+          CI_OS_PKGS: ${{ needs.plan.outputs.os_pkgs }}
+
+  macos-modules:
+    needs: plan
+    if: needs.plan.outputs.run_macos_modules == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-modules
+          save-if: ${{ github.event_name == 'schedule' }}
+      - run: .github/ci/modules.sh aarch64-apple-darwin
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .github/ci/modules.sh aarch64-apple-darwin
+          CI_MODULE_PARTS: ${{ needs.plan.outputs.modules }}
 
-  # Weight is a feature (docs/port/weight.md): numbers may only rise with a written reason, so the limits (xtask/weight-limits.txt) sit a
-  # little above the measured values and a change that crosses one has to move the limit and say why.
-  # The default build includes the console (Phase 9, decision D1: the owner chose it). The size limit is 7.8 MB, re-based by the
-  # weight pass of 2026-11-13 (weight.md, "Phase 9, weight pass"): fat LTO, the console and its HTTP stack at opt-level z, and the
-  # text assets embedded as gzip took the default build from 8,055,312 B to 5,797,328 B on darwin (6,626,840 B in the doze-ubuntu
-  # VM, aarch64 Linux). The ubuntu x86_64 estimate, from two measurements that agree to 5% (darwin times the 1.216 ratio of
-  # Phase 7: 7.05 MB; the VM times about 1.12: 7.42 MB), is 7.4 MB at most, and the limit is that plus about 5%. The owner's ceiling
-  # (2026-11-12, "anything less than 10 MB is fine") is 10 MB: the 2.2 MB between this limit and it is not spent. A rise needs a
-  # reason written in weight.md. The first CI run replaces the estimate with a measurement; the limit stays until a person lowers it.
-  weight:
-    needs: gate
+  # Weight is a feature (docs/port/weight.md): numbers may only rise with a written reason, so the limits
+  # (xtask/weight-limits.txt) sit a little above the measured values. One job a binary, each only when something the binary
+  # is built from changed (its normal and build dependencies: a test-only change never reaches a binary).
+  #
+  # doze-kafka: the default build's size, packages and idle memory (xtask), that it contains the console (decision D1),
+  # idle memory with TLS configured, and the lean build (`--no-default-features`, the standalone download), from one
+  # release build where there used to be three jobs building it three times.
+  weight-kafka:
+    needs: plan
+    if: needs.plan.outputs.run_weight_kafka == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
-      # Builds release, measures size, packages and idle memory, and fails over the limits in xtask/weight-limits.txt
-      # (the doze-kafka line is the console build; see the comment above).
-      - run: cargo xtask weight
-      # D1: the console is in the default build. `default = []` would drop it, and every limit is only an upper bound.
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-release-kafka
+          save-if: ${{ github.event_name == 'schedule' }}
+      - run: cargo xtask weight doze-kafka
       - name: The default build contains the console
         run: |
           tree=$(cargo tree -p doze-kafka --prefix none --edges normal)
           for name in axum hyper kafka-console; do
             echo "$tree" | grep -q "^$name " || { echo "the default build lacks $name: the console is not in it"; exit 1; }
           done
-
-  # The CLI-only doze, in a job of its own so its line is judged whatever the other binaries do.
-  weight-doze:
-    needs: gate
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-      # The CLI-only doze (core plan §6.3: a 9 MB line under the 10 MB ceiling). P1 measured 4,986,168 B and 185 packages
-      # on Linux aarch64 (the Lima VM); the package line leaves room for the core's crates as they land (weight.md).
-      # C2a adds doze.hcl (doze-config, doze-hcl, hcl-edit and winnow) and the completion engine: 210 packages on darwin,
-      # 6,207,024 B; the line moves to 230 (docs/port/core/weight.md, C2a). C2b (doze-fetch merged in, doze-detect, init, add,
-      # modules upgrade, bug, open, update): 6,802,928 B and 221 packages on darwin (docs/port/weight.md, "Core C2b").
-      # doze is built with its own profile, release-doze ("s"): 8,948,248 B here at release, 7.1 MB at release-doze
-      # (docs/port/weight.md, "doze's profile").
-      # C2c with D1 (`__daemon` in this binary): 6,211,408 B and 234 packages on darwin; the package line moves to 240.
-      # Session 11: regex without its perf engines (weight.md, "Session 11"): 8,607,968 B on x86_64 Linux (cross build), 233 packages.
-      # 2026-11-19, D2 (names, the front door, TLS, downloads): 9,192,984 B at "s" (zig cross build), over the line; release-doze moved
-      # to opt-level "z": 8,754,344 B, 234 packages (weight.md, "D2"). The line is unchanged.
-      # 2026-11-26, headroom: main had reached 8,993,656 B here. doze-hcl, doze-config and hcl-edit at "z" too (they kept
-      # release's "s"), serde_json read from bytes only, the wall clock without jiff's strftime: 9,022,944 to 8,607,376 B in
-      # the zig cross build (-415,568 B), 234 packages (weight.md, "Headroom for doze"). The line is unchanged.
-      - name: doze (the CLI) under 9 MB
-        run: |
-          cargo build --profile release-doze -p doze-cli
-          size=$(stat -c %s target/release-doze/doze)
-          crates=$(cargo tree -p doze-cli --prefix none --edges normal | sort -u | wc -l)
-          echo "doze: $size bytes, $crates packages"
-          [ "$size" -le 9000000 ] || { echo "doze over 9 MB (core plan §6.3)"; exit 1; }
-          [ "$crates" -le 240 ] || { echo "doze over 240 packages (docs/port/weight.md)"; exit 1; }
-      # Reported, not gated (a shared runner's timing is too noisy for a line): a warm `doze status` with the daemon down, on
-      # the app's acme fixture (doze.hcl read, the table drawn), median of 50 after 5 warm-ups. Core plan §6.3: under 15 ms.
-      - name: doze status, warm (reported)
-        run: |
-          home=$(mktemp -d)
-          cd apps/doze-app/fixtures/acme
-          bin=$GITHUB_WORKSPACE/target/release-doze/doze
-          for i in 1 2 3 4 5; do DOZE_HOME=$home NO_COLOR=1 "$bin" status > /dev/null; done
-          for i in $(seq 50); do
-            s=$(date +%s%N); DOZE_HOME=$home NO_COLOR=1 "$bin" status > /dev/null; e=$(date +%s%N)
-            echo $(( (e - s) / 1000 ))
-          done | sort -n | sed -n '25p' | awk '{ printf "doze status warm: median %.2f ms\n", $1 / 1000 }'
-
-  # The broker without the console (`--no-default-features`): one cheap job so that the lean build, the one the Phase 8 limits
-  # described, cannot grow unnoticed. Re-based by the weight pass of 2026-11-13: 3,917,008 B on darwin and 4,398,512 B in the Linux
-  # VM (4,726,200 B there before the pass; the profile change reaches the lean build too); on ubuntu x86_64 that is 4.76 MB (darwin
-  # times 1.216) to 4.93 MB (the VM times 1.12), plus 5% is 5.2 MB. 127 packages in the VM (the 126 of this job was already one under).
-  # 2026-11-14 (owner decision): the size limit is CI's measurement on main that day, 5,263,296 B, exact; idle is the median of three
-  # starts (6,884 KB) plus 5%, 7,229 KB (weight.md).
-  # 2026-11-15: 5,450,072 B, CI's measurement on main (runs 43665814939 and 43696911937), exact; +175,952 B (+3.3%) from the kafka
-  # efficiency pass (fix-correct, fix-idle, fix-idiom), bisected and explained in weight.md, "The lean line after the efficiency pass".
-  # Then 5,450,504 B (+432 B, run 43703449990): doze-store's `Store` keeps its file's path (aws data control, d39dd0cd); kafka-meta
-  # opens a `Store`, so the field and its `Arc` reach the lean build. Kafka's behaviour is unchanged (it never calls `Db::close`).
-  weight-lean:
-    needs: gate
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-      - run: cargo build --release -p doze-kafka --no-default-features
-      - name: Binary size, crates, idle memory (no console)
-        run: |
-          size=$(stat -c %s target/release/doze-kafka)
-          crates=$(cargo tree -p doze-kafka --no-default-features --prefix none --edges normal | sort -u | wc -l)
-          dir=$(mktemp -d)
-          # Idle memory is the median of three fresh starts: one sample moved by hundreds of KB between runs (weight.md, 2026-11-14).
-          samples=""
-          for i in 1 2 3; do
-            target/release/doze-kafka --listen 127.0.0.1:19092 --data-dir "$dir/$i" &
-            pid=$!
-            sleep 3
-            samples="$samples $(awk '/VmRSS/ {print $2}' /proc/$pid/status)"
-            kill $pid; wait $pid || true
-          done
-          echo "idle samples:$samples KB"
-          rss=$(echo $samples | tr ' ' '\n' | sort -n | sed -n 2p)
-          echo "binary $size B, $crates packages, idle $rss KB"
-          # 2026-11-15, data control (`doze-kafka data`, the broker's Empty and Erase, the usage walk): +99,392 B on darwin arm64
-          # (4,099,056 to 4,198,448 B for main at 3636c3d2 and this tree), times the 1.3747 of the console build is +136,634 B
-          # (weight.md, "Data control"), added to main's line of 5,450,504 B. An estimate until CI measures it.
-          # 2026-11-18, share groups (KIP-932) on main with quotas: CI measured 6,090,240 B (run 44287887840) against main's
-          # 5,532,600 B (+557,640 B, +10.1%): the seven share APIs' codecs, handlers, share-partitions, sessions and lock task are
-          # protocol, so the lean build has them too (+447,216 B in the darwin default build). Line: that plus 5%.
-          # 2026-11-18, streams groups (KIP-1071) on share groups: CI measured 6,697,904 B (run 44322466339) against share's
-          # 6,090,240 B (+607,664 B, +10.0%): the three streams APIs' generated codecs, topology configuration, the sticky
-          # assignor and reconciliation are protocol, so the lean build has them too (+446,816 B in the darwin default build).
-          # Idle there 7,272 KB, under the line. Line: that plus 5%.
-          # 2026-11-20, the old profiles (K2) on the admin APIs (K3) and the wire tail (K1): CI measured 7,096,312 B (run
-          # 44591856919) against streams' 6,697,904 B (+398,408 B, +5.9%): eleven admin APIs, the Kafka 4.4 versions, and the
-          # v0/v1 message-format conversions are protocol, so the lean build has them too. Idle 7,548 KB. Line: that plus 5%.
-          [ "$size" -le 7451128 ] || { echo "lean binary over 7,451,128 B"; exit 1; }
-          [ "$crates" -le 130 ] || { echo "more than 130 packages in the lean build"; exit 1; }
-          # 2026-11-18, share groups: CI read 7,192 then 7,380 KB (main 7,104). In the doze-ubuntu VM (aarch64, lean, 6 starts each) main
-          # idles at 5,272-5,288 KB and share groups at 5,476-5,484 KB with heap (188 KB) and anonymous memory (456-460 KB) the same:
-          # the +196 KB is the bigger binary's resident code pages, nothing held. Line: 7,380 KB plus 5%.
-          # 2026-11-22, runner noise: one lean binary (7,104,784 B) idled at medians of 7,104 to 7,832 KB over 35 CI runs (median
-          # 7,404 KB; samples 7,040 to 7,900), and 7,832 KB failed run 44946494610. Line: the median plus 5% plus that 728 KB spread
-          # (weight.md, "The lean idle line and runner noise").
-          [ "$rss" -le 8502 ] || { echo "idle resident memory over 8,502 KB in the lean build"; exit 1; }
-          ! cargo tree -p doze-kafka --no-default-features --prefix none --edges normal | grep -E "^(axum|hyper|tower|kafka-console) " || { echo "the lean build contains the console"; exit 1; }
-
-  # TLS is in the default build since 2026-11-14 (the owner: one build), so its size and packages are the `weight` job's (xtask/weight-limits.txt).
-  # This job keeps one thing the default job does not: idle memory with TLS configured (a certificate loaded), from the same default binary.
-  weight-tls-idle:
-    needs: gate
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-      - run: cargo build --release -p doze-kafka
+      # TLS is in the default build since 2026-11-14 (the owner: one build); this measures idle memory with a certificate
+      # loaded, from the release binary xtask just built.
       - name: Idle memory with TLS configured
         run: |
           dir=$(mktemp -d)
@@ -445,17 +522,84 @@ jobs:
           echo "idle samples:$samples KB"
           rss=$(echo $samples | tr ' ' '\n' | sort -n | sed -n 2p)
           echo "idle $rss KB with TLS configured"
-          # CI's measurement with TLS configured on 2026-11-14 (median 10,104 KB) plus 5% (weight.md, "Limits raised to the measured values").
-          # 2026-11-20, with the admin APIs, the wire tail and the old profiles: CI measured median 11,516 KB (samples 11,516, 11,564,
-          # 11,324; run 44602805454), right at the old line, which the previous run of the same code passed. Line: that plus 5%.
+          # CI's measurement with TLS configured on 2026-11-14 (median 10,104 KB) plus 5%; 2026-11-20, with the admin
+          # APIs, the wire tail and the old profiles: median 11,516 KB (run 44602805454). Line: that plus 5%.
           [ "$rss" -le 12092 ] || { echo "idle resident memory over 12,092 KB with TLS configured"; exit 1; }
+      # The broker without the console: the lean line (weight.md, "The lean idle line and runner noise", and the history of
+      # each rise there). This build replaces the default binary above, so it comes last.
+      - run: cargo build --release -p doze-kafka --no-default-features
+      - name: Binary size, crates, idle memory (no console)
+        run: |
+          size=$(stat -c %s target/release/doze-kafka)
+          crates=$(cargo tree -p doze-kafka --no-default-features --prefix none --edges normal | sort -u | wc -l)
+          dir=$(mktemp -d)
+          samples=""
+          for i in 1 2 3; do
+            target/release/doze-kafka --listen 127.0.0.1:19092 --data-dir "$dir/$i" &
+            pid=$!
+            sleep 3
+            samples="$samples $(awk '/VmRSS/ {print $2}' /proc/$pid/status)"
+            kill $pid; wait $pid || true
+          done
+          echo "idle samples:$samples KB"
+          rss=$(echo $samples | tr ' ' '\n' | sort -n | sed -n 2p)
+          echo "binary $size B, $crates packages, idle $rss KB"
+          # 2026-11-20 (the old profiles, the admin APIs and the wire tail): CI measured 7,096,312 B (run 44591856919).
+          # Line: that plus 5%. Idle: one binary idled at medians of 7,104 to 7,832 KB over 35 runs; the line is the median
+          # plus 5% plus that spread (weight.md).
+          [ "$size" -le 7451128 ] || { echo "lean binary over 7,451,128 B"; exit 1; }
+          [ "$crates" -le 130 ] || { echo "more than 130 packages in the lean build"; exit 1; }
+          [ "$rss" -le 8502 ] || { echo "idle resident memory over 8,502 KB in the lean build"; exit 1; }
+          ! cargo tree -p doze-kafka --no-default-features --prefix none --edges normal | grep -E "^(axum|hyper|tower|kafka-console) " || { echo "the lean build contains the console"; exit 1; }
 
-  # The React console (web/): its built bundle is committed in crates/kafka-console/web-dist
-  # so that `cargo build` needs no bun. This rebuilds it from the locked dependencies and fails if the result differs from what
-  # is committed, then runs the type check, the lint and the unit tests. The Playwright gate (web/e2e) is a local gate: it needs
-  # three browsers and the release binary (web/README.md).
+  weight-aws:
+    needs: plan
+    if: needs.plan.outputs.run_weight_aws == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-release-aws
+          save-if: ${{ github.event_name == 'schedule' }}
+      - run: cargo xtask weight doze-aws
+
+  # doze (the CLI): its line (9 MB, 240 packages; core plan §6.3, weight.md) is xtask's, built with its own profile,
+  # release-doze. The warm `doze status` time is reported, not gated (a shared runner is too noisy for a line).
+  weight-doze:
+    needs: plan
+    if: needs.plan.outputs.run_weight_doze == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-release-doze
+          save-if: ${{ github.event_name == 'schedule' }}
+      - run: cargo xtask weight doze-cli
+      - name: doze status, warm (reported)
+        run: |
+          home=$(mktemp -d)
+          cd apps/doze-app/fixtures/acme
+          bin=$GITHUB_WORKSPACE/target/release-doze/doze
+          for i in 1 2 3 4 5; do DOZE_HOME=$home NO_COLOR=1 "$bin" status > /dev/null; done
+          for i in $(seq 50); do
+            s=$(date +%s%N); DOZE_HOME=$home NO_COLOR=1 "$bin" status > /dev/null; e=$(date +%s%N)
+            echo $(( (e - s) / 1000 ))
+          done | sort -n | sed -n '25p' | awk '{ printf "doze status warm: median %.2f ms\n", $1 / 1000 }'
+
+  # The kafka console (web/): its built bundle is committed in crates/kafka-console/web-dist so that `cargo build` needs no
+  # bun. This rebuilds it from the locked dependencies and fails if the result differs from what is committed, then runs
+  # the type check, the lint and the unit tests. Its Playwright gate (web/e2e) is a local one (web/README.md).
   web:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_web == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -471,19 +615,11 @@ jobs:
       - run: bun run typecheck && bun run lint && bun test
         working-directory: web
 
-  # The console workspace (console/: @doze/ui, the gallery, the doze-aws console; docs/port/aws/console-react-plan.md). The
-  # doze-aws bundle is committed in crates/aws-console/web-dist so that `cargo build` needs no bun, and the `check` job's Rust
-  # tests fail when it is stale against the console/ sources (aws-console's source-hash test).
-  #
-  # Three jobs, so that the Playwright run (about 70 minutes in one job, one browser after the other) is three runs side by side:
-  #   console-check: rebuilds the bundle from the locked dependencies and fails if the result differs from what is committed, runs the
-  #     lint and the unit tests.
-  #   console-e2e: the Playwright gate, one job a browser (Firefox, WebKit, Chromium): the gallery, and the doze-aws console against a
-  #     real doze-aws (a debug build, made in each job) called with the real AWS CLI (on the runner image). Each job starts its own
-  #     doze-aws, so no browser's run shares a Live record with another's.
-  # Both are in the `all-green` check, the one main's rules name.
+  # The console workspace (console/: @doze/ui, the gallery, the doze-aws console). The doze-aws bundle is committed in
+  # crates/aws-console/web-dist; this rebuilds it and fails if it differs, then lints and unit-tests.
   console-check:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_console_check == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -499,8 +635,12 @@ jobs:
       - run: bun run lint && bun run test
         working-directory: console
 
+  # The Playwright gate, one job a browser: the gallery, and the doze-aws console against a real doze-aws (a debug build)
+  # called with the real AWS CLI. It runs when the console or an aws crate changed (tools/ci-plan: a core crate that
+  # reaches doze-aws only through its dependencies is held by doze-aws's own tests in check).
   console-e2e:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_console_e2e == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -509,18 +649,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-debug-aws
+          save-if: ${{ github.event_name == 'schedule' && matrix.browser == 'chromium' }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.0
       - run: bun install --frozen-lockfile
         working-directory: console
-      # The gallery is served from its build; the doze-aws console from the bundle committed (the console-check job says it is current).
+      # The gallery is served from its build; the doze-aws console from the bundle committed (console-check says it is
+      # current).
       - run: bun run build
         working-directory: console
-      - name: doze-aws for the browser tests (debug, no debug info)
+      - name: doze-aws for the browser tests (debug)
         run: cargo build -p doze-aws
-        env:
-          CARGO_PROFILE_DEV_DEBUG: 0
       - name: The Playwright version (the browsers' cache key)
         id: playwright
         working-directory: console/apps/aws
@@ -538,223 +683,92 @@ jobs:
       - run: bun run --cwd apps/aws e2e --project=${{ matrix.browser }}
         working-directory: console
 
-  # deny.toml sets `all-features = true`, so this checks the `tls` feature's crates (ring, rustls) too.
+  # deny.toml sets `all-features = true`, so this checks the `tls` feature's crates too. It runs when dependencies change;
+  # an advisory published against an unchanged tree is the nightly run's to find (in November one stopped every pull
+  # request in the queue at once, none of them the cause).
   supply-chain:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_supply_chain == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
 
-  # A short fuzz run of each parser on nightly; longer runs are for a person at a terminal.
+  # Fuzzing (.github/ci/fuzz.sh): every target of the crates the change reaches for 30 seconds each, found on disk. The
+  # nightly run fuzzes every crate for a minute a target, in three shards. All targets build into one cached folder.
   fuzz:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_fuzz == 'true'
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.fuzz_matrix) }}
+    name: fuzz (${{ matrix.shard }})
     env:
       # rust-toolchain.toml pins stable and would override the nightly action; cargo-fuzz needs nightly.
       RUSTUP_TOOLCHAIN: nightly
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
-      - run: cargo install cargo-fuzz --locked
-      - name: Fuzz each target for 30 seconds
-        working-directory: crates/kafka-wire/fuzz
-        run: |
-          for target in fuzz_frame fuzz_request fuzz_batch; do
-            mkdir -p "corpus/$target"
-            cargo fuzz run "$target" "corpus/$target" "seeds/$target" -- -max_total_time=30 -max_len=1048576
-          done
-      - name: Fuzz the engine's env file reader for 30 seconds
-        working-directory: crates/doze-engine/fuzz
-        run: |
-          mkdir -p corpus/fuzz_env
-          cargo fuzz run fuzz_env corpus/fuzz_env -- -max_total_time=30 -max_len=65536
-          mkdir -p corpus/fuzz_glob
-          cargo fuzz run fuzz_glob corpus/fuzz_glob -- -max_total_time=30 -max_len=512 -timeout=2
-          mkdir -p corpus/fuzz_porttrap
-          cargo fuzz run fuzz_porttrap corpus/fuzz_porttrap -- -max_total_time=30 -max_len=4096
-      - name: Fuzz the project record's reader and writer (a newer doze's fields kept as bytes) for 30 seconds
-        working-directory: crates/doze-projects/fuzz
-        run: |
-          mkdir -p corpus/fuzz_rawscan
-          cargo fuzz run fuzz_rawscan corpus/fuzz_rawscan ../tests/fixtures/updates -- -max_total_time=30 -max_len=65536
-      - name: Fuzz the process-table reader for 30 seconds
-        working-directory: crates/doze-os/fuzz
-        run: |
-          mkdir -p corpus/fuzz_ps
-          cargo fuzz run fuzz_ps corpus/fuzz_ps -- -max_total_time=30 -max_len=65536
-      - name: Fuzz the bbolt reader (a Go doze's metadata, taken over) for 30 seconds
-        working-directory: crates/doze-bolt/fuzz
-        run: |
-          mkdir -p corpus/fuzz_bolt
-          cargo fuzz run fuzz_bolt corpus/fuzz_bolt seeds/fuzz_bolt -- -max_total_time=30 -max_len=131072
-      - name: Fuzz the module protocol's frame decoder for 30 seconds
-        working-directory: crates/doze-module-proto/fuzz
-        run: |
-          mkdir -p corpus/fuzz_frame
-          cargo fuzz run fuzz_frame corpus/fuzz_frame -- -max_total_time=30 -max_len=1048576
-      - name: Fuzz the RESP parsers (replies; INFO and MONITOR text) for 30 seconds each
-        working-directory: crates/doze-resp/fuzz
-        run: |
-          mkdir -p corpus/fuzz_reply
-          cargo fuzz run fuzz_reply corpus/fuzz_reply -- -max_total_time=30 -max_len=65536
-          mkdir -p corpus/fuzz_text
-          cargo fuzz run fuzz_text corpus/fuzz_text -- -max_total_time=30 -max_len=65536
-      - name: Fuzz the control protocol's NDJSON codec (seeded with a real Go daemon's frames) and its Go duration and time text for 30 seconds each
-        working-directory: crates/doze-control/fuzz
-        run: |
-          mkdir -p corpus/fuzz_codec corpus/fuzz_text
-          cargo fuzz run fuzz_codec corpus/fuzz_codec ../testdata/go/live -- -max_total_time=30 -max_len=65536
-          cargo fuzz run fuzz_text corpus/fuzz_text -- -max_total_time=30 -max_len=256
-      - name: Fuzz temporal's duration parser for 30 seconds
-        working-directory: crates/doze-module-temporal/fuzz
-        run: |
-          mkdir -p corpus/fuzz_duration
-          cargo fuzz run fuzz_duration corpus/fuzz_duration -- -max_total_time=30
-      - name: Fuzz doze-detect's readers (compose, go.mod, Makefile) and its HCL quoting for 30 seconds
-        working-directory: crates/doze-detect/fuzz
-        run: |
-          mkdir -p corpus/fuzz_project_files
-          cargo fuzz run fuzz_project_files corpus/fuzz_project_files -- -max_total_time=30 -max_len=4096
-      - name: Fuzz the journal reader for 30 seconds
-        working-directory: crates/doze-journal/fuzz
-        run: |
-          mkdir -p corpus/fuzz_line
-          cargo fuzz run fuzz_line corpus/fuzz_line seeds/fuzz_line -- -max_total_time=30 -max_len=4096
-      - name: Fuzz the daemon's control sessions (any bytes after the hello, on a real socket) for 30 seconds
-        working-directory: crates/doze-daemon/fuzz
-        run: |
-          mkdir -p corpus/fuzz_session
-          cargo fuzz run fuzz_session corpus/fuzz_session seeds/fuzz_session -- -max_total_time=30 -max_len=4096
-      - name: Fuzz the log store's line reader for 30 seconds
-        working-directory: crates/doze-logstore/fuzz
-        run: |
-          mkdir -p corpus/fuzz_logline
-          cargo fuzz run fuzz_logline corpus/fuzz_logline -- -max_total_time=30 -max_len=4096
-      # The seeds include an alias bomb and deep nesting (F1 audit, blocker 1): both must be refused quickly, not grown.
-      - name: Fuzz doze-fetch's parsers (doze.lock, the registry's files, the mirror manifest) for 30 seconds each
-        working-directory: crates/doze-fetch/fuzz
-        run: |
-          for t in fuzz_lock fuzz_index fuzz_manifest fuzz_meta fuzz_latest; do
-            mkdir -p "corpus/$t"
-            cargo fuzz run "$t" "corpus/$t" "seeds/$t" -- -max_total_time=30 -max_len=65536 -rss_limit_mb=512
-          done
-      - name: Fuzz ferret's BSON reader, OP_MSG replies and seed reader for 30 seconds each
-        working-directory: crates/doze-module-ferret/fuzz
-        run: |
-          for target in fuzz_bson fuzz_reply fuzz_seed; do
-            mkdir -p "corpus/$target"
-            cargo fuzz run "$target" "corpus/$target" -- -max_total_time=30 -max_len=65536
-          done
-      - name: Fuzz postgres's wire protocol reader, object-name reader and psql row reader for 30 seconds each
-        working-directory: crates/doze-module-postgres/fuzz
-        run: |
-          for target in fuzz_wire fuzz_names fuzz_rows; do
-            mkdir -p "corpus/$target"
-            cargo fuzz run "$target" "corpus/$target" -- -max_total_time=30 -max_len=65536
-          done
-      - name: Fuzz mariadb's grant-name and privilege readers for 30 seconds
-        working-directory: crates/doze-module-mariadb/fuzz
-        run: |
-          mkdir -p corpus/fuzz_read
-          cargo fuzz run fuzz_read corpus/fuzz_read -- -max_total_time=30 -max_len=65536
-      - name: Fuzz the .doze resolver's DNS wire, upstream and setup parsers for 30 seconds each
-        working-directory: crates/doze-names/fuzz
-        run: |
-          for t in fuzz_wire fuzz_text fuzz_setup; do
-            mkdir -p "corpus/$t"
-            cargo fuzz run "$t" "corpus/$t" -- -max_total_time=30 -max_len=4096
-          done
-      - name: Fuzz the CLI's command line and TZ for 30 seconds each
-        working-directory: crates/doze-cli/fuzz
-        run: |
-          for t in fuzz_argv fuzz_env; do
-            mkdir -p "corpus/$t"
-            cargo fuzz run "$t" "corpus/$t" -- -max_total_time=30 -max_len=4096
-          done
-      - name: Fuzz the words' parsers (cleaning, log levels, Go's float grammar) for 30 seconds each
-        working-directory: crates/doze-display/fuzz
-        run: |
-          for t in fuzz_clean fuzz_level fuzz_number; do
-            mkdir -p "corpus/$t"
-            cargo fuzz run "$t" "corpus/$t" -- -max_total_time=30 -max_len=4096
-          done
-      - name: Fuzz doze-hcl (tokens and syntax check, parse, evaluate, numbers) for 30 seconds each
-        working-directory: crates/doze-hcl/fuzz
-        run: |
-          for t in fuzz_check fuzz_parse fuzz_eval fuzz_number fuzz_funcs fuzz_fmt; do
-            mkdir -p "corpus/$t"
-            cargo fuzz run "$t" "corpus/$t" -- -max_total_time=30 -max_len=4096
-          done
-      - name: Fuzz the doze.hcl loader (both passes, seeded with the oracle corpus) and the public suffix lookup for 30 seconds each
-        working-directory: crates/doze-config/fuzz
-        run: |
-          mkdir -p corpus/fuzz_load
-          cargo fuzz run fuzz_load corpus/fuzz_load ../testdata/oracle/files -- -max_total_time=30 -max_len=4096
-          mkdir -p corpus/fuzz_psl
-          cargo fuzz run fuzz_psl corpus/fuzz_psl -- -max_total_time=30 -max_len=512
-      - name: Fuzz the PLAIN token for 30 seconds
-        working-directory: crates/kafka-auth/fuzz
-        run: |
-          mkdir -p corpus/plain
-          cargo fuzz run plain corpus/plain seeds/plain -- -max_total_time=30 -max_len=524288
-      - name: Fuzz the ACL filter and the decision for 30 seconds
-        working-directory: crates/kafka-auth/fuzz
-        run: |
-          mkdir -p corpus/acl_filter
-          cargo fuzz run acl_filter corpus/acl_filter seeds/acl_filter -- -max_total_time=30 -max_len=4096
-      - name: Fuzz the schema registry (ordered JSON, Avro, Protobuf and JSON Schema schemas, the REST API, the wire header) for 30 seconds each
-        working-directory: crates/kafka-registry/fuzz
-        run: |
-          for t in json_node avro_schema protobuf_schema json_schema registry_api wire codec; do
-            mkdir -p "corpus/$t"
-            seeds=""
-            if [ -d "seeds/$t" ]; then seeds="seeds/$t"; fi
-            cargo fuzz run "$t" "corpus/$t" $seeds -- -max_total_time=30 -max_len=65536
-          done
-      - name: Fuzz the allowed-hosts guard for 30 seconds
-        working-directory: crates/kafka-auth/fuzz
-        run: |
-          mkdir -p corpus/hostguard
-          cargo fuzz run hostguard corpus/hostguard seeds/hostguard -- -max_total_time=30 -max_len=4096
-      - name: Fuzz the two SCRAM messages for 30 seconds
-        working-directory: crates/kafka-auth/fuzz
-        run: |
-          for target in scram_first scram_final; do
-            mkdir -p "corpus/$target"
-            cargo fuzz run "$target" "corpus/$target" "seeds/$target" -- -max_total_time=30 -max_len=524288
-          done
-      - name: Fuzz the console's same-origin rule and form decoder for 30 seconds
-        working-directory: crates/kafka-console/fuzz
-        run: |
-          for target in origin form; do
-            mkdir -p "corpus/$target"
-            cargo fuzz run "$target" "corpus/$target" "seeds/$target" -- -max_total_time=30 -max_len=4096
-          done
-      - name: Fuzz recovery for 30 seconds
-        working-directory: crates/kafka-storage/fuzz
-        run: |
-          mkdir -p corpus/fuzz_recovery
-          cargo fuzz run fuzz_recovery corpus/fuzz_recovery seeds/fuzz_recovery -- -max_total_time=30 -max_len=65536
-      - name: Fuzz the aws decoders for 30 seconds each
-        run: |
-          (cd crates/aws-schema/fuzz && mkdir -p corpus/fuzz_json && cargo fuzz run fuzz_json corpus/fuzz_json seeds/fuzz_json -- -max_total_time=30 -max_len=65536)
-          cd crates/aws-auth/fuzz
-          for target in fuzz_claim fuzz_chunked; do
-            mkdir -p "corpus/$target"
-            cargo fuzz run "$target" "corpus/$target" "seeds/$target" -- -max_total_time=30 -max_len=65536
-          done
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: fuzz-${{ matrix.shard }}
+          cache-targets: false
+          cache-directories: target/fuzz
+          save-if: ${{ github.event_name == 'schedule' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - run: .github/ci/fuzz.sh ${{ github.event_name == 'schedule' && 60 || 30 }} ${{ matrix.crates }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-artifacts-${{ matrix.shard }}
+          path: crates/*/fuzz/artifacts/
 
-  # The one check main's protection requires: every job above passed. It fails when any job failed, was cancelled or
-  # was skipped (a label other than `ci` skips them all), so a skipped run never counts as green.
+  # The one check main's protection requires. Every job the plan asked for must have passed; every job it did not ask for
+  # must have been skipped. A job that was cancelled, failed, or skipped when the plan wanted it fails this, and so does
+  # a plan that never ran (a label other than `ci`).
   all-green:
     if: always()
-    needs: [gate, check, os, modules, windows, windows-kafka, macos, weight, weight-doze, weight-lean, weight-tls-idle, web, console-check, console-e2e, supply-chain, fuzz]
+    needs: [gate, plan, check, os, modules, windows, windows-kafka, macos-app, macos-check, macos-os, macos-modules, weight-kafka, weight-aws, weight-doze, web, console-check, console-e2e, supply-chain, fuzz]
     runs-on: ubuntu-24.04
     steps:
-      - name: Every job passed
+      - name: Every planned job passed
         env:
           RESULTS: ${{ toJSON(needs) }}
+          PLAN: ${{ needs.plan.outputs.plan }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+          [ -n "$PLAN" ] || { echo "no plan: CI did not run (a label other than ci?)"; exit 1; }
+          jq -n -e --argjson r "$RESULTS" --argjson p "$PLAN" '
+            ($r.gate.result == "success") and ($r.plan.result == "success") and
+            all($r | to_entries[] | select(.key != "gate" and .key != "plan");
+              if $p.jobs[.key].run then .value.result == "success" else .value.result == "skipped" end)
+          ' > /dev/null || {
+            echo "planned jobs:"; echo "$PLAN" | jq -r '.jobs | to_entries[] | "  \(.key): \(if .value.run then "run" else "skip" end) (\(.value.why))"'
+            exit 1
+          }
+
+  # The nightly run is red: say so where people look, an issue that stays open until a nightly run is green again.
+  nightly-report:
+    needs: all-green
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.all-green.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly CI is red"
+          open=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ "$RESULT" = success ]; then
+            [ -z "$open" ] || gh issue close "$open" -R "$GITHUB_REPOSITORY" --comment "Green again: $RUN"
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" -R "$GITHUB_REPOSITORY" --body "Still red: $RUN"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The nightly full run failed: $RUN. It runs every job over every crate, with longer fuzzing and today's advisories, so it finds what a pull request's planned run can miss. This issue closes itself when a nightly run is green."
+          fi
