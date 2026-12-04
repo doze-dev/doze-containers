@@ -1,9 +1,22 @@
 //! `doze-containersd`: the Doze Containers engine daemon.
 //!
 //! ```text
-//! doze-containersd --data DIR --run DIR --assets DIR [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--stream-min-mb N] [--heartbeat-ms N] [--balloon-continuous]
-//!                  [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net] [--inherit] [--socket-group NAME]
+//! doze-containersd [--home DIR] [--data DIR] [--run DIR] [--assets DIR] [--log FILE|-] [--log-bytes N]
+//!                  [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--stream-min-mb N] [--heartbeat-ms N]
+//!                  [--balloon-continuous] [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net]
+//!                  [--registry-port N] [--inherit] [--socket-group NAME]
+//! doze-containersd --doctor --json [the directory flags]
 //! ```
+//!
+//! On macOS the directories come from Doze's home (`--home DIR`, else `$DOZE_HOME`; `doze_containers_client::dirs`):
+//! DATA `<home>/containers/data` (which must be on APFS: the VM's data disk is a sparse file), RUN
+//! `<home>/containers/run`, or a directory under `$TMPDIR` named by the home's hash when that would make a socket
+//! path longer than 103 bytes, the assets beside the daemon, and the log `<home>/containers/logs/engine.log`. Each
+//! flag (or `DOZE_CONTAINERS_DATA`, `_RUN`, `_ASSETS`) overrides its default. `--log FILE` keeps the daemon's own
+//! standard error in FILE and FILE.1, at most `--log-bytes` (8 MiB) together; `--log -` leaves it on standard
+//! error. The engine's own registry is off unless `--registry-port N` (5050 is pgAdmin's default port).
+//!
+//! `--doctor --json` prints the host's checks as one JSON document and exits 0 when every required one passes.
 //!
 //! On Linux there is no VM: the agent runs on the host's kernel (`hostagent`), the daemon must be root, and it
 //! refuses to start on a host that lacks a kernel feature it needs, naming each (`host::checks`). The directories

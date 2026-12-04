@@ -14,8 +14,10 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use doze_containers_proto::control::{Answer, Event, EventKind, Frame, FrameBody, Op, Request};
-use doze_containers_proto::{CONTROL_PROTO, ErrorCode, Fault, Hello, wire};
+use doze_containers_proto::control::{
+    Answer, Event, EventKind, Frame, FrameBody, Greeting, Hello, Op, Request,
+};
+use doze_containers_proto::{CONTROL_PROTO, ErrorCode, Fault, wire};
 use doze_fs::fs::Fs;
 
 use crate::engine::{Engine, Ticket};
@@ -41,12 +43,14 @@ impl Out {
 
 type Cancels = Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>;
 
-fn our_hello() -> Hello {
-    Hello {
-        proto: CONTROL_PROTO,
-        peer: "engine".into(),
-        version: env!("CARGO_PKG_VERSION").into(),
-        stream: None,
+/// The engine's hello: its protocol and version, and no client name (as the stack daemon's).
+fn our_hello() -> Greeting {
+    Greeting {
+        hello: Hello {
+            proto: CONTROL_PROTO,
+            version: env!("CARGO_PKG_VERSION").into(),
+            ..Hello::default()
+        },
     }
 }
 
@@ -62,9 +66,9 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
         return;
     }
     let out = Out(Arc::new(Mutex::new(stream)));
-    let hello = match wire::decode::<Hello>(line.as_bytes()) {
-        Ok(hello) if hello.proto == CONTROL_PROTO => hello,
-        Ok(hello) => {
+    let hello = match wire::decode::<Greeting>(line.as_bytes()) {
+        Ok(Greeting { hello }) if hello.proto == CONTROL_PROTO => hello,
+        Ok(Greeting { hello }) => {
             let message = format!(
                 "this engine speaks control protocol {CONTROL_PROTO}, not {}",
                 hello.proto
@@ -106,8 +110,62 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
     requests(engine, &out, reader);
 }
 
+/// The `stats` streams open on one connection. While any is, the connection does not keep the daemon (it gives back
+/// the hold `serve::connection` took for it), so a `doze top` left open lets the engine exit idle (cli/DESIGN.md
+/// section 7: a meter is not a use). Its other requests hold the daemon while they are in flight, as always.
+struct Meters<F: Fs> {
+    engine: Arc<Engine<F>>,
+    /// Streams open, and whether the connection has ended (its hold is then the reading thread's to give back).
+    open: Arc<Mutex<(u32, bool)>>,
+}
+
+impl<F: Fs> Clone for Meters<F> {
+    fn clone(&self) -> Self {
+        Self {
+            engine: Arc::clone(&self.engine),
+            open: Arc::clone(&self.open),
+        }
+    }
+}
+
+impl<F: Fs> Meters<F> {
+    fn new(engine: &Arc<Engine<F>>) -> Self {
+        Self {
+            engine: Arc::clone(engine),
+            open: Arc::default(),
+        }
+    }
+
+    fn opened(&self) {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.0 += 1;
+        if open.0 == 1 && !open.1 {
+            self.engine.idle();
+        }
+    }
+
+    fn closed(&self) {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.0 = open.0.saturating_sub(1);
+        if open.0 == 0 && !open.1 {
+            self.engine.busy();
+        }
+    }
+
+    /// The connection has ended: the hold its streams gave back is taken again, so that the reading thread's
+    /// `idle` gives back exactly one, whenever the streams end.
+    fn ended(&self) {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if open.0 > 0 && !open.1 {
+            self.engine.busy();
+        }
+        open.1 = true;
+    }
+}
+
 fn requests<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, mut reader: impl BufRead) {
     let cancels: Cancels = Arc::default();
+    let meters = Meters::new(engine);
     let mut line = String::new();
     loop {
         line.clear();
@@ -136,9 +194,10 @@ fn requests<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, mut reader: impl BufRead)
             }
             continue;
         }
-        dispatch(engine, out, &cancels, request);
+        dispatch(engine, out, &cancels, &meters, request);
     }
     // The connection is gone: everything it had in flight is cancelled.
+    meters.ended();
     for flag in cancels
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -148,7 +207,13 @@ fn requests<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, mut reader: impl BufRead)
     }
 }
 
-fn dispatch<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, cancels: &Cancels, request: Request) {
+fn dispatch<F: Fs>(
+    engine: &Arc<Engine<F>>,
+    out: &Out,
+    cancels: &Cancels,
+    meters: &Meters<F>,
+    request: Request,
+) {
     if ops::is_quick(&request.op) {
         let body = match ops::quick(engine, request.op) {
             Ok(answer) => FrameBody::Ok(answer),
@@ -163,6 +228,25 @@ fn dispatch<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, cancels: &Cancels, reques
         .unwrap_or_else(PoisonError::into_inner)
         .insert(request.id, Arc::clone(&cancelled));
     let (engine, out, cancels) = (Arc::clone(engine), out.clone(), Arc::clone(cancels));
+    if let Op::Stats { interval_ms } = request.op {
+        meters.opened();
+        let closing = meters.clone();
+        let spawned = std::thread::Builder::new()
+            .name("control-stats".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                ops::stats(&engine, &out, request.id, interval_ms, &cancelled);
+                closing.closed();
+                cancels
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&request.id);
+            });
+        if spawned.is_err() {
+            meters.closed();
+        }
+        return;
+    }
     let _ = std::thread::Builder::new()
         .name("control-op".into())
         .stack_size(512 * 1024)

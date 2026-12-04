@@ -7,7 +7,7 @@ use std::time::Duration;
 use doze_containers_policy::{SECOND, Service, ServiceAction, ServiceConfig, SleepRule};
 use doze_containers_proto::Fault;
 use doze_containers_proto::control::Sleep;
-use doze_containers_proto::guest::Op;
+use doze_containers_proto::guest::{Answer, Op};
 use doze_fs::fs::Fs;
 
 use super::{Engine, host};
@@ -111,7 +111,17 @@ impl<F: Fs> Engine<F> {
         if record.phase != Phase::Running || record.asleep {
             return Ok(());
         }
+        // What it holds now is what sleeping it gives back (`doze top`'s saving line): one `stats` of the agent,
+        // taken before the process is asked to end.
+        if let Ok(Answer::Stats(all)) = agent.call(Op::Stats) {
+            record.last_memory_bytes = all
+                .iter()
+                .find(|s| s.container == id)
+                .map(|s| s.memory_bytes)
+                .or(record.last_memory_bytes);
+        }
         record.asleep = true;
+        record.slept_ms = Some(now_ms());
         {
             let mut inner = self.lock();
             record.bound = inner
@@ -221,8 +231,19 @@ impl<F: Fs> Engine<F> {
         if !self.inspect(id)?.asleep {
             return Ok(());
         }
-        let record = self.start_locked(id, true)?;
+        let mut record = self.start_locked(id, true)?;
+        record.wakes = record.wakes.saturating_add(1);
+        record.slept_ms = None;
         let mut inner = self.lock();
+        // Not flushed: a count for a person (`doze top`), and the start just wrote the record.
+        if let Some(stored) = inner.store.containers.get(id).cloned() {
+            let counted = ContainerRecord {
+                wakes: record.wakes,
+                slept_ms: None,
+                ..stored
+            };
+            inner.store.put_container(counted, false).map_err(host)?;
+        }
         self.emit_container(&mut inner, &record, "wake");
         Ok(())
     }
@@ -234,6 +255,7 @@ impl<F: Fs> Engine<F> {
     ) -> Result<ContainerRecord, Fault> {
         self.close_ports(&record.id);
         record.asleep = false;
+        record.slept_ms = None;
         record.phase = Phase::Exited;
         record.user_stopped = true;
         record.exit_code = Some(0);

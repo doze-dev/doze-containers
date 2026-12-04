@@ -188,6 +188,9 @@ impl<F: Fs> Engine<F> {
             anonymous_volumes: anonymous.clone(),
             docker: spec.docker,
             layer_files: Vec::new(),
+            slept_ms: None,
+            last_memory_bytes: None,
+            wakes: 0,
         };
         // An acknowledged create survives a power cut, except a `--rm` one's (gone once it ran; its flush was 8 ms
         // of every `docker run --rm`).

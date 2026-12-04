@@ -90,6 +90,8 @@ pub struct State {
     /// Every `release`, in order, whether the agent held the container or not: the container and the volumes
     /// named.
     pub released: Vec<(String, Vec<String>)>,
+    /// How many `stats` requests the agent answered.
+    pub stats_asked: u64,
     /// The last `start` request, as its wire JSON.
     pub last_start: Option<serde_json::Value>,
     events: Option<Sender<AgentEvent>>,

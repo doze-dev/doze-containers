@@ -24,7 +24,55 @@ impl<F: Fs> Engine<F> {
         Ok(self.engine_view())
     }
 
-    /// `engine.stop`: every container is stopped, then the VM.
+    /// `engine.stop {force, exit}`: refused with `conflict`, naming them, while containers run, unless `force`;
+    /// then as [`Engine::stop_engine`]. With `exit` the daemon is asked to exit once the VM is stopped
+    /// ([`Engine::exit_asked`]).
+    ///
+    /// # Errors
+    /// `conflict` for running containers without `force`; else as [`Engine::stop_engine`].
+    pub fn engine_stop(self: &Arc<Self>, force: bool, exit: bool) -> Result<EngineView, Fault> {
+        if !force {
+            let running: Vec<String> = {
+                let inner = self.lock();
+                let mut names: Vec<String> = inner
+                    .store
+                    .containers
+                    .values()
+                    .filter(|c| matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep)
+                    .map(|c| c.name.clone())
+                    .collect();
+                names.sort();
+                names
+            };
+            if !running.is_empty() {
+                let mut refusal = fault(
+                    ErrorCode::Conflict,
+                    format!(
+                        "{} container{} running ({}): stopping the engine would stop {}",
+                        running.len(),
+                        if running.len() == 1 { " is" } else { "s are" },
+                        running.join(", "),
+                        if running.len() == 1 { "it" } else { "them" },
+                    ),
+                );
+                refusal.hint = Some("stop them first, or force it".into());
+                return Err(refusal);
+            }
+        }
+        let view = self.stop_engine()?;
+        if exit {
+            self.lock().exit_asked = true;
+        }
+        Ok(view)
+    }
+
+    /// Whether `engine.stop` with `exit` was done: the daemon then exits without waiting for its idle time.
+    #[must_use]
+    pub fn exit_asked(&self) -> bool {
+        self.lock().exit_asked
+    }
+
+    /// Every container is stopped, then the VM (`engine.stop` with `force`).
     ///
     /// # Errors
     /// A container that would not stop, or a VM that would not.
@@ -102,9 +150,13 @@ impl<F: Fs> Engine<F> {
                 inner.agent.is_some(),
             )
         };
-        let (calibration, last_reclaim) = {
+        let (calibration, last_reclaim, since_ms) = {
             let inner = self.lock();
-            (inner.calibration.clone(), inner.last_reclaim)
+            (
+                inner.calibration.clone(),
+                inner.last_reclaim,
+                inner.vm_since_ms,
+            )
         };
         let footprint_bytes = if awake {
             self.vmm.status().map_or(0, |s| s.footprint_bytes)
@@ -122,6 +174,7 @@ impl<F: Fs> Engine<F> {
             wakes_in_ms: calibration.wakes_in_ms(),
             warm_bytes: calibration.warm_bytes,
             last_reclaim,
+            since_ms,
         }
     }
 

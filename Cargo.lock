@@ -2966,6 +2966,7 @@ dependencies = [
 name = "doze-containers"
 version = "0.0.0"
 dependencies = [
+ "doze-containers-client",
  "doze-containers-policy",
  "doze-containers-proto",
  "doze-dockerapi",
@@ -2988,6 +2989,16 @@ dependencies = [
  "tar",
  "thiserror 2.0.21",
  "ureq",
+]
+
+[[package]]
+name = "doze-containers-client"
+version = "0.0.0"
+dependencies = [
+ "doze-containers-proto",
+ "rustix",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

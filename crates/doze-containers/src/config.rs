@@ -32,7 +32,8 @@ pub struct Config {
     /// Whether published ports are carried over the VM's own address when it answers (the fast road), and not
     /// only through the agent's `dial`.
     pub relay_via_vm: bool,
-    /// The loopback port the engine's own registry is served on while the daemon runs; `None` for no registry.
+    /// The loopback port the engine's own registry is served on while the daemon runs; `None` (the default) for no
+    /// registry.
     pub registry_port: Option<u16>,
     /// Blobs fetched at once by a pull (Docker: 3). Layers are converted in order as they become whole.
     pub pull_workers: usize,
@@ -77,7 +78,8 @@ impl Config {
             waking_page_ms: 1000,
             reclaim_idle_ms: Some(10_000),
             relay_via_vm: true,
-            registry_port: Some(5050),
+            // Off until something of Doze's needs it (ECR, E5): 5050 is pgAdmin's default port.
+            registry_port: None,
             pull_workers: 4,
             stream_min_bytes: 16 << 20,
             heartbeat_ms: None,

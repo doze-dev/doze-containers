@@ -5,7 +5,7 @@ use crate::{doctor, io};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use doze_containers::client::Client;
+use doze_containers_client::Client;
 use doze_containers_proto::Fault;
 use doze_containers_proto::control::{Answer, ContainerPhase, Op};
 
@@ -146,7 +146,11 @@ fn simple(client: &mut Client, op: Op, quiet: bool) -> Result<u8, String> {
 /// on refreshing from real wakes) for `engine status` to quote.
 fn calibrate(client: &mut Client) -> Result<u8, String> {
     for _ in 0..3 {
-        client.call(Op::EngineStop).map_err(|f| said(&f))?;
+        let stop = Op::EngineStop {
+            force: true,
+            exit: false,
+        };
+        client.call(stop).map_err(|f| said(&f))?;
         let began = std::time::Instant::now();
         client.call(Op::EngineWake).map_err(|f| said(&f))?;
         println!("woke in {} ms", began.elapsed().as_millis());
@@ -251,6 +255,25 @@ fn more(client: &mut Client, name: &str, f: &Flags) -> Result<u8, String> {
                 other => Err(format!("unexpected answer {other:?}")),
             }
         }
+        "stats" => client
+            .stats(
+                f.rest.first().and_then(|ms| ms.parse().ok()),
+                |at_ms, view| {
+                    let line = serde_json::json!({ "at_ms": at_ms, "containers": view.containers });
+                    println!("{line}");
+                    true
+                },
+            )
+            .map(|()| 0)
+            .map_err(|f| said(&f)),
+        "clean" => {
+            let has = |flag: &str| f.rest.iter().any(|a| a == flag);
+            let op = Op::DiskReclaim {
+                dry_run: has("--dry-run"),
+                volumes: has("--volumes"),
+            };
+            simple(client, op, false)
+        }
         "events" => client
             .stream(Op::Events { since: f.since }, |event| {
                 println!("{}", serde_json::to_string(&event).unwrap_or_default());
@@ -273,21 +296,34 @@ fn more(client: &mut Client, name: &str, f: &Flags) -> Result<u8, String> {
             }
             _ => Err("volume create NAME | ls | rm NAME".into()),
         },
-        "engine" => match f.rest.first().map(String::as_str) {
-            Some("status") => simple(client, Op::EngineStatus, false),
-            Some("wake") => simple(client, Op::EngineWake, false),
-            Some("stop") => simple(client, Op::EngineStop, false),
-            Some("calibrate") => calibrate(client),
-            Some("data-dir") => {
-                println!(
-                    "{}",
-                    std::env::var("DOZE_CONTAINERS_DATA").unwrap_or_default()
-                );
-                Ok(0)
-            }
-            _ => Err("engine status|wake|stop".into()),
-        },
+        "engine" => engine(client, f),
         other => Err(format!("unknown command {other}")),
+    }
+}
+
+fn engine(client: &mut Client, f: &Flags) -> Result<u8, String> {
+    match f.rest.first().map(String::as_str) {
+        Some("status") => simple(client, Op::EngineStatus, false),
+        Some("wake") => simple(client, Op::EngineWake, false),
+        // `stop` forces, as the measuring scripts have always used it; `sleep` is the protocol's own default
+        // (refused while containers run), as `doze containers sleep` will send it.
+        Some(verb @ ("stop" | "sleep")) => {
+            let has = |flag: &str| f.rest.iter().any(|a| a == flag);
+            let stop = Op::EngineStop {
+                force: verb == "stop" || f.force || has("--force"),
+                exit: has("--exit"),
+            };
+            simple(client, stop, false)
+        }
+        Some("calibrate") => calibrate(client),
+        Some("data-dir") => {
+            println!(
+                "{}",
+                std::env::var("DOZE_CONTAINERS_DATA").unwrap_or_default()
+            );
+            Ok(0)
+        }
+        _ => Err("engine status|wake|stop [--exit]|sleep [--force] [--exit]|calibrate".into()),
     }
 }
 
@@ -295,7 +331,7 @@ pub(crate) fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((name, rest)) = args.split_first() else {
         eprintln!(
-            "usage: dzc doctor|pull|images|rmi|run|create|start|stop|kill|rm|ps|inspect|logs|exec|events|df|volume|engine|launch ..."
+            "usage: dzc doctor|pull|images|rmi|run|create|start|stop|kill|rm|ps|inspect|logs|exec|events|stats|df|clean|volume|engine|launch ..."
         );
         return ExitCode::from(64);
     };

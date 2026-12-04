@@ -10,11 +10,10 @@ pub mod agent;
 pub mod assets;
 #[cfg(unix)]
 pub mod build;
-#[cfg(unix)]
-pub mod client;
 pub mod config;
 #[cfg(unix)]
 pub mod control;
+pub mod daemonlog;
 #[cfg(unix)]
 pub mod docker;
 #[cfg(unix)]

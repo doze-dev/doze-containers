@@ -12,6 +12,7 @@ use doze_runspec::net::Cidr;
 use serde::Serialize;
 
 mod checks;
+pub mod doctor;
 pub mod foreign;
 
 pub use checks::{Check, Found, cgroup_controllers, checks, config_value, kernel_config, missing};

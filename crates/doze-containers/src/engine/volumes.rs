@@ -77,7 +77,7 @@ fn valid(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
-fn users<F: Fs>(inner: &Inner<F>, volume: &str) -> Vec<String> {
+pub(super) fn users<F: Fs>(inner: &Inner<F>, volume: &str) -> Vec<String> {
     let mounts = |c: &&crate::state::ContainerRecord| {
         c.request
             .mounts
