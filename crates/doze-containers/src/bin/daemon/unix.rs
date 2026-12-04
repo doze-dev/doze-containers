@@ -1,109 +1,23 @@
 //! The daemon itself (Unix only).
 
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
 use doze_containers::config::Config;
 use doze_containers::engine::Engine;
+
+mod args;
+mod checks;
+
+use args::{config, option};
+use checks::{check_assets, data_filesystem, preflight};
 use doze_containers::vmm::{Helper, Vmm};
 use doze_fs::fs::RealFs;
 
 /// Whether this daemon runs on a Linux host, with no VM.
 const HOSTED: bool = cfg!(target_os = "linux");
-
-fn option(args: &[String], name: &str) -> Option<String> {
-    args.iter()
-        .position(|a| a == name)
-        .and_then(|at| args.get(at + 1))
-        .cloned()
-}
-
-/// The three directories and the configuration over them: the VM's defaults on macOS, the host's on Linux.
-fn base_config(args: &[String]) -> Result<Config, String> {
-    let defaults = doze_containers::host::default_dirs();
-    let dir = |flag: &str, env: &str, default: &PathBuf| {
-        option(args, flag)
-            .or_else(|| std::env::var(env).ok())
-            .map(PathBuf::from)
-            .or_else(|| HOSTED.then(|| default.clone()))
-            .ok_or_else(|| format!("{flag} DIR (or ${env}) is needed"))
-    };
-    let (data, run, assets) = (
-        dir("--data", "DOZE_CONTAINERS_DATA", &defaults.0)?,
-        dir("--run", "DOZE_CONTAINERS_RUN", &defaults.1)?,
-        dir("--assets", "DOZE_CONTAINERS_ASSETS", &defaults.2)?,
-    );
-    Ok(if HOSTED {
-        Config::hosted(&data, &run, &assets)
-    } else {
-        Config::new(&data, &run, &assets)
-    })
-}
-
-fn config(args: &[String]) -> Result<Config, String> {
-    let mut config = base_config(args)?;
-    let number = |flag: &str| {
-        option(args, flag)
-            .map(|v| {
-                v.parse::<u64>()
-                    .map_err(|_| format!("{flag} takes a number"))
-            })
-            .transpose()
-    };
-    if let Some(mb) = number("--memory")? {
-        config.memory_mb = u32::try_from(mb).unwrap_or(config.memory_mb);
-    }
-    if let Some(cpus) = number("--cpus")? {
-        config.cpus = u32::try_from(cpus).unwrap_or(config.cpus);
-    }
-    if args.iter().any(|a| a == "--balloon-continuous") {
-        config.balloon_continuous = true;
-        config.reclaim_idle_ms = None;
-    }
-    if let Some(ms) = number("--heartbeat-ms")? {
-        config.heartbeat_ms = Some(ms).filter(|ms| *ms > 0);
-    }
-    if let Some(n) = number("--pull-workers")? {
-        config.pull_workers = usize::try_from(n).unwrap_or(4).max(1);
-    }
-    // The smallest layer converted while it downloads (the largest of a pull only); for measurements.
-    if let Some(mb) = number("--stream-min-mb")? {
-        config.stream_min_bytes = mb.saturating_mul(1 << 20);
-    }
-    if let Some(secs) = number("--warm-secs")? {
-        config.warm_ms = secs * 1000;
-    }
-    match option(args, "--idle-exit-secs").as_deref() {
-        Some("never") => config.idle_exit_ms = None,
-        Some(_) => config.idle_exit_ms = number("--idle-exit-secs")?.map(|s| s * 1000),
-        None => {}
-    }
-    config.net = !args.iter().any(|a| a == "--no-net");
-    match option(args, "--reclaim-idle-secs").as_deref() {
-        Some("never") => config.reclaim_idle_ms = None,
-        Some(_) => config.reclaim_idle_ms = number("--reclaim-idle-secs")?.map(|s| s * 1000),
-        None => {}
-    }
-    match option(args, "--sleep-heavy-secs").as_deref() {
-        Some("never") => config.sleep_heavy_ms = None,
-        None => {}
-        Some(_) => config.sleep_heavy_ms = number("--sleep-heavy-secs")?.map(|s| s * 1000),
-    }
-    if let Some(ms) = number("--waking-page-ms")? {
-        config.waking_page_ms = ms;
-    }
-    match option(args, "--registry-port").as_deref() {
-        Some("off") => config.registry_port = None,
-        Some(_) => {
-            config.registry_port = number("--registry-port")?.and_then(|p| u16::try_from(p).ok())
-        }
-        None => {}
-    }
-    Ok(config)
-}
 
 fn listeners(
     config: &Config,
@@ -137,87 +51,6 @@ fn group_id(name: &str) -> Result<u32, String> {
             (parts.next() == Some(name)).then(|| parts.nth(1)?.parse().ok())?
         })
         .ok_or_else(|| format!("--socket-group {name}: no such group"))
-}
-
-/// On a Linux host: refuses a host that lacks what the engine needs (naming each), and finds how the kernel
-/// mounts layer files, by doing it. Says both on standard error, and keeps them in `RUN/host.json` for
-/// `dzc doctor`.
-fn preflight(config: &Config) -> Result<Option<&'static str>, String> {
-    use doze_containers::host;
-    // What this boot of this kernel was found to have is known already: a daemon started by a connection (systemd
-    // activation, after every idle exit) does not read the kernel's configuration and module lists and mount a
-    // probe again (about 9 ms of each start, measured 1 Dec). A new boot, or another kernel, looks again.
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
-    let known: Option<serde_json::Value> = std::fs::read(config.run.join("host.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok());
-    if let Some(known) = known.filter(|k| {
-        !boot.is_empty()
-            && k.get("boot_id").and_then(serde_json::Value::as_str) == Some(boot.trim())
-            && k.get("kernel").and_then(serde_json::Value::as_str) == Some(&host::kernel_release())
-    }) {
-        return Ok(
-            match known
-                .get("layer_mounts")
-                .and_then(serde_json::Value::as_str)
-            {
-                Some("file") => Some("file"),
-                Some("loop") => Some("loop"),
-                _ => None,
-            },
-        );
-    }
-    let checks = host::checks();
-    let missing = host::missing(&checks);
-    if !missing.is_empty() {
-        let names: Vec<String> = missing
-            .iter()
-            .map(|c| format!("{} ({})", c.name, c.detail))
-            .collect();
-        return Err(format!(
-            "this host cannot run Doze Containers; it lacks: {}. `dzc doctor` says more",
-            names.join("; ")
-        ));
-    }
-    // On the data directory's file system, where the layers are: a file-backed mount needs a file system that
-    // reads pages (ext4, xfs, btrfs); tmpfs (where RUN is) is refused with the same ENOTBLK as an old kernel.
-    let probed = host::probe_layer_mounts(&config.data.join("probe"));
-    let layers = match &probed {
-        Ok("file") => "file-backed EROFS (the kernel mounts layer files directly)",
-        Ok(_) => "EROFS through loop devices (this kernel cannot mount EROFS from a file)",
-        Err(why) => why.as_str(),
-    };
-    eprintln!(
-        "doze-containersd: Linux host, kernel {}, {}; layers: {layers}",
-        host::kernel_release(),
-        host::os_name()
-    );
-    let report = serde_json::json!({
-        "kernel": host::kernel_release(),
-        "os": host::os_name(),
-        "layer_mounts": probed.as_ref().ok(),
-        "layer_mounts_detail": layers,
-        "boot_id": boot.trim(),
-        "checked_ms": doze_containers::util::now_ms(),
-    });
-    let _ = std::fs::write(config.run.join("host.json"), report.to_string());
-    match probed {
-        Ok(method) => Ok(Some(method)),
-        Err(why) if why.contains("no EROFS") => {
-            Err(format!("this host cannot run Doze Containers: {why}"))
-        }
-        // Not told: the agent tries a file first and falls back to a loop device by the kernel's answer.
-        Err(_) => Ok(None),
-    }
-}
-
-/// The assets against their manifest (`doze_containers::assets`): a refusal stops the start, a warning is said.
-fn check_assets(config: &Config) -> Result<(), String> {
-    let version = env!("CARGO_PKG_VERSION");
-    if let Some(warning) = doze_containers::assets::check(&config.assets, HOSTED, version)? {
-        eprintln!("doze-containersd: {warning}");
-    }
-    Ok(())
 }
 
 /// The engine's own registry, on loopback only. A port that is taken is said and is not fatal.
@@ -269,6 +102,7 @@ fn run(args: &[String]) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(25));
     }
     check_assets(&config)?;
+    data_filesystem(&config)?;
     let vmm: Arc<dyn Vmm> = if HOSTED {
         let method = preflight(&config)?;
         Arc::new(doze_containers::hostagent::HostAgent::new(&config, method))
@@ -301,6 +135,17 @@ fn run(args: &[String]) -> Result<(), String> {
         signal_hook::flag::register(signal, Arc::clone(&asked_to_stop))
             .map_err(|e| e.to_string())?;
     }
+    until_the_end(&engine, &config, inherit, &asked_to_stop);
+    Ok(())
+}
+
+/// Serves until a signal, `engine.stop` with `exit`, or the idle exit; then leaves a warm VM its deadline.
+fn until_the_end(
+    engine: &Arc<Engine<RealFs>>,
+    config: &Config,
+    inherit: bool,
+    asked_to_stop: &std::sync::atomic::AtomicBool,
+) {
     loop {
         std::thread::sleep(Duration::from_millis(100));
         if asked_to_stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -309,7 +154,24 @@ fn run(args: &[String]) -> Result<(), String> {
                 let _ = std::fs::remove_file(config.docker_socket());
             }
             engine.hand_over();
-            return Ok(());
+            return;
+        }
+        if engine.exit_asked() {
+            // `engine.stop` with `exit` (`doze containers stop`): the VM is stopped; the names go, the client that
+            // asked has its answer, and whoever else is connected (an app's event stream) is not waited for long.
+            if !inherit {
+                let _ = std::fs::remove_file(config.control_socket());
+                let _ = std::fs::remove_file(config.docker_socket());
+            }
+            for _ in 0..40 {
+                if !engine.in_use() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            engine.hand_over();
+            eprintln!("doze-containersd: stopped by engine.stop, exiting");
+            return;
         }
         if engine.may_exit() {
             // The names go first, so that whoever comes next finds nothing and starts a daemon of its own; then
@@ -323,13 +185,70 @@ fn run(args: &[String]) -> Result<(), String> {
                 std::thread::sleep(Duration::from_millis(50));
             }
             engine.hand_over();
-            return Ok(());
+            return;
         }
+    }
+}
+
+/// `--doctor [--json]`: the host's checks as JSON on standard output (`host::doctor`); exit 0 when every required
+/// one passes, 1 otherwise. Starts nothing.
+fn doctor(args: &[String]) -> ExitCode {
+    match config(args) {
+        Ok(config) => {
+            let report = doze_containers::host::doctor::report(&config);
+            println!("{report}");
+            if report.get("ok") == Some(&serde_json::Value::Bool(true)) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(why) => {
+            eprintln!("doze-containersd: {why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// The daemon's standard error becomes its log (`--log`, or the home's), before anything is said.
+fn start_log(args: &[String]) {
+    let Some(path) = args::log_file(args) else {
+        return;
+    };
+    let started = args::log_bytes(args)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| doze_containers::daemonlog::start(&path, bytes));
+    match started {
+        Ok(()) => {}
+        Err(e) => eprintln!(
+            "doze-containersd: the log {} cannot be kept ({e}); this standard error is",
+            path.display()
+        ),
     }
 }
 
 pub(crate) fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--doctor") {
+        return doctor(&args);
+    }
+    start_log(&args);
+    eprintln!(
+        "doze-containersd {}: starting, pid {}",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id()
+    );
+    if let Some(home) = args::home_dirs(&args).filter(|d| d.run_fell_back)
+        && option(&args, "--run").is_none()
+        && std::env::var_os("DOZE_CONTAINERS_RUN").is_none()
+    {
+        eprintln!(
+            "doze-containersd: the run directory is {}: the one under the home would make a socket path longer \
+             than {} bytes",
+            home.run.display(),
+            doze_containers_client::dirs::MAX_SOCKET_PATH
+        );
+    }
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {

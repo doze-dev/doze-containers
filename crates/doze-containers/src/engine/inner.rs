@@ -159,6 +159,10 @@ pub(crate) struct Inner<F: Fs> {
     pub hosted: bool,
     /// The listeners on the Mac of each container's published ports.
     pub listeners: HashMap<String, Vec<listen::Bound>>,
+    /// When the VM last became awake or asleep, as this daemon saw it (milliseconds since the epoch).
+    pub vm_since_ms: Option<u64>,
+    /// `engine.stop` with `exit` was done: the daemon exits now ([`Engine::exit_asked`]).
+    pub exit_asked: bool,
 }
 
 impl<F: Fs> Inner<F> {
@@ -207,6 +211,8 @@ impl<F: Fs> Inner<F> {
             policy_sent: None,
             uplink: None,
             listeners: HashMap::new(),
+            vm_since_ms: None,
+            exit_asked: false,
         }
     }
 }

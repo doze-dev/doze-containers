@@ -32,6 +32,9 @@ impl<F: Fs> Engine<F> {
             started_ms: record.started_ms,
             request: record.request.clone(),
             sleep: record.sleep,
+            slept_at_ms: record.slept_ms.filter(|_| record.asleep),
+            last_memory_bytes: record.last_memory_bytes,
+            wakes: record.wakes,
         }
     }
 
@@ -67,6 +70,17 @@ impl<F: Fs> Engine<F> {
             doze_containers_proto::guest::Answer::Stats(all) => {
                 all.into_iter().find(|s| s.container == id)
             }
+            _ => None,
+        }
+    }
+
+    /// What every running container uses, asked of the agent in one request; `None` while the VM sleeps (nothing
+    /// is woken, and nothing is asked). Asking is not a use: it moves no idle clock.
+    #[must_use]
+    pub fn stats_all(&self) -> Option<Vec<doze_containers_proto::guest::ContainerStats>> {
+        let agent = self.lock().agent.clone()?;
+        match agent.call(doze_containers_proto::guest::Op::Stats).ok()? {
+            doze_containers_proto::guest::Answer::Stats(all) => Some(all),
             _ => None,
         }
     }

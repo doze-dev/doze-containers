@@ -22,6 +22,9 @@ tls = ["dep:ureq", "dep:rustls", "dep:rustls-native-certs"]
 doze-oci = { path = "../doze-oci" }
 doze-runspec = { path = "../doze-runspec" }
 doze-containers-proto = { path = "../doze-containers-proto" }
+# The light client: `dzc` speaks to the daemon through it, so the engine's own runs exercise what Doze links; and
+# the directories under Doze's home, computed the same way on both sides.
+doze-containers-client = { path = "../doze-containers-client" }
 doze-containers-policy = { path = "../doze-containers-policy" }
 doze-dockerapi = { path = "../doze-dockerapi" }
 # The registry the daemon serves on loopback, over the engine's own blob store.
@@ -38,8 +41,9 @@ signal-hook = { version = "0.3", default-features = false }
 # IPv6 listeners of published ports set IPV6_V6ONLY, which std cannot (in the lock already, through tokio).
 socket2 = "0.6"
 # The VMM helper hands vsock connections over as descriptors (SCM_RIGHTS), which std cannot receive (in the
-# lock already, through doze-guest).
-rustix = { version = "1.1.6", default-features = false, features = ["std", "net", "event", "mount", "pipe"] }
+# lock already, through doze-guest). `stdio`: the daemon's standard error made its log's pipe (`daemonlog`); `fs`:
+# `statfs` of the data directory (APFS on macOS). Both are features doze-os already turns on.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "net", "event", "mount", "pipe", "stdio", "fs"] }
 # `/proc/config.gz` for `dzc doctor` (in the lock already, through doze-oci).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # FSEvents on the directories containers bind, told to the guest as `file-events` (in the lock already).

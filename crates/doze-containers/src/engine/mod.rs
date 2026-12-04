@@ -8,6 +8,7 @@
 pub(crate) mod balloon;
 pub use commit::CommitSpec;
 mod binds;
+mod clean;
 mod commit;
 mod convert;
 mod create;

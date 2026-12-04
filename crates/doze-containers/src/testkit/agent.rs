@@ -234,7 +234,24 @@ impl Agent for FakeAgent {
                     None => Err(Fault::new(ErrorCode::Host, "connection refused")),
                 }
             }
-            Op::Stats => Ok(Answer::Stats(Vec::new())),
+            // Each running container: 7 MiB, and a millisecond of CPU more at each asking.
+            Op::Stats => {
+                state.stats_asked += 1;
+                let asked = state.stats_asked;
+                Ok(Answer::Stats(
+                    state
+                        .held
+                        .iter()
+                        .filter(|(_, h)| matches!(h.state, Some(ContainerState::Running)))
+                        .map(|(id, _)| doze_containers_proto::guest::ContainerStats {
+                            container: id.clone(),
+                            memory_bytes: 7 << 20,
+                            cpu_usec: asked * 1000,
+                            pids: 1,
+                        })
+                        .collect(),
+                ))
+            }
             Op::Changes { .. } => Ok(Answer::Changes(
                 state
                     .writable

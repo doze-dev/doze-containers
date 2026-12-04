@@ -1,0 +1,200 @@
+//! What Doze asks of the engine (integration plan W2): `engine.stop` refusing while containers run, and with
+//! `exit`; the `stats` stream, which is not a use; the sleep fields `doze top` reads; `disk.reclaim`.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use doze_containers_client::Client;
+use doze_containers_proto::ErrorCode;
+use doze_containers_proto::control::{ContainerPhase, Sleep};
+use doze_fs::sim::SimFs;
+use doze_runspec::RestartPolicy;
+
+use super::life::{made, up};
+use crate::engine::{CreateSpec, Engine};
+use crate::testkit::{IMAGE, eventually};
+
+/// The engine's sockets served on a real Unix socket (the engine itself on the simulated disk).
+fn listening(engine: &Arc<Engine<SimFs>>, name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("dzw2-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("engine.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let engine = Arc::clone(engine);
+    std::thread::spawn(move || crate::serve::accept(&engine, &listener));
+    path
+}
+
+#[test]
+fn engine_stop_refuses_while_containers_run_unless_forced_and_exit_is_asked_after() {
+    let (_fs, world, engine) = up();
+    let id = made(&engine, "web", RestartPolicy::No);
+    engine.start(&id).unwrap();
+    let since = engine.engine_view().since_ms.expect("the wake is dated");
+    let refused = engine.engine_stop(false, true).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert!(
+        refused.message.contains("1 container is running (web)"),
+        "{}",
+        refused.message
+    );
+    assert!(world.running().contains(&id), "nothing was stopped");
+    assert!(!engine.exit_asked(), "a refused stop asks no exit");
+    let view = engine.engine_stop(true, true).unwrap();
+    assert!(world.running().is_empty() && !world.state.lock().unwrap().vm_up);
+    assert!(engine.exit_asked());
+    assert!(
+        view.since_ms.is_some_and(|at| at >= since),
+        "the sleep is dated"
+    );
+    // With nothing running, no force is needed.
+    let (_fs, _world, engine) = up();
+    engine.engine_stop(false, false).unwrap();
+    assert!(!engine.exit_asked());
+}
+
+#[test]
+fn a_container_put_to_sleep_says_when_and_what_it_held_and_counts_its_wakes() {
+    let (_, world, engine) = up();
+    let spec = CreateSpec {
+        name: Some("svc".into()),
+        image: IMAGE.into(),
+        sleep: Sleep::After(0),
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    engine.start(&id).unwrap();
+    eventually("it is put to sleep", || {
+        engine.inspect(&id).unwrap().asleep && world.running().is_empty()
+    });
+    let view = engine.view(&engine.inspect(&id).unwrap());
+    assert_eq!(view.phase, ContainerPhase::Asleep);
+    assert!(view.slept_at_ms.is_some_and(|at| at > 0));
+    assert_eq!(
+        view.last_memory_bytes,
+        Some(7 << 20),
+        "the fake agent's 7 MiB"
+    );
+    assert_eq!(view.wakes, 0);
+    engine.rouse(&id).unwrap();
+    let view = engine.view(&engine.inspect(&id).unwrap());
+    assert_eq!(view.wakes, 1);
+    assert_eq!(view.slept_at_ms, None, "awake: no time asleep");
+    assert_eq!(
+        view.last_memory_bytes,
+        Some(7 << 20),
+        "kept for the next time it sleeps"
+    );
+}
+
+#[test]
+fn disk_reclaim_says_exactly_what_goes_and_a_dry_run_removes_nothing() {
+    let (_, _world, engine) = up();
+    let id = made(&engine, "keeps", RestartPolicy::No);
+    engine
+        .volume_create(Some("spare".into()), Default::default(), Default::default())
+        .unwrap();
+    let nothing = engine.reclaim_disk(true, false).unwrap();
+    assert!(
+        nothing.images.is_empty(),
+        "a container uses the image: {nothing:?}"
+    );
+    assert!(nothing.volumes.is_empty(), "volumes only when asked");
+    engine.remove(&id, false, false).unwrap();
+    let held = engine.images()[0].bytes();
+    let would = engine.reclaim_disk(true, true).unwrap();
+    assert!(would.dry_run);
+    assert_eq!(would.images.len(), 1);
+    assert_eq!(
+        would.images[0].bytes, held,
+        "its layers, which nothing else holds"
+    );
+    assert_eq!(would.images[0].references.len(), 1);
+    assert_eq!(would.volumes.len(), 1);
+    assert_eq!(would.volumes[0].name, "spare");
+    assert_eq!(would.bytes, held);
+    assert_eq!(engine.images().len(), 1, "a dry run removes nothing");
+    let went = engine.reclaim_disk(false, true).unwrap();
+    assert_eq!(
+        (went.images.clone(), went.volumes.clone()),
+        (would.images, would.volumes)
+    );
+    assert!(!went.dry_run);
+    assert!(engine.images().is_empty());
+    assert!(engine.volumes().is_empty());
+    assert_eq!(engine.disk().images_bytes, 0, "the layers went with it");
+}
+
+#[test]
+fn a_stats_stream_sends_nothing_while_asleep_samples_when_awake_and_keeps_nothing_up() {
+    let (_, world, engine) = up();
+    let path = listening(&engine, "stats");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut client = Client::connect(&path).unwrap();
+        let _ = client.stats(Some(250), |at_ms, view| tx.send((at_ms, view)).is_ok());
+    });
+    eventually("the stream's connection does not hold the daemon", || {
+        engine.may_exit()
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_millis(700)).is_err(),
+        "the VM sleeps: nothing is sent"
+    );
+    assert_eq!(
+        world.state.lock().unwrap().stats_asked,
+        0,
+        "and nothing asked"
+    );
+    assert!(!world.state.lock().unwrap().vm_up, "nor woken");
+    let id = made(&engine, "busy", RestartPolicy::No);
+    engine.start(&id).unwrap();
+    let (first, second) = (
+        rx.recv_timeout(Duration::from_secs(10)).unwrap().1,
+        rx.recv_timeout(Duration::from_secs(10)).unwrap().1,
+    );
+    assert_eq!(first.containers[0].id, id);
+    assert_eq!(first.containers[0].memory_bytes, 7 << 20);
+    assert_eq!(
+        first.containers[0].cpu_percent, None,
+        "no sample before the first"
+    );
+    assert!(second.containers[0].cpu_percent.is_some());
+    world.exit(&id, 0);
+    eventually("it ended and the daemon may go, the stream open", || {
+        engine.may_exit()
+    });
+}
+
+#[test]
+fn a_connection_that_ends_with_a_stats_stream_open_gives_back_exactly_its_hold() {
+    let (_, _world, engine) = up();
+    let path = listening(&engine, "ends");
+    for _ in 0..3 {
+        let mut stream = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        stream
+            .write_all(b"{\"hello\":{\"proto\":1,\"client\":\"test\"}}\n{\"id\":1,\"op\":\"stats\",\"interval_ms\":250}\n")
+            .unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim_end(), r#"{"id":1,"ok":{"done":{}}}"#);
+        drop(reader);
+        drop(stream);
+    }
+    eventually(
+        "nothing is held once the connections and their streams end",
+        || !engine.in_use(),
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(
+        !engine.in_use(),
+        "and nothing is taken again when the streams end"
+    );
+}

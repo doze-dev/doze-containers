@@ -78,6 +78,7 @@ impl<F: Fs> Engine<F> {
             Ok(agent) => {
                 let _ = inner.vm.started(now_ms());
                 inner.agent = Some(Arc::clone(agent));
+                inner.vm_since_ms = Some(now_ms());
                 self.woke(&mut inner, began);
                 if self.config.reclaim_idle_ms.is_some() {
                     self.load_check();
@@ -314,6 +315,7 @@ impl<F: Fs> Engine<F> {
             self.net_reset(&mut inner);
             inner.problem = Some(fault(ErrorCode::WakeFailed, "the VM stopped unexpectedly"));
             let _ = inner.vm.stopped(now_ms());
+            inner.vm_since_ms = Some(now_ms());
             let running = |c: &&crate::state::ContainerRecord| {
                 matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep
             };

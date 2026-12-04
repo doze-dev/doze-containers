@@ -5,7 +5,7 @@ use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 use std::thread::JoinHandle;
 
-use doze_containers::client::Client;
+use doze_containers_client::Client;
 use doze_containers_proto::StreamTicket;
 use doze_containers_proto::control::Op;
 

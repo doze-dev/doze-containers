@@ -94,6 +94,7 @@ impl<F: Fs> Engine<F> {
         let again = {
             let mut inner = self.lock();
             let again = inner.vm.stopped(now_ms());
+            inner.vm_since_ms = Some(now_ms());
             self.emit(&mut inner, What::Engine, None);
             again
         };

@@ -311,7 +311,7 @@ impl<F: Fs> Engine<F> {
 
     /// After images left the store: what only they used goes, and so do the build cache's entries for them (all
     /// of its entries, with `whole_cache`).
-    fn deleted(
+    pub(super) fn deleted(
         &self,
         inner: &mut Inner<F>,
         gone: &[ImageRecord],
@@ -338,7 +338,7 @@ impl<F: Fs> Engine<F> {
         Ok(())
     }
 
-    fn announce(&self, inner: &mut Inner<F>, action: &str, what: &str) {
+    pub(super) fn announce(&self, inner: &mut Inner<F>, action: &str, what: &str) {
         let attributes = BTreeMap::from([("name".to_owned(), what.to_owned())]);
         let docker = DockerEvent {
             kind: "image".into(),

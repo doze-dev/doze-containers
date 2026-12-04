@@ -7,6 +7,7 @@
     clippy::indexing_slicing
 )]
 
+mod doze;
 mod framed;
 mod http;
 mod images;

@@ -1,6 +1,6 @@
 //! The commands that make and run containers: `pull`, `create`, `run` and `exec`.
 
-use doze_containers::client::Client;
+use doze_containers_client::Client;
 use doze_containers_proto::control::{
     Answer, ContainerPhase, ContainerView, Create, EventKind, Exec, Op, PullProgress, Sleep,
 };

@@ -8,7 +8,14 @@ working notes it was built from are in [notes/HISTORY.md](notes/HISTORY.md) and
 data directory (`--data`).
 
 The engine is standalone. Nothing outside the containers crates depends on it, and it is not wired into the doze
-CLI, the doze daemon, the app or doze-aws. No Docker engine, containerd or runc is involved.
+CLI, the doze daemon, the app or doze-aws yet (they will link `doze-containers-client`, never the engine). No Docker
+engine, containerd or runc is involved.
+
+**Directories.** `--data`, `--run`, `--assets` (or `DOZE_CONTAINERS_*`), else on macOS under Doze's home (`--home`
+or `DOZE_HOME`): DATA `<home>/containers/data` (it must be on APFS: the data disk is a sparse file; checked at
+start), RUN `<home>/containers/run`, or `$TMPDIR/doze-containers-<hash of home>` when a socket there would pass 103
+bytes, the assets beside the daemon, the log `<home>/containers/logs/engine.log`
+(`doze_containers_client::dirs`, which the CLI uses too). A Linux engine keeps the system's paths.
 
 ## Processes
 
@@ -17,7 +24,7 @@ CLI, the doze daemon, the app or doze-aws. No Docker engine, containerd or runc 
 | `doze-containersd` | The engine. State, blob store, image pulls and conversion, logs, timers, the sleep and wake policy, the control protocol and the Docker Engine API. Threads and blocking I/O, no async runtime | Started by the first client (`dzc`) or by socket activation (`--inherit` takes the listening socket on standard input). Exits after 30 s idle (`--idle-exit-secs`), but stays while any port is published |
 | `doze-vmm` (macOS only) | A Swift helper that owns one VM through Virtualization.framework (`vmm/vmm.swift`). Holds `RUN/vmm.lock` while it lives | Outlives the daemon. A daemon that exits hands it the VM's sleep deadline; at the deadline the helper asks the agent to shut down. A daemon that starts finds it by its lock and takes the VM over |
 | `doze-guest` | The agent and the container runtime: PID 1 in the VM, or `doze-guest --host` as the daemon's root child on a Linux host. Namespaces, cgroup v2, overlayfs over EROFS, seccomp, the device filter, networking, volumes, exec, file copy. All `unsafe` is in `doze-guest/src/sys/` | As long as the VM, or until the engine stops it on a host |
-| `dzc` | The test client for the control protocol (`src/bin/dzc/`). `dzc launch -- docker ...` starts the daemon and sets `DOCKER_HOST`. Not to be shipped | One command |
+| `dzc` | The test client for the control protocol (`src/bin/dzc/`), on the light client crate `doze-containers-client` that Doze links. `dzc launch -- docker ...` starts the daemon and sets `DOCKER_HOST`. Not to be shipped | One command |
 
 The daemon's modules:
 
@@ -31,7 +38,9 @@ The daemon's modules:
 | `agent.rs`, `vmm.rs` | Clients of the guest protocol (trait `Agent`) and of the helper (trait `Vmm`) |
 | `handover.rs` | The pool of vsock connections the helper hands over |
 | `hostagent.rs`, `host.rs` | The `Vmm` of a Linux host: the agent as a child process, the host's checks and `dzc doctor` |
-| `registry.rs`, `transport.rs` | `doze-registry` served on `127.0.0.1:5050`; HTTPS to registries (`ureq`, `rustls`) |
+| `registry.rs`, `transport.rs` | `doze-registry` served on loopback with `--registry-port N` (off by default: 5050, its old port, is pgAdmin's default); HTTPS to registries (`ureq`, `rustls`) |
+| `daemonlog.rs` | The daemon's own log (`--log FILE`): its standard error through a pipe, each line stamped, in FILE and FILE.1 |
+| `host/doctor.rs` | `--doctor --json`: the host's checks as one document (Linux: the kernel's; macOS: virtualization, DATA on APFS), the asset set, the socket's path |
 | `logs.rs`, `logs/` | Containers' output on the host |
 
 ## Protocols
@@ -43,12 +52,19 @@ serves both and tells them apart by a connection's first byte: `{` is the contro
 One activated socket is then enough for launchd or systemd.
 
 **The control protocol** (`doze-containers-proto`, `control.rs`, `CONTROL_PROTO = 1`) is newline-delimited JSON.
-Each side sends a `Hello {proto, peer, version, stream}`; then `Request {id, op}` and `Frame {id, ok|err|event|end}`,
+Each side sends `{"hello":{"proto","client","version","stream"}}`, the stack daemon's shape (the two protocols stay
+separate); then `Request {id, op}` and `Frame {id, ok|err|event|end}`,
 multiplexed by id, with `cancel` to end a stream. A process's bytes (logs, attach, exec) use a second connection
-opened with a one-time `StreamTicket`. The ops: `engine.status` (never wakes the VM), `engine.wake`, `engine.stop`,
-`events {since}` (resumable by sequence number, never wakes), `image.pull|list|remove`,
-`container.create|start|stop|signal|remove|list|inspect|logs|exec|attach`, `stream.resize`,
-`volume.create|list|remove`, `disk.usage`. Events include `Wake {cause, took_ms, stages}` and `NeedsYou`.
+opened with a one-time `StreamTicket`. The ops: `engine.status` (never wakes the VM), `engine.wake`,
+`engine.stop {force, exit}` (refused while containers run unless `force`; with `exit` the daemon exits after),
+`events {since}` (resumable by sequence number, never wakes), `stats {interval_ms}` (a sample of every running
+container while the VM is awake, nothing while it sleeps; not a use: a connection with one open does not keep the
+daemon), `image.pull|list|remove`, `container.create|start|stop|signal|remove|list|inspect|logs|exec|attach`,
+`stream.resize`, `volume.create|list|remove`, `disk.usage`, `disk.reclaim {dry_run, volumes}` (every unused image,
+and unused volumes when asked; answers exactly what went). Events include `Wake {cause, took_ms, stages}` and
+`NeedsYou`. A container's view carries when it went to sleep, its memory just before, and its wakes (for `doze top`).
+Doze links the light client `doze-containers-client` (the types, a blocking client, `dirs`), never the engine; its
+image types come from `doze-oci` without its `store` feature (no hashing, decompression or file seam).
 
 **The Docker Engine API** is served by our own HTTP/1.1 server (`docker/http.rs`) over `doze-dockerapi`'s routes
 (API 1.54). A hijacked connection (`attach`, `exec`, `Upgrade: tcp`) is handed over whole. JSON bodies are read
@@ -213,7 +229,7 @@ listen. The agent tries the connect again after 2 ms, then 4, 8, up to 100 ms be
 | Warm window: an idle VM stays up this long after its last container | 30 min (`--warm-secs`) |
 | A heavy idle VM sleeps: one that holds more than a fresh VM plus 128 MB | after 60 s (`--sleep-heavy-secs N\|never`) |
 | macOS memory pressure | warn shortens the window to a quarter; critical sleeps now |
-| `engine.stop` | stops every container, marked stopped by the user, then the VM |
+| `engine.stop` | the VM; refused while containers run unless `force`, which stops every container first, marked stopped by the user |
 
 **Sleep is a shutdown.** The agent ends, the VM stops, and the next start is a cold boot. The VM is not saved to
 disk: a restored VM holds the guest's whole memory (see decision 0009).

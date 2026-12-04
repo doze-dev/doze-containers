@@ -1,10 +1,13 @@
 //! Each op of the control protocol, mapped onto the engine.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use doze_containers_proto::control::{Answer, FrameBody, Op, PullProgress};
+use doze_containers_proto::control::{
+    Answer, ContainerStatsView, Event, EventKind, FrameBody, Op, PullProgress, StatsView,
+};
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
@@ -98,7 +101,10 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
 fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
     Ok(match op {
         Op::EngineWake => Answer::Engine(engine.wake()?),
-        Op::EngineStop => Answer::Engine(engine.stop_engine()?),
+        Op::EngineStop { force, exit } => Answer::Engine(engine.engine_stop(force, exit)?),
+        Op::DiskReclaim { dry_run, volumes } => {
+            Answer::Reclaimed(engine.reclaim_disk(dry_run, volumes)?)
+        }
         Op::ImageRemove { image } => engine.remove_image(&image, false).map(|_| done())?,
         Op::ContainerStart { container } => {
             let id = engine.resolve(&container)?;
@@ -166,6 +172,67 @@ fn progress_of(event: PullEvent) -> PullProgress {
             done_bytes: bytes,
         },
     }
+}
+
+/// `stats`: a sample of every running container each `interval_ms` while the VM is awake; while it sleeps, nothing
+/// is asked and nothing is sent. CPU percent is from this stream's own previous sample of each container.
+pub(super) fn stats<F: Fs>(
+    engine: &Arc<Engine<F>>,
+    out: &Out,
+    id: u64,
+    interval_ms: Option<u32>,
+    cancelled: &AtomicBool,
+) {
+    let every = Duration::from_millis(u64::from(interval_ms.unwrap_or(1000).max(250)));
+    out.frame(id, FrameBody::Ok(done()));
+    let mut before: HashMap<String, (u64, std::time::Instant)> = HashMap::new();
+    let mut seq = 0;
+    'stream: while !cancelled.load(Ordering::Relaxed) {
+        // The wait, looked at often enough that a cancel ends the stream within 100 ms.
+        let until = std::time::Instant::now() + every;
+        while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+            if cancelled.load(Ordering::Relaxed) {
+                break 'stream;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(100)));
+        }
+        let Some(mut all) = engine.stats_all() else {
+            before.clear();
+            continue;
+        };
+        all.sort_by(|a, b| a.container.cmp(&b.container));
+        let now = std::time::Instant::now();
+        let containers = all
+            .into_iter()
+            .map(|s| {
+                let cpu_percent = before.get(&s.container).and_then(|(usec, at)| {
+                    let wall = now.duration_since(*at).as_micros();
+                    let used = s.cpu_usec.checked_sub(*usec)?;
+                    #[allow(clippy::cast_precision_loss)] // WHY: a percentage for a person
+                    (wall > 0).then(|| used as f64 * 100.0 / wall as f64)
+                });
+                before.insert(s.container.clone(), (s.cpu_usec, now));
+                ContainerStatsView {
+                    id: s.container,
+                    memory_bytes: s.memory_bytes,
+                    cpu_usec: s.cpu_usec,
+                    cpu_percent,
+                    pids: s.pids,
+                }
+            })
+            .collect::<Vec<_>>();
+        before.retain(|id, _| containers.iter().any(|c| c.id == *id));
+        seq += 1;
+        let event = Event {
+            seq,
+            at_ms: crate::util::now_ms(),
+            kind: EventKind::Stats(StatsView { containers }),
+        };
+        if !out.frame(id, FrameBody::Event(event)) {
+            return;
+        }
+    }
+    out.frame(id, FrameBody::End {});
 }
 
 /// Ops that may take time or are streams: on a thread of their own.

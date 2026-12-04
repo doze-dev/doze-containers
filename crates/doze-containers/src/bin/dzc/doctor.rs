@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use doze_containers::client::Client;
 use doze_containers::host::{self, Found};
+use doze_containers_client::Client;
 use doze_containers_proto::control::{Answer, Op};
 use serde_json::{Value, json};
 

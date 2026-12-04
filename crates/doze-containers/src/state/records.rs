@@ -155,6 +155,20 @@ pub struct ContainerRecord {
     /// happens to the image (the guest has them mounted).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layer_files: Vec<String>,
+    /// When the sleep policy last put it to sleep (milliseconds since the epoch); cleared when it wakes or stops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slept_ms: Option<u64>,
+    /// Its memory just before it last went to sleep, as the agent measured it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_memory_bytes: Option<u64>,
+    /// Wakes from sleep since it was created.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wakes: u32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // WHY: serde's skip_serializing_if passes a reference
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// One volume. Its bytes are on the VM's data disk; this is what the agent does not keep.
