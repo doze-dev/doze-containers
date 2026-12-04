@@ -1,0 +1,5 @@
+# doze-containers: not restarted by needrestart after an upgrade. A restart would stop only the daemon
+# (KillMode=process) and leave running containers with the previous version's agent, which the new daemon then takes
+# over. The engine changes to the new programs when it is idle instead: the package's postinstall stops an engine with
+# no container, and one with containers exits by itself once they stop (docs/port/containers/PACKAGING.md §8).
+$nrconf{override_rc}{qr(^doze-containers\.service$)} = 0;

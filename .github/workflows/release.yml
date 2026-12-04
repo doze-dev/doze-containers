@@ -12,6 +12,10 @@
 # - Doze-<v>.dmg and Doze.app.zip: Doze.app with doze-app, doze and the Doze Containers engine inside, signed with the
 #   Developer ID and notarised (docs/port/containers/PACKAGING.md);
 # - doze_<v>_<arch>.deb/.rpm (the CLI) and, behind the `linux_app` gate, doze-app_<v>_<arch>.deb/.rpm (the app);
+# - the Doze Containers engine for Linux: doze-containers_<v>_linux_{amd64,arm64}.tar.gz (static programs, systemd
+#   units, install.sh, manifest.json; what `doze containers install` fetches on a script install) and the
+#   doze-containers deb and rpm made from the same tarball, which `doze` recommends
+#   (docs/port/containers/PACKAGING.md §8);
 # - checksums.txt over all of them (sha256sum's format, which install.sh reads);
 # - Formula/doze.rb and Casks/doze.rb for doze-dev/homebrew-tap, rendered; a real release opens a pull request there.
 #
@@ -306,15 +310,16 @@ jobs:
             dist/app/doze_*_darwin_arm64.tar.gz
           if-no-files-found: error
 
-  # deb and rpm for each Linux architecture: `doze` (the CLI) always; `doze-app` only with the Linux app gate on.
+  # deb and rpm for each Linux architecture: `doze` (the CLI) and `doze-containers` (the engine, from its tarball,
+  # built here natively) always; `doze-app` only with the Linux app gate on.
   linux-packages:
     needs: [plan, cli]
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04, arch: amd64, platform: linux_amd64 }
-          - { os: ubuntu-22.04-arm, arch: arm64, platform: linux_arm64 }
+          - { os: ubuntu-22.04, arch: amd64, platform: linux_amd64, machine: x86_64 }
+          - { os: ubuntu-22.04-arm, arch: arm64, platform: linux_arm64, machine: aarch64 }
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
@@ -344,13 +349,27 @@ jobs:
           install -m 0755 "dist/cli/doze-${{ matrix.platform }}" dist/stage/doze
           sed -e "s/\${VERSION}/$VERSION/g" -e "s/\${ARCH}/$ARCH/g" packaging/linux/nfpm-doze.yaml > dist/nfpm-doze.yaml
           for f in deb rpm; do nfpm package -f dist/nfpm-doze.yaml -p "$f" -t dist/pkg/; done
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-key: release-linux-${{ matrix.arch }}
+          # The engine's programs are static musl builds, linked by the toolchain's rust-lld.
+          target: ${{ matrix.machine }}-unknown-linux-musl
+      # The engine's Linux tarball, as `cargo xtask containers-assets --linux` makes it (no kernel: on Linux the engine
+      # runs on the host's). ring's C is compiled by clang, freestanding; llvm-ar archives it.
+      - name: The Doze Containers engine (doze-containers_<version>_<platform>.tar.gz)
+        run: |
+          if ! command -v clang > /dev/null || ! command -v llvm-ar > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang llvm
+          fi
+          cargo xtask containers-assets --only "" --linux ${{ matrix.machine }} --out dist/engine
+          cp "dist/engine/doze-containers-linux-${{ matrix.machine }}.tar.gz" "dist/pkg/doze-containers_${VERSION}_${{ matrix.platform }}.tar.gz"
+          tar -tzvf "dist/pkg/doze-containers_${VERSION}_${{ matrix.platform }}.tar.gz"
+      - name: The doze-containers package (from that tarball)
+        run: sh packaging/linux/doze-containers-pkg.sh "dist/pkg/doze-containers_${VERSION}_${{ matrix.platform }}.tar.gz" "$VERSION" "$ARCH" dist/pkg
       - name: The Linux app is gated off
         if: env.LINUX_APP != 'true'
         run: echo "::notice::doze-app's deb and rpm are not built (the Linux app gate is off; docs/port/core/RELEASE.md)."
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        if: env.LINUX_APP == 'true'
-        with:
-          cache-key: release-linux-app
       - name: doze-app for Linux (release-app)
         if: env.LINUX_APP == 'true'
         run: |
@@ -374,6 +393,41 @@ jobs:
           dpkg-deb --contents dist/pkg/doze_*.deb
           sudo dpkg -i dist/pkg/doze_*.deb
           /usr/bin/doze version | grep -q "^doze $VERSION " || { echo "::error::the installed doze does not say $VERSION"; exit 1; }
+          sudo dpkg -r doze
+      # The engine's package on this runner (Docker's own engine stays beside it, J16): installed, the socket enabled
+      # and listening with nothing running; a first connection starts the engine (reported: a runner's kernel may
+      # lack what the engine needs, which its doctor names); removed (the data stays), purged (data and group go).
+      - name: The doze-containers package installs, activates and goes away (deb, here)
+        run: |
+          fail() { echo "::error::doze-containers: $*"; exit 1; }
+          dpkg-deb --info dist/pkg/doze-containers_*.deb
+          dpkg-deb --contents dist/pkg/doze-containers_*.deb
+          sudo apt-get install -y "./$(ls dist/pkg/doze_*.deb)" "./$(ls dist/pkg/doze-containers_*.deb)"
+          dpkg-query -W -f='${Recommends}\n' doze | grep -qx doze-containers || fail "doze does not recommend doze-containers"
+          [ "$(systemctl is-enabled doze-containers.socket)" = enabled ] || fail "the socket is not enabled"
+          systemctl is-active --quiet doze-containers.socket || fail "the socket is not listening"
+          ! systemctl is-active --quiet doze-containers.service || fail "the engine runs before anything connected"
+          [ "$(stat -c '%a %G' /run/doze-containers/docker.sock)" = "660 doze-containers" ] || fail "the socket is not 660 and the group's"
+          getent group doze-containers || fail "no group doze-containers"
+          sudo /usr/libexec/doze-containers/doze-containersd --doctor --json || true
+          if sudo timeout 120 docker -H unix:///run/doze-containers/docker.sock run --rm public.ecr.aws/docker/library/alpine:3.20 echo ok; then
+            echo "a container ran through the activated socket"
+          else
+            echo "::warning::no container ran on this runner through doze-containers (its doctor above says why); the package checks go on"
+            sudo journalctl -u doze-containers.service --no-pager | tail -30
+          fi
+          sudo apt-get remove -y doze-containers
+          for f in /usr/libexec/doze-containers /usr/lib/systemd/system/doze-containers.socket /run/doze-containers; do
+            [ ! -e "$f" ] || fail "$f is left after remove"
+          done
+          ! systemctl is-enabled doze-containers.socket 2> /dev/null || fail "the socket is still enabled after remove"
+          ! pgrep -f 'doze-containers[d]( |$)' || fail "the engine still runs after remove"
+          getent group doze-containers > /dev/null || fail "remove took the group (only purge does)"
+          sudo apt-get purge -y doze-containers
+          ! getent group doze-containers || fail "the group is left after purge"
+          [ ! -e /var/lib/doze-containers ] || fail "/var/lib/doze-containers is left after purge"
+          state=$(dpkg-query -W -f='${db:Status-Abbrev}' doze-containers 2> /dev/null || true)
+          case "$state" in "" | un* | pn*) ;; *) fail "dpkg still has doze-containers after purge ($state)" ;; esac
           sudo dpkg -r doze
       - uses: actions/upload-artifact@v4
         with:

@@ -21,7 +21,8 @@
 //!   CLI-only tarball carry (containers_parts.rs; docs/port/containers/PACKAGING.md).
 //! - **linux** (`doze-containers-linux-<arch>.tar.gz`): static musl builds of `doze-containersd`, `dzc` and
 //!   `doze-guest`, with `assets/linux/` (install, uninstall, the systemd units) and a manifest of their own. ring's C
-//!   is compiled by `clang` freestanding; an LLVM `ar` must be on the PATH (or `LLVM_AR`).
+//!   is compiled by `clang` freestanding; an LLVM `ar` must be on the PATH (or `LLVM_AR`). `--only "" --linux ARCH`
+//!   builds the tarball alone (no kernel, no agent for the VM), as the release's `linux-packages` job does.
 //!
 //! Every set gets `manifest.json`: the engine's version, the source commit and whether the tree was clean, the
 //! guest protocol number, the kernel's inputs, and each file's size and sha256, written after the programs are
@@ -381,7 +382,13 @@ fn linux(arch: &str, jobs: &str, out: &Path, manifest: &Manifest) -> Result<(), 
         }
     );
     std::fs::write(stage.join("VERSION"), version).map_err(|e| e.to_string())?;
-    sh(Command::new("tar")
+    let mut tar = Command::new("tar");
+    // macOS's tar would also store extended attributes (com.apple.provenance) as headers that GNU tar warns about
+    // for every file it extracts; COPYFILE_DISABLE alone does not stop that.
+    if cfg!(target_os = "macos") {
+        tar.arg("--no-mac-metadata");
+    }
+    sh(tar
         .env("COPYFILE_DISABLE", "1")
         .arg("-C")
         .arg(&stage_root)
@@ -413,6 +420,10 @@ mod tests {
                 .parts,
             ["kernel", "agent", "helper", "daemon"]
         );
+        // The Linux tarball alone (release.yml's linux-packages): no part of the VM's set.
+        let linux_only = parse(&args(&["--only", "", "--linux", "aarch64"])).unwrap();
+        assert!(linux_only.parts.is_empty());
+        assert_eq!(linux_only.linux, ["aarch64"]);
         assert!(parse(&args(&["--only", "initrd"])).is_err());
         assert!(parse(&args(&["--linux", "riscv64"])).is_err());
     }

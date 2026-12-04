@@ -254,6 +254,15 @@ sizes measured in weight.md. The text below is the plan as written.
 
 ### W6. Linux activation and packages
 
+**Built 2026-12-04** ([PACKAGING.md](PACKAGING.md) §8-§9): the `doze-containers` deb and rpm (nfpm, from the release's
+engine tarball, which the release now carries too as `doze-containers_<v>_linux_<arch>.tar.gz`), `doze` recommending
+it, built and install-tested in `linux-packages`; the engine in **`/usr/libexec/doze-containers`**, not `/usr/lib`:
+Fedora's policy labels it `bin_t` itself, so no `semanage` and nothing lost at a relabel; data kept on remove, removed
+on purge (deb; rpm has none); upgrades switch programs only when the engine is idle (needrestart told not to restart
+it). Checked in Lima on Ubuntu 24.04 (`scenarios.sh` 31 of 31 on the package install) and Fedora 44 enforcing. The
+script path's `doze containers install` is written as an interface for W7 (§9), not built. The text below is the plan
+as written.
+
 - **Units:** the built ones (`crates/doze-containers/assets/linux/doze-containers.{socket,service}`, `--inherit`,
   `KillMode=process`), socket `/run/doze-containers/docker.sock` mode 0660, group `doze-containers`.
 - **Packages:** a `doze-containers` deb and rpm (nfpm, as `packaging/linux/nfpm-doze.yaml`): `/usr/lib/doze-containers/

@@ -1,0 +1,4 @@
+# The group whose members may use the Doze Containers engine's socket, /run/doze-containers/docker.sock
+# (systemd-sysusers(8); the doze-containers package's postinstall applies it, or runs groupadd where there is none).
+# Membership is as good as root on this machine, as the docker group's is.
+g doze-containers -

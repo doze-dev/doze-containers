@@ -1,8 +1,10 @@
-# Doze Containers: packaging (W4) and CI (W11)
+# Doze Containers: packaging (W4, W6) and CI (W11)
 
 Status: built on branch `containers-doze`, 2026-12-04. What the release puts where, how the engine is signed, why the
 manifest stays true after signing, what notarisation needs, the interface `doze containers install` (W5) uses to copy
-the engine out of an install, and what CI checks. The decisions behind it are the owner's of 2026-12-03/04
+the engine out of an install, and what CI checks; for Linux (W6, §8-§9) the `doze-containers` deb and rpm, the
+release's Linux tarballs, and the interface `doze containers install` uses on a script install. The decisions
+behind it are the owner's of 2026-12-03/04
 ([INTEGRATION-PLAN.md](INTEGRATION-PLAN.md) §0 and §6: bundled, D3, D5). Sizes are in
 [weight.md](../weight.md), "Doze Containers: the engine's lines". **(inferred)** marks what was not run.
 
@@ -49,7 +51,7 @@ it is the one signed inside Doze.app (identifier `dev.doze.cli`, hardened runtim
 - **Cask**: `uninstall launchctl:` adds `dev.doze.containers`; `zap` adds `~/.doze/containers` and the agent's plist.
   Running `doze containers uninstall` from the cask's `uninstall` waits for that command (W5).
 
-Linux tarballs and packages are W6.
+Linux tarballs and packages: §8.
 
 ## 2. Building it
 
@@ -177,3 +179,157 @@ the notarised dry run (§5) and the Linux host's engine life tests (W6).
   printed `ok` (the VM booted from the bundle's helper), and `docker run -d -p 127.0.0.1:18089:80 nginx:alpine`
   answered on the published port.
 - `engine-smoke.sh` on the bundle: ping, version, 7,904 KB resident with the VM asleep, idle exit.
+
+## 8. Linux (W6): the engine's tarball and packages
+
+The owner's decisions (integration plan §0 and §6, D4): on Linux the engine is a root system service started by its
+socket, for the members of a `doze-containers` group (as Kiri does; rootless later); a `doze-containers` package that
+the `doze` package recommends; and for script installs, `doze containers install` fetching the matching tarball (§9).
+
+### What the release carries
+
+| File | What |
+|---|---|
+| `doze-containers_<v>_linux_{amd64,arm64}.tar.gz` | `cargo xtask containers-assets --only "" --linux <x86_64\|aarch64>`'s tarball, renamed: `doze-containers/` with `doze-containersd`, `doze-guest`, `dzc` (static musl), `manifest.json`, `VERSION`, `install.sh`, `uninstall.sh` and the two systemd units. What a script install fetches (§9) |
+| `doze-containers_<v>_{amd64,arm64}.deb`, `doze-containers-<v>-1.{x86_64,aarch64}.rpm` | made from that tarball by `packaging/linux/doze-containers-pkg.sh` (nfpm, as `doze`'s own packages), so the package and the tarball carry the same bytes under one manifest |
+| `doze_<v>_*.deb`, `doze-<v>-1.*.rpm` | as before, plus `Recommends: doze-containers` (unversioned: a recommends cannot hold two versions together; `doze` checks the engine's protocol at its hello) |
+
+All of them are in `checksums.txt` (`assemble` takes every `*.tar.gz`, `*.deb`, `*.rpm`). They are built in
+`linux-packages`, natively per arch (ubuntu-22.04 and -arm, clang and llvm installed when missing): the musl build
+needs no Docker and no kernel, and the job then installs the deb it made on the same machine. Its test step installs
+`doze` and `doze-containers` together, checks `Recommends`, the socket enabled and listening (660, the group's) with
+no engine running, runs `alpine echo ok` through the socket (reported only: a runner's kernel may lack what the engine
+needs, and its `--doctor --json` is printed above it), then removes (the group stays) and purges (group and data go).
+
+`doze-containers-pkg.sh TARBALL VERSION ARCH OUT` checks before packaging that each program's sha256 is the one its
+manifest names (the daemon only compares sizes at start) and that `doze-containersd` is an ELF for ARCH, and renders
+the units from the tarball's (the files `install.sh` renders) for `/usr/libexec/doze-containers` and the group.
+
+### The package
+
+| Path | What |
+|---|---|
+| `/usr/libexec/doze-containers/{doze-containersd,doze-guest,dzc,manifest.json,VERSION}` | the engine (its assets directory is its program's: `host::default_dirs`). `dzc` is not on the PATH: the maintainer scripts stop the engine with it; `doze containers` is the person's command |
+| `/usr/lib/systemd/system/doze-containers.{socket,service}` | the units: `/run/doze-containers/docker.sock`, mode 0660, group `doze-containers`; `--inherit`, `KillMode=process` |
+| `/usr/lib/sysusers.d/doze-containers.conf` | `g doze-containers -` |
+| `/etc/needrestart/conf.d/doze-containers.conf` | a conffile: Ubuntu's needrestart must not restart the engine after an upgrade (below) |
+| `/usr/share/doc/doze-containers/{LICENSE,NOTICE}` | |
+
+**Why `/usr/libexec` and not `/usr/lib` (the plan's path): SELinux.** Fedora's policy labels `/usr/libexec(/.*)?`
+`bin_t` and `/usr/lib/...` `lib_t` (checked with `matchpathcon` on Fedora 44); systemd starts a `lib_t` program as
+`init_t`, which may not connect to port 443, so every pull failed (3 Dec), and a `bin_t` one as
+`unconfined_service_t`. In `/usr/libexec` the label is the distribution's own rule: rpm sets it at install, it
+survives a relabel, and nothing needs `semanage` (policycoreutils-python-utils, absent on the Fedora VM; without it
+`install.sh` falls back to `chcon`, which a relabel undoes). The postinstall still runs `restorecon` on the directory.
+Debian and Ubuntu use `/usr/libexec` too (FHS 3.0). A bonus: `/usr/bin/doze`'s `../libexec/doze-containers` is the
+engine, the same rule PACKAGING §4 gives a CLI-only install on macOS.
+
+**The maintainer scripts** (`packaging/linux/doze-containers-{preinstall,postinstall,preremove,postremove}.sh`; one
+script per step for both formats, told apart by their argument):
+
+| Step | Install | Upgrade (deb `upgrade`, rpm `$1` ≥ 2 / 1) | Remove (deb `remove`, rpm `$1` = 0) | Purge (deb only) |
+|---|---|---|---|---|
+| preinstall | | marks the upgrade (Debian's postinst cannot tell an upgrade from a reinstall after `remove`) | | |
+| postinstall | the group (`systemd-sysusers`, else `groupadd --system`); `restorecon`; `systemctl enable` + `start` of the socket only; prints the group line | the socket left as the administrator had it; an engine with no container is stopped (`dzc engine stop --exit`: the next connection starts the new programs); one with containers keeps the old programs until it is idle, and says so | | |
+| preremove | | nothing | stops the engine (only if something of it runs: a connection would start it), disables and stops the units, then removes what a stopped engine can leave: agent, cgroups, `inet doze_containers` and `ip doze_containers_ports`, the forward-chain rules, `dzc0`/`dz-*`, `/run/doze-containers` | |
+| postremove | | nothing | `daemon-reload`; data and group kept | data (`/var/lib/doze-containers`, refused if something is mounted under it) and the group removed |
+
+rpm has no purge: after `dnf remove` the data and the group stay (Fedora's guidelines keep groups);
+`sudo rm -rf /var/lib/doze-containers && sudo groupdel doze-containers` removes them (`doze containers uninstall
+--delete-data` will, §9). The package never adds anyone to the group: membership is as good as root, as the docker
+group's is, so it is the person's step (`sudo usermod -aG doze-containers $USER`) or `doze containers install`'s
+(§9), which asks.
+
+**Upgrades** follow the macOS rule (an engine is updated when idle, §4): the running daemon keeps its programs (the
+package manager replaces files by rename) and, with containers running, keeps the agent it started. Restarting it
+under running containers would leave them with the old agent, taken over by the new daemon, so Ubuntu's needrestart
+(which restarted it after `apt install` on 24.04) is told not to.
+
+**Beside a script install:** units in `/etc/systemd/system` (what `install.sh` writes) take precedence over the
+package's; the postinstall says so and names `doze containers uninstall`. Beside Docker: separate sockets, units and
+tables; nothing of Docker's is touched (J16).
+
+### Checked on 2026-12-04 (Lima, arm64, the packages built from this tree, version 0.0.1-0.0.3)
+
+**Ubuntu 24.04, kernel 6.8 (`dzlin-old`):** `apt install ./doze_*.deb` alone installs with the recommends unmet;
+`apt install` of both: group created (`systemd-sysusers`), socket enabled and active, 660 and the group's, service
+inactive, no engine process, no `/var/lib/doze-containers`. As a user added to the group: `docker run --rm alpine echo
+ok` printed `ok` (pulled from Docker Hub); `nginx -p 18089:80` answered 200; a user not in the group gets "permission
+denied". 22 s after, no daemon and no agent. **`scenarios.sh` against the package install: 31 pass, 0 fail.**
+Upgrade with no container: the engine stopped and the next run started the new program; with a container running:
+the same daemon kept serving and the container ran (before the needrestart file, needrestart had restarted the
+daemon); with the socket disabled by the administrator, a version change (a downgrade, the same path as an
+upgrade) left it disabled. `kill -9` of the daemon with a container on a published port, then `apt remove`: the container ended, and nothing was left (files but the conffile,
+units, enable link, processes, cgroup, nft tables, `dzc0`, loop devices, mounts, `/run/doze-containers`); data (107 MB)
+and group kept; `apt purge`: data, group, conffile gone, dpkg state `un`. `doze` stayed installed throughout.
+
+**Fedora 44, kernel 6.19, SELinux enforcing (`dzlin-fedora`):** `dnf install ./doze-*.rpm` alone installs with the
+weak dependency missing; both together: the five files `bin_t`, the daemon `unconfined_service_t`; the same run,
+published port, idle and removal checks as on Ubuntu, all as expected; data and group kept after `dnf remove`, gone
+with the two commands above. rpm upgrades (old `%preun`/`%postun` run with `$1` = 1): the socket stayed enabled and a
+running container's daemon unchanged; a downgrade kept an administrator's disabled socket.
+
+Not run: the release job itself (no tag or dry run yet: whether `ubuntu-22.04`'s clang 14 builds ring for musl as the
+Mac's does is **(inferred)**; the job installs clang and llvm if missing), the x86_64 packages on a real x86_64 host
+(Rosetta cannot run containers, README), and the CI step's container run on GitHub's kernel.
+
+## 9. Script installs on Linux: the interface for `doze containers install` (W7)
+
+`scripts/install.sh` stays rootless and installs `doze` only. The engine then comes from `doze containers install`,
+through the channel `doze` came by, checked against the same `checksums.txt`, with one password prompt. Not built yet
+(the CLI has no `install` verb as of 2026-12-04). **The CLI must also look for the engine in
+`/usr/libexec/doze-containers` (the package) and `/usr/local/lib/doze-containers` (a script install)**; its doctor
+looks in `/usr/lib/doze-containers` today, which nothing installs.
+
+```text
+doze containers install [--dry-run] [--from FILE]
+doze containers uninstall [--delete-data]
+```
+
+1. **Already there?** The package: `dpkg-query -W -f '${Version}' doze-containers` or `rpm -q --qf '%{VERSION}'
+   doze-containers`. A script install: `/usr/local/lib/doze-containers/RELEASE` (written by step 4). The same version
+   as this `doze` and the socket unit enabled → only the group step (5). The package installed and a script install
+   asked for → refuse (exit 2): the package owns the engine, update it the way `doze` was updated.
+2. **Which file.** The version is this `doze`'s own (`doze version`), never "latest": engine and CLI match. A build
+   that is not a release (no version, a dev build) refuses with the build line (`cargo xtask containers-assets --only
+   "" --linux`, then `sudo doze-containers/install.sh`) unless `--from` names a tarball. The arch from `uname -m`
+   (`x86_64` → `amd64`, `aarch64` → `arm64`; anything else: exit 10, no engine build for it). If `/usr/bin/doze` is
+   the running `doze` and a package owns it (`dpkg -S`, `rpm -qf`), the package: `doze-containers_<v>_<arch>.deb` or
+   `doze-containers-<v>-1.<x86_64|aarch64>.rpm`, so that the package manager owns the engine and updates and removes
+   it. Otherwise the tarball: `doze-containers_<v>_linux_<arch>.tar.gz`.
+3. **Fetch and check** from `https://github.com/doze-dev/doze/releases/download/v<v>/`: the file and `checksums.txt`
+   (as `scripts/install.sh`: the line whose name is the file's; none, or another sha256 → error, nothing installed).
+   Into a private temporary directory.
+4. **One privileged step**, everything root does in one command: `sudo` on a terminal, else `pkexec` in a graphical
+   session, directly when already root; none of them → print the exact command and exit 10. Root copies the file into
+   a directory of its own and checks its sha256 again there (the person's temporary directory is writable by their
+   other processes), then:
+
+   ```sh
+   sudo sh -c 'set -e; d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT
+     cp "$1" "$d/e.tar.gz"; echo "$2  $d/e.tar.gz" | sha256sum -c --quiet
+     tar -xzf "$d/e.tar.gz" -C "$d"
+     "$d/doze-containers/install.sh" --prefix /usr/local
+     install -m 0755 "$d/doze-containers/uninstall.sh" /usr/local/lib/doze-containers/uninstall.sh
+     echo "$3" > /usr/local/lib/doze-containers/RELEASE
+     [ -z "$4" ] || usermod -aG doze-containers "$4"' sh FILE SHA256 VERSION USER_OR_EMPTY
+   ```
+
+   For a package, the middle lines are `apt-get install -y "$d/<file>.deb"` or `dnf install -y "$d/<file>.rpm"`.
+   `/usr/local` because a script install must not put files where the package manager owns them; its units go to
+   `/etc/systemd/system` (`install.sh`), which a later package install warns about (§8). `install.sh` labels the
+   programs `bin_t` on SELinux (semanage, else chcon).
+5. **The group.** Added in that same command when the person is not a member (`id -nG`; `--dry-run` says it would).
+   Then: "log out and in, or run `newgrp doze-containers`", and the socket (`doze containers env`).
+6. **`--dry-run`** prints the URLs, the expected sha256 and the root command, and runs nothing.
+7. **Uninstall.** A package: `sudo apt-get remove doze-containers` (`purge` with `--delete-data`) or `sudo dnf remove
+   doze-containers` (and the two commands of §8 with `--delete-data`). A script install: `sudo
+   /usr/local/lib/doze-containers/uninstall.sh [--purge]`.
+8. **Updates.** A `doze` newer than the engine's `RELEASE` or package version says so once (and `doze doctor`'s
+   engine row does): `doze containers install` updates it. The running engine keeps its programs until it is idle,
+   as in §8.
+
+Two changes this needs in the engine's install files (`crates/doze-containers/assets/linux/`, branch
+`containers-plan`), until which step 4 copies `uninstall.sh` itself: `install.sh` should keep `uninstall.sh` in the
+programs' directory, and `uninstall.sh` should also delete the `ip doze_containers_ports` table (it deletes only `inet
+doze_containers`; the package's preremove deletes both).

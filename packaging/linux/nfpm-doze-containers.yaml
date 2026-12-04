@@ -1,0 +1,84 @@
+# The `doze-containers` package (deb and rpm): the Doze Containers engine for a Linux host, as a root system service
+# started by its socket (docs/port/containers/PACKAGING.md §8). `doze` recommends it (nfpm-doze.yaml), so
+# `apt install doze` brings it by default and a minimal server can leave it out.
+#
+# Built by packaging/linux/doze-containers-pkg.sh from the release's engine tarball (`cargo xtask containers-assets
+# --linux`), so the package and the tarball carry the same bytes under one manifest. The script stages the files at
+# ${STAGE} (the units rendered for /usr/libexec/doze-containers and the group doze-containers) and fills in
+# ${VERSION} and ${ARCH} (amd64 or arm64; nfpm names them x86_64 and aarch64 in the rpm) with sed, as the release
+# workflow does for nfpm-doze.yaml.
+#
+# Why /usr/libexec and not /usr/lib: SELinux. Fedora's policy labels /usr/libexec(/.*)? `bin_t`, and systemd runs a
+# `bin_t` program as `unconfined_service_t`; under /usr/lib the binaries are `lib_t`, the daemon runs as `init_t`
+# and every pull is denied (`name_connect` to port 443; Fedora 44, 3 Dec, crates/doze-containers/notes/HISTORY.md).
+# The label then comes from the distribution's own rules: rpm sets it at install, it survives a relabel, and nothing
+# needs semanage (policycoreutils-python-utils, often absent). Debian and Ubuntu use /usr/libexec too (FHS 3.0).
+#
+# No dependencies: the programs are static (musl). `dzc` is the engine's own client, kept beside the daemon (not on
+# the PATH: `doze containers` is the person's command) because the maintainer scripts stop the engine with it.
+name: doze-containers
+version: ${VERSION}
+arch: ${ARCH}
+platform: linux
+maintainer: doze <hello@doze-dev.com>
+vendor: doze-dev
+homepage: https://doze-dev.com
+license: Apache-2.0
+description: |-
+  Doze Containers: a Docker-compatible container engine, asleep until used.
+  A root system service started by its socket, /run/doze-containers/docker.sock, for members of the
+  doze-containers group. Nothing runs until the first connection, and the engine exits when idle.
+section: admin
+contents:
+  - dst: /usr/libexec/doze-containers
+    type: dir
+    file_info:
+      mode: 0755
+  - src: ${STAGE}/doze-containersd
+    dst: /usr/libexec/doze-containers/doze-containersd
+    file_info:
+      mode: 0755
+  - src: ${STAGE}/doze-guest
+    dst: /usr/libexec/doze-containers/doze-guest
+    file_info:
+      mode: 0755
+  - src: ${STAGE}/dzc
+    dst: /usr/libexec/doze-containers/dzc
+    file_info:
+      mode: 0755
+  - src: ${STAGE}/manifest.json
+    dst: /usr/libexec/doze-containers/manifest.json
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/VERSION
+    dst: /usr/libexec/doze-containers/VERSION
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/doze-containers.socket
+    dst: /usr/lib/systemd/system/doze-containers.socket
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/doze-containers.service
+    dst: /usr/lib/systemd/system/doze-containers.service
+    file_info:
+      mode: 0644
+  - src: packaging/linux/doze-containers.sysusers
+    dst: /usr/lib/sysusers.d/doze-containers.conf
+    file_info:
+      mode: 0644
+  # Ubuntu's needrestart restarts a service whose program an upgrade replaced; this one changes programs when idle
+  # (the postinstall), never by a restart under running containers (their agent would stay the old program).
+  - src: packaging/linux/doze-containers.needrestart
+    dst: /etc/needrestart/conf.d/doze-containers.conf
+    type: config|noreplace
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/doze-containers/LICENSE
+  - src: NOTICE
+    dst: /usr/share/doc/doze-containers/NOTICE
+scripts:
+  preinstall: packaging/linux/doze-containers-preinstall.sh
+  postinstall: packaging/linux/doze-containers-postinstall.sh
+  preremove: packaging/linux/doze-containers-preremove.sh
+  postremove: packaging/linux/doze-containers-postremove.sh
