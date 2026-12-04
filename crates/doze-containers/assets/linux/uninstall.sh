@@ -37,6 +37,8 @@ if command -v iptables >/dev/null; then
   done
 fi
 command -v nft >/dev/null && nft delete table inet doze_containers 2>/dev/null || true
+# The published ports' table (kernel translation of IPv4 ports), which the agent leaves if it was killed.
+command -v nft >/dev/null && nft delete table ip doze_containers_ports 2>/dev/null || true
 for i in $(ls /sys/class/net); do case "$i" in dzc0|dz-*) ip link delete "$i" 2>/dev/null || true;; esac; done
 rm -rf "$lib" "$prefix/bin/dzc" /run/doze-containers
 [ "$purge" = 1 ] && rm -rf /var/lib/doze-containers
