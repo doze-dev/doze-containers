@@ -12,6 +12,9 @@ secs=${1:?usage: fuzz.sh <seconds> <crate>... | all}
 shift
 root=$(cd "$(dirname "$0")/../.." && pwd)
 target_dir="$root/target/fuzz"
+# The host's own triple: a prebuilt cargo-fuzz (a static musl binary) would otherwise build for its own, which the
+# toolchain has no standard library for.
+host=$(rustc -vV | sed -n 's/^host: //p')
 
 crates=("$@")
 if [ "${crates[*]:-}" = "all" ] || [ "${#crates[@]}" -eq 0 ]; then
@@ -56,9 +59,9 @@ for c in "${crates[@]}"; do
     [ -d "$dir/seeds/$t" ] && corpora+=("seeds/$t")
     for e in $(extra "$c/$t"); do corpora+=("$e"); done
     # shellcheck disable=SC2046
-    if ! (cd "$dir" && cargo fuzz run --target-dir "$target_dir" "$t" "${corpora[@]}" -- -max_total_time="$secs" $(flags "$c/$t")); then
+    if ! (cd "$dir" && cargo fuzz run --target "$host" --target-dir "$target_dir" "$t" "${corpora[@]}" -- -max_total_time="$secs" $(flags "$c/$t")); then
       failed+=("$c/$t")
-      echo "::error::fuzz target $c/$t failed (its crashing input is under crates/$c/fuzz/artifacts/$t)"
+      echo "::error::fuzz target $c/$t failed (a crash leaves its input in crates/$c/fuzz/artifacts/$t, uploaded with this run)"
     fi
   done
   echo "::endgroup::"
