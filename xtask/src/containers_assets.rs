@@ -384,9 +384,10 @@ fn linux(arch: &str, jobs: &str, out: &Path, manifest: &Manifest) -> Result<(), 
     std::fs::write(stage.join("VERSION"), version).map_err(|e| e.to_string())?;
     let mut tar = Command::new("tar");
     // macOS's tar would also store extended attributes (com.apple.provenance) as headers that GNU tar warns about
-    // for every file it extracts; COPYFILE_DISABLE alone does not stop that.
+    // for every file it extracts; COPYFILE_DISABLE alone does not stop that, nor `--no-mac-metadata` alone on macOS
+    // 27 (2026-12-05: ten `LIBARCHIVE.xattr` headers in the tarball); `--no-xattrs` does.
     if cfg!(target_os = "macos") {
-        tar.arg("--no-mac-metadata");
+        tar.args(["--no-mac-metadata", "--no-xattrs"]);
     }
     sh(tar
         .env("COPYFILE_DISABLE", "1")

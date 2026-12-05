@@ -317,3 +317,46 @@ fn an_exec_that_just_ended_is_still_known_among_hundreds() {
         );
     }
 }
+
+/// `status -w` follows the engine's state: a container's start and its end change how many run, so each is told as
+/// the engine's state too, with the new count; a change that leaves the count as it was tells nothing more.
+#[test]
+fn a_start_and_an_exit_tell_the_engine_state_with_the_running_count() {
+    use crate::state::What;
+    use doze_containers_proto::control::EventKind;
+    let (_, world, engine) = up();
+    let id = made(&engine, "job", RestartPolicy::No);
+    let (_, live) = engine.subscribe(None);
+    let told = |live: &std::sync::mpsc::Receiver<std::sync::Arc<crate::state::Happening>>| {
+        let mut counts = Vec::new();
+        while let Ok(h) = live.recv_timeout(std::time::Duration::from_millis(300)) {
+            if !matches!(h.what, What::Engine) {
+                continue;
+            }
+            if let Some(EventKind::Engine(v)) =
+                crate::control::event_of(&engine, &h).map(|e| e.kind)
+            {
+                counts.push(v.running);
+            }
+        }
+        counts
+    };
+    engine.start("job").unwrap();
+    assert_eq!(
+        told(&live).last(),
+        Some(&1),
+        "the start told the engine's state with one running"
+    );
+    world.exit(&id, 0);
+    assert_eq!(waited(&engine, "job", WaitFor::NotRunning).unwrap(), 0);
+    assert_eq!(
+        told(&live),
+        vec![0],
+        "the exit told it once, with none running"
+    );
+    engine.remove("job", false, false).unwrap();
+    assert!(
+        told(&live).is_empty(),
+        "a removal that leaves the count as it was tells nothing more"
+    );
+}

@@ -137,10 +137,7 @@ impl<F: Fs> Engine<F> {
                 VmState::Up => VmPhase::Awake,
                 VmState::Stopping => VmPhase::Stopping,
             };
-            let up = |c: &&crate::state::ContainerRecord| {
-                matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep
-            };
-            let running = inner.store.containers.values().filter(up).count();
+            let running = inner.running();
             (
                 vm,
                 inner.step.clone(),

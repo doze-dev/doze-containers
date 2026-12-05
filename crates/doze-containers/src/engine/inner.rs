@@ -163,9 +163,26 @@ pub(crate) struct Inner<F: Fs> {
     pub vm_since_ms: Option<u64>,
     /// `engine.stop` with `exit` was done: the daemon exits now ([`Engine::exit_asked`]).
     pub exit_asked: bool,
+    /// How many containers ran when the engine's state was last told (an `Engine` event); `None`: never told.
+    /// A container's start or end that changes it tells the engine's state too (`status -w` counts them).
+    pub told_running: Option<usize>,
 }
 
 impl<F: Fs> Inner<F> {
+    /// The containers running now, as the engine's state counts them: running or paused, and not asleep.
+    pub(crate) fn running(&self) -> usize {
+        self.store
+            .containers
+            .values()
+            .filter(|c| {
+                matches!(
+                    c.phase,
+                    crate::state::Phase::Running | crate::state::Phase::Paused
+                ) && !c.asleep
+            })
+            .count()
+    }
+
     pub(super) fn new(store: Store<F>, vm: Vm, calibration: Calibration) -> Self {
         Self {
             store,
@@ -213,6 +230,7 @@ impl<F: Fs> Inner<F> {
             listeners: HashMap::new(),
             vm_since_ms: None,
             exit_asked: false,
+            told_running: None,
         }
     }
 }

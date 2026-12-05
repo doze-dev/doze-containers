@@ -327,3 +327,36 @@ fn a_request_waits_until_the_engine_has_taken_up_what_the_last_daemon_left() {
         String::from_utf8_lossy(&buffer[..n])
     );
 }
+
+/// `engine.stop` with `exit` (`doze containers stop`) lets the daemon go whatever state the VM is in: one that
+/// never woke, and one that woke and has since gone back to sleep, both answer with the engine asleep and ask the
+/// daemon to exit.
+#[test]
+fn engine_stop_with_exit_on_an_asleep_vm_asks_the_daemon_to_exit() {
+    use doze_containers_proto::control::VmPhase;
+    let (_, _, never) = up();
+    let view = never.engine_stop(false, true).unwrap();
+    assert_eq!(view.vm, VmPhase::Asleep);
+    assert!(never.exit_asked(), "a VM that never woke: the daemon goes");
+
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let mut settings = config();
+    settings.warm_ms = 40;
+    let slept = engine(&fs, &world, settings);
+    slept.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let id = made(&slept, "short", RestartPolicy::No);
+    slept.start(&id).unwrap();
+    world.exit(&id, 0);
+    eventually("the VM sleeps", || !world.state.lock().unwrap().vm_up);
+    let view = slept.engine_stop(false, true).unwrap();
+    assert_eq!(view.vm, VmPhase::Asleep);
+    assert!(
+        slept.exit_asked(),
+        "a VM gone back to sleep: the daemon goes"
+    );
+    assert_eq!(
+        world.state.lock().unwrap().boots,
+        1,
+        "and nothing woke it to stop it"
+    );
+}

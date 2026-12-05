@@ -268,6 +268,9 @@ impl<F: Fs> Engine<F> {
 
     /// Records that something happened and tells everyone listening.
     pub(crate) fn emit(&self, inner: &mut Inner<F>, what: What, docker: Option<DockerEvent>) {
+        if matches!(what, What::Engine) {
+            inner.told_running = Some(inner.running());
+        }
         let at = u64::try_from(now_nanos()).unwrap_or(u64::MAX);
         let Ok(event) = inner.store.events.append(at, what, docker) else {
             return;
@@ -307,6 +310,10 @@ impl<F: Fs> Engine<F> {
             }
         };
         self.emit(inner, what, Some(docker));
+        // The engine's state counts running containers: a change to that count is told as the engine's too.
+        if inner.told_running != Some(inner.running()) {
+            self.emit(inner, What::Engine, None);
+        }
         self.changed.notify_all();
     }
 

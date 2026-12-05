@@ -12,7 +12,11 @@ while [ $# -gt 0 ]; do
 done
 [ "$(id -u)" = 0 ] || { echo "uninstall.sh: run as root" >&2; exit 1; }
 lib="$prefix/lib/doze-containers"
-if [ -S /run/doze-containers/engine.sock ] && [ -x "$lib/dzc" ]; then "$lib/dzc" engine stop >/dev/null 2>&1 || true; fi
+# A clean stop through the engine, as the package's preremove does, only when something of it runs (a connection to
+# the socket would start a daemon just to stop it). dzc finds the one socket under systemd (docker.sock) itself.
+if [ -x "$lib/dzc" ] && { pgrep -f 'doze-containers[d]( |$)' >/dev/null 2>&1 || [ -f /run/doze-containers/agent/agent.lock ]; }; then
+  DOZE_CONTAINERS_RUN=/run/doze-containers timeout 60 "$lib/dzc" engine stop --exit >/dev/null 2>&1 || true
+fi
 if [ -d /run/systemd/system ]; then
   systemctl disable --now doze-containers.socket doze-containers.service 2>/dev/null || true
   rm -f /etc/systemd/system/doze-containers.service /etc/systemd/system/doze-containers.socket
