@@ -349,5 +349,17 @@ kept the data (2.0 GB); `--delete-data -y --force` removed the data and the grou
 says so (exit 1). `status -w -o json` counted 0 → 1 → 0 across `docker run -d` and `docker stop`, and `doze
 containers stop` with nothing running ended the daemon with the socket left listening. Twice a first `docker pull`
 right after an install failed with the registry's name not resolving (`EAI_AGAIN`); five pulls from a cold daemon
-afterwards all worked, and it was not reproduced. Not run: the package path (`apt-get`/`dnf` of the engine's package
-when a package owns `doze`), Fedora, and `pkexec` in a graphical session.
+afterwards all worked, and it was not reproduced.
+
+**The package path, checked on 2026-12-05** (Lima `dzlin-fedora`, Fedora 44 arm64, kernel 6.19, SELinux enforcing;
+both rpms made in the VM by this tree's scripts and nfpm 2.49.0, `doze` installed from its rpm so `rpm -qf
+/usr/bin/doze` owns it): over an older script install, `install` refused (exit 2, `DZ0106`, the fix naming
+`uninstall` first); that install had no `uninstall.sh` (a development install from before 2026-12-04), so
+`uninstall` now says so before any prompt (exit 10, `DZ0411`, naming a tarball's `uninstall.sh`) instead of root's
+shell failing on the missing file. Then `install` fetched `doze-containers-0.9.0-1.aarch64.rpm`, checked it, and
+`dnf install` ran the package's `%post` (socket enabled, group) with the person added; the five files `bin_t`, the
+daemon `unconfined_service_t`; `alpine echo` and an nginx on a published port (200) as a group member; a second
+`install` changed nothing. `uninstall` with nginx running refused (exit 9), `--force` was `dnf remove`: no daemon,
+agent, container, nft table or cgroup left, data (566 MB) and group kept, `doze` still installed; `--delete-data -y
+--force` removed the data and the group too. Not run: the deb path (`apt-get` of the engine's package), x86_64,
+and `pkexec` in a graphical session.
