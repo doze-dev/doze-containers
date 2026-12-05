@@ -52,6 +52,10 @@ for c in "${crates[@]}"; do
   dir="$root/crates/$c/fuzz"
   [ -f "$dir/Cargo.toml" ] || { echo "crates/$c has no fuzz workspace"; exit 1; }
   echo "::group::$c"
+  # A fuzz workspace has no lock of its own, so cargo would resolve the newest of everything (a rustls release that
+  # deprecated an API the crate uses failed every target under -D warnings). Start from the workspace's lock instead:
+  # the fuzzers then build the versions doze ships, and cargo adds only what the fuzz crate alone needs.
+  [ -f "$dir/Cargo.lock" ] || cp "$root/Cargo.lock" "$dir/Cargo.lock"
   targets=$(cd "$dir" && cargo fuzz list)
   for t in $targets; do
     corpora=("corpus/$t")
