@@ -9,3 +9,6 @@ node_modules/
 
 # Screenshot folders the console slice specs write to the repo root.
 /shots-*/
+
+# fuzz.sh copies the workspace lock into each fuzz workspace.
+crates/*/fuzz/Cargo.lock
