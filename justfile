@@ -128,6 +128,12 @@ machine-test *args:
 fixd-check *args:
     bash tools/machine-test/fixd-check.sh {{ args }}
 
+# macOS: proves the network daemon is the preferred holder of the zone resolver: Part A in a temp home (a stack daemon
+# stands back, takes over when netd stops, hands back when it starts), Part B on the real job (KeepAlive, throttle,
+# kick-netd; one password). --part-a runs A alone; --dry-run runs nothing (tools/machine-test/netd-prefer-check.sh).
+netd-prefer-check *args:
+    bash tools/machine-test/netd-prefer-check.sh {{ args }}
+
 # macOS: how long a new /etc/resolver route takes to be used, per trigger (HUP, flush, rename, ...), on test domains of
 # its own: one sudo. --dry-run prints the root commands only (tools/route-diag).
 route-diag *args:
