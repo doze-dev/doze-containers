@@ -1,7 +1,7 @@
 """sidebyside.py RUNS DLS (the two engines' sockets are in P below): Doze and Kiri, interleaved run by run so that both see the same load, with the
 head-to-head's own functions: requests/s (2,000, a connection each, 8 at once), the 1 GiB download, first byte."""
 import os, statistics, subprocess, sys, time
-sys.path.insert(0, "/Users/srini/Code/doze-dev/wt-cutover/spikes/e0-containers/h2h")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "h2h"))
 import sections
 from common import first_byte_ms
 

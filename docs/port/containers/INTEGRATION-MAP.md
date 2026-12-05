@@ -245,7 +245,7 @@ with Doze: only `doze-fs`. `doze-compose` has no dependent yet (it is for E4c).
 |---|---|---|
 | `fixd-phase1` (PR #204, merge queue) and `fixd-linux-fix` | doze-names (`fixd*.rs`, `helper_build.rs`, `netd.rs`, `setup/mac.rs`, `setup/mod.rs`), new `crates/doze-os/src/launchd.rs` (`launch_activate_socket`, a socket-activated root job `dev.doze.fixd`), doze-cli, tools/machine-test | name claims for containers; launchd socket activation for the engine (it may supersede notes/HISTORY.md's stdin `inetdCompatibility` plan); helper install/reinstall |
 | `origin/release-gone-connections` | doze-cli, doze-daemon, doze-module-host | the CLI and daemon hooks |
-| `containers-windows` (wt-containers-windows) | containers docs + `spikes/e0-containers/windows/` | containers-plan only (rebase order) |
+| `containers-windows` (wt-containers-windows) | containers docs + `spikes/e0-containers/windows/` | `containers` only (merged into it, never the reverse) |
 | `windows-kafka-ci` | `.github/workflows` | any new containers CI job |
 | doze-app wrap-up (app PLAN M3-M5, `docs/port/app/PLAN.md`) | shell/nav, library, palette, attention, tray | every app hook in §3.5; Activity removal vs T6/D20 |
 | doze-aws wrap-up (`docs/port/aws/STATUS.md`: React console, weight trim, registry shipping) | doze-aws, aws-* | E5-E10 crates, `aws-lambda` image path |

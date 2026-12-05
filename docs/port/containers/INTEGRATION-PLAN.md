@@ -21,14 +21,15 @@ STATUS.md's "Rule for this period" (nothing outside the containers crates depend
 the decision above; STATUS.md is updated when W0 lands.
 
 **Branches.**
-- `containers-plan`: the engine, under review on its own. Only fixes from that review, and changes confined to the
-  ten containers crates that M1 needs (W1's split, W2), land here.
-- `containers-doze` (new, off `containers-plan`): every change to a crate outside the ten (doze-cli, doze-os,
-  doze-names, doze-doctor, xtask, workflows, packaging, the app). `containers-plan` is merged into it, never the
-  reverse.
-- Merge order to `main`: `containers-plan` first (after lint-size passes and CI is green), then `containers-doze` in
-  PR-sized pieces (one per work item or two), each mergeable on its own because every new command exits 10 without an
-  engine. Both branches merge `origin/main` at least twice a week and before every PR (both are level with
+- `containers`: all the containers work, the engine and its hooks into Doze (doze-cli, doze-os, doze-names,
+  doze-doctor, xtask, workflows, packaging, the app). On 2026-12-05 it replaced the two branches it began as,
+  `containers-plan` (the engine alone) and `containers-doze` (the hooks, with `containers-plan` merged in), which
+  W0-W9 below still name.
+- `containers-windows`: `containers` plus the Windows hand-off (WINDOWS-HANDOFF.md, WINDOWS-M4.md,
+  `spikes/e0-containers/windows/`). `containers` is merged into it, never the reverse.
+- Merge order to `main`: `containers` in PR-sized pieces, the engine first (after lint-size passes and CI is green),
+  then one or two work items per PR, each mergeable on its own because every new command exits 10 without an
+  engine. Both branches merge `origin/main` at least twice a week and before every PR (on 2 Dec both were level with
   `origin/main` 1619cf444 today: 0 behind, 90 ahead).
 
 **PR #204 (`fixd-phase1`), as of 3 Dec 2026:** open, in the merge queue (`gh-readonly-queue/main/pr-204-…` exists),
@@ -368,7 +369,7 @@ as written.
 **Built 2026-12-04** ([PACKAGING.md](PACKAGING.md) §6): `containers-kernel`, `containers-guest-root` (reported until
 green on GitHub's kernel), the engine in the `macos` job with a daemon smoke, the `doze-containers` weight line, the
 asset size lines, and a guard that doze, the app, the stack daemon and doze-aws link no engine crate. The fuzz targets
-below are not done (they touch the containers crates: `containers-plan`).
+below are not done.
 
 - **Jobs** (`ci.yml`, label-gated like the rest):
   - `containers-assets` (`ubuntu-24.04-arm`): kernel (cached by key), initramfs, Linux tarballs; checks the kernel
@@ -445,7 +446,7 @@ below are not done (they touch the containers crates: `containers-plan`).
 | doze-aws wrap-up | doze-aws, aws-* | nothing in M1; the client crate's API is kept usable from tokio (`spawn_blocking`) for E10; doze-aws's 310-package line applies when it links it |
 | doze-kafka | kafka crates, CI and weight jobs | shares only workflow files |
 | `windows-kafka-ci` | `.github/workflows` | new jobs in separate blocks; merge `main` before editing |
-| `containers-windows` | containers docs, `spikes/e0-containers/windows/` | rebases on `containers-plan`; no Doze code |
+| `containers-windows` | containers docs, `spikes/e0-containers/windows/` | `containers` merged into it; no Doze code of its own |
 
 **Staying mergeable:** merge `origin/main` into both branches at least twice a week and before every PR; keep shared
 crate changes additive (new modules, new features, new commands that exit 10 without an engine); each W item a
