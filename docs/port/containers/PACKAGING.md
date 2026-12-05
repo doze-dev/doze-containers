@@ -276,15 +276,25 @@ Mac's does is **(inferred)**; the job installs clang and llvm if missing), the x
 ## 9. Script installs on Linux: the interface for `doze containers install` (W7)
 
 `scripts/install.sh` stays rootless and installs `doze` only. The engine then comes from `doze containers install`,
-through the channel `doze` came by, checked against the same `checksums.txt`, with one password prompt. Not built yet
-(the CLI has no `install` verb as of 2026-12-04). **The CLI must also look for the engine in
-`/usr/libexec/doze-containers` (the package) and `/usr/local/lib/doze-containers` (a script install)**; its doctor
-looks in `/usr/lib/doze-containers` today, which nothing installs.
+through the channel `doze` came by, checked against the same `checksums.txt`, with one password prompt. Built
+2026-12-05 (`crates/doze-cli/src/cmd/containers/{install,install_plan,uninstall}.rs`; checked below). The CLI's
+doctor looks for the engine in `/usr/libexec/doze-containers` (the package) and `/usr/local/lib/doze-containers` (a
+script install). On a Linux system install the CLI speaks the control protocol on `docker.sock`: systemd holds only
+that socket, and every socket of the daemon speaks both protocols (`engine.sock` exists only for a hand-started
+daemon).
 
 ```text
 doze containers install [--dry-run] [--from FILE]
-doze containers uninstall [--delete-data]
+doze containers uninstall [--delete-data] [--force] [--dry-run]
 ```
+
+As built, beside the steps below: a script install is refused when the package owns the engine and the reverse
+(exit 2, `DZ0106`, with the command that removes the other first); `DOZE_RELEASES_URL` points the download at a
+mirror or a `file://` folder; root's script compares the copied file's sha256 itself (`sha256sum | cut`, not
+`sha256sum -c --quiet`, which BSD's lacks); `uninstall` refuses while containers run unless `--force`, `-y` or a yes
+(exit 9, `DZ0714`), and `--delete-data` needs the word typed or `-y --force` (exit 9, `DZ0705`). It asks the engine
+which containers run even when no daemon does (the socket starts one, which the uninstall stops a moment later): the
+agent keeps containers after an idle daemon exits, and its lock is root's.
 
 1. **Already there?** The package: `dpkg-query -W -f '${Version}' doze-containers` or `rpm -q --qf '%{VERSION}'
    doze-containers`. A script install: `/usr/local/lib/doze-containers/RELEASE` (written by step 4). The same version
@@ -329,7 +339,15 @@ doze containers uninstall [--delete-data]
    engine row does): `doze containers install` updates it. The running engine keeps its programs until it is idle,
    as in §8.
 
-Two changes this needs in the engine's install files (`crates/doze-containers/assets/linux/`, branch
-`containers-plan`), until which step 4 copies `uninstall.sh` itself: `install.sh` should keep `uninstall.sh` in the
-programs' directory, and `uninstall.sh` should also delete the `ip doze_containers_ports` table (it deletes only `inet
-doze_containers`; the package's preremove deletes both).
+**Checked on 2026-12-05** (Lima `dzlin-old`, Ubuntu 24.04 arm64, kernel 6.8; `doze` built as 0.9.0 against a
+stand-in release folder through `DOZE_RELEASES_URL=file://…`): `--dry-run` in text and `-o json`; an install over an
+older script install (no `RELEASE`), then `RELEASE` 0.9.0, `uninstall.sh` beside the programs, the socket enabled,
+the person added to the group, no temporary directory left; a second `install` says it is installed and changes
+nothing; `uninstall` with a container running and no terminal refused (exit 9), `--delete-data` without the typed word
+refused (exit 9), `--force` removed everything (no daemon, agent, container process, nft table, cgroup or unit) and
+kept the data (2.0 GB); `--delete-data -y --force` removed the data and the group; `uninstall` with nothing installed
+says so (exit 1). `status -w -o json` counted 0 → 1 → 0 across `docker run -d` and `docker stop`, and `doze
+containers stop` with nothing running ended the daemon with the socket left listening. Twice a first `docker pull`
+right after an install failed with the registry's name not resolving (`EAI_AGAIN`); five pulls from a cold daemon
+afterwards all worked, and it was not reproduced. Not run: the package path (`apt-get`/`dnf` of the engine's package
+when a package owns `doze`), Fedora, and `pkexec` in a graphical session.
