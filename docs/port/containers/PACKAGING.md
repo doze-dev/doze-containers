@@ -154,14 +154,15 @@ their sha256 matched the manifest of the already-approved app.
 No signing secrets exist yet (2026-12-04): everything above that needs a Developer ID is unrun. Do a notarised dry
 run (`gh workflow run release -f dry_run=true` with the secrets set) before W5 merges.
 
-## 6. CI (W11)
+## 6. CI (W11; on main's planned jobs since 2026-12-05)
 
 | Job | Where | What |
 |---|---|---|
-| `containers-kernel` | ubuntu-24.04-arm | the kernel (cached by its inputs' key) and the agent; `.config` against `config.lock`; the asset size lines; uploads the kernel for `macos`. In `all-green` |
+| `containers-kernel` | ubuntu-24.04-arm | the kernel (cached by its inputs' key) and the agent; `.config` against `config.lock`; the asset size lines; uploads the kernel for `macos-app`. Planned whenever `macos-app` is, and when the agent, the engine or `xtask containers-assets` changed (`tools/ci-plan`). In `all-green` |
 | `containers-guest-root` | ubuntu-24.04-arm | doze-guest's ring (b) `#[ignore]` tests as root in a privileged container (`spikes/e0-containers/guest-boot/test-linux.sh`). `continue-on-error`, not in `all-green` until it has been green on GitHub's kernel |
-| `macos` | macos-latest | after the screens: the whole set signed as the app is, `app-bundle --containers`, `codesign --verify --deep --strict`, the helper's entitlement, `packaging/darwin/engine-smoke.sh` (the daemon started from the bundle: ping, version, its idle memory, idle exit; no VM) |
-| `weight` | ubuntu-24.04 | the `doze-containers` line (`doze-containersd`); fails if doze, the app, the stack daemon or doze-aws links an engine crate |
+| `macos-app` | macos-latest | after the screens: the whole set signed as the app is, `app-bundle --containers`, `codesign --verify --deep --strict`, the helper's entitlement, `packaging/darwin/engine-smoke.sh` (the daemon started from the bundle: ping, version, its idle memory, idle exit; no VM) |
+| `weight-containers` | ubuntu-24.04 | the `doze-containers` line (`doze-containersd`), planned when the daemon's build changed. In `all-green` |
+| `check` | ubuntu-24.04 | also `tools/check-containers-trees.ts`: fails if doze, the app, the stack daemon or doze-aws links an engine crate |
 | `check`, `windows`, `supply-chain` | as before | the ten containers crates are default members, so their unit tests (doze-guest's unprivileged ones included), clippy, docs, lint-size, `cargo deny` and the Windows check already run there |
 
 **Stays manual:** anything that boots the VM (GitHub's macOS runners have no nested virtualization **(inferred,

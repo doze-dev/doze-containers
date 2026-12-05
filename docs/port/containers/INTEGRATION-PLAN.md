@@ -367,7 +367,7 @@ as written.
 ### W11. CI and weight lines
 
 **Built 2026-12-04** ([PACKAGING.md](PACKAGING.md) §6): `containers-kernel`, `containers-guest-root` (reported until
-green on GitHub's kernel), the engine in the `macos` job with a daemon smoke, the `doze-containers` weight line, the
+green on GitHub's kernel), the engine in the `macos-app` job with a daemon smoke, the `doze-containers` weight line, the
 asset size lines, and a guard that doze, the app, the stack daemon and doze-aws link no engine crate. The fuzz targets
 below are not done.
 

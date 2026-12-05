@@ -123,6 +123,11 @@ app-bench *args:
 machine-test *args:
     bun tools/machine-test/run.ts {{ args }}
 
+# macOS: proves doze's repair helper (fixd) on this Mac, a PASS or FAIL line per piece; one password, and prints the
+# rollback. --dry-run prints every root command and runs none (tools/machine-test/fixd-check.sh).
+fixd-check *args:
+    bash tools/machine-test/fixd-check.sh {{ args }}
+
 # macOS: how long a new /etc/resolver route takes to be used, per trigger (HUP, flush, rename, ...), on test domains of
 # its own: one sudo. --dry-run prints the root commands only (tools/route-diag).
 route-diag *args:
