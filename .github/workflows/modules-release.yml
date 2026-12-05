@@ -179,7 +179,7 @@ jobs:
           path: dist/doze-module-*
           if-no-files-found: error
       # kafka only: the lean broker (`--no-default-features`: no console, schema registry, TLS or module face), the
-      # standalone download for people who want a Kafka broker without doze. The build CI's `weight-lean` job holds to
+      # standalone download for people who want a Kafka broker without doze. The build CI's `weight-kafka` job holds to
       # its size and idle lines. Built after the module, whose binary is already copied out of target/release.
       - name: The standalone broker (kafka)
         if: env.MODULE == 'kafka'
