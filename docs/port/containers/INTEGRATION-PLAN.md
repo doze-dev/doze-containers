@@ -22,14 +22,14 @@ the decision above; STATUS.md is updated when W0 lands.
 
 **Branches.**
 - `containers`: all the containers work, the engine and its hooks into Doze (doze-cli, doze-os, doze-names,
-  doze-doctor, xtask, workflows, packaging, the app). On 2026-12-05 it replaced the two branches it began as,
+  doze-doctor, xtask, workflows, packaging, the app). On 2026-12-05 it replaced the branches it began as,
   `containers-plan` (the engine alone) and `containers-doze` (the hooks, with `containers-plan` merged in), which
   W0-W9 below still name.
-- `containers-windows`: `containers` plus the Windows hand-off (WINDOWS-HANDOFF.md, WINDOWS-M4.md,
-  `spikes/e0-containers/windows/`). `containers` is merged into it, never the reverse.
+- Windows is separate work after the first beta, which is macOS and Linux (owner, 2026-12-05). The Windows hand-off
+  (the engine inside WSL 2, milestones M1-M5) is kept as the tag `archive/containers-windows`.
 - Merge order to `main`: `containers` in PR-sized pieces, the engine first (after lint-size passes and CI is green),
   then one or two work items per PR, each mergeable on its own because every new command exits 10 without an
-  engine. Both branches merge `origin/main` at least twice a week and before every PR (on 2 Dec both were level with
+  engine. It merges `origin/main` at least twice a week and before every PR (on 2 Dec both were level with
   `origin/main` 1619cf444 today: 0 behind, 90 ahead).
 
 **PR #204 (`fixd-phase1`), as of 3 Dec 2026:** open, in the merge queue (`gh-readonly-queue/main/pr-204-…` exists),
@@ -446,7 +446,6 @@ below are not done.
 | doze-aws wrap-up | doze-aws, aws-* | nothing in M1; the client crate's API is kept usable from tokio (`spawn_blocking`) for E10; doze-aws's 310-package line applies when it links it |
 | doze-kafka | kafka crates, CI and weight jobs | shares only workflow files |
 | `windows-kafka-ci` | `.github/workflows` | new jobs in separate blocks; merge `main` before editing |
-| `containers-windows` | containers docs, `spikes/e0-containers/windows/` | `containers` merged into it; no Doze code of its own |
 
 **Staying mergeable:** merge `origin/main` into both branches at least twice a week and before every PR; keep shared
 crate changes additive (new modules, new features, new commands that exit 10 without an engine); each W item a

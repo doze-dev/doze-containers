@@ -36,9 +36,7 @@ speaks both the Docker API and the engine's own protocol, and the first connecti
 after 30 s with nothing running and nobody connected (containers that run keep it). Without systemd (WSL without
 it, a container): `PREFIX/lib/doze-containers/doze-containersd --socket-group doze-containers --idle-exit-secs never &`
 (without `--idle-exit-secs never` it exits after 30 s idle and nothing starts it again; stop it with
-`pkill -f doze-containersd`). On WSL or any Ubuntu, `../windows/wsl-setup.sh` does the packages, the native build and
-the install in one go, and `../windows/run-checks.sh` runs the doctor, a smoke test and `suite.sh` into one folder
-(`docs/port/containers/WINDOWS-HANDOFF.md`).
+`pkill -f doze-containersd`).
 
 Where things are: data `/var/lib/doze-containers` (images, EROFS layers, state, logs; `host/` holds the containers'
 writable layers and the volumes, on the host's own file system), run directory `/run/doze-containers` (sockets,
