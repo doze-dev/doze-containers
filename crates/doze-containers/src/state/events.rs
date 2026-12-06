@@ -50,8 +50,7 @@ pub enum What {
         /// The stages, each with its milliseconds.
         #[serde(default)]
         stages: Vec<(String, u64)>,
-        /// The container that was woken from sleep; none for a wake of the VM. The pinned control protocol has no
-        /// field for it yet: kept here so that sending it is one line.
+        /// The container that was woken from sleep; none for a wake of the VM.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         container: Option<String>,
     },
@@ -64,9 +63,15 @@ pub enum What {
         /// The sentence and what to do; none when the condition has ended.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fault: Option<doze_containers_proto::Fault>,
+        /// The sentence that is taken back, when the condition has ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<doze_containers_proto::Fault>,
         /// The facts the sentence was made from.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         details: BTreeMap<String, String>,
+        /// When the condition began: milliseconds since the Unix epoch.
+        #[serde(default)]
+        since_ms: u64,
     },
     /// Something only Docker's event stream reports (an image was tagged, a volume was made).
     Other,

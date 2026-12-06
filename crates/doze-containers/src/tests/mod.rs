@@ -12,6 +12,7 @@ mod framed;
 mod holds;
 mod http;
 mod images;
+mod late;
 mod life;
 mod logs;
 mod memory;

@@ -185,6 +185,18 @@ pub struct WakeRecord {
 }
 
 impl WakeRecord {
+    /// The wake as the control protocol carries it for a client that connects after the event
+    /// (`EngineView::last_wake`, `ContainerView::last_wake`).
+    #[must_use]
+    pub fn view(&self) -> doze_containers_proto::control::WakeView {
+        doze_containers_proto::control::WakeView {
+            cause: self.cause.clone(),
+            took_ms: self.took_ms,
+            stages: self.stages.clone(),
+            at_ms: self.at_ms,
+        }
+    }
+
     /// The wake as the event log tells it: of `container`, or of the VM.
     #[must_use]
     pub fn told(self, container: Option<String>) -> crate::state::What {

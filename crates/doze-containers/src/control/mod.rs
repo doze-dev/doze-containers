@@ -278,23 +278,29 @@ pub(crate) fn event_of<F: Fs>(engine: &Engine<F>, happening: &Happening) -> Opti
             cause,
             took_ms,
             stages,
-            // `container` is not sent yet: this change moves the SDK tag and nothing else.
-            container: _,
+            container,
         } => EventKind::Wake {
             cause: cause.clone(),
             took_ms: *took_ms,
             stages: stages.clone(),
-            container: None,
+            container: container.clone(),
         },
-        // Sent as before the tag moved, the fault alone: the kind, the subject and the taking back of a notice
-        // are not sent yet, so a notice that ended is not sent either.
-        What::NeedsYou { fault, .. } => EventKind::NeedsYou(NeedsYouView {
-            fault: fault.clone()?,
-            kind: String::new(),
-            subject: String::new(),
-            cleared: false,
-            since_ms: 0,
-            details: std::collections::BTreeMap::new(),
+        // A notice that ended is sent with the sentence it takes back. A line logged before that sentence was
+        // kept (by an engine before this one) has none, and is not sent: as then.
+        What::NeedsYou {
+            kind,
+            subject,
+            fault,
+            was,
+            details,
+            since_ms,
+        } => EventKind::NeedsYou(NeedsYouView {
+            fault: fault.clone().or_else(|| was.clone())?,
+            kind: kind.clone(),
+            subject: subject.clone(),
+            cleared: fault.is_none(),
+            since_ms: *since_ms,
+            details: details.clone(),
         }),
         What::Other => return None,
     };

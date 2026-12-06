@@ -321,10 +321,10 @@ fn a_failed_wake_says_the_step_and_the_problem_once_and_a_wake_that_works_takes_
     assert!(engine.needs().is_empty());
 }
 
-/// On the pinned control protocol a notice is its fault alone, and one that ended cannot be said; Docker's
-/// event stream carries both, with the kind.
+/// The control protocol carries a notice with its kind, its subject, when it began and its facts, and says when
+/// it has ended, with the sentence it takes back; Docker's event stream carries the same.
 #[test]
-fn the_wire_carries_a_notice_as_the_pinned_protocol_can_and_dockers_events_carry_the_kind() {
+fn the_wire_carries_a_notice_and_its_taking_back_and_so_do_dockers_events() {
     let (_, _world, engine) = up();
     let (_, live) = engine.subscribe(None);
     engine
@@ -337,22 +337,28 @@ fn the_wire_carries_a_notice_as_the_pinned_protocol_can_and_dockers_events_carry
         .filter(|h| matches!(h.what, What::NeedsYou { .. }))
         .collect();
     assert_eq!(notices.len(), 2);
-    match event_of(&engine, notices[0]).map(|e| e.kind) {
-        Some(EventKind::NeedsYou(notice)) => {
-            assert_eq!(notice.fault.code, ErrorCode::Registry);
-            assert!(
-                notice
-                    .fault
-                    .message
-                    .starts_with("Pulling registry.test/absent:1 failed: ")
-            );
-        }
+    let sent = |h: &Arc<Happening>| match event_of(&engine, h).map(|e| e.kind) {
+        Some(EventKind::NeedsYou(notice)) => notice,
         other => panic!("the notice on the wire: {other:?}"),
-    }
+    };
+    let (raised, cleared) = (sent(notices[0]), sent(notices[1]));
+    assert_eq!(raised.fault.code, ErrorCode::Registry);
     assert!(
-        event_of(&engine, notices[1]).is_none(),
-        "taken back: not sayable yet"
+        raised
+            .fault
+            .message
+            .starts_with("Pulling registry.test/absent:1 failed: ")
     );
+    assert_eq!(
+        (raised.kind.as_str(), raised.subject.as_str()),
+        (PULL_FAILED, "registry.test/absent:1")
+    );
+    assert_eq!(raised.details["image"], "registry.test/absent:1");
+    assert!(raised.since_ms > 0 && !raised.cleared);
+    // Taken back: the same notice, said to be over.
+    let mut over = raised.clone();
+    over.cleared = true;
+    assert_eq!(cleared, over);
     let states: Vec<(String, String, String)> = notices
         .iter()
         .map(|h| {
