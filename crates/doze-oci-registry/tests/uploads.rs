@@ -9,7 +9,7 @@ use std::path::Path;
 
 use doze_fs::sim::Op;
 use doze_oci::Digest;
-use doze_registry::{Config, Method, Request};
+use doze_oci_registry::{Config, Method, Request};
 use support::{HOUR, World, body};
 
 /// The header fields of a request.

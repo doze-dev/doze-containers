@@ -7,7 +7,7 @@ mod support;
 use std::io::{self, Read};
 
 use doze_oci::{Digest, MAX_MANIFEST_BYTES};
-use doze_registry::{Config, Method, Request};
+use doze_oci_registry::{Config, Method, Request};
 use support::{OCI_MANIFEST, World, body};
 
 #[test]

@@ -99,7 +99,7 @@ doze-fs). **(inferred)** A Doze client should be a small crate (proto + a client
 not link the engine; whether LTO drops the codec code of `doze-oci` must be measured against the weight lines.
 
 **Standalone-ness** (read, Cargo.toml grep): no crate outside the containers set depends on doze-containers,
--proto, -policy, doze-oci, doze-registry, doze-dockerapi, doze-compose, doze-runspec, doze-guest, doze-ext4. Shared
+-proto, -policy, doze-oci, doze-oci-registry, doze-dockerapi, doze-compose, doze-runspec, doze-guest, doze-ext4. Shared
 with Doze: only `doze-fs`. `doze-compose` has no dependent yet (it is for E4c).
 
 ## 3. Doze today, component by component, and the hook point

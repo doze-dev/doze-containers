@@ -148,14 +148,9 @@ fn binary_of(package: &str) -> &str {
     }
 }
 
-/// The build profile a package is weighed in: doze-aws and doze (doze-cli) have their own, smaller
-/// ones (see the workspace `Cargo.toml`).
-fn profile_of(package: &str) -> &'static str {
-    match package {
-        "doze-aws" => "release-aws",
-        "doze-cli" => "release-doze",
-        _ => "release",
-    }
+/// The build profile a package is weighed in: `release` for everything here.
+fn profile_of(_package: &str) -> &'static str {
+    "release"
 }
 
 fn measure(limit: &Limit) -> Result<Measure, String> {
@@ -187,28 +182,7 @@ fn measure(limit: &Limit) -> Result<Measure, String> {
             idle_rss_kb(&binary, &limit.args)?
         },
     };
-    if limit.package == "doze-aws" && !limit.args.is_empty() {
-        let after = after_use(&binary, &limit.args)?;
-        // Reported, not yet held to a limit (docs/port/weight.md, "Workstream 2").
-        println!(
-            "{:<16} after use, once idle: {} KB resident, {} threads (no limit yet)",
-            limit.package, after.rss_kb, after.threads
-        );
-    }
     Ok(measured)
-}
-
-/// Starts the server with a short idle time, runs [`crate::weight_use::workload`], waits for its services to be reaped, and reads what
-/// it holds.
-fn after_use(binary: &Path, args: &[String]) -> Result<crate::weight_use::AfterUse, String> {
-    use crate::weight_use::{IDLE_SECS, SETTLE, after_use, workload};
-    let mut args = args.to_vec();
-    args.extend(["--idle-secs".to_owned(), IDLE_SECS.to_string()]);
-    with_server(binary, &args, |pid, port| {
-        workload(port)?;
-        sleep(SETTLE);
-        after_use(pid)
-    })
 }
 
 /// Unique packages in the normal dependency tree, ours included.

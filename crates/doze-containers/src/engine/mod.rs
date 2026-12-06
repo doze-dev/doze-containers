@@ -101,7 +101,7 @@ pub struct Engine<F: Fs> {
     pub config: Config,
     pub(crate) fs: F,
     /// The registry over the engine's own blob store: one store, two ways in.
-    pub(crate) registry: doze_registry::Registry<F>,
+    pub(crate) registry: doze_oci_registry::Registry<F>,
     pub(crate) logs: Logs<F>,
     pub(crate) vmm: Arc<dyn Vmm>,
     pub(crate) transport: Box<dyn Transport + Send + Sync>,
@@ -150,11 +150,11 @@ impl<F: Fs> Engine<F> {
         transport: Box<dyn Transport + Send + Sync>,
     ) -> io::Result<Arc<Self>> {
         let mut store = Store::open(fs.clone(), &config.state())?;
-        let registry = doze_registry::Registry::open(
+        let registry = doze_oci_registry::Registry::open(
             fs.clone(),
             &config.store(),
-            doze_registry::Config::default(),
-            doze_registry::SystemClock,
+            doze_oci_registry::Config::default(),
+            doze_oci_registry::SystemClock,
         )
         .map_err(io::Error::other)?;
         let blobs = registry.blobs();

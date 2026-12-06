@@ -36,8 +36,8 @@ multiple_unsafe_ops_per_block = "deny"
 
 [dependencies]
 # The guest protocol this agent speaks, and the plans it executes. Both are data and pure functions.
-doze-containers-proto = { path = "../doze-containers-proto" }
-doze-runspec = { path = "../doze-runspec" }
+doze-containers-proto = { workspace = true }
+doze-runspec = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -51,9 +51,9 @@ libc = "0.2"
 proptest = "1"
 tempfile = "3"
 # Image configs for the VM test's ProcessSpecs (examples/vmtest.rs reads doze-oci's fixtures).
-doze-oci = { path = "../doze-oci" }
+doze-oci = { workspace = true }
 # The host-mode tests write an EROFS layer file with doze-oci's converter, which writes through doze-fs.
-doze-fs = { path = "../doze-fs" }
+doze-fs = { workspace = true }
 
 [[bin]]
 name = "doze-guest"

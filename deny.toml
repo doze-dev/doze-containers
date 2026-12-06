@@ -76,4 +76,6 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# doze's SDK (doze-oci, doze-runspec, the containers protocol, doze-fs), by git until it is on crates.io.
+allow-git = ["https://github.com/doze-dev/doze"]
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

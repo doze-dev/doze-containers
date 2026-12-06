@@ -1,6 +1,6 @@
 //! Pulls an image from a running registry with doze's own client, `doze_oci::Puller`, over a plain TCP connection,
 //! into a blob store of its own, and verifies every blob it fetched:
-//! `cargo run -p doze-registry --example pull_with_doze_oci -- <reference> <store directory> [platform]`.
+//! `cargo run -p doze-oci-registry --example pull_with_doze_oci -- <reference> <store directory> [platform]`.
 //!
 //! The registry must speak plain HTTP on `localhost` or `127.0.0.1` (the client uses HTTPS for anything else), as
 //! `examples/serve.rs` does: `localhost:5599/real/alpine:3.20`.

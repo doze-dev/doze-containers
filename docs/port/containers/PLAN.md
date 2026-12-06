@@ -74,7 +74,7 @@ containers (a Linux guest), GPUs, real instance hardware.
 | Crate | Part |
 |---|---|
 | `doze-oci` | Image references, registry client, content-addressed store, layer conversion. No runtime, no UI. |
-| `doze-registry` | The registry server (OCI distribution API) over the same store. |
+| `doze-oci-registry` | The registry server (OCI distribution API) over the same store. |
 | `doze-guest` | The guest agent. The same code runs in the VM (macOS, Windows) and directly on a Linux host. |
 | `doze-containers` | The engine daemon and the CLI's engine commands; the control protocol; the Docker-API shim behind a feature. |
 | `doze-compose` | The native Compose layer: reads the Compose Spec and maps it onto engine services, networks, volumes and wake order (section 6.1). Depends on the control protocol only. |
@@ -435,7 +435,7 @@ usage and time and are most of the work.
 | E1 | `doze-oci`: references, registry client, store, layer conversion | pulls and converts the images of the suite; fuzzed parsers |
 | E2 | Linux-native engine: `doze-guest` on the host, rootless where possible, the control protocol, the CLI | the suite runs on a plain CI runner with no VM |
 | E3 | The VM path on macOS, then Windows through WSL 2; sleep and wake; socket activation | idle shows no process; wake time and memory meet the E0 targets |
-| E4 | `doze-registry`; the Docker-API shim and the `doze` context | `docker run`, `pull` and `push` work against it |
+| E4 | `doze-oci-registry`; the Docker-API shim and the `doze` context | `docker run`, `pull` and `push` work against it |
 | E4a | **Image build:** BuildKit as a pulled, reaped container; `docker build` and buildx through the shim | an image with several stages and a cache mount builds and runs; idle shows no builder |
 | E4b | **Compose, the real plugin** (section 6.1, step 1) | a set of real-world compose files (web, database, queue, worker, with `build:`) comes up, wakes and goes down; the plugin's own tests for the shapes in scope pass |
 | E4c | **Compose, native layer** (section 6.1, step 3) | the same files appear as a stack in the app, wake in dependency order, sleep when idle, and agree with the real plugin on `ps` and `logs` |

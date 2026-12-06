@@ -1,5 +1,5 @@
 //! Serves a registry over plain HTTP/1.1 so that real clients can be pointed at it:
-//! `cargo run -p doze-registry --example serve -- <directory> <address:port>`.
+//! `cargo run -p doze-oci-registry --example serve -- <directory> <address:port>`.
 //!
 //! This is a test rig, not the engine's listener: blocking sockets from the standard library and a thread for each
 //! connection. It does keep-alive, request bodies by `Content-Length` and by chunked transfer encoding,
@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use doze_fs::fs::RealFs;
-use doze_registry::{Config, Headers, Method, Registry, Request, SystemClock};
+use doze_oci_registry::{Config, Headers, Method, Registry, Request, SystemClock};
 
 /// The most bytes of a request line and its headers together.
 const MAX_HEAD: usize = 32 * 1024;
@@ -187,7 +187,7 @@ fn reason(status: u16) -> &'static str {
 
 /// Serves requests on one connection until the client closes it or something makes carrying on unsafe.
 /// One line for a request: for uploads, also what the client said it was sending and where the upload now stands.
-fn log<F, S: ToString>(head: &Head, sent: [Option<S>; 3], response: &doze_registry::Response<F>) {
+fn log<F, S: ToString>(head: &Head, sent: [Option<S>; 3], response: &doze_oci_registry::Response<F>) {
     let sent = sent
         .map(|v| v.map_or("-".to_owned(), |v| v.to_string()))
         .join(" ");

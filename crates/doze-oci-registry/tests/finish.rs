@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use doze_fs::fs::Fs;
 use doze_fs::sim::{Failure, Op};
 use doze_oci::Digest;
-use doze_registry::{Config, GcReport};
+use doze_oci_registry::{Config, GcReport};
 use serde_json::Value;
 use support::{HOUR, Reply, World, body};
 

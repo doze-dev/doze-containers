@@ -38,7 +38,7 @@ The daemon's modules:
 | `agent.rs`, `vmm.rs` | Clients of the guest protocol (trait `Agent`) and of the helper (trait `Vmm`) |
 | `handover.rs` | The pool of vsock connections the helper hands over |
 | `hostagent.rs`, `host.rs` | The `Vmm` of a Linux host: the agent as a child process, the host's checks and `dzc doctor` |
-| `registry.rs`, `transport.rs` | `doze-registry` served on loopback with `--registry-port N` (off by default: 5050, its old port, is pgAdmin's default); HTTPS to registries (`ureq`, `rustls`) |
+| `registry.rs`, `transport.rs` | `doze-oci-registry` served on loopback with `--registry-port N` (off by default: 5050, its old port, is pgAdmin's default); HTTPS to registries (`ureq`, `rustls`) |
 | `daemonlog.rs` | The daemon's own log (`--log FILE`): its standard error through a pipe, each line stamped, in FILE and FILE.1 |
 | `host/doctor.rs` | `--doctor --json`: the host's checks as one document (Linux: the kernel's; macOS: virtualization, DATA on APFS), the asset set, the socket's path |
 | `logs.rs`, `logs/` | Containers' output on the host |

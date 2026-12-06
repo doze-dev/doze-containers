@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use doze_fs::sim::SimFs;
 use doze_oci::Digest;
-use doze_registry::{Clock, Config, Headers, Method, Registry, Request};
+use doze_oci_registry::{Clock, Config, Headers, Method, Registry, Request};
 use serde_json::{Value, json};
 
 pub const ROOT: &str = "/registry";

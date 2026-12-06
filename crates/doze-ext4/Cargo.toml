@@ -13,9 +13,9 @@ workspace = true
 
 [dependencies]
 # Every byte of disk goes through the seam, so the formatter runs on the simulated disk in tests.
-doze-fs = { path = "../doze-fs" }
+doze-fs = { workspace = true }
 thiserror = "2"
 
 [dev-dependencies]
-doze-fs = { path = "../doze-fs", features = ["sim"] }
+doze-fs = { workspace = true, features = ["sim"] }
 proptest = "1"

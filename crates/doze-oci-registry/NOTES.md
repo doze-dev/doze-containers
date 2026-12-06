@@ -1,4 +1,4 @@
-# doze-registry: notes
+# doze-oci-registry: notes
 
 What this crate decided where the spec is silent, what it leaves out, what real clients have shown, and what nobody
 has checked.
@@ -13,7 +13,7 @@ the registry on the real disk); its last run is recorded below.
 
 ## Checked against real clients (2026-11-28)
 
-Run with `crates/doze-registry/tests/real-clients.sh` on macOS (arm64), clients in containers on Docker Engine 29.5.2
+Run with `crates/doze-oci-registry/tests/real-clients.sh` on macOS (arm64), clients in containers on Docker Engine 29.5.2
 in Colima, reaching the server over plain HTTP at the host's address. Every step passed.
 
 **OCI distribution-spec conformance suite**, image `ghcr.io/opencontainers/distribution-spec/conformance:v1.1.1`

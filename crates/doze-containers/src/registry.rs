@@ -1,4 +1,4 @@
-//! The engine's own registry: `doze-registry` served on a loopback port, over the engine's blob store.
+//! The engine's own registry: `doze-oci-registry` served on a loopback port, over the engine's blob store.
 //!
 //! One store, two ways in. A blob the engine pulled is a blob the registry can serve, and a layer pushed to the
 //! registry is a layer the engine can run from: nothing is copied either way. Two things make that true beyond
@@ -20,7 +20,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 
 use doze_fs::fs::Fs;
-use doze_registry::{Headers, Method, Request};
+use doze_oci_registry::{Headers, Method, Request};
 
 use crate::docker::http::Conn;
 use crate::engine::Engine;

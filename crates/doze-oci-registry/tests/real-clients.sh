@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs real clients against doze-registry: the OCI conformance suite, skopeo, crane, and doze's own puller.
+# Runs real clients against doze-oci-registry: the OCI conformance suite, skopeo, crane, and doze's own puller.
 #
-#   crates/doze-registry/tests/real-clients.sh [work directory]
+#   crates/doze-oci-registry/tests/real-clients.sh [work directory]
 #
 # Needs a Docker engine whose containers can reach this machine (Colima, Docker Desktop) and network access to pull
 # the client images and alpine. It builds and starts `examples/serve.rs` on a fresh directory, runs everything, stops
@@ -32,7 +32,7 @@ HOST_IP="${HOST_FROM_CONTAINERS:-$(docker run --rm alpine sh -c 'getent hosts ho
 [ -n "$HOST_IP" ] || { echo "cannot find this machine's address from a container; set HOST_FROM_CONTAINERS"; exit 99; }
 REG="$HOST_IP:$PORT"
 
-cargo build -p doze-registry --example serve --example pull_with_doze_oci || exit 99
+cargo build -p doze-oci-registry --example serve --example pull_with_doze_oci || exit 99
 serve() { # serve <store directory>: (re)starts the server on a fresh store
   [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null && wait "$SERVER_PID" 2>/dev/null
   rm -rf "$1"

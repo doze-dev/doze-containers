@@ -4,7 +4,7 @@
 mod support;
 
 use doze_oci::Digest;
-use doze_registry::Config;
+use doze_oci_registry::Config;
 use serde_json::json;
 use support::{HOUR, OCI_INDEX, OCI_MANIFEST, World, body, descriptor, image_manifest};
 
@@ -114,13 +114,13 @@ fn garbage_collection_frees_what_nothing_refers_to_after_the_grace() {
 
     assert_eq!(
         w.reg.collect_garbage().unwrap(),
-        doze_registry::GcReport::default(),
+        doze_oci_registry::GcReport::default(),
         "nothing is garbage yet"
     );
     w.send("DELETE", "/v2/r/manifests/gone", &[], b"");
     assert_eq!(
         w.reg.collect_garbage().unwrap(),
-        doze_registry::GcReport::default(),
+        doze_oci_registry::GcReport::default(),
         "inside the grace period"
     );
     assert_eq!(w.get(&format!("/v2/r/manifests/{gone}")).status, 200);
@@ -155,7 +155,7 @@ fn garbage_collection_frees_what_nothing_refers_to_after_the_grace() {
     }
     assert_eq!(
         w.reg.collect_garbage().unwrap(),
-        doze_registry::GcReport::default(),
+        doze_oci_registry::GcReport::default(),
         "a second run finds nothing"
     );
     assert_eq!(
@@ -188,7 +188,7 @@ fn an_index_keeps_its_children_and_a_subject_keeps_its_referrers() {
     w.clock.advance(3 * DAY);
     assert_eq!(
         w.reg.collect_garbage().unwrap(),
-        doze_registry::GcReport::default()
+        doze_oci_registry::GcReport::default()
     );
     for digest in [&child_digest, &index_digest, &referrer_digest] {
         assert_eq!(w.get(&format!("/v2/r/manifests/{digest}")).status, 200);
@@ -224,7 +224,7 @@ fn a_collection_does_not_break_a_push_in_flight() {
     w.clock.advance(HOUR);
     assert_eq!(
         w.reg.collect_garbage().unwrap(),
-        doze_registry::GcReport::default(),
+        doze_oci_registry::GcReport::default(),
         "linked an hour ago, grace is two"
     );
     assert_eq!(

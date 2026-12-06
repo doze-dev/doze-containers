@@ -19,17 +19,17 @@ default = ["tls"]
 tls = ["dep:ureq", "dep:rustls", "dep:rustls-native-certs"]
 
 [dependencies]
-doze-oci = { path = "../doze-oci" }
-doze-runspec = { path = "../doze-runspec" }
-doze-containers-proto = { path = "../doze-containers-proto" }
+doze-oci = { workspace = true }
+doze-runspec = { workspace = true }
+doze-containers-proto = { workspace = true }
 # The light client: `dzc` speaks to the daemon through it, so the engine's own runs exercise what Doze links; and
 # the directories under Doze's home, computed the same way on both sides.
-doze-containers-client = { path = "../doze-containers-client" }
+doze-containers-client = { workspace = true }
 doze-containers-policy = { path = "../doze-containers-policy" }
 doze-dockerapi = { path = "../doze-dockerapi" }
 # The registry the daemon serves on loopback, over the engine's own blob store.
-doze-registry = { path = "../doze-registry" }
-doze-fs = { path = "../doze-fs" }
+doze-oci-registry = { path = "../doze-oci-registry" }
+doze-fs = { workspace = true }
 # The data disk is formatted by our own formatter the first time: no mke2fs anywhere.
 doze-ext4 = { path = "../doze-ext4" }
 serde = { version = "1", features = ["derive"] }
@@ -55,7 +55,7 @@ rustls = { version = "0.23", default-features = false, features = ["std", "tls12
 rustls-native-certs = { version = "0.8", optional = true }
 
 [dev-dependencies]
-doze-fs = { path = "../doze-fs", features = ["sim"] }
+doze-fs = { workspace = true, features = ["sim"] }
 # The agent's own stream-session relay, for the fake agent's framed streams (its pure half builds on macOS).
 doze-guest = { path = "../doze-guest" }
 proptest = "1"

@@ -348,7 +348,7 @@ machine refers to it.
 | `docker system df` | built | Moby 29's shape (`ImageUsage`, `ContainerUsage`, `VolumeUsage`, `BuildCacheUsage`) beside the old one; volume sizes from the agent's bounded walk when the VM is awake, the last known ones when it sleeps |
 | 4. Compose, the real plugin | works | `docker compose up -d --wait`, `ps`, `logs`, `exec`, `top`, `images`, `stop`, `start`, `restart`, `run --rm` with a profile, `events`, `down -v` on `compose/compose.yaml` (the S2 project with images from public.ecr.aws; `build:`, inline `configs:` and `secrets:` left out, each waiting for one thing: BuildKit, and `docker cp`). `depends_on: service_healthy`, per-network aliases from the create body, labels and filters, a published port |
 | Pulls and registries | built | a pull by digest of an image that is here, and a pull of a tag resolved less than a minute ago, do not ask the registry; `docker run` of a present image never did |
-| 5. The registry inside the engine | **not built** | `doze-registry` needs request bodies streamed (a layer upload), and this server reads bodies into memory with a 16 MiB bound; then a push must convert layers and record the image. Not started |
+| 5. The registry inside the engine | **not built** | `doze-oci-registry` needs request bodies streamed (a layer upload), and this server reads bodies into memory with a 16 MiB bound; then a push must convert layers and record the image. Not started |
 | 6. Smaller things | | SIGTERM and SIGINT: the names go, a warm VM is left its deadline, clean exit (`signal-hook`, the one new dependency). `auto_remove` on the control protocol's `Create` (additive). `stop` before `die`, as Moby. Socket activation simulated (`activation.py`): a bare `docker version` and `docker run` through a socket this script holds, the daemon started with it on standard input, 504 ms to the output, the daemon gone when idle and the socket still held. `dzc launch` runs a command with `DOCKER_HOST` set |
 | not done of 6 | | detach keys; `dzc launch --docker-socket` as a flag of its own |
 
@@ -480,8 +480,8 @@ in `volume-create`), listed by `docker volume ls`, kept in the container's recor
 - **Streamed request bodies** in `docker/http.rs`: `Conn::head()` and `Conn::body()` give a handler the head and
   then the body as a reader (Content-Length of any size or chunked, `100 Continue` first, nothing read ahead of
   the reader). The JSON routes keep `Conn::request()` and its 16 MiB bound.
-- **`doze-registry` served on `127.0.0.1:5050`** by the daemon (`--registry-port N|off`; `registry.rs`), over the
-  engine's own blob store: the engine now holds one `doze_registry::Registry` and uses its `BlobStore` for
+- **`doze-oci-registry` served on `127.0.0.1:5050`** by the daemon (`--registry-port N|off`; `registry.rs`), over the
+  engine's own blob store: the engine now holds one `doze_oci_registry::Registry` and uses its `BlobStore` for
   everything, so there is one instance and one directory.
 - **A push of what the engine has copies no layer.** `docker push` is done by the engine (`engine/push.rs`:
   `HEAD` each blob, upload only what is missing, `PUT` the manifest; no credentials, so registries on this
@@ -496,7 +496,7 @@ in `volume-create`), listed by `docker volume ls`, kept in the container's recor
   with a power cut after every third disk operation of pull, push, remove
   (`one_rule_keeps_what_the_engine_or_its_registry_refers_to_across_a_power_cut`).
 - Decided for now: port 5050 (5000 is macOS's AirPlay); the link is written by the engine in the registry's own
-  layout (`repos/<sha256 of name>/blobs/<alg>.<hex>`), because `doze-registry` has no public "link this blob"
+  layout (`repos/<sha256 of name>/blobs/<alg>.<hex>`), because `doze-oci-registry` has no public "link this blob"
   (asked of its author below); the registry listens only while the daemon runs.
 - **Not built**: `images/load` and `images/get` (`docker save | docker load`), `docker import`. The streamed
   bodies they need exist; the image-archive reader does not.
@@ -555,7 +555,7 @@ seconds later; the next `docker run` took 94 to 278 ms under a load average of 2
 
 - Agent: a `dial` that waits for the port (or an event when a container's port is bound); `id` still prints
   group 0 twice on the checkpoint.
-- `doze-registry`: a public way to link a blob the store already has into a repository (the engine writes the
+- `doze-oci-registry`: a public way to link a blob the store already has into a repository (the engine writes the
   link file itself today), and a collection that can be given extra roots, so that the registry's own mark and
   sweep of links could run without endangering the engine's blobs.
 - Kernel: `CONFIG_VIRTIO_BALLOON=y`, `CONFIG_MEMORY_BALLOON=y` for the reclaim.

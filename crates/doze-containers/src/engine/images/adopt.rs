@@ -112,7 +112,7 @@ impl<F: Fs> Engine<F> {
         {
             return;
         }
-        // The registry's own link file (`doze-registry`'s layout notes): `repos/<sha256 of the name>/blobs/<algorithm>.<hex>`.
+        // The registry's own link file (`doze-oci-registry`'s layout notes): `repos/<sha256 of the name>/blobs/<algorithm>.<hex>`.
         let repo = Digest::of(name.as_bytes());
         let link = self
             .config
