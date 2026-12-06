@@ -7,7 +7,7 @@ export type Job = (typeof JOBS)[number];
 
 /** Paths that change how everything builds or is checked: any of them runs the whole CI. */
 export const EVERYTHING: RegExp[] = [
-  /^\.github\//, // the workflow and the scripts it runs
+  /^\.github\//, // ci.yml and the scripts it runs; engine-release.yml too (it shares ci.yml's cache keys)
   /^xtask\//, // gates, lint-size, weight and its limits, containers-assets (the kernel build included) and its limits
   /^tools\/ci-plan\//, // the planner itself
   /^Cargo\.toml$/, // members, lints, profiles, the SDK's tag
@@ -34,7 +34,7 @@ export const INERT: RegExp[] = [
   /^LICENSE$/,
   /^NOTICE$/,
   /^spikes\//, // the measurements behind the design (guest-boot is in SCOPED, above)
-  /^packaging\//, // the Linux package scripts: a person or a release runs them, no CI job here
+  /^packaging\//, // what a release runs (packages, tarball, smoke tests): engine-release.yml's dry run proves it, no job here
   /^crates\/doze-containers\/assets\/linux\//, // the Linux tarball's files: only `containers-assets --linux` reads them
   /^\.gitignore$/,
   /^justfile$/, // a person's shortcuts; CI never runs `just`

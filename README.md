@@ -19,6 +19,10 @@ From doze's SDK, by git: `doze-oci` (images, blob store, pulls), `doze-runspec` 
 `doze-containers-proto` and `doze-containers-client` (the control and guest protocols), `doze-fs`.
 
 - Build and check: `cargo xtask gates`. Assets: `cargo xtask containers-assets --help`.
+- Releases: a tag `engine/vX.Y.Z` on main builds, proves and publishes the engine for macOS arm64 and Linux x86_64 and
+  arm64 (`.github/workflows/engine-release.yml`). A dry run, which publishes nothing: the label
+  `engine-release-dry-run` on a pull request, or `gh workflow run engine-release --ref main -f version=X.Y.Z -f
+  dry_run=true`. What is released and where it goes: `docs/port/containers/PACKAGING.md` §11; who may cut one: `AGENTS.md`.
 - Hooks (opt-in): `just hooks`, or `git config core.hooksPath .githooks`. `pre-commit` checks the format; `pre-push`
   refuses a commit whose tree has not passed `cargo xtask gates` (`DOZE_SKIP_GATES=1 git push` bypasses it).
 - Contributing, for people and coding agents: `AGENTS.md`. What CI runs for a change: `tools/ci-plan/README.md`.

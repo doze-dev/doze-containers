@@ -1,0 +1,345 @@
+# Release the engine, which is also the standalone product doze-containers (docs/port/containers/PACKAGING.md §11).
+#
+# - A tag `engine/v<version>` (engine/v0.1.0) pushed here releases that version: it builds the release set for each
+#   target, checks it, proves it (the smoke jobs) and publishes a GitHub release on that tag.
+# - A manual run (`gh workflow run engine-release --ref <branch> -f version=0.1.0 -f dry_run=true`) builds, checks and
+#   proves, and keeps the result as this run's artifacts. `dry_run` defaults to true; with `dry_run=false` it publishes
+#   only if the tag `engine/v<version>` already exists on the commit it runs on (a release that failed half way).
+# - The label `engine-release-dry-run` on a pull request: a dry run of that pull request's code (a manual run can only
+#   start a workflow that is already on main). It publishes nothing, whatever the pull request changes.
+#
+# The version is the tag's, and must be the tree's (crates/doze-containers/Cargo.toml): packaging/release/check-version.sh
+# fails otherwise and names the fix. A real release is refused from a commit that is not on main, and every set's
+# manifest must say `"dirty": false`.
+#
+# What is released, per target:
+#   macOS arm64    doze-containers-<v>-darwin-arm64.tar.gz: doze-containersd, doze-vmm, Image, initramfs.cpio,
+#                  manifest.json (the programs signed ad hoc, doze-vmm with its virtualization entitlement)
+#   Linux x86_64   doze-containers-<v>-linux-x86_64.tar.gz, doze-containers_<v>_amd64.deb, doze-containers-<v>-1.x86_64.rpm
+#   Linux arm64    doze-containers-<v>-linux-arm64.tar.gz, doze-containers_<v>_arm64.deb, doze-containers-<v>-1.aarch64.rpm
+#   and SHA256SUMS over all of them.
+#
+# The product's command, `dzc`, is not built here yet: its code arrives with an SDK tag. The places that will take it
+# are marked `dzc:` below; every package already installs it when a tarball carries `bin/dzc`.
+#
+# Signing: ad hoc. A Developer ID signature and notarisation need the owner's certificate as secrets and a keychain
+# step before `containers-assets` (which signs with `DOZE_SIGN_ID` when it is set); none of that is here.
+name: engine-release
+
+on:
+  push:
+    tags: ["engine/v*"]
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Its version, without the v (0.1.0)"
+        required: true
+      dry_run:
+        description: "Build, check and prove; keep the result as this run's artifacts; publish nothing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# A new dry run of a pull request replaces its older one. A release is never cancelled by another run.
+concurrency:
+  group: engine-release-${{ github.ref }}-${{ github.event.label.name || 'run' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The same as ci.yml's: the Rust caches are keyed by these, and this workflow restores the ones ci.yml's nightly run
+# saves (it saves none itself).
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  plan:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'engine-release-dry-run'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      dry_run: ${{ steps.plan.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          case "$EVENT" in
+            push) version=${REF_NAME#engine/v}; dry_run=false ;;
+            # A pull request's dry run releases nothing, so it takes the version the tree has.
+            pull_request) version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/doze-containers/Cargo.toml | head -1); dry_run=true ;;
+            *) version=${INPUT_VERSION#v}; dry_run=$INPUT_DRY_RUN ;;
+          esac
+          sh packaging/release/check-version.sh "$version" || { echo "::error::version '$version' is not this tree's (the log above names the fix)"; exit 1; }
+          if [ "$dry_run" != true ]; then
+            # A release is cut from main, from the commit its tag names.
+            git fetch --quiet origin main
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+              { echo "::error::$GITHUB_SHA is not on main: a release is cut from a commit on main (tag the merge commit)"; exit 1; }
+            tagged=$(git rev-parse --verify --quiet "refs/tags/engine/v$version^{commit}" || true)
+            [ "$tagged" = "$GITHUB_SHA" ] ||
+              { echo "::error::the tag engine/v$version is not on this commit ($GITHUB_SHA): a release is published only from its tag"; exit 1; }
+          fi
+          { echo "version=$version"; echo "dry_run=$dry_run"; } >> "$GITHUB_OUTPUT"
+          echo "doze-containers $version · commit $GITHUB_SHA · dry run: $dry_run" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The VM's kernel: Linux built in a container on Docker, which GitHub's macOS runners do not have, so here, natively
+  # on arm64. The steps and the cache key are ci.yml's `containers-kernel`, so a release whose kernel inputs are the
+  # ones main last built takes the kernel from the cache (about 10 seconds) instead of building it (about 10 minutes).
+  # The cache a tag can read is main's, which ci.yml's nightly run saves; a pull request's dry run also reads its own.
+  kernel:
+    needs: plan
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: containers-kernel
+          save-if: false
+      - uses: actions/cache@v4
+        with:
+          path: target/containers-assets/kernel-*
+          key: containers-kernel-${{ hashFiles('crates/doze-containers/assets/kernel/**', 'xtask/src/containers_kernel.rs') }}
+      - name: The kernel, its configuration held to config.lock and its size to its line
+        run: cargo xtask containers-assets --only kernel --out "$RUNNER_TEMP/kernel-set"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: containers-kernel
+          path: target/containers-assets/kernel-*/
+          if-no-files-found: error
+          retention-days: 7
+
+  # macOS arm64: the whole engine set in one tarball. The kernel comes from `kernel` (by the key of its inputs); the
+  # agent, the helper and the daemon are built here, and signed here before the manifest is written (PACKAGING.md §3).
+  macos:
+    needs: [plan, kernel]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+          # The agent (initramfs.cpio) is a static Linux build, linked by the toolchain's rust-lld.
+          target: aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-release
+          cache-directories: ~/.cargo/git/db
+          save-if: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: containers-kernel
+          path: target/containers-assets
+      - name: The engine set (Image, initramfs.cpio, doze-vmm, doze-containersd, manifest.json)
+        run: cargo xtask containers-assets --only kernel,agent,helper,daemon --out "$RUNNER_TEMP/set"
+      - name: The set is its manifest's, and within its size lines
+        run: sh packaging/release/verify-set.sh darwin "$RUNNER_TEMP/set" "$VERSION" "$GITHUB_SHA"
+      # dzc: build the product's command here (`cargo build --release -p <its crate> --bin dzc`), sign it as
+      # containers_parts.rs signs the daemon, and pass its path as darwin-tarball.sh's fourth argument.
+      - name: doze-containers-<version>-darwin-arm64.tar.gz
+        run: sh packaging/release/darwin-tarball.sh "$RUNNER_TEMP/set" "$VERSION" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-darwin-arm64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Linux, natively per architecture: the tarball (static musl programs, the units, install.sh, a manifest of its own;
+  # no kernel: on Linux the engine runs on the host's) and the deb and rpm made from that tarball, so that the three
+  # carry the same bytes under one manifest (PACKAGING.md §8).
+  linux:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, machine: x86_64, name: x86_64, deb: amd64, nfpm: x86_64, cache: linux-release }
+          - { os: ubuntu-24.04-arm, machine: aarch64, name: arm64, deb: arm64, nfpm: arm64, cache: containers-kernel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      NFPM: "2.49.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+          # The engine's programs are static musl builds, linked by the toolchain's rust-lld.
+          target: ${{ matrix.machine }}-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.cache }}
+          cache-directories: ~/.cargo/git/db
+          save-if: false
+      - name: nfpm (goreleaser's packager, checksum verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/nfpm"
+          gh release download "v$NFPM" -R goreleaser/nfpm -p "nfpm_${NFPM}_Linux_${{ matrix.nfpm }}.tar.gz" -p checksums.txt -D "$RUNNER_TEMP/nfpm"
+          (cd "$RUNNER_TEMP/nfpm" && sha256sum -c --ignore-missing checksums.txt)
+          tar -xzf "$RUNNER_TEMP/nfpm/nfpm_${NFPM}_Linux_${{ matrix.nfpm }}.tar.gz" -C "$RUNNER_TEMP/nfpm" nfpm
+          echo "$RUNNER_TEMP/nfpm" >> "$GITHUB_PATH"
+      # ring's C is compiled by clang, freestanding; llvm-ar archives it.
+      # dzc: `cargo xtask containers-assets --linux` is where the product's command joins the tarball, as `bin/dzc`
+      # beside the engine's files; doze-containers-pkg.sh then packages it as /usr/bin/dzc with no change here.
+      - name: doze-containers-<version>-linux-${{ matrix.name }}.tar.gz
+        run: |
+          if ! command -v clang > /dev/null || ! command -v llvm-ar > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang llvm
+          fi
+          cargo xtask containers-assets --only "" --linux ${{ matrix.machine }} --out "$RUNNER_TEMP/engine"
+          mkdir -p dist
+          cp "$RUNNER_TEMP/engine/doze-containers-linux-${{ matrix.machine }}.tar.gz" "dist/doze-containers-$VERSION-linux-${{ matrix.name }}.tar.gz"
+          tar -tzvf "dist/doze-containers-$VERSION-linux-${{ matrix.name }}.tar.gz"
+      - name: The tarball's set is its manifest's
+        run: |
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -xzf "dist/doze-containers-$VERSION-linux-${{ matrix.name }}.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          sh packaging/release/verify-set.sh linux "$RUNNER_TEMP/unpacked/doze-containers" "$VERSION" "$GITHUB_SHA"
+      - name: The deb and the rpm, from that tarball
+        run: |
+          sh packaging/linux/doze-containers-pkg.sh "dist/doze-containers-$VERSION-linux-${{ matrix.name }}.tar.gz" "$VERSION" "${{ matrix.deb }}" dist
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # The proof before anything is published, on a fresh runner, from the files the build jobs uploaded: the deb is
+  # installed, its socket unit activated as a person's machine would have it, and the runner's own docker command,
+  # pointed at the engine's socket, runs a container (packaging/linux/smoke.sh says what it proves and what it does
+  # not). The runner's own Docker engine stays beside it. `assemble` needs this job, so a failure here publishes nothing.
+  smoke-linux:
+    needs: [plan, linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: x86_64, deb: amd64 }
+          - { os: ubuntu-24.04-arm, name: arm64, deb: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux-${{ matrix.name }}
+          path: dist
+      - name: Install the deb, start the socket, docker run --rm hello-world, docker ps, remove, purge
+        run: |
+          docker --version
+          sudo sh packaging/linux/smoke.sh "dist/doze-containers_${VERSION}_${{ matrix.deb }}.deb" "$VERSION"
+
+  # macOS, on a fresh runner, from the tarball `macos` uploaded. GitHub's macOS runners cannot boot the engine's VM
+  # (they are VMs themselves, with no nested virtualisation), so NO CONTAINER RUNS HERE and this job does not pretend
+  # one did: it proves the tarball is whole and is what it says, and that its daemon starts and answers
+  # (packaging/darwin/smoke.sh). A container on macOS is proved on a real Mac, by hand, until there is a self-hosted
+  # Apple-silicon runner.
+  smoke-macos:
+    needs: [plan, macos]
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-darwin-arm64
+          path: dist
+      - name: The tarball's layout and manifest, the signatures, --version, and the daemon answering (no VM)
+        run: sh packaging/darwin/smoke.sh "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" "$VERSION" "$GITHUB_SHA"
+
+  # Everything in one place, once every target is built and proved: the files and SHA256SUMS over them.
+  assemble:
+    needs: [plan, macos, linux, smoke-linux, smoke-macos]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: SHA256SUMS, and the list
+        run: |
+          cd dist
+          want="doze-containers-$VERSION-darwin-arm64.tar.gz doze-containers-$VERSION-linux-x86_64.tar.gz doze-containers-$VERSION-linux-arm64.tar.gz
+            doze-containers_${VERSION}_amd64.deb doze-containers_${VERSION}_arm64.deb doze-containers-$VERSION-1.x86_64.rpm doze-containers-$VERSION-1.aarch64.rpm"
+          for f in $want; do [ -f "$f" ] || { echo "::error::$f was not built"; exit 1; }; done
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+          sha256sum -c SHA256SUMS
+          {
+            echo "### doze-containers $VERSION ($GITHUB_SHA)"
+            echo
+            echo "| File | Bytes | sha256 |"
+            echo "|---|---:|---|"
+            while read -r sum name; do echo "| \`$name\` | $(stat -c %s "$name") | \`$sum\` |"; done < SHA256SUMS
+            echo "| \`SHA256SUMS\` | $(stat -c %s SHA256SUMS) | |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: doze-containers-${{ env.VERSION }}
+          path: dist/*
+          if-no-files-found: error
+
+  # The GitHub release on the tag. Real runs only: `plan` has already refused one that is not on main at its tag.
+  publish:
+    needs: [plan, assemble]
+    if: needs.plan.outputs.dry_run != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: doze-containers-${{ env.VERSION }}
+          path: dist
+      - name: Release engine/v${{ env.VERSION }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag="engine/v$VERSION"
+          (cd dist && sha256sum -c SHA256SUMS)
+          gh release view "$tag" -R "$REPO" > /dev/null 2>&1 || \
+            gh release create "$tag" -R "$REPO" --verify-tag --title "doze-containers $VERSION" \
+              --notes "doze-containers $VERSION: a Docker-compatible container engine that sleeps when nothing uses it and wakes on the first connection. This release is the engine: macOS on Apple silicon (a tarball; the programs are signed ad hoc and not notarised), Linux x86_64 and arm64 (a tarball, a deb and an rpm each). You bring your own \`docker\` command. \`SHA256SUMS\` holds the SHA-256 of each file. Commit $GITHUB_SHA."
+          for attempt in 1 2 3; do
+            gh release upload "$tag" -R "$REPO" dist/* --clobber && break
+            [ "$attempt" = 3 ] && exit 1
+            echo "upload failed (attempt $attempt), retrying in 15s"
+            sleep 15
+          done
+          echo "::notice::doze-containers $VERSION: https://github.com/$REPO/releases/tag/$tag"

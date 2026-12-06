@@ -60,5 +60,9 @@ yet gating), planned or not.
 - **The rules themselves being wrong**: a change to `tools/ci-plan/` or `.github/` runs everything, the merge queue
   runs everything before anything reaches `main`, and the nightly run does it again.
 
+A change under `packaging/` runs no job here: the release workflow is what runs those files, and its dry run (the
+`engine-release-dry-run` label on the pull request) is their check. `.github/workflows/engine-release.yml` is under
+`.github/`, so a change to it runs everything here as well.
+
 What the plan does not do: it does not narrow `check` to the reached crates (the workspace is small; the job is all or
 nothing), and it does not look inside `src/` to tell a test module from source.
