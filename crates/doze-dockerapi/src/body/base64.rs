@@ -35,9 +35,19 @@ pub(crate) fn decode(s: &str) -> Option<Vec<u8>> {
 }
 
 const URL_SAFE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const STANDARD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Encodes URL-safe base64 with padding, as the Docker CLI does for `X-Registry-Auth`.
 pub(crate) fn encode_url(bytes: &[u8]) -> String {
+    encode(bytes, URL_SAFE)
+}
+
+/// Encodes standard base64 with padding, as an `Authorization: Basic` value is (RFC 7617).
+pub(crate) fn encode_standard(bytes: &[u8]) -> String {
+    encode(bytes, STANDARD)
+}
+
+fn encode(bytes: &[u8], alphabet: &[u8; 64]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let mut group = [0_u8; 3];
@@ -50,7 +60,7 @@ pub(crate) fn encode_url(bytes: &[u8]) -> String {
             if i <= chunk.len() {
                 let index = (n >> (18 - 6 * i)) & 63;
                 out.push(
-                    URL_SAFE
+                    alphabet
                         .get(index as usize)
                         .copied()
                         .map_or('=', char::from),

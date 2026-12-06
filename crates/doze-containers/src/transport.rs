@@ -139,6 +139,64 @@ impl Transport for Https {
     }
 }
 
+#[cfg(feature = "tls")]
+impl crate::remote::Wire for Https {
+    fn send(&self, request: crate::remote::WireRequest<'_, '_>) -> Result<HttpResponse, Error> {
+        use crate::remote::Body;
+        let wire = |e: ureq::Error| Error::Transport(e.to_string());
+        let mut builder = ureq::http::Request::builder()
+            .method(request.method)
+            .uri(request.url);
+        for (name, value) in &request.headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        let len = match request.body {
+            None => 0,
+            Some(Body::Bytes(bytes)) => bytes.len() as u64,
+            Some(Body::Source(_, len)) => len,
+        };
+        if request.body.is_some() || matches!(request.method, "POST" | "PUT" | "PATCH") {
+            builder = builder.header("Content-Length", len.to_string());
+        }
+        let bad = |e: ureq::http::Error| Error::Transport(e.to_string());
+        let response = match request.body {
+            None => self
+                .agent()
+                .run(builder.body(ureq::SendBody::none()).map_err(bad)?),
+            Some(Body::Bytes(mut bytes)) => self.agent().run(
+                builder
+                    .body(ureq::SendBody::from_reader(&mut bytes))
+                    .map_err(bad)?,
+            ),
+            Some(Body::Source(open, _)) => {
+                let mut reader = open()?;
+                self.agent().run(
+                    builder
+                        .body(ureq::SendBody::from_reader(&mut reader))
+                        .map_err(bad)?,
+                )
+            }
+        }
+        .map_err(wire)?;
+        let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_owned(),
+                    value.to_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        Ok(HttpResponse {
+            status,
+            headers,
+            body: Box::new(StallGuard::new(response.into_body().into_reader(), STALL)),
+        })
+    }
+}
+
 /// What a push needs of HTTP beyond a GET: is a blob there, begin an upload, send bytes.
 pub trait Upload {
     /// `HEAD url`: the status.

@@ -257,18 +257,14 @@ fn a_failed_pull_says_the_registrys_reason_and_a_pull_that_works_takes_it_back()
     assert_eq!(kept.len(), 2);
     assert_eq!(
         kept[0].fault.message,
-        "Pulling registry.test/private/billing:5 failed: the registry wants a login"
+        "Pulling registry.test/private/billing:5 failed: registry.test wants a login, or has no such repository"
     );
     assert_eq!(
         kept[0].fault.hint.as_deref(),
-        Some("the engine pulls public images only")
+        Some("run `docker login registry.test`, then try again")
     );
     assert_eq!(kept[0].details["wants_login"], "true");
-    assert!(
-        kept[0].details["reason"].contains("401"),
-        "{}",
-        kept[0].details["reason"]
-    );
+    assert_eq!(kept[0].details["refusal"], "wants-login");
     assert!(
         kept[1].fault.message.contains("404"),
         "{}",

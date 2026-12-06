@@ -34,7 +34,6 @@ pub(super) struct State {
     tokens: BTreeMap<String, Granted>,
     /// Refresh token to user name.
     refresh: BTreeMap<String, String>,
-    issued: u64,
     pub(super) limit: Option<(u64, Option<u64>)>,
     pub(super) stats: super::Stats,
 }
@@ -149,8 +148,8 @@ impl TestAuth {
             })
             .collect();
         let mut state = self.state();
-        state.issued += 1;
-        let token = format!("{TOKEN_PREFIX}{}", state.issued);
+        state.stats.issued += 1;
+        let token = format!("{TOKEN_PREFIX}{}", state.stats.issued);
         let granted = Granted {
             access,
             expires: Instant::now() + Duration::from_secs(self.token_secs),
@@ -163,7 +162,7 @@ impl TestAuth {
             body.insert("token".into(), json!(token));
         }
         if let (true, Some(account)) = (offline, account) {
-            let refresh = format!("{REFRESH_PREFIX}{}", state.issued);
+            let refresh = format!("{REFRESH_PREFIX}{}", state.stats.issued);
             state
                 .refresh
                 .insert(refresh.clone(), account.username.clone());

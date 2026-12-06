@@ -136,6 +136,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let transport = Box::new(doze_containers::transport::Https::new());
     let engine = Engine::open(config.clone(), RealFs, vmm, transport)
         .map_err(|e| format!("cannot open the state: {e}"))?;
+    engine.set_wire(Box::new(doze_containers::transport::Https::new()));
     engine.set_upload(Box::new(doze_containers::transport::Https::new()));
     engine.hold_until_resumed();
     let group = option(args, "--socket-group")

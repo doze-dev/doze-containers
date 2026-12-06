@@ -109,7 +109,10 @@ pub struct Engine<F: Fs> {
     pub(crate) registry: doze_oci_registry::Registry<F>,
     pub(crate) logs: Logs<F>,
     pub(crate) vmm: Arc<dyn Vmm>,
-    pub(crate) transport: Box<dyn Transport + Send + Sync>,
+    /// The way out to registries the engine was opened with: `GET`s only.
+    pub(crate) transport: crate::remote::GetOnly,
+    /// The way out the daemon gave: every method a login or a push needs.
+    pub(crate) wire: std::sync::OnceLock<Box<dyn crate::remote::Wire>>,
     /// What pushes go out through, when the daemon gave one.
     pub(crate) upload: std::sync::OnceLock<Box<dyn crate::transport::Upload + Send + Sync>>,
     pub(crate) timers: Arc<Timers>,
@@ -200,7 +203,8 @@ impl<F: Fs> Engine<F> {
             registry,
             logs,
             vmm,
-            transport,
+            transport: crate::remote::GetOnly(transport),
+            wire: std::sync::OnceLock::new(),
             upload: std::sync::OnceLock::new(),
             timers: Timers::start(),
             inner: Mutex::new(Inner {

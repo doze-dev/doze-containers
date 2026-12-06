@@ -34,10 +34,6 @@ pub const PORT_TAKEN: &str = "port-taken";
 pub const PULL_FAILED: &str = "pull-failed";
 /// The VM could not be woken.
 pub const WAKE_FAILED: &str = "wake-failed";
-/// The hint of a pull a registry refused with 401 or 403. This engine pulls without credentials, and a registry
-/// answers the same for a repository it does not have.
-pub const WANTS_LOGIN: &str =
-    "the registry wants a login, or has no such repository; the engine pulls public images only";
 /// The notices kept at once; past it the oldest is taken back.
 const MOST: usize = 64;
 
@@ -326,8 +322,15 @@ impl<F: Fs> Engine<F> {
     }
 
     /// A pull failed at the registry or on the disk (a reference that is not one is the caller's slip, and is
-    /// told to the caller alone). A registry that refused for want of a login is said in those words.
-    pub(crate) fn pull_failed(&self, reference: &str, why: &Fault) {
+    /// told to the caller alone). A registry's refusal is said in its own words (it wants a login, the login is
+    /// wrong or has no access, it is limiting requests and when it said to come back), with what to do as the
+    /// hint and which it was as the `refusal` detail. The login itself is never part of a notice.
+    pub(crate) fn pull_failed(
+        &self,
+        reference: &str,
+        why: &Fault,
+        refusal: Option<&crate::remote::Refusal>,
+    ) {
         if !matches!(why.code, ErrorCode::Registry | ErrorCode::Host) {
             return;
         }
@@ -339,10 +342,15 @@ impl<F: Fs> Engine<F> {
             why.code,
             format!("Pulling {reference} failed: {}", why.message),
         );
-        if why.hint.as_deref() == Some(WANTS_LOGIN) {
-            facts.insert("wants_login".into(), "true".into());
-            told.message = format!("Pulling {reference} failed: the registry wants a login");
-            told.hint = Some("the engine pulls public images only".into());
+        told.hint.clone_from(&why.hint);
+        if let Some(refusal) = refusal {
+            facts.insert("refusal".into(), refusal.word().into());
+            if matches!(refusal, crate::remote::Refusal::WantsLogin) {
+                facts.insert("wants_login".into(), "true".into());
+            }
+            if let crate::remote::Refusal::Limited(Some(secs)) = refusal {
+                facts.insert("retry_after_secs".into(), secs.to_string());
+            }
         }
         let mut inner = self.lock();
         self.need(&mut inner, (PULL_FAILED, reference), told, facts);

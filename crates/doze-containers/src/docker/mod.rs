@@ -9,6 +9,7 @@ mod files;
 pub mod http;
 mod images;
 pub(crate) mod inspect;
+mod login;
 mod misc;
 mod streams;
 mod system;
@@ -24,6 +25,7 @@ use doze_fs::fs::Fs;
 use serde::Serialize;
 
 use self::http::{Chunked, Conn, Head};
+pub(crate) use self::login::{login, said};
 use crate::engine::Engine;
 
 /// The API versions served: what `doze-dockerapi`'s bodies were written against.

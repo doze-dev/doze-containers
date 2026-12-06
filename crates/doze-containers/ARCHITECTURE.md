@@ -38,10 +38,52 @@ The daemon's modules:
 | `agent.rs`, `vmm.rs` | Clients of the guest protocol (trait `Agent`) and of the helper (trait `Vmm`) |
 | `handover.rs` | The pool of vsock connections the helper hands over |
 | `hostagent.rs`, `host.rs` | The `Vmm` of a Linux host: the agent as a child process, the host's checks and `dzc-test doctor` |
+| `remote/` | A registry that asks who is calling: one `Session` per client request (see "Registries that ask for a login") |
 | `registry.rs`, `transport.rs` | `doze-oci-registry` served on loopback with `--registry-port N` (off by default: 5050, its old port, is pgAdmin's default); HTTPS to registries (`ureq`, `rustls`) |
 | `daemonlog.rs` | The daemon's own log (`--log FILE`): its standard error through a pipe, each line stamped, in FILE and FILE.1 |
 | `host/doctor.rs` | `--doctor --json`: the host's checks as one document (Linux: the kernel's; macOS: virtualization, DATA on APFS), the asset set, the socket's path |
 | `logs.rs`, `logs/` | Containers' output on the host |
+
+## Registries that ask for a login
+
+The engine stores no credentials, in memory past a request or on disk. A Docker client keeps them itself (its
+`config.json`, or a credential helper such as the macOS keychain's) and sends them with each request that may
+need them, in `X-Registry-Auth`; `POST /auth` (`docker login`) only checks them, and `docker logout` never
+reaches the engine. Nothing in the engine pulls later by itself (not a wake, not a restart policy), so nothing
+needs a login kept.
+
+`remote::Session` is made from what one request carried and dies with it. It sits between the engine and the
+wire (`remote::Wire`: `ureq` in the daemon): `doze-oci`'s puller sends its `GET`s through it and never sees a 401.
+
+| The registry answers | The session |
+|---|---|
+| 401, `WWW-Authenticate: Basic` | sends the user name and password, then with every request to that registry |
+| 401, `WWW-Authenticate: Bearer realm, service, scope` | gets a token from the realm: a `GET` with the password as Basic credentials (or none, for a public image), each scope as its own `scope` parameter; or, for an identity token, the OAuth form (`grant_type=refresh_token`). A registry token is sent as it is |
+| 401 again | a refusal; nothing is sent a third time |
+| 403 | a refusal |
+| 429 | a refusal that says the registry's `Retry-After` when it is a number of seconds; never waited out |
+
+A token is kept for its realm, service and scope until 10 s before it expires (`expires_in`, 60 s when the
+service does not say, and never less), used for every request to that repository meanwhile (one token request
+for the four workers of a pull), and renewed once when the registry answers 401 to it. What authorises goes
+only to the registry's own origin and, for a login, to a token service reached over HTTPS or on the registry's
+own origin: never to where a registry redirects a download. Plain HTTP is spoken to this machine's own names
+only (`localhost`, `127.0.0.1`, `[::1]`); every other registry is HTTPS, checked against the system's trust
+store (`SSL_CERT_FILE` names another; there is no `certs.d` and no insecure-registries setting).
+
+`POST /auth` is the same session asking `GET /v2/`: 200 with `Login Succeeded` (and the refresh token as
+`IdentityToken` when the token service gave one for `offline_token=true`), 401 with the refusal in words. A
+registry that asks nothing of `/v2/` has checked nothing, as with Docker.
+
+Not built: credentials on the control protocol's `image.pull` (a Docker client is the way to pull a private
+image); a `Retry-After` given as a date (told as "did not say"); the `account` parameter Docker adds to a
+token request; client certificates.
+
+Held by `tests/login.rs` (each refusal, each kind of login, the token's life, the origin rule) and
+`tests/secrets.rs`: the test binary is run again for one walk through every kind of login, failures and a 429
+included, and its whole standard error (the daemon's log) and every answer, event frame of both protocols,
+notice, list and inspect are searched for the planted password, the tokens the registry issued and the headers
+that carried them.
 
 ## Protocols
 
@@ -462,8 +504,11 @@ None of them makes the engine try anything again (decision 0014).
 A port's holder is named where it can be: another container of this engine by name; else the process the system
 names to an unprivileged caller, asked with `lsof -nP -b -w -iTCP:<port> -sTCP:LISTEN -Fpc` and, where there is no
 `lsof`, `ss -H -ltnp sport = :<port>` (each given 2 s, run only after a bind has failed); else "another program".
-On macOS an unprivileged `lsof` sees the user's own processes only. A registry that answers 401 or 403 is told as
-"the registry wants a login": the engine pulls without credentials.
+On macOS an unprivileged `lsof` sees the user's own processes only. A pull a registry refused is told in the
+refusal's own words, with which it was as the `refusal` detail: `wants-login` (no login was sent; the hint is
+`docker login <registry>`), `wrong-login`, `no-access` (a registry answers the same for a repository it does not
+have), `rate-limited` (with `retry_after_secs` when the registry gave a `Retry-After` in seconds; nothing is
+tried again), `login-unusable`. A notice never holds anything of the login.
 
 On the control protocol a `needs-you` event carries the sentence and its hint, the kind, the subject, when the
 condition began and the facts; one with `cleared` says the condition has ended and carries the sentence it takes

@@ -5,13 +5,13 @@ use std::sync::Arc;
 
 use doze_containers_proto::control::ImageView;
 use doze_containers_proto::{ErrorCode, Fault};
+use doze_dockerapi::body::RegistryAuth;
 use doze_fs::fs::{Fs, read_file};
-use doze_oci::{
-    Digest, HttpRequest, HttpResponse, Platform, Progress, Puller, Reference, Transport,
-};
+use doze_oci::{Digest, Platform, Progress, Puller, Reference};
 
 use super::convert::Converter;
 use super::{Engine, fault, host};
+use crate::remote::{Refusal, Session, Wire};
 use crate::state::images::find;
 use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
@@ -42,33 +42,32 @@ pub enum PullEvent {
     },
 }
 
-struct Via<'a>(&'a (dyn Transport + Send + Sync));
-
-impl Transport for Via<'_> {
-    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, doze_oci::Error> {
-        self.0.send(request)
+/// A pull's error as a fault: a registry's refusal in the session's words, a slip of the caller's as `invalid`.
+fn pull_fault(session: &Session<'_>, e: &doze_oci::Error) -> Failed {
+    match e {
+        doze_oci::Error::BadReference(_)
+        | doze_oci::Error::BadPlatform(_)
+        | doze_oci::Error::BadDigest(_) => fault(ErrorCode::Invalid, e.to_string()).into(),
+        _ => {
+            let (fault, refusal) = session.failure(e);
+            Failed { fault, refusal }
+        }
     }
 }
 
-/// Docker's refusal to remove an image a container uses.
-fn pull_fault(e: &doze_oci::Error) -> Fault {
-    let code = match e {
-        doze_oci::Error::BadReference(_)
-        | doze_oci::Error::BadPlatform(_)
-        | doze_oci::Error::BadDigest(_) => ErrorCode::Invalid,
-        _ => ErrorCode::Registry,
-    };
-    let mut why = fault(code, e.to_string());
-    if matches!(
-        e,
-        doze_oci::Error::Registry {
-            status: 401 | 403,
-            ..
+/// Why a pull failed, and the registry's refusal if that was why.
+struct Failed {
+    fault: Fault,
+    refusal: Option<Refusal>,
+}
+
+impl From<Fault> for Failed {
+    fn from(fault: Fault) -> Self {
+        Self {
+            fault,
+            refusal: None,
         }
-    ) {
-        why.hint = Some(super::needs::WANTS_LOGIN.to_owned());
     }
-    why
 }
 
 impl<F: Fs> Engine<F> {
@@ -85,22 +84,52 @@ impl<F: Fs> Engine<F> {
         platform: Option<Platform>,
         progress: &mut dyn FnMut(PullEvent),
     ) -> Result<ImageRecord, Fault> {
-        let pulled = self.pull_once(reference, platform, progress);
+        self.pull_as(reference, platform, &RegistryAuth::Anonymous, progress)
+    }
+
+    /// [`Engine::pull`] with the login the client sent for this one pull (`X-Registry-Auth`). It is used for the
+    /// pull and forgotten with it: nothing of it is kept, logged or told.
+    ///
+    /// # Errors
+    /// As [`Engine::pull`]; a registry's refusal says which it was: no login, a wrong one, one without access,
+    /// or a limit.
+    pub fn pull_as(
+        &self,
+        reference: &str,
+        platform: Option<Platform>,
+        login: &RegistryAuth,
+        progress: &mut dyn FnMut(PullEvent),
+    ) -> Result<ImageRecord, Fault> {
+        let pulled = self.pull_once(reference, platform, login, progress);
         // A pull that failed is said to whoever watches, not only to the client that asked; one that worked takes
         // that back (`engine/needs.rs`).
         match &pulled {
             Ok(_) => self.pull_worked(reference),
-            Err(why) => self.pull_failed(reference, why),
+            Err(why) => self.pull_failed(reference, &why.fault, why.refusal.as_ref()),
         }
-        pulled
+        pulled.map_err(|why| why.fault)
+    }
+
+    /// The way out to registries: the daemon's, or the one the engine was opened with.
+    pub(crate) fn wire(&self) -> &dyn Wire {
+        match self.wire.get() {
+            Some(wire) => &**wire,
+            None => &self.transport,
+        }
+    }
+
+    /// The daemon's way out to registries.
+    pub fn set_wire(&self, wire: Box<dyn Wire>) {
+        let _ = self.wire.set(wire);
     }
 
     fn pull_once(
         &self,
         reference: &str,
         platform: Option<Platform>,
+        login: &RegistryAuth,
         progress: &mut dyn FnMut(PullEvent),
-    ) -> Result<ImageRecord, Fault> {
+    ) -> Result<ImageRecord, Failed> {
         let parsed: Reference = reference
             .parse()
             .map_err(|_| fault(ErrorCode::Invalid, "invalid reference format"))?;
@@ -120,8 +149,8 @@ impl<F: Fs> Engine<F> {
         let mut converter = self.converter()?;
         converter.streams = Some(&streams);
         let began = std::time::Instant::now();
-        let via = Via(&*self.transport);
-        let mut puller = Puller::new(&via, self.blobs()).with_tap(&streams);
+        let session = Session::new(self.wire(), parsed.endpoint_host(), login.clone());
+        let mut puller = Puller::new(&session, self.blobs()).with_tap(&streams);
         let pulled =
             puller.pull_parallel(&parsed, &platform, self.config.pull_workers, &mut |step| {
                 match step {
@@ -161,12 +190,12 @@ impl<F: Fs> Engine<F> {
                     }
                 }
             });
-        let pulled = pulled.map_err(|e| pull_fault(&e))?;
+        let pulled = pulled.map_err(|e| pull_fault(&session, &e))?;
         self.log_pull(reference, began, &converter);
         if let Some(why) = converter.failed {
-            return Err(why);
+            return Err(why.into());
         }
-        self.pulled(reference, &parsed, pulled, converter.done, None)
+        Ok(self.pulled(reference, &parsed, pulled, converter.done, None)?)
     }
 
     fn log_pull(&self, reference: &str, began: std::time::Instant, converter: &Converter<'_, F>) {
