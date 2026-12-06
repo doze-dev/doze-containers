@@ -72,6 +72,7 @@ s2, idle). `reinstall.sh` installs a new build in a VM (as root). Everything bel
 | exec/attach stress | `python3 exec_stress.py 2000 200` (env.sh sourced, DOCKER_HOST set) |
 | published ports stress | `python3 portstress.py 25` |
 | the engine's life on a host | `bash .../linux/scenarios.sh` |
+| folders of the host bound into containers (owners, links, events, propagation, the rule, Compose) | `sudo bash .../linux/binds.sh` |
 | the engine's crate tests | the `doze_containers-*` test binary cross-built on the Mac, run in the VM |
 | the agent's Linux tests (ring b) | `DOZE_GUEST_TESTS=... DOZE_GUEST_MKDISK=... sh .../guest-boot/test-linux.sh` (privileged container on the VM's dockerd) |
 | head-to-head | `cd ~/e0/h2h && H2H_S2=~/e0/s2 python3 run.py --product doze,dockerd,kiri --out results/linux-<kernel>` |
