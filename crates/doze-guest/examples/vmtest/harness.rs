@@ -54,8 +54,9 @@ pub fn shared_layers() -> bool {
 }
 
 pub fn image(name: &'static str, tag: &str) -> Image {
+    // Image configs copied from doze-oci's test fixtures (doze's SDK) at the repository split.
     let config = repo()
-        .join("crates/doze-oci/tests/fixtures")
+        .join("crates/doze-guest/examples/vmtest/image-fixtures")
         .join(name)
         .join("config.json");
     let config = ImageConfig::parse(&std::fs::read(&config).unwrap()).unwrap();
