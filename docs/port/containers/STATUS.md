@@ -2,7 +2,7 @@
 
 What is built, and how each piece was checked. The design is in [PLAN.md](PLAN.md); the experiments are in the other files of
 this folder; the design as it is now is in `crates/doze-containers/ARCHITECTURE.md`, the major choices in
-[decisions/](decisions/README.md). Last updated 2026-12-03 (the cleanup pass, below).
+[decisions/](decisions/README.md). Last updated 2026-12-07 (bind mounts on a real VM, below).
 
 ## Rule for this period
 
@@ -23,7 +23,7 @@ app yet").
 | `doze-runspec` | From an image config and a request to the whole plan the agent executes (`RunPlan`): argv, environment, user and groups, capabilities, device rules, cgroup v2 values, mounts, generated `/etc` files; restart and health state machines | 103 tests. **Compared with a real Docker engine (Moby 29.5.2, runc 1.3.5) on 256 recorded cases: 10,641 of 10,654 fields agree**; the 13 left are deliberate | Moby 27/28, runc 1.2, cgroup v1, the systemd cgroup driver |
 | `doze-containers-policy` | When the VM and each service sleep and wake (PLAN 4.2), as state machines fed events and a clock; the learned warm window; the wake budget as code | 28 tests, with property tests that the VM is never stopped while held and that nothing on the wake path retries by itself | the numbers themselves on Linux and Windows (E0 there is not run) |
 | `doze-containers-proto` | The control protocol (clients to the engine) and the guest protocol (the engine to the agent), as wire types and a codec, framed as `doze-control` frames its own | 10 tests that hold the wire lines byte for byte | nothing speaks the control protocol yet |
-| `doze-guest` | The agent: PID 1 in the VM and the container runtime. Namespaces, cgroup v2, overlay over EROFS layers (disks at boot, or files of a virtio-fs share), `pivot_root`, capabilities, a device filter (eBPF) and Docker's default seccomp profile; exec with and without a terminal; freeze; OOM, memory-pressure and disk-full events; vsock with one connection per stream; a persistent data disk; named and anonymous volumes with Docker's copy-up; networking (bridges and veths by netlink, the embedded DNS server, nftables by hand, published ports, `dial` for TCP and UDP); file copy, `diff`, `export`, `top`, live `update`; x86-64 images through Rosetta. All `unsafe` in `src/sys/` (22 blocks) | Rerun here on our kernel: `all` 117, `net` 74, `volumes` 27, `tty` 5, `engine-ops` 16, `rosetta` 71, `disk-full` 12; macOS 185+. The 102 networking scenarios recorded from Docker replay with real packets on Linux 6.8; `docker cp` matched on 71 of 81 recorded cases; postgres on a volume survives a hard kill of the VM | bind mounts from the Mac (in progress); a full Linux-ring run with every change in; a quiet machine |
+| `doze-guest` | The agent: PID 1 in the VM and the container runtime. Namespaces, cgroup v2, overlay over EROFS layers (disks at boot, or files of a virtio-fs share), `pivot_root`, capabilities, a device filter (eBPF) and Docker's default seccomp profile; exec with and without a terminal; freeze; OOM, memory-pressure and disk-full events; vsock with one connection per stream; a persistent data disk; named and anonymous volumes with Docker's copy-up; networking (bridges and veths by netlink, the embedded DNS server, nftables by hand, published ports, `dial` for TCP and UDP); file copy, `diff`, `export`, `top`, live `update`; x86-64 images through Rosetta. All `unsafe` in `src/sys/` (22 blocks) | Rerun here on our kernel: `all` 117, `net` 74, `volumes` 27, `tty` 5, `engine-ops` 16, `rosetta` 71, `disk-full` 12; macOS 185+. The 102 networking scenarios recorded from Docker replay with real packets on Linux 6.8; `docker cp` matched on 71 of 81 recorded cases; postgres on a volume survives a hard kill of the VM | a full Linux-ring run with every change in; a quiet machine (bind mounts: "Bind mounts from the Mac", below) |
 | `doze-ext4` | Our own ext4 formatter: an empty, sparse data disk made on the host | 47 tests. **Byte-identical to `mke2fs` 1.47.0 on 48 option sets**; `e2fsck` clean; mounted under a workload on Linux 6.8 and our 6.18; 24 crash cuts with journal replay; the agent's volume tests on its images | x86-64 kernels; Windows hosts; e2fsprogs other than 1.47.0 |
 | `doze-containers` | **The engine**, standalone: a daemon with its own socket, a Swift helper that owns the VM and outlives the daemon, crash-safe state, the control protocol and a test client (`dzc-test`), the container lifecycle with logs on the host, sleep and wake, networking, published ports on the Mac that wake a sleeping container, the data disk from `doze-ext4`, and a Docker API socket | 34 tests. **The real `docker` CLI and the real Compose plugin run against it.** Rerun here: `docker run` from a sleeping VM in 431 ms; a published nginx answering from fully asleep in 695 ms; `compose up --wait`/`down -v`. Agent's runs: battery 18 of 28, side by side with Moby 50 of 54, a soak of 29,384 runs with 30 daemon kills | the registry inside it, `docker build`, UDP and IPv6 relays (pass 3, in progress); memory returned to macOS; launchd |
 
@@ -167,11 +167,117 @@ Taken here, for the owner to confirm:
   Not said by the engine: disk nearly full, an image that runs translated (the storyboard's "worth doing" items
   are for the client to derive from `disk.usage` and `image.list`). Not checked: a holder owned by another user.
 
+## Bind mounts from the Mac, and on a Linux host (7 Dec)
+
+Folders of the host mounted into a container (`-v ./src:/app`, `--mount type=bind`, Compose). The design, the
+rule of what may be bound and the limits are in `crates/doze-containers/ARCHITECTURE.md`, "Bind mounts from the
+host". Until this pass they had been checked only against the fake agent and the agent's own VM harness; the
+first run against a real engine found a running container losing its folder whenever another folder was shared,
+and one file change told to watchers ten times a second for ever. Both fixed, each with a test that failed first.
+
+**Checked on a real engine and VM**, with the docker CLI 29.5.2 and Compose 5.4.0 (Apple M5 Max, macOS 27.0):
+`spikes/e0-containers/engine/binds.sh`, **81 of 81**. Read-write and `:ro`; folders under the home, `/tmp` and
+`/Volumes`; a relative path; a file; several mounts; the same folder in two containers; over a non-empty image
+folder; nested; a missing source (`-v` makes it, `--mount` refuses, Compose's long syntax makes it); links
+inside and pointing out, `..`, and a privileged container that mounts the device by hand; owners and modes;
+`:cached`, `:delegated`, `:consistent`, `:z`, `:Z`; shares coming and going under a running container; a daemon
+that goes and comes back; `docker cp`; inspect; a file event heard once, on a `:ro` bind too; a container's
+sleep and wake; the VM's shutdown and boot; a folder deleted while the VM slept (the start fails by name in
+about 200 ms); the rule's refusals and `--share-root`; the slow-folder warning; Compose short and long syntax.
+
+**On a Linux host** (Lima, Ubuntu 24.04, kernel 6.8, arm64, the installed engine):
+`spikes/e0-containers/linux/binds.sh`, **40 of 40**. There a bind is the host's own path: owners and modes are
+the host's with no mapping (uid 1000 in a container is uid 1000 on the host, root is root), every kind of
+inotify event arrives (a file made on the host was seen in the container within 24 ms), any path may be bound
+but the engine's own.
+
+To run them again (each starts and stops what it needs; the macOS ones use a throwaway home under `/tmp` and
+their own socket):
+
+```sh
+cargo xtask containers-assets --out "$T/assets" && cargo build --release -p doze-containers
+DOZE_CONTAINERS_ASSETS="$T/assets" DOZE_BIN="$T/release" spikes/e0-containers/engine/binds.sh
+DOZE_CONTAINERS_ASSETS="$T/assets" DOZE_BIN="$T/release" spikes/e0-containers/engine/binds-bench.sh
+sudo spikes/e0-containers/linux/binds.sh        # on the Linux host, the engine installed
+```
+
+### Measured on the Mac (`binds-bench.sh`, 7 Dec, load average 3 to 5, guest 4 CPUs and 2 GiB)
+
+Times inside the guest, median of 3. The same folder tree in a bound folder under the home and in a named volume.
+
+| 10,000 small files (0.2 to 4 kB, a `node_modules` shape) | bind, ms | volume, ms | bind / volume |
+|---|---|---|---|
+| unpack a tarball of them | 4,270 | 80 | 53 |
+| stat every file, warm | 99 | 10 | 10 |
+| stat every file, guest cache dropped | 199 | 19 | 10 |
+| read every file, warm | 1,060 | 9 | about 100 (54 in the run before: the volume's 9 to 19 ms is at the clock's 10 ms step) |
+| read every file, guest cache dropped | 1,109 | 290 | 3.8 |
+| remove the tree | 910 | 29 | 31 |
+
+| One file of 1 GiB | bind | volume | bind / volume |
+|---|---|---|---|
+| sequential write, then fsync | 439 ms (2.3 GiB/s) | 230 ms | 1.9 |
+| sequential read, guest cache dropped | 280 ms (3.6 GiB/s) | 60 ms | 4.7 |
+
+Plainly: **many small files in a bound folder are about 50 times slower than in a named volume** (10 times to
+stat them, 30 to remove them), and one large file 2 to 5 times. It is the framework's device: the guest asks
+the Mac at every open and stat, and no guest setting changes that (`crates/doze-guest/notes/HISTORY.md`,
+"Measurements": the same ratios, and Colima's bind within 0.7 to 1.2 times ours). What the engine does about
+it: at create, a bound folder with more than 10,000 files gets one sentence in the answer's `Warnings` with the
+cost and the fix, a named volume over the heavy folder (`-v deps:/app/node_modules`), which has the volume's
+speed inside the bound tree (in the mount checks).
+
+**File events** (a change made on the Mac; ms until the watcher's line is back on the Mac; 10 changes of each of
+edit in place, save by rename, new file, file removed):
+
+| Tree bound | `inotifywait` | Node 22 `fs.watch` | Missed |
+|---|---|---|---|
+| 3 entries | median 67 to 74 (7 to 101) | median 71 to 73 (62 to 116) | 0 of 80 |
+| 50,504 entries | median 69 to 72 (57 to 78) | median 67 to 71 (62 to 75) | 0 of 80 |
+
+About 70 ms, of which 50 ms is the engine gathering changes into one request. A big tree is watched like a small
+one (FSEvents is one stream for a tree); the 1 s poll of trees up to 1,000 entries is only a backstop. The
+limit that stays: a watcher gets `IN_MODIFY` for a change made on the Mac, never `IN_CREATE`, `IN_DELETE` or
+`IN_MOVED_*`; a tool that needs those must poll. On a Linux host events are the kernel's own.
+
+**Wake** (`docker start` from a VM that is shut down, the whole wait as the docker CLI sees it, 5 runs):
+
+| Folders the container binds | min | median | max |
+|---|---|---|---|
+| 0 | 205 ms | 219 ms | 223 ms |
+| 1 | 199 ms | 210 ms | 218 ms |
+| 10 | 201 ms | 208 ms | 213 ms |
+
+Bound folders add nothing that can be told from the spread: a container's folders are shown to the device in
+one request at its start, and the agent finds each within a millisecond.
+
+### Not done, not checked
+
+- **macOS asks the person** before the VM helper reads Desktop, Documents, Downloads, or the whole home, and
+  the container's read waits for the answer (seen: the prompt for the Desktop folder). What follows the answer
+  was not checked: it needs a person. The helper is signed ad hoc, so macOS may ask again after an engine
+  update; a Developer ID signature would make one answer last.
+- **The built-in list of folders that may be bound** (`/Users`, `/Volumes`, `/tmp`, `/var/folders`) is for the
+  owner to confirm.
+- **Propagation** (`rshared`, `rslave`) is accepted and nothing travels: on a Linux host a mount made on the
+  host later does not appear in an `:rslave` bind (it does under Docker), and a container's mount does not reach
+  the host.
+- **Binds of the VM's own paths** on macOS (`/proc`, `/sys`, `/var/lib/...`: cAdvisor, node-exporter) are
+  refused; they work under engines whose bind source is the VM.
+- **A `-v` source deleted after create** fails the start by name; Docker makes it again. On purpose.
+- **Rootless**: there is no rootless engine on Linux; the daemon is root's, and a member of the socket's group
+  can bind any path as root, as with Docker's group. **SELinux**: `:z` and `:Z` relabel nothing; on an enforcing
+  host a container is not labelled at all yet. **A real x86-64 host**: not run.
+- `npm install` itself was not timed (it needs a registry and measures the network too); the tarball of 10,000
+  files stands for it. Locks do not hold between a container and a Mac process. Names that differ only in case
+  are one file on a case-insensitive Mac volume.
+- The kernel `Image` of these runs was the one built on 1 Dec from the same configuration (the local kernel
+  build could not run: the build VM's disk was full); CI builds its own.
+
 ## Not built yet
 
 | Piece | State |
 |---|---|
-| Bind mounts from the Mac (virtio-fs) | in progress in `doze-guest` |
 | The registry inside the engine, `docker build` (BuildKit), UDP and IPv6 port relays, the wake event, the waking page, calibration | in progress in `doze-containers` (pass 3) |
 | Returning a warm VM's memory to macOS (balloon, free-page reporting) | in progress; a warm VM grew to 405 MB in the soak and keeps it |
 | Hooking into Doze: launchd/systemd socket activation, `.doze` names, the app's pages, the CLI | after doze-kafka, doze-app and doze-aws wrap up; facts for it in `crates/doze-containers/notes/HISTORY.md` |

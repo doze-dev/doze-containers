@@ -163,9 +163,18 @@ impl<F: Fs> Engine<F> {
         agent: &Arc<dyn Agent>,
         request: &ContainerRequest,
     ) -> Result<(), Fault> {
-        // On a Linux host a bind's source is the agent's own path: nothing to share, nothing to watch.
+        // On a Linux host a bind's source is the agent's own path: nothing to share, nothing to watch. A source
+        // that is gone is still said here, in the same words as on a Mac, and not made again.
         if self.config.hosted {
-            return Ok(());
+            let missing = request.mounts.iter().find_map(|mount| match mount {
+                Mount::Bind { source, .. }
+                    if !is_engine_socket(source) && !Path::new(source).exists() =>
+                {
+                    Some(gone(source))
+                }
+                _ => None,
+            });
+            return missing.map_or(Ok(()), Err);
         }
         let mut new: Vec<(String, String)> = Vec::new();
         for mount in &request.mounts {

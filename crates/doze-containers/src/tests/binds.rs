@@ -300,3 +300,33 @@ fn a_bound_folder_with_a_great_many_files_is_warned_of_at_create_on_a_mac_only()
         "a Linux host binds its own file system"
     );
 }
+
+/// A Linux host shares nothing (a bind is the host's own path), and says a source that is gone the same way.
+#[test]
+fn a_linux_host_shares_nothing_and_still_names_a_source_that_is_gone() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let mut settings = config();
+    settings.hosted = true;
+    let engine = crate::testkit::engine(&fs, &world, settings);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let dirs = Dirs::new("hosted");
+    let (stays, goes) = (dirs.dir("stays"), dirs.dir("goes"));
+    let kept = bound(&engine, "kept", std::slice::from_ref(&stays));
+    engine.start(&kept).unwrap();
+    assert_eq!(
+        world.state.lock().unwrap().shares.sets,
+        0,
+        "no device on a host"
+    );
+    let lost = bound(&engine, "lost", &[stays, goes.clone()]);
+    std::fs::remove_dir_all(&goes).unwrap();
+    let fault = engine.start(&lost).unwrap_err();
+    assert!(
+        fault
+            .message
+            .ends_with(&format!("bind source path does not exist: {goes}")),
+        "{}",
+        fault.message
+    );
+    assert!(!std::path::Path::new(&goes).exists(), "not made again");
+}
