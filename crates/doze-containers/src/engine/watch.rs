@@ -125,6 +125,10 @@ type Seen = std::collections::BTreeMap<PathBuf, (std::time::SystemTime, u64)>;
 
 /// What is under `dir`, to `POLL_MOST` entries; `None` past it.
 fn snapshot(dir: &std::path::Path) -> Option<Seen> {
+    // Not a folder macOS would ask the person about: FSEvents needs no leave, a walk does.
+    if super::binds::asked_for(dir) {
+        return None;
+    }
     let mut seen = Seen::new();
     let mut todo = vec![dir.to_path_buf()];
     while let Some(next) = todo.pop() {
@@ -137,7 +141,7 @@ fn snapshot(dir: &std::path::Path) -> Option<Seen> {
                 continue;
             }
             let Ok(meta) = entry.metadata() else { continue };
-            if meta.is_dir() {
+            if meta.is_dir() && !super::binds::asked_for(&path) {
                 todo.push(path.clone());
             }
             seen.insert(

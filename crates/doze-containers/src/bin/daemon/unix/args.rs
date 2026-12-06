@@ -1,6 +1,6 @@
 //! The daemon's flags, as a `Config` and where its log goes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use doze_containers::config::Config;
 use doze_containers_client::dirs::Dirs;
@@ -125,7 +125,31 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
             config.registry_port = number("--registry-port")?.and_then(|p| u16::try_from(p).ok())
         }
     }
+    config.share_roots = share_roots(args)?;
+    // The log's folder is the engine's own, like its data and run directories: never bound into a container.
+    config.own_dirs = log_file(args)
+        .and_then(|log| log.parent().map(Path::to_path_buf))
+        .into_iter()
+        .collect();
     Ok(config)
+}
+
+/// `--share-root DIR`, any number of times: folders whose contents containers may bind, beside the built-in
+/// ones (macOS; a Linux engine binds any path). Each must be there, and is kept as the host resolves it.
+fn share_roots(args: &[String]) -> Result<Vec<PathBuf>, String> {
+    let mut roots = Vec::new();
+    for (at, flag) in args.iter().enumerate() {
+        if flag != "--share-root" {
+            continue;
+        }
+        let dir = args.get(at + 1).ok_or("--share-root takes a folder")?;
+        let real = std::fs::canonicalize(dir)
+            .ok()
+            .filter(|real| real.is_dir())
+            .ok_or_else(|| format!("--share-root {dir}: not a folder that exists"))?;
+        roots.push(real);
+    }
+    Ok(roots)
 }
 
 /// `--print-launchd-job --home DIR [--label LABEL] [-- FLAGS]`: the launchd job that would run this daemon for that

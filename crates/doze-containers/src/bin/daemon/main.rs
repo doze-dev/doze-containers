@@ -4,7 +4,7 @@
 //! doze-containersd [--home DIR] [--data DIR] [--run DIR] [--assets DIR] [--log FILE|-] [--log-bytes N]
 //!                  [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--stream-min-mb N] [--heartbeat-ms N]
 //!                  [--balloon-continuous] [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net]
-//!                  [--registry-port N] [--inherit | --launchd] [--socket-group NAME]
+//!                  [--registry-port N] [--share-root DIR]... [--inherit | --launchd] [--socket-group NAME]
 //! doze-containersd --doctor --json [the directory flags]
 //! doze-containersd --print-launchd-job --home DIR [--label LABEL] [-- FLAGS]
 //! doze-containersd --version

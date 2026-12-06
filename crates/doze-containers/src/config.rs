@@ -59,6 +59,11 @@ pub struct Config {
     /// paths, keeps its networks off the host's and Docker's, and carries published ports to the containers'
     /// addresses. The VM's memory measures (reclaim, the heavy-VM sleep) do not apply.
     pub hosted: bool,
+    /// Folders of the host whose contents containers may bind, beside the built-in ones (`--share-root DIR`,
+    /// any number of times; macOS). As the host resolves them. The rule is `engine/binds/rule.rs`.
+    pub share_roots: Vec<PathBuf>,
+    /// Folders of the engine's own beside `data` and `run` (its log's): never bound into a container.
+    pub own_dirs: Vec<PathBuf>,
 }
 
 impl Config {
@@ -88,6 +93,8 @@ impl Config {
             reclaim_check_ms: 30_000,
             sleep_heavy_ms: Some(60_000),
             hosted: false,
+            share_roots: Vec::new(),
+            own_dirs: Vec::new(),
         }
     }
 

@@ -174,3 +174,129 @@ fn a_source_that_is_gone_fails_the_start_by_name_and_shares_nothing() {
     assert!(state.shares.device.is_empty(), "{:?}", state.shares.device);
     assert!(!state.calls.iter().any(|c| c == "start"));
 }
+
+fn asked(source: &str) -> CreateSpec {
+    CreateSpec {
+        name: None,
+        image: IMAGE.to_owned(),
+        request: ContainerRequest {
+            mounts: vec![Mount::Bind {
+                source: source.to_owned(),
+                target: "/m".into(),
+                read_only: false,
+                propagation: None,
+            }],
+            ..ContainerRequest::default()
+        },
+        ..CreateSpec::default()
+    }
+}
+
+/// The rule of what may be bound is applied at create, to the path as the host resolves it, and before a
+/// missing `-v` source is made: a refusal leaves nothing behind. The rule itself is tabled in
+/// `engine/binds/rule.rs`.
+#[test]
+fn a_path_that_may_not_be_bound_is_refused_at_create_and_nothing_is_made() {
+    let (_fs, _world, engine) = up();
+    let dirs = Dirs::new("rule");
+    let outside = format!("/doze-binds-refused-{}/made", std::process::id());
+    let fault = engine.create(asked(&outside)).unwrap_err();
+    assert_eq!(fault.code, ErrorCode::Invalid);
+    assert!(
+        fault.message.contains(&outside)
+            && fault
+                .message
+                .contains("is not under a folder this engine shares with containers")
+            && fault.message.contains("--share-root"),
+        "{}",
+        fault.message
+    );
+    assert!(!std::path::Path::new(&outside).exists());
+    // A link inside an allowed folder that leads out of it is judged by where it leads.
+    let link = dirs.0.join("to-root");
+    std::os::unix::fs::symlink("/", &link).unwrap();
+    let fault = engine
+        .create(asked(&link.display().to_string()))
+        .unwrap_err();
+    assert!(
+        fault.message.contains("(which is /) is not under"),
+        "{}",
+        fault.message
+    );
+}
+
+#[test]
+fn the_engines_own_folders_are_refused_and_a_folder_that_holds_them_is_not() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let dirs = Dirs::new("own");
+    let own = dirs.dir("home/containers/logs");
+    let mut settings = config();
+    settings.own_dirs = vec![PathBuf::from(&own)];
+    let engine = crate::testkit::engine(&fs, &world, settings);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let fault = engine.create(asked(&format!("{own}/deeper"))).unwrap_err();
+    assert!(
+        fault.message.contains("is in the engine's own folder"),
+        "{}",
+        fault.message
+    );
+    assert!(
+        !std::path::Path::new(&own).join("deeper").exists(),
+        "nothing made in it"
+    );
+    engine.create(asked(&dirs.dir("home"))).unwrap();
+}
+
+/// A bound folder replaced by a link after the container was made: the start does not share what the link
+/// leads to under the old name.
+#[test]
+fn a_source_that_became_a_link_fails_the_start_and_shares_nothing() {
+    let (_fs, world, engine) = up();
+    let dirs = Dirs::new("moved");
+    let (was, other) = (dirs.dir("was"), dirs.dir("other"));
+    let id = bound(&engine, "moved", std::slice::from_ref(&was));
+    std::fs::remove_dir(&was).unwrap();
+    std::os::unix::fs::symlink(&other, &was).unwrap();
+    let fault = engine.start(&id).unwrap_err();
+    assert_eq!(
+        fault.message,
+        format!(
+            "invalid mount config for type \"bind\": {was} is now a link to {other}; make the container again to bind what it leads to"
+        )
+    );
+    assert!(world.state.lock().unwrap().shares.device.is_empty());
+}
+
+#[test]
+fn a_bound_folder_with_a_great_many_files_is_warned_of_at_create_on_a_mac_only() {
+    let (fs, world, engine) = up();
+    let dirs = Dirs::new("many");
+    let big = dirs.dir("big");
+    for n in 0..=10_000 {
+        let dir = format!("{big}/node_modules/p{}", n / 500);
+        if n % 500 == 0 {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        std::fs::write(format!("{dir}/f{n}"), "").unwrap();
+    }
+    let request = asked(&big).request;
+    let said = engine.bind_warnings(&request);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("about 50 times slower than in a named volume"),
+        "{said:?}"
+    );
+    assert!(said[0].ends_with("-v deps:/m/node_modules"), "{said:?}");
+    assert!(
+        engine
+            .bind_warnings(&asked(&dirs.dir("small")).request)
+            .is_empty()
+    );
+    let mut hosted = config();
+    hosted.hosted = true;
+    let linux = crate::testkit::engine(&fs, &world, hosted);
+    assert!(
+        linux.bind_warnings(&request).is_empty(),
+        "a Linux host binds its own file system"
+    );
+}

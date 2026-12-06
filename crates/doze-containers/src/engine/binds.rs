@@ -17,6 +17,12 @@ use doze_runspec::{ContainerRequest, Mount};
 
 use super::{Engine, fault};
 use crate::agent::Agent;
+use crate::config::Config;
+
+mod rule;
+mod slow;
+
+pub(crate) use rule::asked_for;
 
 /// The device the helper shows bound directories through.
 pub(crate) const TAG: &str = "doze-binds";
@@ -27,9 +33,14 @@ pub(crate) type Shares = BTreeMap<String, String>;
 /// Resolves each bind source as the Mac sees it (`/tmp` is `/private/tmp`, links followed), and makes a missing one
 /// as Docker does: a `-v` source becomes a directory; a `--mount` source (named in `must_exist`) is refused.
 ///
+/// A source is then held to the rule of what may be bound ([`rule`]), as the host resolves it. The rule comes
+/// before anything is made: a refused `-v` leaves no folder behind.
+///
 /// # Errors
-/// Docker's words for a `--mount` source that is not there, or a source that cannot be made.
+/// Docker's words for a `--mount` source that is not there, or a source that cannot be made; the rule's words
+/// for a path that may not be bound.
 pub(crate) fn resolve(
+    config: &Config,
     request: &mut ContainerRequest,
     must_exist: &BTreeSet<String>,
 ) -> Result<(), Fault> {
@@ -45,6 +56,7 @@ pub(crate) fn resolve(
             if must_exist.contains(source.as_str()) {
                 return Err(gone(source));
             }
+            rule::check(config, source, &resolved_ahead(path))?;
             std::fs::create_dir_all(path).map_err(|e| {
                 fault(
                     ErrorCode::Invalid,
@@ -54,9 +66,29 @@ pub(crate) fn resolve(
         }
         let real = std::fs::canonicalize(path)
             .map_err(|e| fault(ErrorCode::Invalid, format!("{source}: {e}")))?;
+        rule::check(config, source, &real)?;
         *source = real.display().to_string();
     }
     Ok(())
+}
+
+/// Where a path that is not there yet will be, as the host resolves it: its nearest folder that exists,
+/// resolved, and the rest of the path after it.
+fn resolved_ahead(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(real) = std::fs::canonicalize(at) {
+            return rest.iter().rev().fold(real, |p, part| p.join(part));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                at = parent;
+            }
+            _ => return path.to_owned(),
+        }
+    }
 }
 
 /// Docker's words for a bind source that is not there.
@@ -65,6 +97,17 @@ fn gone(source: &str) -> Fault {
         ErrorCode::Invalid,
         format!(
             "invalid mount config for type \"bind\": bind source path does not exist: {source}"
+        ),
+    )
+}
+
+/// A source that now leads somewhere else than when the container was made.
+fn moved(source: &str, real: &Path) -> Fault {
+    fault(
+        ErrorCode::Invalid,
+        format!(
+            "invalid mount config for type \"bind\": {source} is now a link to {}; make the container again to bind what it leads to",
+            real.display()
         ),
     )
 }
@@ -101,6 +144,17 @@ fn name_of(dir: &Path) -> String {
 }
 
 impl<F: Fs> Engine<F> {
+    /// What a Docker client is told at create of the request's binds: on a Mac, each bound folder with a great
+    /// many files, with the measured cost and the volume that avoids it. Nothing on a Linux host, where a bind
+    /// is the host's own file system.
+    #[must_use]
+    pub fn bind_warnings(&self, request: &ContainerRequest) -> Vec<String> {
+        if self.config.hosted {
+            return Vec::new();
+        }
+        slow::warnings(request)
+    }
+
     /// Before a start: every directory the container binds from is shared, the helper's device shows it and the
     /// agent knows it. The device is changed once for all of them: the helper's `binds` op replaces its whole
     /// set, so the set sent is always every share there is.
@@ -125,6 +179,13 @@ impl<F: Fs> Engine<F> {
             // Nothing is made in its place and its parent is not shared for it.
             if !Path::new(source).exists() {
                 return Err(gone(source));
+            }
+            // What the name leads to may have changed since create (a folder replaced by a link): the rule is
+            // for what is shared now.
+            let real = std::fs::canonicalize(source).map_err(|_| gone(source))?;
+            if real != Path::new(source) {
+                rule::check(&self.config, source, &real)?;
+                return Err(moved(source, &real));
             }
             let held = |dir: &str| Path::new(source).starts_with(dir);
             if self.lock().shares.keys().any(|d| held(d)) || new.iter().any(|(d, _)| held(d)) {
