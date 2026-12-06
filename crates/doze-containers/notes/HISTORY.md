@@ -2640,3 +2640,32 @@ disk against Kiri's unpack-at-first-run (compressed EROFS, or converting later);
 Kiri's warm cache; container-to-container TCP 6% behind on 7.0 (not traced); 1 GiB through a port on 7.0 (kernel
 path against Kiri's loopback splice); the `TIME_WAIT` crossing of the two port roads; SELinux labels for
 containers; a real x86-64 host and WSL itself.
+
+## 7 Dec: a framed-session test that failed once on CI's Mac (the lost half-close wake-up, in the test's guest)
+
+`framed::tests::a_session_that_ended_whole_gives_its_connection_back_for_the_next` failed once on the macOS runner:
+after a session wrote its input and its end frame, neither the echo nor the end came back within the 5 s bound.
+
+- Reproduced: three threads running the test's five sessions over and over in one process, beside two threads
+  opening and closing socket pairs: a session stalled in every one of 5 runs (2 or 3 of the 3 threads each, between
+  rounds 2 and 2,720; about 1 session in 15,000). Alone, or as 12 processes of the tests that ran beside it on
+  CI, it passed 3,000 runs and 18,000 runs.
+- Traced (`sample`, and a record of what the relay's upward thread did): the engine's side was whole. The agent's
+  relay (`doze_guest::session::relay`, which the test's fake guest runs on the Mac) had passed the input to the
+  handler's socket pair and half-closed it, `shutdown(SHUT_WR)` returning 0, and the test's handler was still
+  asleep in `read_to_end` on the other end. It is the loss `docker::split_hijacked` records: macOS now and then
+  does not wake a `read` asleep on a Unix socket when the peer half-closes just as it goes to sleep. A bare socket
+  pair shows it with nothing of ours: write, `shutdown(SHUT_WR)`, a reader with a 2 s timeout: 3 ends missed in
+  240,000, each there at once on the next read; a full close in place of the half-close, 0 in 240,000.
+- Not the engine: the pool handed out the right connection, both end frames were written, and the relay runs in
+  the VM, on Linux, which wakes the read. The engine's own reads of a client that may half-close wait in `poll`
+  already (`Bounded`).
+- Fix (tests only): a test's reader of a direction that a relay or `Framed::unix` ends by a half-close waits in
+  `poll` (`testkit::read_to_end`: the framed tests' handler and socket, the fake agent's upload, `tests/framed.rs`);
+  doze-guest's own relay tests, which have no `poll` on a Mac, read with a 50 ms bound and read again. With it the
+  same churn ran 31,200 rounds (156,000 sessions) in 8 runs with no stall.
+- Left: `Framed::unix` (`framed.rs`, the "framed-down" thread) ends its socket pair's direction with a half-close,
+  and its one user (`engine/vm.rs`, a container's connection to the engine's socket) reads the other end with
+  plain blocking reads (`serve.rs`, `docker/http.rs`) until the connection is taken over. If the end lands as such
+  a read goes to sleep, that connection's thread and its hold (the one that keeps the daemon from its idle exit)
+  would stay. Not reproduced, not changed here.

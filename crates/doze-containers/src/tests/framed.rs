@@ -77,15 +77,14 @@ fn input_and_its_end_reach_the_process() {
     let id = made(&engine, "cat");
     engine.start("cat").unwrap();
     let ticket = engine.inspect("cat").unwrap().ticket.unwrap();
-    let mut process = guest_end(&world, &ticket);
+    let process = guest_end(&world, &ticket);
     let hub = engine.hub(&id);
     hub.write_stdin(b"in\n");
     hub.close_stdin();
     process
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
-    let mut got = Vec::new();
-    process.read_to_end(&mut got).unwrap();
+    let got = crate::testkit::read_to_end(&process, "the input, then its end");
     assert_eq!(got, b"in\n", "the input, then its end");
     drop(process);
     world.exit(&id, 0);
@@ -116,8 +115,7 @@ fn an_exec_carries_both_ways_and_ends_by_frames() {
         process
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        let mut got = Vec::new();
-        process.read_to_end(&mut got).unwrap();
+        let got = crate::testkit::read_to_end(&process, "the exec's input, then its end");
         assert_eq!(got, format!("hi {n}").as_bytes());
         process.write_all(b"out").unwrap();
         drop(process);

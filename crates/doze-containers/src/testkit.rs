@@ -27,7 +27,10 @@ use crate::engine::Engine;
 use crate::vmm::{VmStatus, Vmm};
 
 mod agent;
+mod ends;
 mod registry;
+
+pub use ends::read_to_end;
 
 use agent::FakeAgent;
 pub use registry::Registry;
