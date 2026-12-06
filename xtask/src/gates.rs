@@ -4,7 +4,11 @@
 //!
 //! One cargo at a time and few jobs: a loaded machine gave false failures before (see the PLAN log).
 //! `GATES_JOBS` sets the job count (default 4). Run it under `nice -n 19`.
+//!
+//! A full run that passes stamps the tree it checked (`stamp.rs`); `.githooks/pre-push` lets only stamped trees
+//! through. `--quick` stamps nothing: it ran no tests.
 
+use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
@@ -34,6 +38,8 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         .ok()
         .and_then(|j| j.parse::<u32>().ok())
         .unwrap_or(4);
+    // The tree as the gates find it (none outside a git checkout: then there is nothing to stamp).
+    let before = crate::stamp::tree_hash(Path::new(".")).ok();
     let mut failed = Vec::new();
     for step in steps(jobs).into_iter().filter(|s| !(quick && s.slow)) {
         let started = Instant::now();
@@ -54,7 +60,22 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             }
         }
     }
+    if failed.is_empty() && !quick {
+        stamp(before.as_deref());
+    }
     summary(&failed)
+}
+
+/// Stamps the tree a passing full run checked, and says so (or why not).
+fn stamp(before: Option<&str>) {
+    let Some(before) = before else {
+        println!("gates: not stamped (not a git checkout)");
+        return;
+    };
+    match crate::stamp::stamp(Path::new("."), before) {
+        Ok(line) => println!("gates: {line}"),
+        Err(e) => println!("gates: not stamped: {e}"),
+    }
 }
 
 fn summary(failed: &[&str]) -> ExitCode {

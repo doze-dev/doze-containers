@@ -12,5 +12,7 @@ if [ "$platform_only" != true ]; then
   # No source file grows past the hard size limit. (No fuzz-check: no parser here is marked for a fuzz target yet.)
   step cargo xtask lint-size
   RUSTDOCFLAGS="-D warnings" step cargo doc --workspace --no-deps
+  # The CI planner's rules and its assumptions about this tree, the crate graph against cargo's included.
+  step bun test tools/ci-plan
 fi
 echo "::endgroup::"

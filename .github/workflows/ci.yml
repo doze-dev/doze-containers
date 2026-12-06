@@ -2,11 +2,15 @@ name: ci
 
 # When CI runs (as in doze-dev/doze):
 # - A pull request: add the `ci` label (`gh pr edit <n> --add-label ci`). After a new push, take the label off and put
-#   it back. Any other label runs nothing.
+#   it back. The `ci-all` label does the same and runs every job. Any other label runs nothing.
 # - The merge queue: GitHub runs CI on main plus the queued change and merges only if `all-green` passes.
 # - By hand: `gh workflow run ci --ref <branch>`.
-# - Every night on main: everything. It is also the only run that saves the build caches.
-# Every job runs every time: this repository is small enough that a planner would not pay for itself.
+# - Every night on main. It is also the only run that saves the build caches.
+#
+# What runs is planned, not fixed (tools/ci-plan/README.md): on a pull request the `plan` job reads what the change
+# touches and each job runs only if the change can reach it. A change to CI itself, xtask, the toolchain, the manifests
+# or a file no rule places runs everything; so do the merge queue, the nightly run and a run by hand.
+# `bun tools/ci-plan/plan.ts` shows the plan for a branch before CI runs it.
 on:
   workflow_dispatch:
   pull_request:
@@ -18,8 +22,10 @@ on:
 permissions:
   contents: read
 
+# A new run on the same branch or pull request replaces its older one (`ci` and `ci-all` are one group). Any other
+# label gets a group of its own, so it never cancels a real run.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event.label.name || 'run' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.label.name == 'ci-all' && 'ci') || github.event.label.name || 'run' }}
   cancel-in-progress: true
 
 env:
@@ -30,14 +36,55 @@ env:
 
 jobs:
   gate:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci' || github.event.label.name == 'ci-all'
     runs-on: ubuntu-24.04
     steps:
       - run: echo "CI started by ${{ github.event_name }} on ${{ github.ref }}"
 
-  # fmt, clippy, tests, docs, lint-size, fuzz-check (.github/ci/check.sh).
-  check:
+  # What this change needs (tools/ci-plan): the plan is in this job's summary, with the reason each job runs or not.
+  plan:
     needs: gate
+    runs-on: ubuntu-24.04
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      run_check: ${{ steps.plan.outputs.run_check }}
+      run_macos_check: ${{ steps.plan.outputs.run_macos_check }}
+      run_macos_assets: ${{ steps.plan.outputs.run_macos_assets }}
+      run_containers_kernel: ${{ steps.plan.outputs.run_containers_kernel }}
+      run_containers_guest_root: ${{ steps.plan.outputs.run_containers_guest_root }}
+      run_weight_containers: ${{ steps.plan.outputs.run_weight_containers }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      # The planner's own tests first: a plan from rules that fail their tests is no plan. (The one test that needs
+      # cargo runs in `check`.)
+      - run: bun test tools/ci-plan
+        env:
+          CI_PLAN_NO_CARGO: 1
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          CI_ALL: ${{ contains(github.event.pull_request.labels.*.name, 'ci-all') }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          case "$EVENT" in
+            pull_request)
+              if [ "$CI_ALL" = true ]; then bun tools/ci-plan/plan.ts --full "the ci-all label"
+              else bun tools/ci-plan/plan.ts --base "$PR_BASE" --head "$PR_HEAD"; fi ;;
+            merge_group) bun tools/ci-plan/plan.ts --full "the merge queue" ;;
+            schedule) bun tools/ci-plan/plan.ts --full "the nightly run" ;;
+            *) bun tools/ci-plan/plan.ts --full "a run started by hand" ;;
+          esac
+
+  # fmt, clippy, tests, lint-size, docs, the planner's tests (.github/ci/check.sh).
+  check:
+    needs: plan
+    if: needs.plan.outputs.run_check == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -49,11 +96,15 @@ jobs:
           shared-key: linux-debug
           cache-directories: ~/.cargo/git/db
           save-if: ${{ github.event_name == 'schedule' }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
       - run: .github/ci/check.sh
 
   # What can differ on Apple silicon: lint and tests (the daemon, its macOS VM backend, the helper's driver).
   macos-check:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_macos_check == 'true'
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -73,7 +124,8 @@ jobs:
   # The engine's macOS programs: the Swift VM helper (with its virtualization entitlement) and the daemon, held to their
   # lines in xtask/containers-asset-limits.txt. The kernel and agent are `containers-kernel`'s.
   macos-assets:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_macos_assets == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -89,7 +141,8 @@ jobs:
       - run: cargo xtask containers-assets --only helper,daemon --out target/ci-mac
 
   containers-kernel:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_containers_kernel == 'true'
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -116,14 +169,14 @@ jobs:
           path: target/containers-assets/kernel-*/
           if-no-files-found: error
 
-
   # doze-guest's ring (b) tests (the `#[ignore]` ones: root, cgroup v2, a rootfs, nftables, loop devices), in a
   # privileged container on the runner's Docker, as on the owner's Mac (spikes/e0-containers/guest-boot/test-linux.sh;
   # its unit tests run unprivileged in `check`). Reported, not gating, and so not in `all-green`: it has not yet run on
   # GitHub's kernel (6.8, Azure); once it has been green there it joins. VM tests (the macOS engine booting its VM) are
   # not run in CI: GitHub's macOS runners have no nested virtualization; they stay on the owner's Mac.
   containers-guest-root:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_containers_guest_root == 'true'
     runs-on: ubuntu-24.04-arm
     continue-on-error: true
     timeout-minutes: 45
@@ -141,7 +194,8 @@ jobs:
 
   # doze-containersd's line (xtask/weight-limits.txt).
   weight-containers:
-    needs: gate
+    needs: plan
+    if: needs.plan.outputs.run_weight_containers == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -155,15 +209,24 @@ jobs:
           save-if: ${{ github.event_name == 'schedule' }}
       - run: cargo xtask weight doze-containers
 
-  # The one check main's protection requires: every gating job passed (containers-guest-root reports only).
+  # The one check main's protection requires: every gating job the plan asked for passed, and every job it did not ask
+  # for was skipped (containers-guest-root reports only). A job skipped because something it needs failed is not a
+  # job the plan skipped: the plan says which is which.
   all-green:
     if: always()
-    needs: [gate, check, macos-check, macos-assets, containers-kernel, weight-containers]
+    needs: [gate, plan, check, macos-check, macos-assets, containers-kernel, weight-containers]
     runs-on: ubuntu-24.04
     steps:
-      - env:
+      - name: Every planned job passed
+        env:
           RESULTS: ${{ toJSON(needs) }}
+          PLAN: ${{ needs.plan.outputs.plan }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          bad=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success")] | length')
-          [ "$bad" = 0 ] || { echo "::error::$bad job(s) did not pass"; exit 1; }
+          [ -n "$PLAN" ] || { echo "::error::no plan: CI did not run (a label other than ci?) or the plan job failed"; exit 1; }
+          echo "planned:"; echo "$PLAN" | jq -r '.jobs | to_entries[] | "  \(.key): \(if .value.run then "run" else "skip" end) (\(.value.why))"'
+          jq -n -e --argjson r "$RESULTS" --argjson p "$PLAN" '
+            ($r.gate.result == "success") and ($r.plan.result == "success") and
+            all($r | to_entries[] | select(.key != "gate" and .key != "plan");
+              if $p.jobs[.key].run then .value.result == "success" else .value.result == "skipped" end)
+          ' > /dev/null || { echo "::error::a planned job did not pass, or a job the plan skipped ran"; exit 1; }

@@ -4,7 +4,7 @@
 //! - `lint-size`: no `.rs` file may grow past the hard line limit (and files past
 //!   the soft limit are listed, so they get split before they hurt).
 //! - `weight`: release size, package count and idle memory against `xtask/weight-limits.txt`.
-//! - `gates`: the pre-commit checks, in order.
+//! - `gates`: the checks before a push, in order; a pass stamps the tree for `.githooks/pre-push`.
 //! - `containers-assets`: the Doze Containers engine's kernel, initramfs, VM helper, daemon and Linux tarballs, with a
 //!   manifest.
 
@@ -17,6 +17,7 @@ mod cpio;
 mod fuzz_check;
 mod gates;
 mod lint_size;
+mod stamp;
 mod weight;
 
 use std::process::ExitCode;
