@@ -121,10 +121,18 @@ fn history(config: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The platform the fake registry's image is for (`testkit/registry.rs`: arm64). Builds ask for it, so a build on an
+/// x86 machine (CI's runners) takes the images it made itself as bases, as it does on Apple silicon, instead of
+/// pulling them again for the host's architecture.
+pub(super) fn fixture_platform() -> Option<doze_oci::Platform> {
+    Some(doze_oci::Platform::new("linux", "arm64", ""))
+}
+
 fn request() -> Request {
     Request {
         tags: vec!["built:1".into()],
         rm: true,
+        platform: fixture_platform(),
         ..Request::default()
     }
 }

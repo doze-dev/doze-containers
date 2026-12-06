@@ -96,12 +96,20 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           target: aarch64-unknown-linux-musl
+          # Its own cache saved all of target/ on every run, the last run's set included, and the next run refused to
+          # write over it. The Rust cache is saved by the nightly run only, as the other jobs' are.
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: containers-kernel
+          save-if: ${{ github.event_name == 'schedule' }}
       - uses: actions/cache@v4
         with:
           path: target/containers-assets/kernel-*
           key: containers-kernel-${{ hashFiles('crates/doze-containers/assets/kernel/**', 'xtask/src/containers_kernel.rs') }}
       - name: The kernel and the agent, checked and held to their lines
-        run: cargo xtask containers-assets --only kernel,agent --out target/ci-set
+        # Outside target/, so no cache ever holds an earlier run's set.
+        run: cargo xtask containers-assets --only kernel,agent --out "$RUNNER_TEMP/ci-set"
       - uses: actions/upload-artifact@v4
         with:
           name: containers-kernel
@@ -124,6 +132,11 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           target: aarch64-unknown-linux-musl
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: containers-guest-root
+          save-if: ${{ github.event_name == 'schedule' }}
       - run: sh spikes/e0-containers/guest-boot/test-linux.sh
 
   # doze-containersd's line (xtask/weight-limits.txt).

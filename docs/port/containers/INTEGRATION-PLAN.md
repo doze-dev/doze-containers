@@ -1,5 +1,13 @@
 # Doze Containers: the integration plan
 
+> **Since the repository split (2026-12):** this engine lives in [doze-dev/doze-containers](https://github.com/doze-dev/doze-containers),
+> and the rest of doze in [doze-dev/doze](https://github.com/doze-dev/doze). Paths below that are not in this repository
+> are doze's: the CLI (`crates/doze-cli`), the app (`apps/doze-app`), `crates/doze-os`, the app bundle
+> (`xtask/src/app_*.rs`, `packaging/darwin/engine-smoke.sh`), and the containers protocol in doze's SDK
+> (`crates/doze-oci`, `crates/doze-runspec`, `crates/doze-containers-proto`, `crates/doze-containers-client`, taken
+> here by the tag `sdk-vX.Y.Z`). Branch names below (`containers-plan`, `containers-doze`) are from before the split;
+> their history is in the archive.
+
 Status: plan for the owner's review, 2026-12-03. Nothing here is built by this file. It turns
 [INTEGRATION-MAP.md](INTEGRATION-MAP.md) (the hook points, cited below as "map §n") and the owner's decisions of
 2026-12-03 into ordered work. Read with `crates/doze-containers/ARCHITECTURE.md`, [decisions/](decisions/README.md),
