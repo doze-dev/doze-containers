@@ -112,6 +112,7 @@ impl<F: Fs> Engine<F> {
         self.needs_gone(&mut self.lock(), id);
         let _ = self.logs.remove(id);
         let mut inner = self.lock();
+        Self::note_volumes_used(&mut inner, id);
         Self::forget_volumes(&mut inner, id, &anonymous);
         inner.held.remove(id);
         inner.runtime.remove(id);
@@ -129,6 +130,29 @@ impl<F: Fs> Engine<F> {
         drop(inner);
         self.unshare_unused();
         Ok(())
+    }
+
+    /// A container that ran is going: the volumes it mounted were last used when it last stopped (or fell
+    /// asleep; failing both, when it last started, which is never later than the truth). One that never started
+    /// mounted nothing.
+    fn note_volumes_used(inner: &mut super::Inner<F>, id: &str) {
+        let Some(record) = inner.store.containers.get(id) else {
+            return;
+        };
+        let Some(started) = record.started_ms else {
+            return;
+        };
+        let until = record.finished_ms.or(record.slept_ms).unwrap_or(started);
+        let named = record.request.mounts.iter().filter_map(|m| match m {
+            doze_runspec::Mount::Volume { name: Some(n), .. } => Some(n.clone()),
+            _ => None,
+        });
+        let names: Vec<String> = named
+            .chain(record.anonymous_volumes.iter().cloned())
+            .collect();
+        if !names.is_empty() {
+            inner.store.volumes_used(&names, until.max(started));
+        }
     }
 
     /// Of a removed container's anonymous volumes, those no other container uses.

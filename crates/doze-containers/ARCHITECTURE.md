@@ -64,6 +64,15 @@ daemon), `image.pull|list|remove`, `container.create|start|stop|signal|remove|li
 and unused volumes when asked; answers exactly what went). Events include `Wake {cause, took_ms, stages, container}` and
 `NeedsYou`. A container's view carries when it went to sleep, its memory just before, its wakes and its last wake
 (for `doze top`); the engine's view carries the VM's last wake and the notices that stand.
+
+**Measured, or absent** (none of these is estimated):
+
+| Field | What it is | How it is known |
+|---|---|---|
+| `EngineView.daemon_bytes` | the daemon's own resident memory | Linux: `VmRSS` of `/proc/self/status`. macOS: `/bin/ps -o rss= -p <own pid>` (about 2 ms; the call that would answer in-process needs `unsafe`). Taken when the engine's state is asked for and the last figure is older than 10 s; a daemon nobody looks at measures nothing (`engine/own.rs`) |
+| `EngineView.connect_wakes_in_ms` | what a connection to a sleeping container's published port waits when the VM sleeps too | the median of the last twenty such waits (the VM's wake and the container's start together), kept in `calibration.json`; absent until there has been one |
+| `ContainerView.memory_bytes` | a running or dozing container's memory | its figure in the last `stats` the engine asked the agent for anything (a `stats` stream, Docker's `stats`, the load check every 30 s on macOS, the balloon), if that was within 90 s and in this run. The list asks the agent nothing. Absent asleep, exited, and until a first sample |
+| `VolumeGone.last_used_ms` (`disk.reclaim`) | when a volume nothing uses was last used | when the last container that mounted it stopped (or fell asleep), noted as that container is removed, in `volumes.run`. Absent for a volume no started container mounted, and for one whose containers an engine before this one removed |
 Doze links the light client `doze-containers-client` (the types, a blocking client, `dirs`), never the engine; its
 image types come from `doze-oci` without its `store` feature (no hashing, decompression or file seam).
 
@@ -425,7 +434,7 @@ sent as `EngineView.last_wake` and `ContainerView.last_wake` (`engine.status`, `
 | What | How |
 |---|---|
 | A container's record | Two files: `containers/<id>.json`, written with a full flush (F_FULLFSYNC), and `<id>.run`, the unflushed moves (start, exit). The flushed record is never replaced without a flush. A `--rm` container's record stays in memory |
-| Other state | `images.json`, `volumes.json`, `net.json` (flushed), `net.run`, `garbage.json`, `diffids.json` |
+| Other state | `images.json`, `volumes.json`, `net.json` (flushed), `net.run`, `garbage.json`, `diffids.json`; `volumes.run` (not flushed: when each volume was last used) |
 | The event log | Keeps a container event's id, not its state. Sequence numbers are promised to disk 4,096 at a time, so none repeats after a power cut |
 | Blobs and layers | A blob is staged in its final directory and renamed. A conversion is staged under a `.convert-` name that the engine clears at start |
 | Leftovers | A container removed while no agent runs is kept in `garbage.json` with its anonymous volumes and released at the next wake; `rm` of a container the agent does not hold still asks the agent to release it. A new agent on a host releases writable layers no record owns |

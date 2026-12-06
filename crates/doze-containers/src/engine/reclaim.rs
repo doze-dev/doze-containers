@@ -28,7 +28,6 @@ use std::time::{Duration, Instant};
 
 use doze_containers_policy::Pressure;
 use doze_containers_proto::control::ReclaimView;
-use doze_containers_proto::guest::{Answer, Op};
 use doze_fs::fs::Fs;
 
 use super::Engine;
@@ -203,10 +202,9 @@ impl<F: Fs> Engine<F> {
                     engine.reclaim(FLOOR_MB, false);
                 }
             } else {
-                let used: u64 = match agent.call(Op::Stats) {
-                    Ok(Answer::Stats(all)) => all.iter().map(|s| s.memory_bytes >> 20).sum(),
-                    _ => 0,
-                };
+                let used: u64 = engine
+                    .sample(&*agent)
+                    .map_or(0, |all| all.iter().map(|s| s.memory_bytes >> 20).sum());
                 let held = status.map_or(0, |s| s.footprint_bytes >> 20);
                 let fresh = fresh_mb(&engine.config);
                 let returnable = status.and_then(|s| s.returnable_mb());
@@ -309,7 +307,7 @@ impl<F: Fs> Engine<F> {
             self.lock().heartbeating = false;
             return;
         };
-        let _ = agent.call(Op::Stats);
+        let _ = self.sample(&*agent);
         let engine = Arc::clone(self);
         self.timers.after(Duration::from_millis(every_ms), move || {
             engine.beat(every_ms)

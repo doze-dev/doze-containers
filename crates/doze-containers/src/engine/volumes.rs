@@ -200,6 +200,7 @@ impl<F: Fs> Engine<F> {
         let mut inner = self.lock();
         inner.store.volumes.remove(name);
         inner.store.save_volumes().map_err(host)?;
+        inner.store.volume_gone(name);
         let docker = DockerEvent {
             kind: "volume".into(),
             action: "destroy".into(),

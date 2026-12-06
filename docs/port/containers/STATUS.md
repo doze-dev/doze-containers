@@ -129,6 +129,14 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
   for `dozing` over every trigger through the engine, a real connection to a frozen container's published port
   (thawed, then answered), and the policy's own road on its timers, running to dozing to asleep
   (`tests/dozing.rs`).
+- **Four figures a client shows, each measured or absent**: the daemon's own resident memory
+  (`daemon_bytes`: `/proc/self/status` on Linux, `ps -o rss=` on macOS, at most once in 10 s and only when
+  asked), what a first connection waits with everything asleep (`connect_wakes_in_ms`: the median of real
+  ones), a container's memory as last sampled (`memory_bytes`: from the `stats` the engine asks anyway, not
+  older than 90 s), and when an unused volume was last used (`last_used_ms`). Checked in `tests/fields.rs` and
+  `engine/own.rs` (the real measurement on both systems, and the two parsers on recorded output). Known gaps: on
+  a Linux host nothing samples `stats` by itself, so `memory_bytes` is there only while a `stats` stream is
+  open or just after one; a container just started has none until the first sample (up to 30 s on macOS).
 - Not checked: a real VM (the fake agent stands in).
 
 ## Decisions taken while building (say if any should change)

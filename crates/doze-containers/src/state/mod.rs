@@ -58,6 +58,9 @@ pub struct Store<F: Fs> {
     pub garbage: Vec<Garbage>,
     /// The event log.
     pub events: EventLog<F>,
+    /// When a container last mounted each volume (milliseconds since the Unix epoch): written when a container
+    /// that mounted it is removed, to `volumes.run`, not flushed (a time for a person; a power cut may lose it).
+    pub volume_used: BTreeMap<String, u64>,
     /// Containers never written durably (`--rm` ones: only their unflushed `<id>.run`): their removal needs no
     /// flush either.
     soft_only: std::collections::BTreeSet<String>,
@@ -181,6 +184,10 @@ impl<F: Fs> Store<F> {
             networks: load(&fs, &root.join("networks.json"))?,
             garbage: load(&fs, &root.join("garbage.json"))?,
             net: Self::load_net(&fs, root)?,
+            // Never flushed: what does not read whole is nothing.
+            volume_used: read_file(&fs, &root.join("volumes.run"))?
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default(),
             events: EventLog::open(fs.clone(), root)?,
             containers,
             fs,
@@ -205,6 +212,31 @@ impl<F: Fs> Store<F> {
         let kept: BTreeMap<&String, &VolumeRecord> =
             self.volumes.iter().filter(|(_, v)| !v.ephemeral).collect();
         save(&self.fs, &self.root.join("volumes.json"), &kept)
+    }
+
+    /// Notes that a container had each of `names` mounted until `at_ms`; a later time already noted stays. Only
+    /// the times of volumes that still exist are kept.
+    pub fn volumes_used(&mut self, names: &[String], at_ms: u64) {
+        for name in names {
+            let last = self.volume_used.entry(name.clone()).or_default();
+            *last = (*last).max(at_ms);
+        }
+        self.save_volume_used();
+    }
+
+    /// A volume is gone: so is when it was last used (a new volume of its name was never used).
+    pub fn volume_gone(&mut self, name: &str) {
+        if self.volume_used.remove(name).is_some() {
+            self.save_volume_used();
+        }
+    }
+
+    fn save_volume_used(&mut self) {
+        self.volume_used
+            .retain(|name, _| self.volumes.contains_key(name));
+        if let Ok(bytes) = serde_json::to_vec(&self.volume_used) {
+            let _ = write_soft(&self.fs, &self.root.join("volumes.run"), &bytes);
+        }
     }
 
     /// Writes the networks.

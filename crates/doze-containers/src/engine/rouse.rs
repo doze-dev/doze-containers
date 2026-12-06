@@ -222,7 +222,7 @@ impl<F: Fs> Engine<F> {
                 return Err(why);
             }
         };
-        self.sleeper_woke(id, cause, began, record.wakes, stages)
+        self.sleeper_woke(id, by, began, record.wakes, stages)
     }
 
     /// A sleeper's process runs: its wake is counted, kept and announced, as the whole wait the caller had and
@@ -230,7 +230,7 @@ impl<F: Fs> Engine<F> {
     fn sleeper_woke(
         &self,
         id: &str,
-        cause: String,
+        by: Trigger,
         began: Instant,
         wakes: u32,
         stages: Vec<(String, u64)>,
@@ -239,11 +239,15 @@ impl<F: Fs> Engine<F> {
         let mut inner = self.lock();
         let whole = parts::whole(inner.vm_woke.as_ref(), began, took_ms, stages);
         let wake = WakeRecord {
-            cause,
+            cause: by.cause(),
             took_ms,
             stages: whole.stages,
             at_ms: now_ms(),
         };
+        if whole.from_asleep && matches!(by, Trigger::Connection { .. }) {
+            // What a first connection waits with everything asleep, on this machine (`connect_wakes_in_ms`).
+            inner.calibration.connected(took_ms);
+        }
         if let Some(runtime) = inner.runtime.get_mut(id) {
             runtime.waking = None;
         }

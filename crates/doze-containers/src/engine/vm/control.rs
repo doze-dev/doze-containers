@@ -166,8 +166,8 @@ impl<F: Fs> Engine<F> {
             since_ms,
             last_wake: calibration.last_wake.as_ref().map(WakeRecord::view),
             needs_you,
-            daemon_bytes: None,
-            connect_wakes_in_ms: None,
+            daemon_bytes: self.daemon_bytes(),
+            connect_wakes_in_ms: calibration.connect_wakes_in_ms(),
         }
     }
 

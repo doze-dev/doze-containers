@@ -1,24 +1,52 @@
 //! Stored state as the control protocol shows it.
 
-use doze_containers_proto::control::{ContainerView, DiskView};
+use doze_containers_proto::control::{ContainerPhase, ContainerView, DiskView};
+use doze_containers_proto::guest::{Answer, ContainerStats, Op};
 use doze_fs::fs::Fs;
 
 use super::Engine;
 use crate::state::{ContainerRecord, WakeRecord};
 
+/// How long a container's memory sample is told (`ContainerView::memory_bytes`): three of the load check's
+/// looks. Older than that it is not what the container holds now, and it is left out.
+pub(crate) const SAMPLE_KEPT: std::time::Duration = std::time::Duration::from_secs(90);
+
 impl<F: Fs> Engine<F> {
+    /// One `stats` of the agent, and each container's memory kept from it as last sampled. Every `stats` the
+    /// engine asks goes through here, so the list can show memory without asking for one of its own.
+    pub(crate) fn sample(&self, agent: &dyn crate::agent::Agent) -> Option<Vec<ContainerStats>> {
+        let Ok(Answer::Stats(all)) = agent.call(Op::Stats) else {
+            return None;
+        };
+        let at = std::time::Instant::now();
+        let mut inner = self.lock();
+        for one in &all {
+            if let Some(runtime) = inner.runtime.get_mut(&one.container) {
+                runtime.memory = Some((one.memory_bytes, at));
+            }
+        }
+        Some(all)
+    }
+
     /// A container as the control protocol shows it.
     #[must_use]
     pub fn view(&self, record: &ContainerRecord) -> ContainerView {
-        let (waking, frozen) = {
+        let (waking, frozen, sampled) = {
             let inner = self.lock();
             let runtime = inner.runtime.get(&record.id);
             (
                 record.asleep && runtime.is_some_and(|r| r.waking.is_some()),
                 runtime.is_some_and(|r| r.frozen),
+                runtime.and_then(|r| r.memory),
             )
         };
         let phase = super::rouse::phase_of(record, waking, frozen);
+        // What it holds while it runs or is frozen, if the engine has a sample of this run that is not old: one
+        // it took for something else (a `stats` stream, the load check). Nothing is asked of the agent here.
+        let holds = matches!(phase, ContainerPhase::Running | ContainerPhase::Dozing);
+        let memory_bytes = sampled
+            .filter(|(_, at)| holds && at.elapsed() <= SAMPLE_KEPT)
+            .map(|(bytes, _)| bytes);
         ContainerView {
             id: record.id.clone(),
             name: record.name.clone(),
@@ -38,7 +66,7 @@ impl<F: Fs> Engine<F> {
             slept_at_ms: record.slept_ms.filter(|_| record.asleep),
             last_memory_bytes: record.last_memory_bytes,
             wakes: record.wakes,
-            memory_bytes: None,
+            memory_bytes,
             last_wake: record.last_wake.as_ref().map(WakeRecord::view),
         }
     }
@@ -69,25 +97,16 @@ impl<F: Fs> Engine<F> {
 
     /// What a running container uses right now, asked of the agent; `None` when the VM sleeps or it does not run.
     #[must_use]
-    pub fn stats(&self, id: &str) -> Option<doze_containers_proto::guest::ContainerStats> {
-        let agent = self.lock().agent.clone()?;
-        match agent.call(doze_containers_proto::guest::Op::Stats).ok()? {
-            doze_containers_proto::guest::Answer::Stats(all) => {
-                all.into_iter().find(|s| s.container == id)
-            }
-            _ => None,
-        }
+    pub fn stats(&self, id: &str) -> Option<ContainerStats> {
+        self.stats_all()?.into_iter().find(|s| s.container == id)
     }
 
     /// What every running container uses, asked of the agent in one request; `None` while the VM sleeps (nothing
     /// is woken, and nothing is asked). Asking is not a use: it moves no idle clock.
     #[must_use]
-    pub fn stats_all(&self) -> Option<Vec<doze_containers_proto::guest::ContainerStats>> {
+    pub fn stats_all(&self) -> Option<Vec<ContainerStats>> {
         let agent = self.lock().agent.clone()?;
-        match agent.call(doze_containers_proto::guest::Op::Stats).ok()? {
-            doze_containers_proto::guest::Answer::Stats(all) => Some(all),
-            _ => None,
-        }
+        self.sample(&*agent)
     }
 
     /// A small blob of the store (a config, a manifest), whole.

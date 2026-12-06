@@ -33,6 +33,9 @@ pub(crate) struct VmWoke {
 pub(crate) struct Whole {
     /// The engine's part, when the VM slept too.
     pub engine_ms: Option<u64>,
+    /// The VM was asleep when the use came and was woken for it: the wait is a whole one, from everything
+    /// asleep.
+    pub from_asleep: bool,
     /// The stages as a `wake` carries them (see the module's documentation).
     pub stages: Vec<(String, u64)>,
 }
@@ -59,6 +62,7 @@ pub(crate) fn whole(
             .collect();
         return Whole {
             engine_ms: None,
+            from_asleep: false,
             stages,
         };
     };
@@ -73,7 +77,8 @@ pub(crate) fn whole(
     } else {
         Vec::new()
     };
-    let engine_ms = if vm.began >= began {
+    let from_asleep = vm.began >= began;
+    let engine_ms = if from_asleep {
         vm.took_ms
     } else {
         of_vm.clear();
@@ -87,6 +92,7 @@ pub(crate) fn whole(
         .collect();
     Whole {
         engine_ms: Some(engine_ms),
+        from_asleep,
         stages,
     }
 }
@@ -136,9 +142,11 @@ mod tests {
         split
     }
 
-    fn sent(engine_ms: Option<u64>, stages: &[(&str, u64)]) -> Whole {
+    /// What is expected: the engine's part, and whether the VM was asleep when the use came.
+    fn sent(engine_ms: Option<u64>, from_asleep: bool, stages: &[(&str, u64)]) -> Whole {
         Whole {
             engine_ms,
+            from_asleep,
             stages: named(stages),
         }
     }
@@ -146,7 +154,11 @@ mod tests {
     #[test]
     fn with_the_vm_awake_there_is_no_engine_part() {
         let t0 = Instant::now();
-        let all = sent(None, &[("container", 271), ("root", 200), ("process", 71)]);
+        let all = sent(
+            None,
+            false,
+            &[("container", 271), ("root", 200), ("process", 71)],
+        );
         assert_eq!(split(t0, None, 271, &START), all, "no wake by this daemon");
         let earlier = Some(vm(t0, 0, 431));
         assert_eq!(
@@ -163,6 +175,7 @@ mod tests {
             split(t0, Some(vm(t0, 1000, 1431)), 702, &COLD),
             sent(
                 Some(431),
+                true,
                 &[
                     ("engine", 431),
                     ("boot", 300),
@@ -178,6 +191,7 @@ mod tests {
             split(t0, Some(vm(t0, 1000, 1431)), 702, &START),
             sent(
                 Some(431),
+                true,
                 &[
                     ("engine", 431),
                     ("container", 271),
@@ -195,6 +209,7 @@ mod tests {
             split(t0, Some(vm(t0, 800, 1231)), 502, &COLD),
             sent(
                 Some(231),
+                false,
                 &[
                     ("engine", 231),
                     ("container", 271),
@@ -212,7 +227,7 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(
             split(t0, Some(vm(t0, 1000, 1431)), 430, &[]),
-            sent(Some(430), &[("engine", 430), ("container", 0)])
+            sent(Some(430), true, &[("engine", 430), ("container", 0)])
         );
     }
 }
