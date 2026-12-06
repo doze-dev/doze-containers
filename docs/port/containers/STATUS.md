@@ -135,6 +135,16 @@ Taken here, for the owner to confirm:
 | The ECS, ECR, ELBv2 and Lambda container faces in doze-aws | after the engine is hooked in |
 | Fuzz targets in CI | CI changes are outside the rule above; property tests cover the parsers for now |
 
+## launchd socket activation: built, not run (7 Dec)
+
+- The daemon's `--launchd` (the socket launchd holds, by name), the job's plist (a pure function, held byte for
+  byte; `plutil -lint` accepts it), and install and removal as pure plans with a state table and idempotence over
+  every starting state (`crates/doze-containers/src/launchd.rs`; the contract is PACKAGING.md section 4). The
+  daemon's size line holds with `doze-os` linked on macOS.
+- **Nothing was loaded into launchd on any Mac.** The real test is `packaging/darwin/launchd-machine-test.sh`
+  (a throwaway label, one directory under `/tmp`), waiting for the owner's go-ahead. Carrying a plan out, and
+  observing the machine for it, are not built.
+
 ## Against Kiri, by factor (3 Dec)
 
 The owner's bar: no extreme UX degradation and no key metric many times worse; a trade is fine when it is chosen

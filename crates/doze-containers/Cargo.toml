@@ -54,6 +54,12 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"], optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 
+# macOS only: the listening socket launchd holds for the daemon (`--launchd`), through `launch_activate_socket`, which
+# needs `unsafe` and so lives in doze-os. It brings tokio into the macOS tree and not into the program: nothing of it
+# is called, and the daemon's size line (xtask/containers-asset-limits.txt) holds that.
+[target.'cfg(target_os = "macos")'.dependencies]
+doze-os = { workspace = true }
+
 [dev-dependencies]
 doze-fs = { workspace = true, features = ["sim"] }
 # The agent's own stream-session relay, for the fake agent's framed streams (its pure half builds on macOS).

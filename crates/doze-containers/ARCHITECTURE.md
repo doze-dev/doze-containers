@@ -21,7 +21,7 @@ bytes, the assets beside the daemon, the log `<home>/containers/logs/engine.log`
 
 | Process | What it is | Lives |
 |---|---|---|
-| `doze-containersd` | The engine. State, blob store, image pulls and conversion, logs, timers, the sleep and wake policy, the control protocol and the Docker Engine API. Threads and blocking I/O, no async runtime | Started by the first client (`dzc`) or by socket activation (`--inherit` takes the listening socket on standard input). Exits after 30 s idle (`--idle-exit-secs`), but stays while any port is published |
+| `doze-containersd` | The engine. State, blob store, image pulls and conversion, logs, timers, the sleep and wake policy, the control protocol and the Docker Engine API. Threads and blocking I/O, no async runtime | Started by the first client (`dzc`) or by socket activation (`--inherit` takes the listening socket on standard input; `--launchd`, macOS, takes the one launchd holds for the job's `Sockets` entry `Listener`; the job, its plist and the install and removal plans are `src/launchd.rs`, PACKAGING.md section 4). Exits after 30 s idle (`--idle-exit-secs`), but stays while any port is published |
 | `doze-vmm` (macOS only) | A Swift helper that owns one VM through Virtualization.framework (`vmm/vmm.swift`). Holds `RUN/vmm.lock` while it lives | Outlives the daemon. A daemon that exits hands it the VM's sleep deadline; at the deadline the helper asks the agent to shut down. A daemon that starts finds it by its lock and takes the VM over |
 | `doze-guest` | The agent and the container runtime: PID 1 in the VM, or `doze-guest --host` as the daemon's root child on a Linux host. Namespaces, cgroup v2, overlayfs over EROFS, seccomp, the device filter, networking, volumes, exec, file copy. All `unsafe` is in `doze-guest/src/sys/` | As long as the VM, or until the engine stops it on a host |
 | `dzc` | The test client for the control protocol (`src/bin/dzc/`), on the light client crate `doze-containers-client` that Doze links. `dzc launch -- docker ...` starts the daemon and sets `DOCKER_HOST`. Not to be shipped | One command |
@@ -353,7 +353,8 @@ Each is kept on purpose and scoped; the cause is outside our code unless said.
   x86-64 host and no WSL run.
 - **macOS**: the engine part of a start after 30 s idle (12.5 vs 6.4 ms; the owner called a few ms noise);
   memory of a warm VM after a heavy workload until the heavy sleep.
-- **Not run**: launchd socket activation; a real power cut of the Mac; host sleep with containers running; the
+- **Not run**: launchd socket activation (built: `--launchd` and the job, with a machine test to be run with the
+  owner's go-ahead, `packaging/darwin/launchd-machine-test.sh`); a real power cut of the Mac; host sleep with containers running; the
   helper outliving the daemon across a logout. The full list is under "Not verified" in both HISTORY files.
 - **Hooking into Doze** (launchd, `.doze` names, the app's pages, the CLI): after doze-kafka, doze-app and doze-aws
   wrap up; [INTEGRATION-MAP.md](../../docs/port/containers/INTEGRATION-MAP.md).

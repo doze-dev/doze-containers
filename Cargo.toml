@@ -44,6 +44,7 @@ doze-oci = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
 doze-runspec = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
 doze-containers-proto = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
 doze-containers-client = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
+doze-os = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
 
 [profile.release]
 lto = "fat"

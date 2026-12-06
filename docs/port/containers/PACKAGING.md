@@ -134,6 +134,58 @@ install`); packaging fixes where it comes from and what it is:
 5. **One step back**: keep the copy in use and the one before; remove older ones not held by a running daemon or
    helper (`<run>/daemon.lock`, `vmm.lock`).
 
+### The launchd job: the contract (built 2026-12-07, not yet run on a Mac)
+
+The engine side of W5's activation is in this repository, as code and tests only: `doze_containers::launchd`
+(pure: the names, the plist, the plans) and the daemon's `--launchd`. Nothing in it runs `launchctl` or writes a
+file; whoever installs (`doze containers install`, the standalone `dzc`) carries a plan out. What doze may rely on:
+
+| What | Value |
+|---|---|
+| Label, default home (`~/.doze`) | `dev.doze.containers` (`launchd::LABEL`) |
+| Label, any other home | `dev.doze.containers.<16 hex>`: FNV-1a of the home's path, the hash that names its run directory under `$TMPDIR` (`launchd::label_for`) |
+| The job's file | `~/Library/LaunchAgents/<label>.plist` (`launchd::agent_file`) |
+| Domain | `gui/<uid>`: the logged-in user's, no password |
+| `Sockets` entry | `Listener` (`launchd::SOCKET_NAME`): one Unix stream socket at `<run>/engine.sock`, `SockPathMode` 384 (0600) |
+| Docker's name | `<run>/docker.sock`, a symbolic link to `engine.sock` (relative), made by the install; one accept loop serves both |
+| Program | `<copy>/doze-containersd --launchd --home <home> --run <run> --assets <copy>` |
+| Keys | `ThrottleInterval` 1, `AbandonProcessGroup` true, `ProcessType` `Background`; no `RunAtLoad`, no `KeepAlive` |
+
+`--run` is passed outright, so the path launchd listens on and the one the daemon uses are one whatever `TMPDIR`
+launchd gives the job. `--launchd` takes the socket by name (`launch_activate_socket`, through `doze-os`, a
+macOS-only dependency) before the daemon makes or opens anything; a daemon launchd did not start says so and exits
+1. It never removes the socket's name: that is launchd's. `doze-containersd --print-launchd-job --home DIR
+[--label L] [-- FLAGS]` prints the plist and does nothing else (what `install --dry-run` shows).
+
+**Install and remove are plans** (`launchd::install`, `launchd::remove`): from what the machine has (`Machine`:
+the file absent, the same or different; the job loaded or not; the run directory; the Docker link) to a list of
+steps (`mkdir -p`, write the file, `launchctl bootout gui/<uid>/<label>`, `launchctl bootstrap gui/<uid> <file>`,
+`ln -s`, `rm`), each printable as the line a person would type.
+
+| File | Loaded | Install does | Remove does |
+|---|---|---|---|
+| absent | no | write, bootstrap | nothing |
+| absent | yes | bootout, write, bootstrap | bootout |
+| same | no | bootstrap | rm |
+| same | yes | nothing | bootout, rm |
+| different | no | write, bootstrap | rm |
+| different | yes | bootout, write, bootstrap | bootout, rm |
+
+A missing run directory is made and the Docker link put right (a name that is something else is removed first) in
+any row. A file that is written is always loaded again, and a loaded job is booted out before its file changes, so
+launchd never holds a definition other than the file's. Remove takes the Docker link only if it is ours, and
+leaves the run directory, the data and the engine copy. Booting out ends a running daemon (not the helper or the
+VM); when that is acceptable is the caller's to decide before it carries a plan out. The tests carry each plan
+out on a model that fails where the machine would (a bootstrap of a loaded job, a link onto a taken name) from
+every one of the 24 starting states: each ends settled, and the same plan is then empty.
+
+Not built here: observing the machine (`launchctl print`, reading the file) and carrying the steps out; the engine
+copy (above); `RunAtLoad` for `--wake-at-login`. **Not run:** nothing has been loaded into launchd. The real test
+is `packaging/darwin/launchd-machine-test.sh --assets DIR [--with-vm]`: a throwaway label and one directory under
+`/tmp`, both gone when it ends. It needs the owner's go-ahead. It also settles what is inferred above: whether
+`AbandonProcessGroup` is what keeps the helper (which already has a process group of its own) alive past the
+daemon, and whether launchd removes the socket's file at bootout.
+
 To check in W5 **(inferred risks)**: whether the clone of an app copied from a quarantined DMG carries
 `com.apple.quarantine` onto the copies, and whether Gatekeeper then assesses the bare helper when launchd starts it
 (notarised: its ticket is found online by cdhash; ad hoc: refused). If so, clear the attribute on the copies after

@@ -4,8 +4,9 @@
 //! doze-containersd [--home DIR] [--data DIR] [--run DIR] [--assets DIR] [--log FILE|-] [--log-bytes N]
 //!                  [--memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--stream-min-mb N] [--heartbeat-ms N]
 //!                  [--balloon-continuous] [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net]
-//!                  [--registry-port N] [--inherit] [--socket-group NAME]
+//!                  [--registry-port N] [--inherit | --launchd] [--socket-group NAME]
 //! doze-containersd --doctor --json [the directory flags]
+//! doze-containersd --print-launchd-job --home DIR [--label LABEL] [-- FLAGS]
 //! ```
 //!
 //! On macOS the directories come from Doze's home (`--home DIR`, else `$DOZE_HOME`; `doze_containers_client::dirs`):
@@ -25,7 +26,10 @@
 //!
 //! It listens on `RUN/engine.sock` (the control protocol) and `RUN/docker.sock` (the Docker Engine API); each
 //! speaks both. With `--inherit` its standard input is a listening socket some supervisor held for it (launchd's
-//! or systemd's inetd-style activation) and it binds nothing. It exits by itself when nobody is connected,
+//! or systemd's inetd-style activation) and it binds nothing. With `--launchd` (macOS) the socket is the one launchd
+//! holds for the job's `Sockets` entry `Listener` (`launch_activate_socket`): the daemon must have been started by
+//! launchd as that job, and binds nothing. `--print-launchd-job` prints that job's plist and does nothing else
+//! (`doze_containers::launchd`). It exits by itself when nobody is connected,
 //! nothing runs and nothing is being pulled for `--idle-exit-secs` (30 by default), leaving a warm VM its
 //! deadline; whatever connects next starts it again.
 #![allow(clippy::print_stderr)] // WHY: a daemon's own failures go to its standard error, which its starter keeps
