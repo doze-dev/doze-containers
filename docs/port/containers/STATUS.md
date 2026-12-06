@@ -70,18 +70,6 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
   `exec_stress.py 300 300` 0 wrong, 0 hung (exec median 15.4 ms, run 30.7 ms); `portstress.py 3` 9,758-10,051
   req/s; the VM powers off on the helper's `shutdown` (protocol 2). 1,043 tests pass.
 
-## `needs-you` is emitted (7 Dec)
-
-- Four conditions, each with a stable kind: `container-keeps-exiting` (3 failed exits within 60 s; the rule is a
-  policy with a table test), `port-taken` (the port and, where the system says, its holder), `pull-failed` (the
-  registry's reason; "the registry wants a login" for 401 and 403), `wake-failed` (the step and the problem). Each
-  is taken back when it ends, and none retries anything. Checked with the fake agent and a fake registry
-  (`tests/needs.rs`); the holder lookup's parsers against output recorded from macOS 27 and Ubuntu 24.04, and on
-  this Mac `lsof` named the test process that held the port.
-- Not on the wire yet: the kind, the subject and the taking back (the pinned protocol's `needs-you` is a fault).
-  Not said by the engine: disk nearly full, an image that runs translated (the storyboard's "worth doing" items
-  are for the client to derive from `disk.usage` and `image.list`). Not checked: a holder owned by another user.
-
 ## Found on the way
 
 - **The "start penalty after idle" is mostly the docker CLI paging back in on a memory-starved Mac**, for every engine,
@@ -133,6 +121,18 @@ Taken here, for the owner to confirm:
 - **The engine names anonymous volumes** (64 hex digits); the agent keeps and removes them as Docker does.
 - **Journal size of the data disk: 64 MiB** (mke2fs's table would give 512 MiB at 64 GiB).
 - **Large folios in the guest's page cache** (`TRANSPARENT_HUGEPAGE`, madvise by default) and **an early write-out of the data disk's image** while the guest writes (`F_FLUSH_DATA` from the helper; the guest's fsync is still the framework's fsync): 1 GiB with fsync and right-after reads ahead of Kiri again (`crates/doze-containers/notes/HISTORY.md`, "1 Dec: the data disk, large files").
+
+## `needs-you` is emitted (7 Dec)
+
+- Four conditions, each with a stable kind: `container-keeps-exiting` (3 failed exits within 60 s; the rule is a
+  policy with a table test), `port-taken` (the port and, where the system says, its holder), `pull-failed` (the
+  registry's reason; "the registry wants a login" for 401 and 403), `wake-failed` (the step and the problem). Each
+  is taken back when it ends, and none retries anything. Checked with the fake agent and a fake registry
+  (`tests/needs.rs`); the holder lookup's parsers against output recorded from macOS 27 and Ubuntu 24.04, and on
+  this Mac `lsof` named the test process that held the port.
+- Not on the wire yet: the kind, the subject and the taking back (the pinned protocol's `needs-you` is a fault).
+  Not said by the engine: disk nearly full, an image that runs translated (the storyboard's "worth doing" items
+  are for the client to derive from `disk.usage` and `image.list`). Not checked: a holder owned by another user.
 
 ## Not built yet
 

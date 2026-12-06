@@ -255,6 +255,22 @@ with `dev.doze.state=sleeping`. `exec`, `start`, `attach` or a connection to its
 not sleep under a carried connection or a running exec. Restart policy `always` starts with the VM, not with the
 daemon.
 
+## Crash safety
+
+| What | How |
+|---|---|
+| A container's record | Two files: `containers/<id>.json`, written with a full flush (F_FULLFSYNC), and `<id>.run`, the unflushed moves (start, exit). The flushed record is never replaced without a flush. A `--rm` container's record stays in memory |
+| Other state | `images.json`, `volumes.json`, `net.json` (flushed), `net.run`, `garbage.json`, `diffids.json` |
+| The event log | Keeps a container event's id, not its state. Sequence numbers are promised to disk 4,096 at a time, so none repeats after a power cut |
+| Blobs and layers | A blob is staged in its final directory and renamed. A conversion is staged under a `.convert-` name that the engine clears at start |
+| Leftovers | A container removed while no agent runs is kept in `garbage.json` with its anonymous volumes and released at the next wake; `rm` of a container the agent does not hold still asks the agent to release it. A new agent on a host releases writable layers no record owns |
+| A daemon that died | The next daemon finds the helper (or the host agent) by its lock and takes the VM and its containers over; requests wait until that has ended |
+
+Checked by power cuts on the simulated disk after every operation of the state and the blob store, a soak of
+29,384 runs with 30 daemon kills ([HISTORY, "Pass 2"](notes/HISTORY.md)), SIGKILL of the VM's process during
+fsynced volume writes (8 of 8 rounds), and on Linux 6.8, 20 kills of the daemon and of the agent per operation
+and 5 power cuts of the VM ([HISTORY, "Linux host, second session"](notes/HISTORY.md)).
+
 ## What needs the person
 
 The engine says, as a `needs-you` event, the conditions it knows of itself (`engine/needs.rs`). Each has a stable
@@ -279,22 +295,6 @@ On the pinned control protocol (`sdk-v0.2.0`) `needs-you` carries a fault alone,
 and the hint but not the kind, the subject or the taking back; a notice that ended is not sent there. Docker's
 event stream carries all of it (a `daemon` event, action `needs-you`, attributes `kind`, `subject`, `state`
 `raised` or `cleared`, `message` and the facts).
-
-## Crash safety
-
-| What | How |
-|---|---|
-| A container's record | Two files: `containers/<id>.json`, written with a full flush (F_FULLFSYNC), and `<id>.run`, the unflushed moves (start, exit). The flushed record is never replaced without a flush. A `--rm` container's record stays in memory |
-| Other state | `images.json`, `volumes.json`, `net.json` (flushed), `net.run`, `garbage.json`, `diffids.json` |
-| The event log | Keeps a container event's id, not its state. Sequence numbers are promised to disk 4,096 at a time, so none repeats after a power cut |
-| Blobs and layers | A blob is staged in its final directory and renamed. A conversion is staged under a `.convert-` name that the engine clears at start |
-| Leftovers | A container removed while no agent runs is kept in `garbage.json` with its anonymous volumes and released at the next wake; `rm` of a container the agent does not hold still asks the agent to release it. A new agent on a host releases writable layers no record owns |
-| A daemon that died | The next daemon finds the helper (or the host agent) by its lock and takes the VM and its containers over; requests wait until that has ended |
-
-Checked by power cuts on the simulated disk after every operation of the state and the blob store, a soak of
-29,384 runs with 30 daemon kills ([HISTORY, "Pass 2"](notes/HISTORY.md)), SIGKILL of the VM's process during
-fsynced volume writes (8 of 8 rounds), and on Linux 6.8, 20 kills of the daemon and of the agent per operation
-and 5 power cuts of the VM ([HISTORY, "Linux host, second session"](notes/HISTORY.md)).
 
 ## The asset build
 
