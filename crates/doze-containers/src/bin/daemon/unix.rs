@@ -255,8 +255,24 @@ fn start_log(args: &[String]) {
     }
 }
 
+/// `--version`: what this program is, on standard output: its version (the one its hello and `engine.status` give,
+/// and its asset set's manifest names as `engine`), then the two protocols it speaks. Starts nothing and reads no
+/// directory, so an installer or a release check can ask a program it has only just unpacked.
+fn version() -> ExitCode {
+    println!("doze-containersd {}", env!("CARGO_PKG_VERSION"));
+    println!(
+        "control protocol {}, guest protocol {}",
+        doze_containers_proto::CONTROL_PROTO,
+        doze_containers_proto::GUEST_PROTO
+    );
+    ExitCode::SUCCESS
+}
+
 pub(crate) fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version") {
+        return version();
+    }
     if args.iter().any(|a| a == "--doctor") {
         return doctor(&args);
     }
