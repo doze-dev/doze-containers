@@ -1,0 +1,21 @@
+#!/bin/sh
+# Before a push: every commit pushed must be a tree that passed `cargo xtask gates`. A passing run writes the hash of
+# the tree it checked to <git-dir>/doze-gates-ok (xtask/src/stamp.rs; the last 20, one per line); this hook compares.
+# Deleting a branch and pushing a tag pass. DOZE_SKIP_GATES=1 git push bypasses it (a docs-only push; CI still runs).
+# Installed by `just hooks` (git config core.hooksPath .githooks).
+if [ "${DOZE_SKIP_GATES:-}" = 1 ]; then
+  echo "pre-push: bypassed (DOZE_SKIP_GATES=1): the gates were not checked" >&2
+  exit 0
+fi
+stamps="$(git rev-parse --git-dir)/doze-gates-ok"
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue
+  case "$remote_ref" in refs/tags/*) continue ;; esac
+  tree=$(git rev-parse "$local_sha^{tree}") || exit 1
+  if ! grep -qx "$tree" "$stamps" 2>/dev/null; then
+    echo "pre-push: $local_ref has not passed the gates: run cargo xtask gates, commit what it changed, and push again" >&2
+    exit 1
+  fi
+done
+exit 0

@@ -4,9 +4,17 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
-# The pre-commit checks: fmt, clippy, lint-size, tests (`cargo xtask gates`).
+# The checks before a push: fmt, clippy, lint-size, tests (`cargo xtask gates`). A pass stamps the tree for pre-push.
 gates *args:
     cargo xtask gates {{args}}
+
+# Once per clone: the hooks in .githooks (pre-commit checks the format; pre-push wants a tree that passed gates).
+hooks:
+    git config core.hooksPath .githooks
+
+# What CI will run for this branch (tools/ci-plan).
+ci-plan *args:
+    bun tools/ci-plan/plan.ts {{args}}
 
 # CI's `check` job.
 ci-check:

@@ -1,0 +1,83 @@
+#!/bin/sh
+# The hooks' test: pre-push against real pushes, in temporary repositories. Run by an xtask test
+# (`cargo test -p xtask hooks`), or by hand: sh .githooks/test.sh
+set -eu
+hooks=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT INT TERM
+# Nothing of the caller's git: not its configuration, and not the repository of a hook this may run under.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+unset DOZE_SKIP_GATES
+
+fail() { echo "FAIL: $1" >&2; [ ! -f "$work/out" ] || cat "$work/out" >&2; exit 1; }
+# passes NAME COMMAND...: the command succeeds. refuses NAME COMMAND...: it fails, and says to run the gates.
+passes() { name=$1; shift; "$@" >"$work/out" 2>&1 || fail "$name: refused"; echo "ok   $name"; }
+refuses() {
+  name=$1; shift
+  if "$@" >"$work/out" 2>&1; then fail "$name: let through"; fi
+  grep -q "run cargo xtask gates" "$work/out" || fail "$name: refused without saying what to run"
+  [ "$(grep -c "pre-push:" "$work/out")" = 1 ] || fail "$name: more than one line"
+  echo "ok   $name"
+}
+# What a passing `cargo xtask gates` does (xtask/src/stamp.rs): the working directory's tree, from a temporary index.
+gates_pass() {
+  dir=$(git rev-parse --absolute-git-dir)
+  tree=$(GIT_INDEX_FILE="$dir/test-index" git add -A && GIT_INDEX_FILE="$dir/test-index" git write-tree)
+  rm -f "$dir/test-index"
+  echo "$tree" >> "$dir/doze-gates-ok"
+}
+change() { echo "$1" >> file.txt; }
+# --no-verify: pre-commit (the format check) has nothing to check here; pre-push is not a commit hook and still runs.
+commit() { git add -A && git commit -q --no-verify -m "$1"; }
+
+git init -q --bare "$work/remote.git"
+git init -q -b main "$work/repo"
+cd "$work/repo"
+git config core.hooksPath "$hooks"
+git remote add origin "$work/remote.git"
+
+change one; commit first
+refuses "a commit the gates never saw" git push -q origin main
+gates_pass
+passes "a commit whose tree passed the gates" git push -q origin main
+
+change two
+gates_pass
+commit second
+passes "gates first, then the commit of what they checked" git push -q origin main
+
+change three; commit third
+refuses "a commit made after the last pass" git push -q origin main
+DOZE_SKIP_GATES=1 git push -q origin main >"$work/out" 2>&1 || fail "the bypass: refused"
+grep -q "pre-push: bypassed" "$work/out" || fail "the bypass: did not say it was bypassed"
+echo "ok   DOZE_SKIP_GATES=1 pushes and says so"
+
+git checkout -q -b side
+change four; commit fourth
+gates_pass
+git checkout -q main
+change five; commit fifth
+gates_pass
+passes "two branches, each checked, in one push" git push -q origin main side
+
+change six; commit sixth
+refuses "one unchecked branch among two" git push -q origin main side
+passes "deleting a branch" git push -q origin :side
+git tag v1
+passes "a tag, even of an unchecked commit" git push -q origin v1
+
+git worktree add -q -b linked "$work/linked" HEAD
+cd "$work/linked"
+change seven; commit seventh
+refuses "a linked worktree has its own stamps" git push -q origin linked
+gates_pass
+[ -f "$work/repo/.git/worktrees/linked/doze-gates-ok" ] || fail "the linked worktree's stamp is not in its own git directory"
+passes "a linked worktree, checked" git push -q origin linked
+
+# The comparison is of whole lines: a line that merely contains the hash is not a stamp.
+cd "$work/repo"
+echo "not-a-tree$(git rev-parse 'HEAD^{tree}')" > .git/doze-gates-ok
+refuses "a stamp that only contains the tree's hash" git push -q origin main
+echo "hooks: all passed"

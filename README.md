@@ -19,6 +19,9 @@ From doze's SDK, by git: `doze-oci` (images, blob store, pulls), `doze-runspec` 
 `doze-containers-proto` and `doze-containers-client` (the control and guest protocols), `doze-fs`.
 
 - Build and check: `cargo xtask gates`. Assets: `cargo xtask containers-assets --help`.
+- Hooks (opt-in): `just hooks`, or `git config core.hooksPath .githooks`. `pre-commit` checks the format; `pre-push`
+  refuses a commit whose tree has not passed `cargo xtask gates` (`DOZE_SKIP_GATES=1 git push` bypasses it).
+- Contributing, for people and coding agents: `AGENTS.md`. What CI runs for a change: `tools/ci-plan/README.md`.
 - Design: `crates/doze-containers/ARCHITECTURE.md`, `docs/port/containers/`. The measurements behind it are in
   `spikes/e0-containers/`.
 - History: this repository was cut from doze's at the repository split (2026-12); the full old history is kept in an
