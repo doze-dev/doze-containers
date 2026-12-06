@@ -59,17 +59,14 @@ fn replayed(client: &mut Client, last: impl Fn(&EventKind) -> bool) -> Vec<Event
     seen
 }
 
-/// The wakes among `events`: (the container woken, the cause, how long).
-fn wakes_in(events: &[EventKind]) -> Vec<(Option<String>, String, u64)> {
+/// The wakes among `events`: (the container woken, the cause).
+fn wakes_in(events: &[EventKind]) -> Vec<(Option<String>, String)> {
     events
         .iter()
         .filter_map(|kind| match kind {
             EventKind::Wake {
-                cause,
-                took_ms,
-                container,
-                ..
-            } => Some((container.clone(), cause.clone(), *took_ms)),
+                cause, container, ..
+            } => Some((container.clone(), cause.clone())),
             _ => None,
         })
         .collect()
@@ -89,8 +86,10 @@ fn a_client_that_connects_after_a_wake_and_a_notice_is_told_both() {
     let (_, world, engine) = up();
     let id = woken_and_in_need(&engine, &world);
     let short = &id[..12];
-    let of_vm = engine.last_wake().expect("the VM's wake is kept");
-    let of_container = engine.inspect(&id).unwrap().last_wake.expect("and its own");
+    let of_container = engine.inspect(&id).unwrap().last_wake.expect("its wake");
+    // The VM slept too: the engine's last wake is the same wait, with the container named.
+    let of_vm = engine.last_wake().expect("the engine's wake is kept");
+    assert_eq!(of_vm.took_ms, of_container.took_ms);
 
     // Nobody was connected while any of that happened.
     let mut client = Client::connect(&listening(&engine, "both")).unwrap();
@@ -150,8 +149,8 @@ fn a_client_that_connects_after_a_wake_and_a_notice_is_told_both() {
     assert_eq!(
         last_two,
         [
-            (None, format!("start of {short}"), of_vm.took_ms),
-            (Some(id.clone()), "start".to_owned(), of_container.took_ms),
+            (None, format!("start of {short}")),
+            (Some(id.clone()), "start".to_owned()),
         ]
     );
     assert_eq!(events.last(), Some(&EventKind::NeedsYou(notice.clone())));

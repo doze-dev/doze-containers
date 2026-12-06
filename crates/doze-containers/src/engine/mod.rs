@@ -9,6 +9,7 @@ pub(crate) mod balloon;
 pub use commit::CommitSpec;
 mod binds;
 mod clean;
+pub mod clock;
 mod commit;
 mod convert;
 mod create;
@@ -35,7 +36,7 @@ mod reconcile;
 mod remove;
 mod rmi;
 mod rouse;
-pub use rouse::{Roused, Trigger, phase_of, roused};
+pub use rouse::{CONTAINER, ENGINE, Roused, Trigger, phase_of, roused};
 mod saveload;
 mod sleep;
 mod start;
@@ -119,6 +120,8 @@ pub struct Engine<F: Fs> {
     /// The stages of the wake in progress and when each ended: written to the daemon's log by the start that
     /// caused it, so that where a cold start's time goes is known.
     pub(crate) stages: Mutex<Vec<(&'static str, Instant)>>,
+    /// What times a wake and its stages.
+    pub clock: clock::Clock,
     pub(crate) pulling: Mutex<()>,
     /// FSEvents on the shared directories, told to the agent.
     pub(crate) watch: Mutex<watch::Watch>,
@@ -207,6 +210,7 @@ impl<F: Fs> Engine<F> {
             resumed: std::sync::atomic::AtomicBool::new(true),
             waking: Mutex::new(()),
             stages: Mutex::new(Vec::new()),
+            clock: clock::Clock::default(),
             watch: Mutex::new(watch::Watch::default()),
             pulling: Mutex::new(()),
             config,
@@ -218,7 +222,7 @@ impl<F: Fs> Engine<F> {
     pub(crate) fn stage(&self, name: &'static str) {
         let mut stages = self.stages.lock().unwrap_or_else(PoisonError::into_inner);
         if !stages.is_empty() {
-            stages.push((name, Instant::now()));
+            stages.push((name, self.clock.now()));
         }
     }
 

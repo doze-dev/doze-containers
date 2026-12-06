@@ -14,6 +14,11 @@ use super::{Engine, host};
 use crate::state::{ContainerRecord, WakeRecord, What};
 use crate::util::now_ms;
 
+mod parts;
+
+pub(crate) use parts::VmWoke;
+pub use parts::{CONTAINER, ENGINE};
+
 /// What used a container. For a sleeping one it is what woke it, and the `wake` event's cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
@@ -165,6 +170,8 @@ impl<F: Fs> Engine<F> {
     }
 
     fn wake_sleeper(self: &Arc<Self>, id: &str, by: Trigger) -> Result<(), Fault> {
+        // The wait is the caller's: it begins when the use arrives, before the container's lock is waited for.
+        let began = self.clock.now();
         let lock = self.container_lock(id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.inspect(id)?.asleep {
@@ -173,7 +180,6 @@ impl<F: Fs> Engine<F> {
         let cause = by.cause();
         // If the VM sleeps too, its wake has the same cause.
         self.because(format!("{cause} of {}", id.get(..12).unwrap_or(id)));
-        let began = Instant::now();
         self.set_waking(id, Some(&cause));
         let timed = self.time_stages("wake");
         let started = self.start_locked(id, true);
@@ -191,20 +197,35 @@ impl<F: Fs> Engine<F> {
                 return Err(why);
             }
         };
+        self.sleeper_woke(id, cause, began, record.wakes, stages)
+    }
+
+    /// A sleeper's process runs: its wake is counted, kept and announced, as the whole wait the caller had and
+    /// its parts ([`parts::whole`]).
+    fn sleeper_woke(
+        &self,
+        id: &str,
+        cause: String,
+        began: Instant,
+        wakes: u32,
+        stages: Vec<(String, u64)>,
+    ) -> Result<(), Fault> {
+        let took_ms = super::clock::millis(began, self.clock.now());
+        let mut inner = self.lock();
+        let whole = parts::whole(inner.vm_woke.as_ref(), began, took_ms, stages);
         let wake = WakeRecord {
             cause,
-            took_ms: u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
-            stages,
+            took_ms,
+            stages: whole.stages,
             at_ms: now_ms(),
         };
-        let mut inner = self.lock();
         if let Some(runtime) = inner.runtime.get_mut(id) {
             runtime.waking = None;
         }
         // Not flushed: a count and a time for a person (`doze top`), and the start just wrote the record.
         let counted = match inner.store.containers.get(id).cloned() {
             Some(stored) => ContainerRecord {
-                wakes: record.wakes.saturating_add(1),
+                wakes: wakes.saturating_add(1),
                 slept_ms: None,
                 last_wake: Some(wake.clone()),
                 ..stored
@@ -216,7 +237,18 @@ impl<F: Fs> Engine<F> {
             .put_container(counted.clone(), false)
             .map_err(host)?;
         self.emit_container(&mut inner, &counted, "wake");
-        self.emit(&mut inner, wake.told(Some(id.to_owned())), None);
+        self.emit(&mut inner, wake.clone().told(Some(id.to_owned())), None);
+        if whole.engine_ms.is_some() {
+            // The VM slept too. Its own wake was announced when it was ready; the engine's last wake is from
+            // here this whole wait, so that `engine.status` and the container say one figure for one event.
+            let of = id.get(..12).unwrap_or(id);
+            inner.calibration.last_wake = Some(WakeRecord {
+                cause: format!("{} of {of}", wake.cause),
+                ..wake
+            });
+            self.save_calibration(&inner);
+            self.emit(&mut inner, What::Engine, None);
+        }
         Ok(())
     }
 
@@ -226,7 +258,7 @@ impl<F: Fs> Engine<F> {
         let mut stages = self.stages.lock().unwrap_or_else(PoisonError::into_inner);
         let begins = stages.is_empty();
         if begins {
-            stages.push((first, Instant::now()));
+            stages.push((first, self.clock.now()));
         }
         begins
     }

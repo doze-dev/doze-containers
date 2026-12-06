@@ -275,8 +275,18 @@ the wake begins until its process runs the container reads `waking` in `containe
 a `container` event (Docker clients see `running` throughout); if the wake fails it reads `asleep` again, with
 another event, and nothing tries again. A wake that works is a `wake` event of its own, after the VM's if the VM
 slept too: its cause is one of `published port 5432`, `published port 5353/udp` (the port on this machine),
-`exec`, `start`, `attach`; its time runs from the use to the process, and its stages are the start's (the VM's
-boot first when there was one). The VM's `wake` then has the same cause with ` of <id, 12 digits>` after it.
+`exec`, `start`, `attach`. The VM's `wake` then has the same cause with ` of <id, 12 digits>` after it.
+
+**The whole wait, then its parts** (`engine/rouse/parts.rs`). A container's wake takes `took_ms` from the use
+arriving (before its lock is waited for) to its process running: the wait the caller had. Its stages say where
+that went: `engine`, the VM's wake, only when the VM slept too, followed by the VM's own stages; then
+`container`, the rest, followed by the start's own stages. The two parts always add up to `took_ms`. When the VM
+was woken for this use the engine's part is the figure of the VM's own `wake` event, to the millisecond; when the
+VM was already waking it is what this caller waited for it (the VM's own stages, which began earlier, are left
+out); when the VM was awake there is no `engine` stage. After such a wake the engine's last wake is this same
+wait (the container's cause with ` of <id>`, the same time and stages), so `engine.status` and the container say
+one figure for one event; `wakes_in_ms` stays the VM's alone. A wake's timing reads the engine's clock
+(`engine/clock.rs`), which a test replaces.
 
 **The last wake is kept**, one for the VM (`calibration.json`) and one per container (its record), with the
 cause, the time, the stages and when: across daemons, for a client that connects after the event. They are

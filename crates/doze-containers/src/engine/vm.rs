@@ -73,7 +73,7 @@ impl<F: Fs> Engine<F> {
             inner.problem = None;
             self.emit(&mut inner, What::Engine, None);
         }
-        let began = Instant::now();
+        let began = self.clock.now();
         let booted = self.boot();
         let mut inner = self.lock();
         let step = inner.step.take();
@@ -109,7 +109,8 @@ impl<F: Fs> Engine<F> {
     /// A wake has ended well: it is announced with its cause, its length and its stages, and it joins the
     /// machine's own record of what a wake costs here.
     fn woke(self: &Arc<Self>, inner: &mut super::Inner<F>, began: Instant) {
-        let took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let ready = self.clock.now();
+        let took_ms = super::clock::millis(began, ready);
         let marks = {
             let mut stages = self
                 .stages
@@ -137,6 +138,12 @@ impl<F: Fs> Engine<F> {
             .wake_cause
             .take()
             .unwrap_or_else(|| "a request".to_owned());
+        inner.vm_woke = Some(super::rouse::VmWoke {
+            began,
+            ready,
+            took_ms,
+            stages: stages.iter().map(|(name, _)| name.clone()).collect(),
+        });
         inner.calibration.wake_ms.push(took_ms);
         let extra = inner.calibration.wake_ms.len().saturating_sub(20);
         inner.calibration.wake_ms.drain(..extra);
@@ -177,7 +184,7 @@ impl<F: Fs> Engine<F> {
         *self
             .stages
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = vec![("begin", Instant::now())];
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = vec![("begin", self.clock.now())];
         let existed = self.vmm.ensure()?;
         self.stage("helper started, sockets bound");
         self.lock().step = Some("agent".into());
