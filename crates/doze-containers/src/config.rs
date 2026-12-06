@@ -40,6 +40,9 @@ pub struct Config {
     /// A pull's largest layer is converted while it downloads when it is at least this big (see
     /// `engine::convert::Streams`); `u64::MAX`, never.
     pub stream_min_bytes: u64,
+    /// A push sends a blob larger than this in parts of this size (`PATCH`); `None` (the default), every blob
+    /// in one `PUT`.
+    pub push_chunk_bytes: Option<u64>,
     /// A request to the agent this often while the VM is up; `None`, none.
     pub heartbeat_ms: Option<u64>,
     /// Kiri's balloon instead of the idle reclaim: the guest keeps what it uses plus headroom, shrunk gradually.
@@ -87,6 +90,7 @@ impl Config {
             registry_port: None,
             pull_workers: 4,
             stream_min_bytes: 16 << 20,
+            push_chunk_bytes: None,
             heartbeat_ms: None,
             balloon_continuous: false,
             balloon_tick_ms: 5000,

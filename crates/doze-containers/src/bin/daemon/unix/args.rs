@@ -97,6 +97,10 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
     if let Some(mb) = number("--stream-min-mb")? {
         config.stream_min_bytes = mb.saturating_mul(1 << 20);
     }
+    // A push's blobs in parts of this size; without it, each in one request.
+    if let Some(mb) = number("--push-chunk-mb")? {
+        config.push_chunk_bytes = Some(mb.max(1).saturating_mul(1 << 20));
+    }
     if let Some(secs) = number("--warm-secs")? {
         config.warm_ms = secs * 1000;
     }

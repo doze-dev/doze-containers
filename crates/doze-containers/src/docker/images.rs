@@ -278,7 +278,7 @@ fn build_prune<F: Fs>(
     )
 }
 
-/// `docker push`: the engine sends an image it has to a registry on this machine.
+/// `docker push`: the engine sends an image it has to its registry, with the login the client sent for it.
 fn push<F: Fs>(x: &mut Exchange<'_, F>, name: String, tag: Option<String>) -> Result<(), ApiError> {
     let engine = x.engine;
     let target = match tag.filter(|t| !t.is_empty()) {
@@ -286,6 +286,7 @@ fn push<F: Fs>(x: &mut Exchange<'_, F>, name: String, tag: Option<String>) -> Re
         None => name,
     };
     engine.image(&target).map_err(api_error)?;
+    let login = super::login(&x.head)?;
     x.stream("application/json", |out, _| {
         out.write_all(
             &ProgressMessage::status(&format!(
@@ -295,10 +296,13 @@ fn push<F: Fs>(x: &mut Exchange<'_, F>, name: String, tag: Option<String>) -> Re
             .to_line(),
         )?;
         let mut lines = Vec::new();
-        let pushed = engine.push(&target, &mut |event| {
+        let pushed = engine.push_as(&target, &login, &mut |event| {
             lines.push(match event {
                 crate::engine::PushEvent::Exists(d) => {
                     ProgressMessage::layer_status(&short(&d), "Layer already exists")
+                }
+                crate::engine::PushEvent::Mounted(d, from) => {
+                    ProgressMessage::layer_status(&short(&d), &format!("Mounted from {from}"))
                 }
                 crate::engine::PushEvent::Pushed(d) => {
                     ProgressMessage::layer_status(&short(&d), "Pushed")
@@ -314,7 +318,7 @@ fn push<F: Fs>(x: &mut Exchange<'_, F>, name: String, tag: Option<String>) -> Re
         }
         match pushed {
             Ok(_) => Ok(()),
-            Err(fault) => out.write_all(&ProgressMessage::error(&fault.message).to_line()),
+            Err(fault) => out.write_all(&ProgressMessage::error(&super::said(&fault)).to_line()),
         }
     });
     Ok(())
