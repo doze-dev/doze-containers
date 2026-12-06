@@ -36,6 +36,7 @@ mod volume;
 
 pub use auth::{
     AuthConfig, RegistryAuth, decode_registry_auth, decode_registry_config, encode_registry_auth,
+    encode_registry_config,
 };
 pub use container::{
     ContainerConfig, ContainerCreateRequest, ContainerCreateResponse, ContainerUpdateRequest,

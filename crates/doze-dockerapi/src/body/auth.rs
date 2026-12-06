@@ -189,6 +189,12 @@ pub fn decode_registry_config(header: &str) -> Result<BTreeMap<String, AuthConfi
     decode_json(header, "X-Registry-Config")
 }
 
+/// Writes an `X-Registry-Config` value, as a client would.
+#[must_use]
+pub fn encode_registry_config(logins: &BTreeMap<String, AuthConfig>) -> String {
+    base64::encode_url(&serde_json::to_vec(logins).unwrap_or_else(|_| b"{}".to_vec()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -92,6 +92,10 @@ Not built: credentials on the control protocol's `image.pull` (a Docker client i
 image); a `Retry-After` given as a date (told as "did not say"); the `account` parameter Docker adds to a
 token request; client certificates.
 
+A build's base images (`POST /build`, the legacy builder) are pulled with the login `X-Registry-Config` holds for
+each one's registry. `GET /images/search` is refused in words: `docker search` asks Docker Hub's index, which is
+no part of a registry.
+
 Held by `tests/login.rs` (each refusal, each kind of login, the token's life, the origin rule), `tests/pushes.rs`
 (mount, whole, parts, refusals, a body sent again) and
 `tests/secrets.rs`: the test binary is run again for one walk through every kind of login, failures and a 429
@@ -603,7 +607,7 @@ Each is kept on purpose and scoped; the cause is outside our code unless said.
 
 - **One more process on macOS** (the helper): an open architecture question (STATUS.md, trades chosen).
 - **Pulls are about 1.16 times slower than Kiri's** on both platforms (0.5-2 s on a 15 s pull), in the download
-  itself; no handling of a registry's 429 or `Retry-After`.
+  itself.
 - **Linux**: the engine's processes use about 3 MB PSS more than Kiri's (daemon 6.4 vs 3.9 MB, agent 2.0 vs
   0.7-1.3); disk against Kiri's unpack at first run (compressed EROFS is not built); postgres's first run after a
   pull against Kiri's warm unpack cache (46 vs 26 ms on 7.0; Kiri cold 1.2-1.3 s); container-to-container TCP 6 %

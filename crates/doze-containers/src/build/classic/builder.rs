@@ -36,6 +36,9 @@ pub(crate) struct Request {
     pub target: Option<String>,
     pub platform: Option<Platform>,
     pub network_mode: Option<String>,
+    /// The logins the client sent for this build's base images (`X-Registry-Config`), by registry host. Used
+    /// for the pulls of this build and gone with it.
+    pub logins: BTreeMap<String, doze_dockerapi::body::RegistryAuth>,
 }
 
 /// A step that failed: Moby's message, and the exit code of a RUN that failed.
