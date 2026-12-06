@@ -283,6 +283,9 @@ pub(crate) fn event_of<F: Fs>(engine: &Engine<F>, happening: &Happening) -> Opti
             took_ms: *took_ms,
             stages: stages.clone(),
         },
+        // The pinned protocol's `needs-you` is a fault alone: the kind, the subject and the taking back of a
+        // notice go with it once the protocol has them. Until then a notice that ended is not sent.
+        What::NeedsYou { fault, .. } => EventKind::NeedsYou(fault.clone()?),
         What::Other => return None,
     };
     Some(Event {

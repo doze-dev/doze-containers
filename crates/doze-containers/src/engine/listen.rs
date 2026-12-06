@@ -33,6 +33,11 @@ pub(crate) struct Bound {
 }
 
 impl Bound {
+    /// Whether this is a listener on `port` of that protocol.
+    pub(super) fn holds(&self, port: u16, udp: bool) -> bool {
+        self.address.port() == port && self.udp == udp
+    }
+
     /// Ends the serving loop: the flag is set and a connection (or datagram) of our own wakes the thread to see it.
     fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
@@ -160,6 +165,9 @@ impl<F: Fs> Engine<F> {
                 Ok(serving) => serving,
                 Err(e) => {
                     opened.iter().for_each(Bound::close);
+                    if e.kind() == std::io::ErrorKind::AddrInUse {
+                        self.port_taken(id, name, address, udp);
+                    }
                     return Err(fault(
                         ErrorCode::Internal,
                         bind_failed(name, id, address, udp, &e),
@@ -190,6 +198,7 @@ impl<F: Fs> Engine<F> {
         let mut inner = self.lock();
         inner.runtime.entry(id.to_owned()).or_default().bound = published.to_vec();
         inner.listeners.insert(id.to_owned(), opened);
+        self.need_over(&mut inner, super::needs::PORT_TAKEN, id);
         Ok(())
     }
 

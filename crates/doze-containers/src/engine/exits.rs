@@ -72,6 +72,9 @@ impl<F: Fs> Engine<F> {
         if !slept {
             self.announce_exit(&mut inner, &record);
         }
+        // Asked for: the user's stop, the engine's sleep, or a VM that went away (no ticket).
+        let asked = record.user_stopped || slept || ticket.is_none();
+        self.exit_noted(&mut inner, &record, code, asked);
         // Until its network is let go too, `stop` waits (`holds_ports`): a restart's start must not join the
         // network before this exit has left it, or the leaving takes the new run's addresses and ports away.
         inner.ports_closing.insert(id.to_owned());
@@ -87,14 +90,24 @@ impl<F: Fs> Engine<F> {
         }
         self.changed.notify_all();
         self.schedule_vm_tick();
-        if slept {
-            return;
+        if !slept {
+            self.after_exit(&record, decision, generation, restarts);
         }
+    }
+
+    /// What an exit asks for once it is recorded and told: the removal of a `--rm` container, or the restart its
+    /// policy decided.
+    fn after_exit(
+        self: &Arc<Self>,
+        record: &crate::state::ContainerRecord,
+        decision: RestartDecision,
+        generation: u64,
+        restarts: u32,
+    ) {
         if record.auto_remove {
-            let _ = self.remove(id, true, true);
+            let _ = self.remove(&record.id, true, true);
         } else if let RestartDecision::RestartAfter(delay) = decision {
-            let engine = Arc::clone(self);
-            let id = id.to_owned();
+            let (engine, id) = (Arc::clone(self), record.id.clone());
             self.timers.after(delay, move || {
                 engine.restart_by_policy(&id, generation, restarts)
             });

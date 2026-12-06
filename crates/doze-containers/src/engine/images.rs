@@ -58,7 +58,17 @@ fn pull_fault(e: &doze_oci::Error) -> Fault {
         | doze_oci::Error::BadDigest(_) => ErrorCode::Invalid,
         _ => ErrorCode::Registry,
     };
-    fault(code, e.to_string())
+    let mut why = fault(code, e.to_string());
+    if matches!(
+        e,
+        doze_oci::Error::Registry {
+            status: 401 | 403,
+            ..
+        }
+    ) {
+        why.hint = Some(super::needs::WANTS_LOGIN.to_owned());
+    }
+    why
 }
 
 impl<F: Fs> Engine<F> {
@@ -70,6 +80,22 @@ impl<F: Fs> Engine<F> {
     /// `invalid` for a reference that is not one, `registry` for anything the registry or the image is at fault
     /// for, `host` for the disk.
     pub fn pull(
+        &self,
+        reference: &str,
+        platform: Option<Platform>,
+        progress: &mut dyn FnMut(PullEvent),
+    ) -> Result<ImageRecord, Fault> {
+        let pulled = self.pull_once(reference, platform, progress);
+        // A pull that failed is said to whoever watches, not only to the client that asked; one that worked takes
+        // that back (`engine/needs.rs`).
+        match &pulled {
+            Ok(_) => self.pull_worked(reference),
+            Err(why) => self.pull_failed(reference, why),
+        }
+        pulled
+    }
+
+    fn pull_once(
         &self,
         reference: &str,
         platform: Option<Platform>,

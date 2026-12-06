@@ -69,6 +69,8 @@ pub(crate) struct Runtime {
     pub run: u64,
     /// How many times it has exited while this daemon watched.
     pub exits: u64,
+    /// Its failed exits, as the "keeps exiting" rule counts them.
+    pub failures: doze_containers_policy::Exits,
 }
 
 /// An exec: made, perhaps started, perhaps ended.
@@ -166,6 +168,8 @@ pub(crate) struct Inner<F: Fs> {
     /// How many containers ran when the engine's state was last told (an `Engine` event); `None`: never told.
     /// A container's start or end that changes it tells the engine's state too (`status -w` counts them).
     pub told_running: Option<usize>,
+    /// What needs the person right now, oldest first ([`Engine::needs`]).
+    pub needs: Vec<super::needs::Need>,
 }
 
 impl<F: Fs> Inner<F> {
@@ -231,6 +235,7 @@ impl<F: Fs> Inner<F> {
             vm_since_ms: None,
             exit_asked: false,
             told_running: None,
+            needs: Vec::new(),
         }
     }
 }

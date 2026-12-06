@@ -70,6 +70,18 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
   `exec_stress.py 300 300` 0 wrong, 0 hung (exec median 15.4 ms, run 30.7 ms); `portstress.py 3` 9,758-10,051
   req/s; the VM powers off on the helper's `shutdown` (protocol 2). 1,043 tests pass.
 
+## `needs-you` is emitted (7 Dec)
+
+- Four conditions, each with a stable kind: `container-keeps-exiting` (3 failed exits within 60 s; the rule is a
+  policy with a table test), `port-taken` (the port and, where the system says, its holder), `pull-failed` (the
+  registry's reason; "the registry wants a login" for 401 and 403), `wake-failed` (the step and the problem). Each
+  is taken back when it ends, and none retries anything. Checked with the fake agent and a fake registry
+  (`tests/needs.rs`); the holder lookup's parsers against output recorded from macOS 27 and Ubuntu 24.04, and on
+  this Mac `lsof` named the test process that held the port.
+- Not on the wire yet: the kind, the subject and the taking back (the pinned protocol's `needs-you` is a fault).
+  Not said by the engine: disk nearly full, an image that runs translated (the storyboard's "worth doing" items
+  are for the client to derive from `disk.usage` and `image.list`). Not checked: a holder owned by another user.
+
 ## Found on the way
 
 - **The "start penalty after idle" is mostly the docker CLI paging back in on a memory-starved Mac**, for every engine,

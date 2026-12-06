@@ -308,6 +308,7 @@ impl<F: Fs> Engine<F> {
                 plan_of(&inner, &record.id, &request)
             })();
             if joined.is_err() {
+                self.port_allocated(&mut inner, record, ports);
                 inner.store.net.state.remove_container(&record.id);
             }
             let _ = inner.store.save_net(false);

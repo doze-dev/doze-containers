@@ -25,6 +25,7 @@ mod images;
 mod inner;
 pub mod life;
 mod listen;
+pub mod needs;
 pub mod net;
 mod net_ops;
 mod ports;

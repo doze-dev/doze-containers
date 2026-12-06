@@ -107,6 +107,7 @@ impl<F: Fs> Engine<F> {
         }
         self.close_ports(id);
         self.net_leave(id);
+        self.needs_gone(&mut self.lock(), id);
         let _ = self.logs.remove(id);
         let mut inner = self.lock();
         Self::forget_volumes(&mut inner, id, &anonymous);
