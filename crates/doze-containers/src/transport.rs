@@ -42,7 +42,7 @@ impl Https {
                 ))
                 .root_certs(RootCerts::new_with_certs(&roots))
                 .build();
-            ureq::Agent::config_builder()
+            let config = ureq::Agent::config_builder()
                 .tls_config(tls)
                 .http_status_as_error(false)
                 .max_redirects(0)
@@ -55,9 +55,58 @@ impl Https {
                 .timeout_recv_response(Some(std::time::Duration::from_secs(60)))
                 .timeout_recv_body(Some(std::time::Duration::from_secs(1800)))
                 .user_agent(concat!("doze-containers/", env!("CARGO_PKG_VERSION")))
-                .build()
-                .into()
+                .build();
+            ureq::Agent::with_parts(
+                config,
+                ureq::unversioned::transport::DefaultConnector::default(),
+                FamiliesInTurn::default(),
+            )
         })
+    }
+}
+
+/// The system's resolver, with its answers put in turn by family: IPv6, IPv4, IPv6, IPv4.
+///
+/// `ureq` tries a host's addresses one after another and gives each half the time of the one before. A registry
+/// with eight IPv6 addresses listed first, on a network whose IPv6 goes nowhere (seen on this project's own Mac:
+/// Docker Hub, 7 Dec 2026), then spends the whole 20 s on addresses that never answer and reaches no IPv4 one:
+/// every pull fails with "timeout: connect" while `curl` works. In turn, the second address tried is of the
+/// other family and has a quarter of the time (5 s).
+#[cfg(feature = "tls")]
+#[derive(Debug, Default)]
+struct FamiliesInTurn(ureq::unversioned::resolver::DefaultResolver);
+
+/// `addrs` with the families taking turns, the first address's family first, each family in its own order.
+pub(crate) fn in_turn(addrs: &[std::net::SocketAddr]) -> Vec<std::net::SocketAddr> {
+    let first_is_v6 = addrs.first().is_some_and(std::net::SocketAddr::is_ipv6);
+    let (mut first, mut second): (Vec<_>, Vec<_>) = addrs
+        .iter()
+        .copied()
+        .partition(|a| a.is_ipv6() == first_is_v6);
+    first.reverse();
+    second.reverse();
+    let mut out = Vec::with_capacity(addrs.len());
+    while !(first.is_empty() && second.is_empty()) {
+        out.extend(first.pop());
+        out.extend(second.pop());
+    }
+    out
+}
+
+#[cfg(feature = "tls")]
+impl ureq::unversioned::resolver::Resolver for FamiliesInTurn {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let found = self.0.resolve(uri, config, timeout)?;
+        let mut out = self.empty();
+        for addr in in_turn(&found) {
+            out.push(addr);
+        }
+        Ok(out)
     }
 }
 
