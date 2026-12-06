@@ -123,8 +123,13 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
   three cases as a table (`engine/rouse/parts.rs`). Not built: the same for a first `docker run` into a sleeping
   engine (a `create` then a `start` of a container that never slept is not a wake from sleep; its `last` line is
   still the VM's wake alone).
-- Not checked: a real VM (the fake agent stands in); the frozen stretch still reads `running` (the pinned
-  protocol has the phase, `dozing`, since `sdk-v0.3.0`; the engine does not report it yet).
+- **The frozen stretch reads `dozing`** to control clients (`running` to Docker's), with a `container` event on
+  entering and leaving; any use thaws it at once and is not a wake; `stop` thaws it first (before, the stop
+  signal waited in the frozen process for the whole grace). Checked with the fake agent: the row of the table
+  for `dozing` over every trigger through the engine, a real connection to a frozen container's published port
+  (thawed, then answered), and the policy's own road on its timers, running to dozing to asleep
+  (`tests/dozing.rs`).
+- Not checked: a real VM (the fake agent stands in).
 
 ## Decisions taken while building (say if any should change)
 

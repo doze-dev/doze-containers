@@ -84,20 +84,37 @@ impl<F: Fs> Engine<F> {
         };
         match action {
             Some(ServiceAction::Freeze) => {
-                let frozen = agent
-                    .call(Op::Freeze {
-                        container: id.to_owned(),
-                    })
-                    .is_ok();
-                if let Some(runtime) = self.lock().runtime.get_mut(id) {
-                    runtime.frozen = frozen;
-                }
+                self.freeze_idle(id, &agent);
                 self.schedule_service(id);
             }
             Some(ServiceAction::Stop) => {
                 let _ = self.put_to_sleep(id, &agent);
             }
             _ => self.schedule_service(id),
+        }
+    }
+
+    /// Freezes a container the policy found idle. From here until it is used (thawed at once) or put to sleep it
+    /// reads `dozing` to control clients, who are told with a `container` event; Docker clients see `running`.
+    /// A freeze the agent refuses changes nothing: it stays `running`, and the policy stops it when it would.
+    pub(crate) fn freeze_idle(&self, id: &str, agent: &Arc<dyn crate::agent::Agent>) {
+        let frozen = agent
+            .call(Op::Freeze {
+                container: id.to_owned(),
+            })
+            .is_ok();
+        let mut inner = self.lock();
+        let Some(runtime) = inner.runtime.get_mut(id) else {
+            return;
+        };
+        runtime.frozen = frozen;
+        if frozen {
+            self.emit(
+                &mut inner,
+                crate::state::What::Container { id: id.to_owned() },
+                None,
+            );
+            self.changed.notify_all();
         }
     }
 
