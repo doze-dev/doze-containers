@@ -10,6 +10,7 @@
 mod binds;
 mod doze;
 mod dozing;
+mod enginesock;
 mod fields;
 mod framed;
 mod holds;

@@ -314,6 +314,12 @@ impl Agent for FakeAgent {
     }
 
     fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
+        // A session whose agent's side the test speaks itself, in frames.
+        if let Some(made) = self.0.state.lock().unwrap().waiting.remove(&ticket.0) {
+            return crate::framed::Framed::over(made, None)
+                .map(|session| Box::new(session) as Box<dyn Duplex>)
+                .map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()));
+        }
         let raw = self.open_raw(ticket)?;
         if !self.0.state.lock().unwrap().framed {
             return Ok(Box::new(raw));

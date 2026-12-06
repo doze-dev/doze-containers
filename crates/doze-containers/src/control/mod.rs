@@ -60,6 +60,8 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
     let Ok(read_half) = stream.try_clone() else {
         return;
     };
+    // Every read of the client waits in `poll` (`readable`): a half-close must not leave this thread asleep.
+    let read_half = crate::readable::Waited(read_half);
     let mut reader = BufReader::new(std::io::Cursor::new(first).chain(read_half));
     let mut line = String::new();
     if reader.read_line(&mut line).unwrap_or(0) == 0 {

@@ -1,32 +1,25 @@
-//! Reading a Unix socket to its end in a test, without a blocking read's sleep.
+//! Reading a Unix socket to its end in a test, and a container's connection to the engine's socket.
 
 use std::io::Read;
 use std::os::unix::net::UnixStream;
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use doze_containers_proto::StreamTicket;
+use doze_containers_proto::guest::Event;
 
-use super::PATIENCE;
+use super::{PATIENCE, World};
+use crate::agent::AgentEvent;
 
-/// What `stream` carries up to its end, each read waited for in `poll(2)` for at most [`PATIENCE`]; past it the
-/// test fails and says `what` it waited for.
+/// What `stream` carries up to its end, each read waited for with [`crate::readable::wait`] for at most
+/// [`PATIENCE`]; past it the test fails and says `what` it waited for.
 ///
-/// Not `read_to_end`: macOS now and then does not wake a `read` asleep on a Unix socket when the peer
-/// half-closes just as the read goes to sleep (the end is there; the read sleeps on to its timeout), and `poll`
-/// does not lose it (`docker::split_hijacked` has the measurements). A relay (`doze_guest::session::relay`) and
-/// `Framed::unix` end a direction with a half-close, so on macOS a test's reader of one waits here. Linux, where
-/// the agent's relay runs outside the tests, does wake the read.
+/// Not `read_to_end`: a relay (`doze_guest::session::relay`) and `Framed::unix` end a direction with a
+/// half-close, which a blocking read on macOS can sleep through (`crate::readable` has the measurements).
 pub fn read_to_end(stream: &UnixStream, what: &str) -> Vec<u8> {
-    let limit = Timespec {
-        tv_sec: i64::try_from(PATIENCE.as_secs()).unwrap_or(i64::MAX),
-        tv_nsec: 0,
-    };
     let (mut got, mut chunk) = (Vec::new(), [0u8; 4096]);
     loop {
-        let mut fds = [PollFd::new(stream, PollFlags::IN)];
-        match poll(&mut fds, Some(&limit)) {
-            Err(rustix::io::Errno::INTR) => continue,
-            Ok(0) => panic!("no end within {PATIENCE:?}: {what}"),
-            Ok(_) => {}
+        match crate::readable::wait(stream, Some(PATIENCE)) {
+            Ok(true) => {}
+            Ok(false) => panic!("no end within {PATIENCE:?}: {what}"),
             Err(e) => panic!("{what}: {e}"),
         }
         match (&mut &*stream).read(&mut chunk) {
@@ -39,6 +32,33 @@ pub fn read_to_end(stream: &UnixStream, what: &str) -> Vec<u8> {
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
                 ) => {}
             Err(e) => panic!("{what}: {e}"),
+        }
+    }
+}
+
+impl World {
+    /// A program in a container connected to the engine's socket. Gives the agent's end of the session the
+    /// engine opens for it once [`World::announce`]d: the test speaks the agent's part itself, in frames (the
+    /// program's bytes as frames, its end as the end frame), with no relay of the fake guest's in between.
+    pub fn socket_connection(&self, ticket: &str) -> UnixStream {
+        let (agent, engine) = UnixStream::pair().unwrap();
+        self.state
+            .lock()
+            .unwrap()
+            .waiting
+            .insert(ticket.to_owned(), engine);
+        agent
+    }
+
+    /// The agent's `socket-connection` event for a connection made with [`World::socket_connection`].
+    pub fn announce(&self, ticket: &str) {
+        let event = Event::SocketConnection {
+            socket: "/var/run/docker.sock".to_owned(),
+            stdio: StreamTicket(ticket.to_owned()),
+            container: None,
+        };
+        if let Some(events) = &self.state.lock().unwrap().events {
+            let _ = events.send(AgentEvent::Guest(event));
         }
     }
 }

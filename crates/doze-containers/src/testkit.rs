@@ -116,6 +116,8 @@ pub struct State {
     held: BTreeMap<String, Held>,
     execs: HashMap<String, String>,
     pub streams: HashMap<String, UnixStream>,
+    /// The engine's ends of sessions made before they are opened, by ticket (`World::socket_connection`).
+    waiting: HashMap<String, UnixStream>,
 }
 
 /// The fake guest: what the agent holds, and whether the VM is up.

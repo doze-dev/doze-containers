@@ -36,6 +36,8 @@ fn connection_on<F: Fs>(
     let work: Work = Box::new(move || {
         served.wait_resumed(std::time::Duration::from_secs(30));
         let mut first = [0u8; 1];
+        // (A client that half-closes having sent nothing must not hold this thread and its hold: `readable`.)
+        crate::readable::before_read(&stream);
         if matches!(stream.read(&mut first), Ok(1)) {
             if first == *b"{" {
                 crate::control::serve(&served, stream, first.to_vec());

@@ -179,15 +179,11 @@ pub(crate) type Hijacked = (
 /// thread lets its descriptor go, and the last descriptor closing ends the connection for the client. (2,000 execs
 /// 8 at a time without the bound: 6 hung until their CLI was killed.)
 ///
-/// Nor does macOS always wake a `read` blocked on a Unix socket when the client half-closes its side: the end
-/// is there, and the read sleeps on to its timeout (traced: a `docker exec -i` whose input was closed at once read
-/// its end only when its 1 s bound expired; 1 in about 500 of the `-i` kinds 8 at a time). The loss is in the
-/// blocking read's own sleep, a race with the half-close landing just as it goes to sleep: `poll(2)` does not
-/// lose it (`spikes/e0-containers/eofwake/`: 8 threads of write-then-`shutdown(SHUT_WR)`, socket pairs and
-/// accepted connections, with and without traffic the other way: the blocking read missed 79 ends in 696,000
-/// rounds, `poll`, `select` and kqueue none in 3,270,000). So a read of the client first waits in `poll` for it
-/// to be readable, then reads what is there. [`SAFETY_BOUND`] bounds both, only so that a connection closed by
-/// the server (`done`) is seen even if no event comes.
+/// Nor does macOS always wake a `read` blocked on a Unix socket when the client half-closes its side
+/// ([`crate::readable`] says what is lost and how often; traced here: a `docker exec -i` whose input was closed at
+/// once read its end only when its 1 s bound expired, 1 in about 500 of the `-i` kinds 8 at a time). So a read of
+/// the client first waits there for it to be readable, then reads what is there. [`SAFETY_BOUND`] bounds both, only
+/// so that a connection closed by the server (`done`) is seen even if no event comes.
 pub(crate) fn split_hijacked(
     stream: UnixStream,
     early: Vec<u8>,
@@ -195,9 +191,7 @@ pub(crate) fn split_hijacked(
 ) -> Option<Hijacked> {
     crate::streams::trace(&label, "hijacked");
     // (`DOZE_CONTAINERS_UNBOUNDED_READS` takes the wait and the bound away: only to reproduce the hang they prevent.)
-    let bound = std::env::var_os("DOZE_CONTAINERS_UNBOUNDED_READS")
-        .is_none()
-        .then_some(SAFETY_BOUND);
+    let bound = (!crate::readable::unguarded()).then_some(SAFETY_BOUND);
     if bound.is_some() {
         let _ = stream.set_read_timeout(bound);
     }
@@ -233,22 +227,14 @@ struct Bounded {
 
 impl Read for Bounded {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        use rustix::event::{PollFd, PollFlags, Timespec, poll};
         loop {
             if self.done.load(std::sync::atomic::Ordering::Relaxed) {
                 return Ok(0);
             }
             if let Some(bound) = self.bound {
-                let limit = Timespec {
-                    tv_sec: i64::try_from(bound.as_secs()).unwrap_or(i64::MAX),
-                    tv_nsec: i64::from(bound.subsec_nanos()),
-                };
-                let mut fds = [PollFd::new(&self.inner, PollFlags::IN)];
-                match poll(&mut fds, Some(&limit)) {
-                    // Nothing within the safety bound: look at `done` again.
-                    Ok(0) | Err(rustix::io::Errno::INTR) => continue,
-                    Ok(_) => {}
-                    Err(e) => return Err(e.into()),
+                // Nothing within the safety bound: look at `done` again.
+                if !crate::readable::wait(&self.inner, Some(bound))? {
+                    continue;
                 }
             }
             match self.inner.read(buf) {

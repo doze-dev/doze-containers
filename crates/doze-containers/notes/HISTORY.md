@@ -2669,3 +2669,37 @@ after a session wrote its input and its end frame, neither the echo nor the end 
   plain blocking reads (`serve.rs`, `docker/http.rs`) until the connection is taken over. If the end lands as such
   a read goes to sleep, that connection's thread and its hold (the one that keeps the daemon from its idle exit)
   would stay. Not reproduced, not changed here.
+
+## 7 Dec, later: every read of a Unix socket that a half-close can end waits in `poll` (`readable.rs`)
+
+What the entry above left: a container's connection to the engine's socket (`engine/vm.rs`) is served through
+`Framed::unix`'s socket pair, whose direction towards the API's server ends with a half-close, and the server read it
+with plain blocking reads. macOS can leave such a read asleep (above), and the connection's thread then keeps its
+hold: the daemon never takes its idle exit.
+
+- Reproduced in place (`tests/enginesock.rs`, the ignored stress; the test speaks the agent's side of the session
+  in frames, the engine's side is the real path: the `socket-connection` event, `Framed`, `Framed::unix`,
+  `serve::connection`, the API's server): 6 threads, each connection a ping and the program's end the moment its
+  answer is read. With the waits taken away (`DOZE_CONTAINERS_UNBOUNDED_READS=1`): **9 connections of 2,400,000
+  never ended, and 9 holds stayed held**. With them: **0 of 2,400,000, no hold held**.
+  To run it (about five minutes each; `ROUNDS` is the count per thread, 400,000 by default):
+  `cargo test -p doze-containers --lib -- --ignored --nocapture a_program_s_end_never_strands`, and the same
+  with `DOZE_CONTAINERS_UNBOUNDED_READS=1` before it.
+- Change: one helper, `readable::wait` (`poll(2)` for `POLLIN`, with or without a bound), which says once what the
+  kernel does and how often. Through it now: the first read of every accepted connection (`serve.rs`), every read
+  of the API's requests and their bodies (`docker/http.rs`, `Conn::fill`, by `Stream::await_readable`; a TCP
+  connection of the registry has nothing to wait for there), every read of the control protocol (`control/mod.rs`,
+  `Waited`), the read of `Framed::unix`'s pair by its "framed-up" thread, the reads of a connection taken over
+  (`docker/mod.rs`, `Bounded`, which had its own `poll`), and the tests' `testkit::read_to_end`.
+- The other blocking reads of a Unix socket, and why they stay: the helper's hand-over and admin sockets
+  (`handover.rs`, `vmm.rs`: the helper closes, it never half-closes); the agent's control connection and every
+  stream of the agent's on macOS (`agent.rs`, `framed.rs`, and their users in `engine/` and `streams.rs`: a
+  handed-over vsock connection, ended by frames; on a Linux host they are Unix sockets, and Linux wakes the read);
+  `docker::http::peer_gone` (does not block); published ports (`engine/ports*`, TCP and UDP clients). A client of
+  ours that reads to the end of a connection the engine took over (`dzc`, the docker CLI) can sleep through the
+  engine's `shutdown`, for at most the 1 s of `SAFETY_BOUND`: the reader's descriptor then closes, and a close
+  wakes it (0 lost in 240,000).
+- Bounded tests: `readable::tests` (an end that came before the wait is seen from the socket's state, with no
+  event; one that lands during the wait ends it); `tests::enginesock`: 50 connections from a container each end
+  and give back their hold, and a connection whose end came before any read still gives back its hold and the
+  daemon may exit. A lost wake-up itself cannot be made to happen on demand: the stress is its proof.
