@@ -176,7 +176,8 @@ impl<F: Fs> Engine<F> {
         let was_running = std::mem::take(&mut state.running);
         state.exit_code = Some(code);
         if was_running {
-            let _ = inner.vm.release(now_ms());
+            // Without deciding, as a container's exit: the tick set below stops a VM whose window is over.
+            inner.vm.let_go(now_ms());
         }
         let attributes = [
             ("execID".to_owned(), id),
@@ -217,6 +218,26 @@ impl<F: Fs> Engine<F> {
         drop(inner);
         self.schedule_vm_tick();
         true
+    }
+
+    /// The VM died: every exec that ran in it has ended, and lets go of its hold on the VM. Nothing reports their
+    /// exits (the agent that would is gone), and before, each kept its hold for good: the next VM never slept.
+    pub(crate) fn execs_lost(&self, inner: &mut super::Inner<F>) {
+        let lost: Vec<StreamTicket> = inner
+            .execs
+            .values_mut()
+            .filter_map(|e| {
+                std::mem::take(&mut e.running).then(|| {
+                    e.exit_code = Some(super::vm::LOST);
+                    e.ticket.clone()
+                })
+            })
+            .collect();
+        for stream in lost {
+            inner.vm.let_go(now_ms());
+            let exit_code = super::vm::LOST;
+            self.emit(inner, What::ExecExited { stream, exit_code }, None);
+        }
     }
 
     /// An exec, as it is now.

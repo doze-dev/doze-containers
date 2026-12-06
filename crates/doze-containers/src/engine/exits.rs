@@ -60,7 +60,9 @@ impl<F: Fs> Engine<F> {
         };
         let restarts = runtime.restart.restarts();
         if had_process {
-            let _ = inner.vm.release(now_ms());
+            // Let go without deciding: a `Stop` cannot be carried out here (this may run inside a wake, and the
+            // stop needs the wake's lock). With no warm window the tick set below is due at once.
+            inner.vm.let_go(now_ms());
         }
         if !slept {
             record.phase = Phase::Exited;

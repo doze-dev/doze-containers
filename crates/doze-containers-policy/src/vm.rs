@@ -115,6 +115,14 @@ impl Vm {
         self.settle(now)
     }
 
+    /// [`Vm::release`] for a caller that cannot carry out a `Stop` where it stands (it holds a lock the stop needs):
+    /// the hold is let go and the window counts from here, and nothing is decided. The decision is the next
+    /// [`Vm::tick`]'s, at [`Vm::deadline`], which is now if there is no window.
+    pub fn let_go(&mut self, now: Millis) {
+        self.holds = self.holds.saturating_sub(1);
+        self.last_use = self.last_use.max(now);
+    }
+
     /// A use that holds nothing: a `.doze` name was looked up, the Containers page was opened, `doze up` began. The VM
     /// starts if it is stopped (doing the start early is the only prewarming that helps) and its window starts again.
     pub fn touch(&mut self, now: Millis) -> Option<VmAction> {
@@ -144,6 +152,23 @@ impl Vm {
             self.last_use = self.last_use.max(now);
         }
         self.settle(now)
+    }
+
+    /// [`Vm::started`] for a caller that cannot carry out a `Stop` where it stands: the VM is up, and whether it
+    /// stays is the next [`Vm::tick`]'s to say.
+    pub fn came_up(&mut self, now: Millis) {
+        if self.state == VmState::Starting {
+            self.state = VmState::Up;
+            self.last_use = self.last_use.max(now);
+        }
+    }
+
+    /// The VM died under what held it. It is stopped, and is not started again until something asks
+    /// ([`Vm::stopped`] would start it again for its holds). The holds are not touched: each holder lets go of its
+    /// own when it learns that what it held the VM for is gone (a hold taken since is for the next VM).
+    pub fn died(&mut self) {
+        self.state = VmState::Stopped;
+        self.wanted_again = false;
     }
 
     /// The start asked for did not work. The VM is stopped and stays so until something asks again.
@@ -351,5 +376,37 @@ mod tests {
     fn a_vm_that_dies_while_held_is_started_again() {
         let mut vm = up(WarmWindow::For(MINUTE));
         assert_eq!(vm.stopped(5000), Some(VmAction::Start));
+    }
+
+    #[test]
+    fn the_forms_that_do_not_decide_leave_the_stop_to_the_next_tick() {
+        let mut vm = Vm::new(WarmWindow::Off);
+        assert_eq!(vm.touch(0), Some(VmAction::Start));
+        vm.came_up(5);
+        assert_eq!(vm.state(), VmState::Up, "up, not stopping");
+        assert_eq!(vm.deadline(), Some(5), "and due at once");
+        assert_eq!(vm.tick(5), Some(VmAction::Stop));
+
+        let mut vm = up(WarmWindow::Off);
+        vm.let_go(700);
+        assert_eq!((vm.holds(), vm.state()), (0, VmState::Up));
+        assert_eq!(vm.deadline(), Some(700));
+        assert_eq!(vm.tick(700), Some(VmAction::Stop));
+
+        let mut held = up(WarmWindow::For(MINUTE));
+        held.hold(1);
+        held.let_go(2);
+        assert_eq!(held.deadline(), None, "still held once");
+    }
+
+    #[test]
+    fn a_vm_that_died_is_stopped_until_something_asks_again() {
+        let mut vm = up(WarmWindow::For(MINUTE));
+        vm.died();
+        assert_eq!((vm.holds(), vm.state()), (1, VmState::Stopped));
+        assert!(!vm.failed());
+        assert_eq!(vm.tick(10 * MINUTE), None, "nothing starts it by itself");
+        vm.let_go(10 * MINUTE);
+        assert_eq!(vm.hold(11 * MINUTE), Some(VmAction::Start), "asked again");
     }
 }

@@ -168,6 +168,9 @@ impl<F: Fs> Engine<F> {
 
     /// The writable layer as a tar (also a classic build's RUN layer).
     pub(crate) fn layer_tar(self: &Arc<Self>, id: &str) -> Result<Vec<u8>, Fault> {
+        // One hold for the whole reading: each file below takes its own, and between two of them a VM with no
+        // warm window would stop and boot again.
+        let _held = self.hold_vm()?;
         let mut changes = self.changes(id)?;
         changes.sort_by(|a, b| a.path.cmp(&b.path));
         let mut out = tar::Builder::new(Vec::new());

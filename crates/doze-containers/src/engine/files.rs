@@ -7,6 +7,7 @@ use doze_containers_proto::guest::{Answer, Change, Op, PathStat, ProcessInfo};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_fs::fs::Fs;
 
+use super::vm::VmHold;
 use super::{Engine, fault};
 use crate::agent::Duplex;
 
@@ -25,11 +26,13 @@ fn unexpected(op: &str, answer: &Answer) -> Fault {
 }
 
 impl<F: Fs> Engine<F> {
-    /// The agent of the running VM, waking it: files of a container that is not running are on the data disk,
-    /// and only the agent reads that.
-    fn files_agent(self: &Arc<Self>, id: &str) -> Result<Arc<dyn crate::agent::Agent>, Fault> {
+    /// The agent of the VM, woken and held: files of a container that is not running are on the data disk, only
+    /// the agent reads that, and nothing else keeps the VM up meanwhile (a container that does not run holds
+    /// nothing). The hold is the request's: it goes when the answer is whole.
+    fn files_agent(self: &Arc<Self>, id: &str) -> Result<VmHold<F>, Fault> {
         self.because(format!("files of {}", id.get(..12).unwrap_or(id)));
-        let agent = self.agent()?;
+        let hold = self.hold_vm()?;
+        let agent = hold.agent();
         // A container the VM does not hold a root for (created and never started, or not since the VM booted):
         // its root is prepared now, as Docker can copy into a created container (buildx's docker-container driver
         // puts its config into the builder before starting it). Two looks, not one: the guard of the first must be
@@ -50,9 +53,9 @@ impl<F: Fs> Engine<F> {
                         format!("Could not find the file in container {id}"),
                     )
                 })?;
-            self.prepare_root(&agent, &record, &image)?;
+            self.prepare_root(agent, &record, &image)?;
         }
-        Ok(agent)
+        Ok(hold)
     }
 
     /// What is at a path in a container.
@@ -61,7 +64,7 @@ impl<F: Fs> Engine<F> {
     /// `not-found` in Docker's words.
     pub fn path_stat(self: &Arc<Self>, name: &str, path: &str) -> Result<PathStat, Fault> {
         let id = self.resolve(name)?;
-        match self.files_agent(&id)?.call(Op::ArchiveStat {
+        match self.files_agent(&id)?.agent().call(Op::ArchiveStat {
             container: id,
             path: path.to_owned(),
         })? {
@@ -80,9 +83,9 @@ impl<F: Fs> Engine<F> {
         path: &str,
     ) -> Result<(PathStat, Box<dyn Duplex>), Fault> {
         let id = self.resolve(name)?;
-        let agent = self.files_agent(&id)?;
+        let hold = self.files_agent(&id)?;
         let stdio = ticket("cp");
-        let stat = match agent.call(Op::ArchiveGet {
+        let stat = match hold.agent().call(Op::ArchiveGet {
             container: id,
             path: path.to_owned(),
             stdio: stdio.clone(),
@@ -90,7 +93,9 @@ impl<F: Fs> Engine<F> {
             Answer::Path(stat) => stat,
             other => return Err(unexpected("archive-get", &other)),
         };
-        Ok((stat, agent.open_stream(&stdio)?))
+        // The archive is read after this answer: the stream carries the hold on.
+        let stream = hold.agent().open_stream(&stdio)?;
+        Ok((stat, hold.stream(stream)))
     }
 
     /// Unpacks `archive` into a directory of a container.
@@ -106,7 +111,8 @@ impl<F: Fs> Engine<F> {
         archive: &mut dyn std::io::Read,
     ) -> Result<(), Fault> {
         let id = self.resolve(name)?;
-        let agent = self.files_agent(&id)?;
+        let hold = self.files_agent(&id)?;
+        let agent = hold.agent();
         let stdio = ticket("cp");
         let op = Op::ArchivePut {
             container: id,
@@ -155,13 +161,14 @@ impl<F: Fs> Engine<F> {
     /// What the agent refuses.
     pub fn export(self: &Arc<Self>, name: &str) -> Result<Box<dyn Duplex>, Fault> {
         let id = self.resolve(name)?;
-        let agent = self.files_agent(&id)?;
+        let hold = self.files_agent(&id)?;
         let stdio = ticket("export");
-        agent.call(Op::Export {
+        hold.agent().call(Op::Export {
             container: id,
             stdio: stdio.clone(),
         })?;
-        agent.open_stream(&stdio)
+        let stream = hold.agent().open_stream(&stdio)?;
+        Ok(hold.stream(stream))
     }
 
     /// How a container's writable layer differs from its image.
@@ -170,7 +177,7 @@ impl<F: Fs> Engine<F> {
     /// What the agent refuses.
     pub fn changes(self: &Arc<Self>, name: &str) -> Result<Vec<Change>, Fault> {
         let id = self.resolve(name)?;
-        match self.files_agent(&id)?.call(Op::Changes {
+        match self.files_agent(&id)?.agent().call(Op::Changes {
             container: id,
             stdio: None,
         })? {

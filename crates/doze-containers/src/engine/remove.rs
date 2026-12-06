@@ -60,12 +60,14 @@ impl<F: Fs> Engine<F> {
             Vec::new()
         };
         let id = &record.id;
-        let (agent, unshared) = {
-            let inner = self.lock();
-            (inner.agent.clone(), Self::unshared(&inner, id, &anonymous))
-        };
-        match agent {
-            Some(agent) => {
+        let unshared = Self::unshared(&self.lock(), id, &anonymous);
+        // Held while the agent releases it, if the VM is awake (it is never woken for this): a stopped container
+        // keeps no VM up, and a release cut short by the warm window's end left the writable layer for good,
+        // with no note of it for the next wake.
+        let hold = self.hold_awake_vm();
+        match &hold {
+            Some(hold) => {
+                let agent = hold.agent();
                 // Held or not. An agent that does not hold the container (the agent that prepared it has gone:
                 // killed on a Linux host, or a VM that slept and woke since) still clears its writable layer and
                 // the anonymous volumes named from the data disk. Before 3 Dec only a held container was
