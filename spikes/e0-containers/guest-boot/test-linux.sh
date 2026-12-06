@@ -30,8 +30,8 @@ mkdisk="$CARGO_TARGET_DIR/aarch64-unknown-linux-musl/release/examples/mkdisk"
 fi
 name="doze-guest-test-$$"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT INT TERM
-# The network scenarios recorded from Docker (doze-runspec's oracle), for the test that replays them.
-golden="$repo/crates/doze-runspec/tests/oracle/net-golden"
+# The network scenarios recorded from Docker (doze-runspec's oracle, copied into doze-guest), for the test that replays them.
+golden="$repo/crates/doze-guest/tests/net-oracle/net-golden"
 docker run --rm --privileged --name "$name" -v "$CARGO_TARGET_DIR:$CARGO_TARGET_DIR:ro" \
   -v "$golden:/net-golden:ro" -e DOZE_NET_GOLDEN=/net-golden -e DOZE_NET_ONLY="${DOZE_NET_ONLY:-}" \
   -v "$repo/crates/doze-guest/tests/cp-golden:/cp-golden:ro" -e DOZE_CP_GOLDEN=/cp-golden \

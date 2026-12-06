@@ -1,0 +1,208 @@
+{
+ "before": {
+  "networks": [
+   {
+    "Containers": [
+     {
+      "IPv4Address": "172.17.0.2/16",
+      "IPv6Address": "",
+      "Name": "doze-ext4-dev"
+     }
+    ],
+    "IPAM": [
+     {
+      "Gateway": "172.17.0.1",
+      "Subnet": "172.17.0.0/16"
+     }
+    ],
+    "Name": "bridge"
+   },
+   {
+    "Containers": [],
+    "IPAM": [
+     {
+      "Gateway": "172.18.0.1",
+      "Subnet": "172.18.0.0/16"
+     }
+    ],
+    "Name": "regdiff-net"
+   }
+  ]
+ },
+ "bridge": {
+  "Attachable": false,
+  "Containers": [
+   {
+    "IPv4Address": "172.17.0.2/16",
+    "IPv6Address": "",
+    "Name": "doze-ext4-dev"
+   }
+  ],
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": [
+   {
+    "Gateway": "172.17.0.1",
+    "Subnet": "172.17.0.0/16"
+   }
+  ],
+  "Id": "0265085d936189f8e1586551122236e7c25454844b94bb66cc8ad7a622362cc4",
+  "Internal": false,
+  "Labels": {},
+  "Name": "bridge",
+  "Options": {
+   "com.docker.network.bridge.default_bridge": "true",
+   "com.docker.network.bridge.enable_icc": "true",
+   "com.docker.network.bridge.enable_ip_masquerade": "true",
+   "com.docker.network.bridge.host_binding_ipv4": "0.0.0.0",
+   "com.docker.network.bridge.name": "docker0",
+   "com.docker.network.driver.mtu": "1500"
+  }
+ },
+ "containers": {},
+ "from_engine_host": {},
+ "name": "pool-skips-part-overlap",
+ "networks": {
+  "doze-rs-neta": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.21.5.1",
+     "Subnet": "172.21.5.0/24"
+    }
+   ],
+   "Id": "00acbee18b8c0c3e9ca3be0243d85898fc060b7ff6250a8db07b67a89bfcbd6d",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-neta",
+   "Options": {}
+  },
+  "doze-rs-p01": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.19.0.1",
+     "Subnet": "172.19.0.0/16"
+    }
+   ],
+   "Id": "3445f13fa04ace3ba2436d545a89febf5c29050669825947ac6b7efeeeaa76b2",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p01",
+   "Options": {}
+  },
+  "doze-rs-p02": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.20.0.1",
+     "Subnet": "172.20.0.0/16"
+    }
+   ],
+   "Id": "c0d5c5337cee4efe647b39a99b31695f55a91da916f84f0d576419bc6ca49392",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p02",
+   "Options": {}
+  },
+  "doze-rs-p03": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.22.0.1",
+     "Subnet": "172.22.0.0/16"
+    }
+   ],
+   "Id": "9bef217711c07108ca61c181fb673e648631f2dca0f2972e7c33cdeae49bb137",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p03",
+   "Options": {}
+  },
+  "doze-rs-p04": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.23.0.1",
+     "Subnet": "172.23.0.0/16"
+    }
+   ],
+   "Id": "47b8f377482e6fc87e2e2dea6daa9adcd76193072a97b3ab891872208558bc93",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p04",
+   "Options": {}
+  }
+ },
+ "probes": {},
+ "steps": [
+  {
+   "args": [
+    "--subnet",
+    "172.21.5.0/24",
+    "doze-rs-neta"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p01"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p02"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p03"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p04"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  }
+ ]
+}

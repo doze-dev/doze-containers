@@ -187,7 +187,11 @@ fn reason(status: u16) -> &'static str {
 
 /// Serves requests on one connection until the client closes it or something makes carrying on unsafe.
 /// One line for a request: for uploads, also what the client said it was sending and where the upload now stands.
-fn log<F, S: ToString>(head: &Head, sent: [Option<S>; 3], response: &doze_oci_registry::Response<F>) {
+fn log<F, S: ToString>(
+    head: &Head,
+    sent: [Option<S>; 3],
+    response: &doze_oci_registry::Response<F>,
+) {
     let sent = sent
         .map(|v| v.map_or("-".to_owned(), |v| v.to_string()))
         .join(" ");

@@ -202,9 +202,10 @@ fn push_to_own_registry(engine: &crate::engine::Engine<SimFs>) -> Option<doze_oc
         engine.offer_blob("app", &blob.to_string());
     }
     let manifest = engine.blob(&image.digest).ok()?;
-    let request = doze_oci_registry::Request::new(doze_oci_registry::Method::Put, "/v2/app/manifests/1")
-        .header("Content-Type", doze_oci::OCI_MANIFEST)
-        .body(&manifest[..]);
+    let request =
+        doze_oci_registry::Request::new(doze_oci_registry::Method::Put, "/v2/app/manifests/1")
+            .header("Content-Type", doze_oci::OCI_MANIFEST)
+            .body(&manifest[..]);
     (engine.registry.handle(request).status == 201).then_some(image.digest)
 }
 

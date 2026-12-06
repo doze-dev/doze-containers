@@ -1,0 +1,148 @@
+{
+ "before": {
+  "networks": [
+   {
+    "Containers": [
+     {
+      "IPv4Address": "172.17.0.2/16",
+      "IPv6Address": "",
+      "Name": "doze-ext4-dev"
+     }
+    ],
+    "IPAM": [
+     {
+      "Gateway": "172.17.0.1",
+      "Subnet": "172.17.0.0/16"
+     }
+    ],
+    "Name": "bridge"
+   },
+   {
+    "Containers": [],
+    "IPAM": [
+     {
+      "Gateway": "172.18.0.1",
+      "Subnet": "172.18.0.0/16"
+     }
+    ],
+    "Name": "regdiff-net"
+   }
+  ]
+ },
+ "bridge": {
+  "Attachable": false,
+  "Containers": [
+   {
+    "IPv4Address": "172.17.0.2/16",
+    "IPv6Address": "",
+    "Name": "doze-ext4-dev"
+   }
+  ],
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": [
+   {
+    "Gateway": "172.17.0.1",
+    "Subnet": "172.17.0.0/16"
+   }
+  ],
+  "Id": "0265085d936189f8e1586551122236e7c25454844b94bb66cc8ad7a622362cc4",
+  "Internal": false,
+  "Labels": {},
+  "Name": "bridge",
+  "Options": {
+   "com.docker.network.bridge.default_bridge": "true",
+   "com.docker.network.bridge.enable_icc": "true",
+   "com.docker.network.bridge.enable_ip_masquerade": "true",
+   "com.docker.network.bridge.host_binding_ipv4": "0.0.0.0",
+   "com.docker.network.bridge.name": "docker0",
+   "com.docker.network.driver.mtu": "1500"
+  }
+ },
+ "containers": {
+  "doze-rs-c1": {
+   "Dns": null,
+   "Domainname": "",
+   "ExtraHosts": null,
+   "Hostname": "6a27903f1f72",
+   "Id": "6a27903f1f72f32cfc15ec63a23068d1e3960020e427b4722dd82f08d110eda9",
+   "Links": null,
+   "Name": "doze-rs-c1",
+   "NetworkMode": "doze-rs-neta",
+   "Networks": {
+    "doze-rs-neta": {
+     "Aliases": null,
+     "DNSNames": [
+      "doze-rs-c1",
+      "6a27903f1f72"
+     ],
+     "Gateway": "",
+     "GlobalIPv6Address": "",
+     "GlobalIPv6PrefixLen": 0,
+     "GwPriority": 0,
+     "IPAMConfig": {
+      "IPv4Address": "10.77.0.1"
+     },
+     "IPAddress": "",
+     "IPPrefixLen": 0,
+     "IPv6Gateway": "",
+     "Links": null,
+     "MacAddress": ""
+    }
+   },
+   "PortBindings": {},
+   "Ports": {},
+   "Running": false
+  }
+ },
+ "from_engine_host": {},
+ "name": "subnet-static-ip-gateway",
+ "networks": {
+  "doze-rs-neta": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "10.77.0.1",
+     "Subnet": "10.77.0.0/24"
+    }
+   ],
+   "Id": "1ac4152153e13ac8d825f3618f2f7ccb39e5fc9f147228aab35b84d48a43a9e4",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-neta",
+   "Options": {}
+  }
+ },
+ "probes": {},
+ "steps": [
+  {
+   "args": [
+    "--subnet",
+    "10.77.0.0/24",
+    "doze-rs-neta"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-c1",
+    "--network",
+    "doze-rs-neta",
+    "--ip",
+    "10.77.0.1"
+   ],
+   "error": "docker: Error response from daemon: failed to set up container networking: Address already in use",
+   "exit_code": 125,
+   "kind": "run",
+   "warning": ""
+  }
+ ]
+}

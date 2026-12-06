@@ -1,0 +1,836 @@
+{
+ "before": {
+  "networks": [
+   {
+    "Containers": [
+     {
+      "IPv4Address": "172.17.0.2/16",
+      "IPv6Address": "",
+      "Name": "doze-ext4-dev"
+     }
+    ],
+    "IPAM": [
+     {
+      "Gateway": "172.17.0.1",
+      "Subnet": "172.17.0.0/16"
+     }
+    ],
+    "Name": "bridge"
+   },
+   {
+    "Containers": [],
+    "IPAM": [
+     {
+      "Gateway": "172.18.0.1",
+      "Subnet": "172.18.0.0/16"
+     }
+    ],
+    "Name": "regdiff-net"
+   }
+  ]
+ },
+ "bridge": {
+  "Attachable": false,
+  "Containers": [
+   {
+    "IPv4Address": "172.17.0.2/16",
+    "IPv6Address": "",
+    "Name": "doze-ext4-dev"
+   }
+  ],
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": [
+   {
+    "Gateway": "172.17.0.1",
+    "Subnet": "172.17.0.0/16"
+   }
+  ],
+  "Id": "0265085d936189f8e1586551122236e7c25454844b94bb66cc8ad7a622362cc4",
+  "Internal": false,
+  "Labels": {},
+  "Name": "bridge",
+  "Options": {
+   "com.docker.network.bridge.default_bridge": "true",
+   "com.docker.network.bridge.enable_icc": "true",
+   "com.docker.network.bridge.enable_ip_masquerade": "true",
+   "com.docker.network.bridge.host_binding_ipv4": "0.0.0.0",
+   "com.docker.network.bridge.name": "docker0",
+   "com.docker.network.driver.mtu": "1500"
+  }
+ },
+ "containers": {},
+ "from_engine_host": {},
+ "name": "pool-sequence",
+ "networks": {
+  "doze-rs-p01": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.19.0.1",
+     "Subnet": "172.19.0.0/16"
+    }
+   ],
+   "Id": "d4044f2f0c2e58be936164a7d9d52544ac1ee263899338d37c442e5cb90277da",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p01",
+   "Options": {}
+  },
+  "doze-rs-p02": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.20.0.1",
+     "Subnet": "172.20.0.0/16"
+    }
+   ],
+   "Id": "edd26b04d61ec798301d3b730509de55d5c202b40add2489454858452679aff8",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p02",
+   "Options": {}
+  },
+  "doze-rs-p03": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.21.0.1",
+     "Subnet": "172.21.0.0/16"
+    }
+   ],
+   "Id": "4dee0d2c2b317fc3294d4df479100a1b04164f6e59fb9f32101b93ae150db322",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p03",
+   "Options": {}
+  },
+  "doze-rs-p04": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.22.0.1",
+     "Subnet": "172.22.0.0/16"
+    }
+   ],
+   "Id": "75cfdc4e2abb2c273b4cedc2c5a790ec18253b9c6172f949fde70ca46f73737f",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p04",
+   "Options": {}
+  },
+  "doze-rs-p05": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.23.0.1",
+     "Subnet": "172.23.0.0/16"
+    }
+   ],
+   "Id": "3a3bc8185a62298866d606101a97e68cc9fad883a020ced869afc26f1cd0c04b",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p05",
+   "Options": {}
+  },
+  "doze-rs-p06": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.24.0.1",
+     "Subnet": "172.24.0.0/16"
+    }
+   ],
+   "Id": "3e2a63ff386d69d4c0c6541ff5bcb98e91978b078833d0ea4b1fe380053ea137",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p06",
+   "Options": {}
+  },
+  "doze-rs-p07": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.25.0.1",
+     "Subnet": "172.25.0.0/16"
+    }
+   ],
+   "Id": "d09b93261206254bd0f563272d88c1226d8fa3aebbc80873be15688ce31f4aa0",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p07",
+   "Options": {}
+  },
+  "doze-rs-p08": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.26.0.1",
+     "Subnet": "172.26.0.0/16"
+    }
+   ],
+   "Id": "324eac3a2f41ab814df84cd2301d0a50433ac9f6e1ed11eafe08adf3a3920a58",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p08",
+   "Options": {}
+  },
+  "doze-rs-p09": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.27.0.1",
+     "Subnet": "172.27.0.0/16"
+    }
+   ],
+   "Id": "62287579d2c29ca33dc722bbfd3f1a7fa3a59256c09f1e645df74c36e03913d9",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p09",
+   "Options": {}
+  },
+  "doze-rs-p10": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.28.0.1",
+     "Subnet": "172.28.0.0/16"
+    }
+   ],
+   "Id": "23b37cc63d3122c7001758e37437a8ca7ce806f5769041c4d5311c36d0f71bdd",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p10",
+   "Options": {}
+  },
+  "doze-rs-p11": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.29.0.1",
+     "Subnet": "172.29.0.0/16"
+    }
+   ],
+   "Id": "8078abce0eeb66eec471bf9bd883e27c8e1965e8c947635e5be61d1ad105b99c",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p11",
+   "Options": {}
+  },
+  "doze-rs-p12": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.30.0.1",
+     "Subnet": "172.30.0.0/16"
+    }
+   ],
+   "Id": "c58a234cfcdeb5375f6271ffc4decc21a93ff373987347369ca6af4fded77da0",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p12",
+   "Options": {}
+  },
+  "doze-rs-p13": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "172.31.0.1",
+     "Subnet": "172.31.0.0/16"
+    }
+   ],
+   "Id": "74098966fdbe1f45055327fd0de7b33179101ad071854f06d8fed96a4cd6e759",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p13",
+   "Options": {}
+  },
+  "doze-rs-p14": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.16.1",
+     "Subnet": "192.168.16.0/20"
+    }
+   ],
+   "Id": "7d1ae117f0ad4fa4a175aec45a489777b15e1f1c1eaf990e2a25a31b0d47ed86",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p14",
+   "Options": {}
+  },
+  "doze-rs-p15": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.32.1",
+     "Subnet": "192.168.32.0/20"
+    }
+   ],
+   "Id": "a9880a68c1f165cc4e3a57b491d0f54d4439fab7be9a80bf94e44ba6efe290a8",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p15",
+   "Options": {}
+  },
+  "doze-rs-p16": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.48.1",
+     "Subnet": "192.168.48.0/20"
+    }
+   ],
+   "Id": "8e9db38f3efa04412f7a5fcfe61de2c14821579a3aad549abc5481a258fc5219",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p16",
+   "Options": {}
+  },
+  "doze-rs-p17": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.64.1",
+     "Subnet": "192.168.64.0/20"
+    }
+   ],
+   "Id": "19dfbd24304181d1e762598e42d09c763ce4fc6cc8a8dc1cc4fa6540e2f62f11",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p17",
+   "Options": {}
+  },
+  "doze-rs-p18": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.80.1",
+     "Subnet": "192.168.80.0/20"
+    }
+   ],
+   "Id": "96fc63959c31b541d5e1c958efd92a188b6892cb5ccd7d299773146c66e95b4a",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p18",
+   "Options": {}
+  },
+  "doze-rs-p19": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.96.1",
+     "Subnet": "192.168.96.0/20"
+    }
+   ],
+   "Id": "f8da1f3151c481ae95c779b95b83bb0c9f229e7e57d953b25c6643ca7951a5c8",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p19",
+   "Options": {}
+  },
+  "doze-rs-p20": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.112.1",
+     "Subnet": "192.168.112.0/20"
+    }
+   ],
+   "Id": "72b0f601d39c580935b06aa63a23a3c142fea7857dda816a204bdeddf5999d13",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p20",
+   "Options": {}
+  },
+  "doze-rs-p21": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.128.1",
+     "Subnet": "192.168.128.0/20"
+    }
+   ],
+   "Id": "f217b6b81c0417e5b6487a1da5f42810eae4349d342f62ff74447a0674bbb615",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p21",
+   "Options": {}
+  },
+  "doze-rs-p22": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.144.1",
+     "Subnet": "192.168.144.0/20"
+    }
+   ],
+   "Id": "11d35a845d908f69ec6e7e24a8c98f7bb738a31742cee0a12596ccb0a23463b2",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p22",
+   "Options": {}
+  },
+  "doze-rs-p23": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.160.1",
+     "Subnet": "192.168.160.0/20"
+    }
+   ],
+   "Id": "16848b0f57a31a16e5fbbc383717ae08ee77718166e9103db9d4088d909ada56",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p23",
+   "Options": {}
+  },
+  "doze-rs-p24": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.176.1",
+     "Subnet": "192.168.176.0/20"
+    }
+   ],
+   "Id": "b764be4c6f25133cbcc883444e8697c0da6f3410ed3670a1e5ebe1358c6c58c0",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p24",
+   "Options": {}
+  },
+  "doze-rs-p25": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.192.1",
+     "Subnet": "192.168.192.0/20"
+    }
+   ],
+   "Id": "155d2b0bb94b2e91e412b9a11a06141a7fc36ad90e8a4f2339c78e557c5907c9",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p25",
+   "Options": {}
+  },
+  "doze-rs-p26": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.208.1",
+     "Subnet": "192.168.208.0/20"
+    }
+   ],
+   "Id": "d076ab32db113dfea68e4cd33d47368748347acc34c80c4aba6b441256856f0e",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p26",
+   "Options": {}
+  },
+  "doze-rs-p27": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.224.1",
+     "Subnet": "192.168.224.0/20"
+    }
+   ],
+   "Id": "b956d30a4b189153726a41d589b78adfdc407d40fa62145e881ebd7071d0b60e",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p27",
+   "Options": {}
+  },
+  "doze-rs-p28": {
+   "Attachable": false,
+   "Containers": [],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": false,
+   "IPAM": [
+    {
+     "Gateway": "192.168.240.1",
+     "Subnet": "192.168.240.0/20"
+    }
+   ],
+   "Id": "37bb955475e99f2a9cde4ad00ca2cb59d8b3ec20caaaa1148d402e05481ecfbf",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-p28",
+   "Options": {}
+  }
+ },
+ "probes": {},
+ "steps": [
+  {
+   "args": [
+    "doze-rs-p01"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p02"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p03"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p04"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p05"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p06"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p07"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p08"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p09"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p10"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p11"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p12"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p13"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p14"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p15"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p16"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p17"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p18"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p19"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p20"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p21"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p22"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p23"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p24"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p25"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p26"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p27"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p28"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-p29"
+   ],
+   "error": "Error response from daemon: all predefined address pools have been fully subnetted",
+   "exit_code": 1,
+   "kind": "net",
+   "warning": ""
+  }
+ ]
+}

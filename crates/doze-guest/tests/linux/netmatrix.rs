@@ -1,4 +1,4 @@
-//! The network scenarios recorded from a real Docker engine (`doze-runspec/tests/oracle/net-golden`), built
+//! The network scenarios recorded from a real Docker engine (`tests/net-oracle/net-golden`, copied from doze-runspec), built
 //! again through the real agent and looked at from inside the containers.
 //!
 //! `doze-runspec`'s own oracle test replays each scenario's steps through the network model and compares the
@@ -21,10 +21,10 @@
 //! the agent runs none.
 
 #[allow(dead_code, clippy::all, clippy::pedantic)]
-#[path = "../../../doze-runspec/tests/oracle/net_compare.rs"]
+#[path = "../net-oracle/net_compare.rs"]
 mod net_compare;
 #[allow(dead_code, clippy::all, clippy::pedantic)]
-#[path = "../../../doze-runspec/tests/oracle/net_replay.rs"]
+#[path = "../net-oracle/net_replay.rs"]
 mod net_replay;
 
 mod checks;

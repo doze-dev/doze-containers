@@ -1,0 +1,96 @@
+{
+ "before": {
+  "networks": [
+   {
+    "Containers": [
+     {
+      "IPv4Address": "172.17.0.2/16",
+      "IPv6Address": "",
+      "Name": "doze-ext4-dev"
+     }
+    ],
+    "IPAM": [
+     {
+      "Gateway": "172.17.0.1",
+      "Subnet": "172.17.0.0/16"
+     }
+    ],
+    "Name": "bridge"
+   },
+   {
+    "Containers": [],
+    "IPAM": [
+     {
+      "Gateway": "172.18.0.1",
+      "Subnet": "172.18.0.0/16"
+     }
+    ],
+    "Name": "regdiff-net"
+   }
+  ]
+ },
+ "bridge": {
+  "Attachable": false,
+  "Containers": [
+   {
+    "IPv4Address": "172.17.0.2/16",
+    "IPv6Address": "",
+    "Name": "doze-ext4-dev"
+   }
+  ],
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": [
+   {
+    "Gateway": "172.17.0.1",
+    "Subnet": "172.17.0.0/16"
+   }
+  ],
+  "Id": "0265085d936189f8e1586551122236e7c25454844b94bb66cc8ad7a622362cc4",
+  "Internal": false,
+  "Labels": {},
+  "Name": "bridge",
+  "Options": {
+   "com.docker.network.bridge.default_bridge": "true",
+   "com.docker.network.bridge.enable_icc": "true",
+   "com.docker.network.bridge.enable_ip_masquerade": "true",
+   "com.docker.network.bridge.host_binding_ipv4": "0.0.0.0",
+   "com.docker.network.bridge.name": "docker0",
+   "com.docker.network.driver.mtu": "1500"
+  }
+ },
+ "containers": {
+  "doze-rs-c2": {
+   "Dns": null,
+   "Domainname": "",
+   "ExtraHosts": null,
+   "Hostname": "a66bb1617da4",
+   "Id": "a66bb1617da48520148fc29c5c1319a153aa10da4852f9e367de03bda31cb6ec",
+   "Links": null,
+   "Name": "doze-rs-c2",
+   "NetworkMode": "container:doze-rs-nobody",
+   "Networks": {},
+   "PortBindings": {},
+   "Ports": {},
+   "Running": false
+  }
+ },
+ "from_engine_host": {},
+ "name": "mode-container-missing-refused",
+ "networks": {},
+ "probes": {},
+ "steps": [
+  {
+   "args": [
+    "doze-rs-c2",
+    "--network",
+    "container:doze-rs-nobody"
+   ],
+   "error": "docker: Error response from daemon: joining network namespace of container: No such container: doze-rs-nobody",
+   "exit_code": 125,
+   "kind": "run",
+   "warning": ""
+  }
+ ]
+}

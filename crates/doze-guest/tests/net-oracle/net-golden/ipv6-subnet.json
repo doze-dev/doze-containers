@@ -1,0 +1,1718 @@
+{
+ "before": {
+  "networks": [
+   {
+    "Containers": [
+     {
+      "IPv4Address": "172.17.0.2/16",
+      "IPv6Address": "",
+      "Name": "doze-ext4-dev"
+     }
+    ],
+    "IPAM": [
+     {
+      "Gateway": "172.17.0.1",
+      "Subnet": "172.17.0.0/16"
+     }
+    ],
+    "Name": "bridge"
+   },
+   {
+    "Containers": [],
+    "IPAM": [
+     {
+      "Gateway": "172.18.0.1",
+      "Subnet": "172.18.0.0/16"
+     }
+    ],
+    "Name": "regdiff-net"
+   }
+  ]
+ },
+ "bridge": {
+  "Attachable": false,
+  "Containers": [
+   {
+    "IPv4Address": "172.17.0.2/16",
+    "IPv6Address": "",
+    "Name": "doze-ext4-dev"
+   }
+  ],
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": [
+   {
+    "Gateway": "172.17.0.1",
+    "Subnet": "172.17.0.0/16"
+   }
+  ],
+  "Id": "0265085d936189f8e1586551122236e7c25454844b94bb66cc8ad7a622362cc4",
+  "Internal": false,
+  "Labels": {},
+  "Name": "bridge",
+  "Options": {
+   "com.docker.network.bridge.default_bridge": "true",
+   "com.docker.network.bridge.enable_icc": "true",
+   "com.docker.network.bridge.enable_ip_masquerade": "true",
+   "com.docker.network.bridge.host_binding_ipv4": "0.0.0.0",
+   "com.docker.network.bridge.name": "docker0",
+   "com.docker.network.driver.mtu": "1500"
+  }
+ },
+ "containers": {
+  "doze-rs-c1": {
+   "Dns": null,
+   "Domainname": "",
+   "ExtraHosts": null,
+   "Hostname": "fbfb943cbc64",
+   "Id": "fbfb943cbc64d7dcadaa408ba883950609dbf37f488a5966f4209a9778a20f51",
+   "Links": null,
+   "Name": "doze-rs-c1",
+   "NetworkMode": "doze-rs-neta",
+   "Networks": {
+    "doze-rs-neta": {
+     "Aliases": null,
+     "DNSNames": [
+      "doze-rs-c1",
+      "fbfb943cbc64"
+     ],
+     "Gateway": "10.77.0.1",
+     "GlobalIPv6Address": "fd00:77::2",
+     "GlobalIPv6PrefixLen": 64,
+     "GwPriority": 0,
+     "IPAMConfig": null,
+     "IPAddress": "10.77.0.2",
+     "IPPrefixLen": 24,
+     "IPv6Gateway": "fd00:77::1",
+     "Links": null,
+     "MacAddress": "32:9b:30:83:4a:2b"
+    }
+   },
+   "PortBindings": {},
+   "Ports": {},
+   "Running": true
+  },
+  "doze-rs-c2": {
+   "Dns": null,
+   "Domainname": "",
+   "ExtraHosts": null,
+   "Hostname": "fac0940ace05",
+   "Id": "fac0940ace055ca8135a173e9641b9c6a75ff6d7586fbb9d3a2f2483e69f3270",
+   "Links": null,
+   "Name": "doze-rs-c2",
+   "NetworkMode": "doze-rs-neta",
+   "Networks": {
+    "doze-rs-neta": {
+     "Aliases": null,
+     "DNSNames": [
+      "doze-rs-c2",
+      "fac0940ace05"
+     ],
+     "Gateway": "10.77.0.1",
+     "GlobalIPv6Address": "fd00:77::50",
+     "GlobalIPv6PrefixLen": 64,
+     "GwPriority": 0,
+     "IPAMConfig": {
+      "IPv6Address": "fd00:77::50"
+     },
+     "IPAddress": "10.77.0.3",
+     "IPPrefixLen": 24,
+     "IPv6Gateway": "fd00:77::1",
+     "Links": null,
+     "MacAddress": "22:48:9e:24:39:1b"
+    }
+   },
+   "PortBindings": {},
+   "Ports": {},
+   "Running": true
+  },
+  "doze-rs-c3": {
+   "Dns": null,
+   "Domainname": "",
+   "ExtraHosts": null,
+   "Hostname": "1bf13e3e0e08",
+   "Id": "1bf13e3e0e08ff545f252cdcdd757e636e0867e749f209c190f29b69b1defc79",
+   "Links": null,
+   "Name": "doze-rs-c3",
+   "NetworkMode": "doze-rs-neta",
+   "Networks": {
+    "doze-rs-neta": {
+     "Aliases": null,
+     "DNSNames": [
+      "doze-rs-c3",
+      "1bf13e3e0e08"
+     ],
+     "Gateway": "10.77.0.1",
+     "GlobalIPv6Address": "fd00:77::3",
+     "GlobalIPv6PrefixLen": 64,
+     "GwPriority": 0,
+     "IPAMConfig": {
+      "IPv4Address": "10.77.0.60"
+     },
+     "IPAddress": "10.77.0.60",
+     "IPPrefixLen": 24,
+     "IPv6Gateway": "fd00:77::1",
+     "Links": null,
+     "MacAddress": "fe:c2:bd:b6:63:49"
+    }
+   },
+   "PortBindings": {},
+   "Ports": {},
+   "Running": true
+  }
+ },
+ "from_engine_host": {
+  "doze-rs-c1/doze-rs-neta/v4": {
+   "ping": true,
+   "tcp": true
+  },
+  "doze-rs-c2/doze-rs-neta/v4": {
+   "ping": true,
+   "tcp": true
+  },
+  "doze-rs-c3/doze-rs-neta/v4": {
+   "ping": true,
+   "tcp": true
+  }
+ },
+ "name": "ipv6-subnet",
+ "networks": {
+  "doze-rs-neta": {
+   "Attachable": false,
+   "Containers": [
+    {
+     "IPv4Address": "10.77.0.2/24",
+     "IPv6Address": "fd00:77::2/64",
+     "Name": "doze-rs-c1"
+    },
+    {
+     "IPv4Address": "10.77.0.3/24",
+     "IPv6Address": "fd00:77::50/64",
+     "Name": "doze-rs-c2"
+    },
+    {
+     "IPv4Address": "10.77.0.60/24",
+     "IPv6Address": "fd00:77::3/64",
+     "Name": "doze-rs-c3"
+    }
+   ],
+   "Driver": "bridge",
+   "EnableIPv4": true,
+   "EnableIPv6": true,
+   "IPAM": [
+    {
+     "Gateway": "10.77.0.1",
+     "Subnet": "10.77.0.0/24"
+    },
+    {
+     "Gateway": "fd00:77::1",
+     "Subnet": "fd00:77::/64"
+    }
+   ],
+   "Id": "257ad5e3b89afe45d4cb364a1543e37c6c04cc103eb376afe0574b5311e274c9",
+   "Internal": false,
+   "Labels": {},
+   "Name": "doze-rs-neta",
+   "Options": {}
+  }
+ },
+ "probes": {
+  "doze-rs-c1": {
+   "etc_hostname": "fbfb943cbc64\n",
+   "etc_hosts": "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::\tip6-localnet\nff00::\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n10.77.0.2\tfbfb943cbc64\nfd00:77::2\tfbfb943cbc64\n",
+   "etc_resolv_conf": "# Generated by Docker Engine.\n# This file can be edited; Docker Engine will not make further changes once it\n# has been modified.\n\nnameserver 127.0.0.11\noptions ndots:0\n\n# Based on host file: '/etc/resolv.conf' (internal resolver)\n# ExtServers: [host(192.168.5.1)]\n# Overrides: []\n# Option ndots from: internal\n",
+   "getent": {
+    "1bf13e3e0e08": {
+     "addresses": [
+      "fd00:77::3"
+     ],
+     "names": [
+      "1bf13e3e0e08"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c1": {
+     "addresses": [
+      "fd00:77::2"
+     ],
+     "names": [
+      "doze-rs-c1"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c1.doze-rs-neta": {
+     "addresses": [
+      "fd00:77::2"
+     ],
+     "names": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c2": {
+     "addresses": [
+      "fd00:77::50"
+     ],
+     "names": [
+      "doze-rs-c2"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c2.doze-rs-neta": {
+     "addresses": [
+      "fd00:77::50"
+     ],
+     "names": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c3": {
+     "addresses": [
+      "fd00:77::3"
+     ],
+     "names": [
+      "doze-rs-c3"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c3.doze-rs-neta": {
+     "addresses": [
+      "fd00:77::3"
+     ],
+     "names": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "rc": 0
+    },
+    "doze-rs-nope": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "fac0940ace05": {
+     "addresses": [
+      "fd00:77::50"
+     ],
+     "names": [
+      "fac0940ace05"
+     ],
+     "rc": 0
+    },
+    "fbfb943cbc64": {
+     "addresses": [
+      "fd00:77::2"
+     ],
+     "names": [
+      "fbfb943cbc64"
+     ],
+     "rc": 0
+    },
+    "localhost": {
+     "addresses": [
+      "::1"
+     ],
+     "names": [
+      "localhost"
+     ],
+     "rc": 0
+    }
+   },
+   "links": [
+    {
+     "addresses": [
+      {
+       "address": "127.0.0.1/8",
+       "family": "inet",
+       "scope": "host"
+      },
+      {
+       "address": "::1/128",
+       "family": "inet6",
+       "scope": "host"
+      }
+     ],
+     "flags": [
+      "LOOPBACK",
+      "UP",
+      "LOWER_UP"
+     ],
+     "index": 1,
+     "mac": "00:00:00:00:00:00",
+     "mtu": 65536,
+     "name": "lo"
+    },
+    {
+     "addresses": [
+      {
+       "address": "10.77.0.2/24",
+       "family": "inet",
+       "scope": "global"
+      },
+      {
+       "address": "fd00:77::2/64",
+       "family": "inet6",
+       "scope": "global"
+      },
+      {
+       "address": "fe80::309b:30ff:fe83:4a2b/64",
+       "family": "inet6",
+       "scope": "link"
+      }
+     ],
+     "flags": [
+      "BROADCAST",
+      "MULTICAST",
+      "UP",
+      "LOWER_UP",
+      "M-DOWN"
+     ],
+     "index": 2,
+     "mac": "32:9b:30:83:4a:2b",
+     "mtu": 1500,
+     "name": "eth0"
+    }
+   ],
+   "lookups": {
+    "a:1bf13e3e0e08": {
+     "answers": [
+      "10.77.0.60"
+     ],
+     "in_order": [
+      "10.77.0.60"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c1": {
+     "answers": [
+      "10.77.0.2"
+     ],
+     "in_order": [
+      "10.77.0.2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c1.doze-rs-neta": {
+     "answers": [
+      "10.77.0.2"
+     ],
+     "in_order": [
+      "10.77.0.2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c2": {
+     "answers": [
+      "10.77.0.3"
+     ],
+     "in_order": [
+      "10.77.0.3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c2.doze-rs-neta": {
+     "answers": [
+      "10.77.0.3"
+     ],
+     "in_order": [
+      "10.77.0.3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c3": {
+     "answers": [
+      "10.77.0.60"
+     ],
+     "in_order": [
+      "10.77.0.60"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c3.doze-rs-neta": {
+     "answers": [
+      "10.77.0.60"
+     ],
+     "in_order": [
+      "10.77.0.60"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NXDOMAIN"
+    },
+    "a:fac0940ace05": {
+     "answers": [
+      "10.77.0.3"
+     ],
+     "in_order": [
+      "10.77.0.3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:fbfb943cbc64": {
+     "answers": [
+      "10.77.0.2"
+     ],
+     "in_order": [
+      "10.77.0.2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:localhost": {
+     "answers": [
+      "127.0.0.1"
+     ],
+     "in_order": [
+      "127.0.0.1"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:1bf13e3e0e08": {
+     "answers": [
+      "fd00:77::3"
+     ],
+     "in_order": [
+      "fd00:77::3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1": {
+     "answers": [
+      "fd00:77::2"
+     ],
+     "in_order": [
+      "fd00:77::2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1.doze-rs-neta": {
+     "answers": [
+      "fd00:77::2"
+     ],
+     "in_order": [
+      "fd00:77::2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2": {
+     "answers": [
+      "fd00:77::50"
+     ],
+     "in_order": [
+      "fd00:77::50"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2.doze-rs-neta": {
+     "answers": [
+      "fd00:77::50"
+     ],
+     "in_order": [
+      "fd00:77::50"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3": {
+     "answers": [
+      "fd00:77::3"
+     ],
+     "in_order": [
+      "fd00:77::3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3.doze-rs-neta": {
+     "answers": [
+      "fd00:77::3"
+     ],
+     "in_order": [
+      "fd00:77::3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:fac0940ace05": {
+     "answers": [
+      "fd00:77::50"
+     ],
+     "in_order": [
+      "fd00:77::50"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:fbfb943cbc64": {
+     "answers": [
+      "fd00:77::2"
+     ],
+     "in_order": [
+      "fd00:77::2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:localhost": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.1": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.2": {
+     "answers": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.3": {
+     "answers": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.60": {
+     "answers": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:fd00:77::2": {
+     "answers": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:fd00:77::3": {
+     "answers": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:fd00:77::50": {
+     "answers": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    }
+   },
+   "names": [
+    "fbfb943cbc64",
+    "fbfb943cbc64"
+   ],
+   "reach": {
+    "doze-rs-c2/doze-rs-neta/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c2/doze-rs-neta/v6": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c3/doze-rs-neta/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c3/doze-rs-neta/v6": {
+     "ping": true,
+     "tcp": true
+    },
+    "engine-host": {
+     "ping": true
+    },
+    "gateway/doze-rs-neta": {
+     "ping": true
+    }
+   },
+   "routes": [
+    "default via 10.77.0.1 dev eth0",
+    "10.77.0.0/24 dev eth0 scope link  src 10.77.0.2"
+   ],
+   "routes6": [
+    "fd00:77::/64 dev eth0  metric 256",
+    "fe80::/64 dev eth0  metric 256",
+    "default via fd00:77::1 dev eth0  metric 1024",
+    "multicast ff00::/8 dev eth0  metric 256"
+   ],
+   "sysctls": {
+    "net.ipv4.conf.all.rp_filter": "2",
+    "net.ipv4.conf.eth0.accept_local": "0",
+    "net.ipv4.ip_forward": "1",
+    "net.ipv4.ip_unprivileged_port_start": "0",
+    "net.ipv4.ping_group_range": "0\t2147483647",
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.eth0.disable_ipv6": "0",
+    "net.ipv6.conf.lo.disable_ipv6": "0"
+   }
+  },
+  "doze-rs-c2": {
+   "etc_hostname": "fac0940ace05\n",
+   "etc_hosts": "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::\tip6-localnet\nff00::\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n10.77.0.3\tfac0940ace05\nfd00:77::50\tfac0940ace05\n",
+   "etc_resolv_conf": "# Generated by Docker Engine.\n# This file can be edited; Docker Engine will not make further changes once it\n# has been modified.\n\nnameserver 127.0.0.11\noptions ndots:0\n\n# Based on host file: '/etc/resolv.conf' (internal resolver)\n# ExtServers: [host(192.168.5.1)]\n# Overrides: []\n# Option ndots from: internal\n",
+   "getent": {
+    "1bf13e3e0e08": {
+     "addresses": [
+      "fd00:77::3"
+     ],
+     "names": [
+      "1bf13e3e0e08"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c1": {
+     "addresses": [
+      "fd00:77::2"
+     ],
+     "names": [
+      "doze-rs-c1"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c1.doze-rs-neta": {
+     "addresses": [
+      "fd00:77::2"
+     ],
+     "names": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c2": {
+     "addresses": [
+      "fd00:77::50"
+     ],
+     "names": [
+      "doze-rs-c2"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c2.doze-rs-neta": {
+     "addresses": [
+      "fd00:77::50"
+     ],
+     "names": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c3": {
+     "addresses": [
+      "fd00:77::3"
+     ],
+     "names": [
+      "doze-rs-c3"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c3.doze-rs-neta": {
+     "addresses": [
+      "fd00:77::3"
+     ],
+     "names": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "rc": 0
+    },
+    "doze-rs-nope": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "fac0940ace05": {
+     "addresses": [
+      "fd00:77::50"
+     ],
+     "names": [
+      "fac0940ace05"
+     ],
+     "rc": 0
+    },
+    "fbfb943cbc64": {
+     "addresses": [
+      "fd00:77::2"
+     ],
+     "names": [
+      "fbfb943cbc64"
+     ],
+     "rc": 0
+    },
+    "localhost": {
+     "addresses": [
+      "::1"
+     ],
+     "names": [
+      "localhost"
+     ],
+     "rc": 0
+    }
+   },
+   "links": [
+    {
+     "addresses": [
+      {
+       "address": "127.0.0.1/8",
+       "family": "inet",
+       "scope": "host"
+      },
+      {
+       "address": "::1/128",
+       "family": "inet6",
+       "scope": "host"
+      }
+     ],
+     "flags": [
+      "LOOPBACK",
+      "UP",
+      "LOWER_UP"
+     ],
+     "index": 1,
+     "mac": "00:00:00:00:00:00",
+     "mtu": 65536,
+     "name": "lo"
+    },
+    {
+     "addresses": [
+      {
+       "address": "10.77.0.3/24",
+       "family": "inet",
+       "scope": "global"
+      },
+      {
+       "address": "fd00:77::50/64",
+       "family": "inet6",
+       "scope": "global"
+      },
+      {
+       "address": "fe80::2048:9eff:fe24:391b/64",
+       "family": "inet6",
+       "scope": "link"
+      }
+     ],
+     "flags": [
+      "BROADCAST",
+      "MULTICAST",
+      "UP",
+      "LOWER_UP",
+      "M-DOWN"
+     ],
+     "index": 2,
+     "mac": "22:48:9e:24:39:1b",
+     "mtu": 1500,
+     "name": "eth0"
+    }
+   ],
+   "lookups": {
+    "a:1bf13e3e0e08": {
+     "answers": [
+      "10.77.0.60"
+     ],
+     "in_order": [
+      "10.77.0.60"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c1": {
+     "answers": [
+      "10.77.0.2"
+     ],
+     "in_order": [
+      "10.77.0.2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c1.doze-rs-neta": {
+     "answers": [
+      "10.77.0.2"
+     ],
+     "in_order": [
+      "10.77.0.2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c2": {
+     "answers": [
+      "10.77.0.3"
+     ],
+     "in_order": [
+      "10.77.0.3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c2.doze-rs-neta": {
+     "answers": [
+      "10.77.0.3"
+     ],
+     "in_order": [
+      "10.77.0.3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c3": {
+     "answers": [
+      "10.77.0.60"
+     ],
+     "in_order": [
+      "10.77.0.60"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c3.doze-rs-neta": {
+     "answers": [
+      "10.77.0.60"
+     ],
+     "in_order": [
+      "10.77.0.60"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NXDOMAIN"
+    },
+    "a:fac0940ace05": {
+     "answers": [
+      "10.77.0.3"
+     ],
+     "in_order": [
+      "10.77.0.3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:fbfb943cbc64": {
+     "answers": [
+      "10.77.0.2"
+     ],
+     "in_order": [
+      "10.77.0.2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:localhost": {
+     "answers": [
+      "127.0.0.1"
+     ],
+     "in_order": [
+      "127.0.0.1"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:1bf13e3e0e08": {
+     "answers": [
+      "fd00:77::3"
+     ],
+     "in_order": [
+      "fd00:77::3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1": {
+     "answers": [
+      "fd00:77::2"
+     ],
+     "in_order": [
+      "fd00:77::2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1.doze-rs-neta": {
+     "answers": [
+      "fd00:77::2"
+     ],
+     "in_order": [
+      "fd00:77::2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2": {
+     "answers": [
+      "fd00:77::50"
+     ],
+     "in_order": [
+      "fd00:77::50"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2.doze-rs-neta": {
+     "answers": [
+      "fd00:77::50"
+     ],
+     "in_order": [
+      "fd00:77::50"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3": {
+     "answers": [
+      "fd00:77::3"
+     ],
+     "in_order": [
+      "fd00:77::3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3.doze-rs-neta": {
+     "answers": [
+      "fd00:77::3"
+     ],
+     "in_order": [
+      "fd00:77::3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:fac0940ace05": {
+     "answers": [
+      "fd00:77::50"
+     ],
+     "in_order": [
+      "fd00:77::50"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:fbfb943cbc64": {
+     "answers": [
+      "fd00:77::2"
+     ],
+     "in_order": [
+      "fd00:77::2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:localhost": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.1": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.2": {
+     "answers": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.3": {
+     "answers": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.60": {
+     "answers": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:fd00:77::2": {
+     "answers": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:fd00:77::3": {
+     "answers": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:fd00:77::50": {
+     "answers": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    }
+   },
+   "names": [
+    "fac0940ace05",
+    "fac0940ace05"
+   ],
+   "reach": {
+    "doze-rs-c1/doze-rs-neta/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c1/doze-rs-neta/v6": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c3/doze-rs-neta/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c3/doze-rs-neta/v6": {
+     "ping": true,
+     "tcp": true
+    },
+    "engine-host": {
+     "ping": true
+    },
+    "gateway/doze-rs-neta": {
+     "ping": true
+    }
+   },
+   "routes": [
+    "default via 10.77.0.1 dev eth0",
+    "10.77.0.0/24 dev eth0 scope link  src 10.77.0.3"
+   ],
+   "routes6": [
+    "fd00:77::/64 dev eth0  metric 256",
+    "fe80::/64 dev eth0  metric 256",
+    "default via fd00:77::1 dev eth0  metric 1024",
+    "multicast ff00::/8 dev eth0  metric 256"
+   ],
+   "sysctls": {
+    "net.ipv4.conf.all.rp_filter": "2",
+    "net.ipv4.conf.eth0.accept_local": "0",
+    "net.ipv4.ip_forward": "1",
+    "net.ipv4.ip_unprivileged_port_start": "0",
+    "net.ipv4.ping_group_range": "0\t2147483647",
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.eth0.disable_ipv6": "0",
+    "net.ipv6.conf.lo.disable_ipv6": "0"
+   }
+  },
+  "doze-rs-c3": {
+   "etc_hostname": "1bf13e3e0e08\n",
+   "etc_hosts": "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::\tip6-localnet\nff00::\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n10.77.0.60\t1bf13e3e0e08\nfd00:77::3\t1bf13e3e0e08\n",
+   "etc_resolv_conf": "# Generated by Docker Engine.\n# This file can be edited; Docker Engine will not make further changes once it\n# has been modified.\n\nnameserver 127.0.0.11\noptions ndots:0\n\n# Based on host file: '/etc/resolv.conf' (internal resolver)\n# ExtServers: [host(192.168.5.1)]\n# Overrides: []\n# Option ndots from: internal\n",
+   "getent": {
+    "1bf13e3e0e08": {
+     "addresses": [
+      "fd00:77::3"
+     ],
+     "names": [
+      "1bf13e3e0e08"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c1": {
+     "addresses": [
+      "fd00:77::2"
+     ],
+     "names": [
+      "doze-rs-c1"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c1.doze-rs-neta": {
+     "addresses": [
+      "fd00:77::2"
+     ],
+     "names": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c2": {
+     "addresses": [
+      "fd00:77::50"
+     ],
+     "names": [
+      "doze-rs-c2"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c2.doze-rs-neta": {
+     "addresses": [
+      "fd00:77::50"
+     ],
+     "names": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c3": {
+     "addresses": [
+      "fd00:77::3"
+     ],
+     "names": [
+      "doze-rs-c3"
+     ],
+     "rc": 0
+    },
+    "doze-rs-c3.doze-rs-neta": {
+     "addresses": [
+      "fd00:77::3"
+     ],
+     "names": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "rc": 0
+    },
+    "doze-rs-nope": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "fac0940ace05": {
+     "addresses": [
+      "fd00:77::50"
+     ],
+     "names": [
+      "fac0940ace05"
+     ],
+     "rc": 0
+    },
+    "fbfb943cbc64": {
+     "addresses": [
+      "fd00:77::2"
+     ],
+     "names": [
+      "fbfb943cbc64"
+     ],
+     "rc": 0
+    },
+    "localhost": {
+     "addresses": [
+      "::1"
+     ],
+     "names": [
+      "localhost"
+     ],
+     "rc": 0
+    }
+   },
+   "links": [
+    {
+     "addresses": [
+      {
+       "address": "127.0.0.1/8",
+       "family": "inet",
+       "scope": "host"
+      },
+      {
+       "address": "::1/128",
+       "family": "inet6",
+       "scope": "host"
+      }
+     ],
+     "flags": [
+      "LOOPBACK",
+      "UP",
+      "LOWER_UP"
+     ],
+     "index": 1,
+     "mac": "00:00:00:00:00:00",
+     "mtu": 65536,
+     "name": "lo"
+    },
+    {
+     "addresses": [
+      {
+       "address": "10.77.0.60/24",
+       "family": "inet",
+       "scope": "global"
+      },
+      {
+       "address": "fd00:77::3/64",
+       "family": "inet6",
+       "scope": "global"
+      },
+      {
+       "address": "fe80::fcc2:bdff:feb6:6349/64",
+       "family": "inet6",
+       "scope": "link"
+      }
+     ],
+     "flags": [
+      "BROADCAST",
+      "MULTICAST",
+      "UP",
+      "LOWER_UP",
+      "M-DOWN"
+     ],
+     "index": 2,
+     "mac": "fe:c2:bd:b6:63:49",
+     "mtu": 1500,
+     "name": "eth0"
+    }
+   ],
+   "lookups": {
+    "a:1bf13e3e0e08": {
+     "answers": [
+      "10.77.0.60"
+     ],
+     "in_order": [
+      "10.77.0.60"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c1": {
+     "answers": [
+      "10.77.0.2"
+     ],
+     "in_order": [
+      "10.77.0.2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c1.doze-rs-neta": {
+     "answers": [
+      "10.77.0.2"
+     ],
+     "in_order": [
+      "10.77.0.2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c2": {
+     "answers": [
+      "10.77.0.3"
+     ],
+     "in_order": [
+      "10.77.0.3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c2.doze-rs-neta": {
+     "answers": [
+      "10.77.0.3"
+     ],
+     "in_order": [
+      "10.77.0.3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c3": {
+     "answers": [
+      "10.77.0.60"
+     ],
+     "in_order": [
+      "10.77.0.60"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-c3.doze-rs-neta": {
+     "answers": [
+      "10.77.0.60"
+     ],
+     "in_order": [
+      "10.77.0.60"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NXDOMAIN"
+    },
+    "a:fac0940ace05": {
+     "answers": [
+      "10.77.0.3"
+     ],
+     "in_order": [
+      "10.77.0.3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:fbfb943cbc64": {
+     "answers": [
+      "10.77.0.2"
+     ],
+     "in_order": [
+      "10.77.0.2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "a:localhost": {
+     "answers": [
+      "127.0.0.1"
+     ],
+     "in_order": [
+      "127.0.0.1"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:1bf13e3e0e08": {
+     "answers": [
+      "fd00:77::3"
+     ],
+     "in_order": [
+      "fd00:77::3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1": {
+     "answers": [
+      "fd00:77::2"
+     ],
+     "in_order": [
+      "fd00:77::2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1.doze-rs-neta": {
+     "answers": [
+      "fd00:77::2"
+     ],
+     "in_order": [
+      "fd00:77::2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2": {
+     "answers": [
+      "fd00:77::50"
+     ],
+     "in_order": [
+      "fd00:77::50"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2.doze-rs-neta": {
+     "answers": [
+      "fd00:77::50"
+     ],
+     "in_order": [
+      "fd00:77::50"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3": {
+     "answers": [
+      "fd00:77::3"
+     ],
+     "in_order": [
+      "fd00:77::3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3.doze-rs-neta": {
+     "answers": [
+      "fd00:77::3"
+     ],
+     "in_order": [
+      "fd00:77::3"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:fac0940ace05": {
+     "answers": [
+      "fd00:77::50"
+     ],
+     "in_order": [
+      "fd00:77::50"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:fbfb943cbc64": {
+     "answers": [
+      "fd00:77::2"
+     ],
+     "in_order": [
+      "fd00:77::2"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "aaaa:localhost": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.1": {
+     "answers": [],
+     "in_order": [],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.2": {
+     "answers": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.3": {
+     "answers": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:10.77.0.60": {
+     "answers": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:fd00:77::2": {
+     "answers": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c1.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:fd00:77::3": {
+     "answers": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c3.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    },
+    "ptr:fd00:77::50": {
+     "answers": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "in_order": [
+      "doze-rs-c2.doze-rs-neta"
+     ],
+     "server": "127.0.0.11",
+     "status": "NOERROR"
+    }
+   },
+   "names": [
+    "1bf13e3e0e08",
+    "1bf13e3e0e08"
+   ],
+   "reach": {
+    "doze-rs-c1/doze-rs-neta/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c1/doze-rs-neta/v6": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c2/doze-rs-neta/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c2/doze-rs-neta/v6": {
+     "ping": true,
+     "tcp": true
+    },
+    "engine-host": {
+     "ping": true
+    },
+    "gateway/doze-rs-neta": {
+     "ping": true
+    }
+   },
+   "routes": [
+    "default via 10.77.0.1 dev eth0",
+    "10.77.0.0/24 dev eth0 scope link  src 10.77.0.60"
+   ],
+   "routes6": [
+    "fd00:77::/64 dev eth0  metric 256",
+    "fe80::/64 dev eth0  metric 256",
+    "default via fd00:77::1 dev eth0  metric 1024",
+    "multicast ff00::/8 dev eth0  metric 256"
+   ],
+   "sysctls": {
+    "net.ipv4.conf.all.rp_filter": "2",
+    "net.ipv4.conf.eth0.accept_local": "0",
+    "net.ipv4.ip_forward": "1",
+    "net.ipv4.ip_unprivileged_port_start": "0",
+    "net.ipv4.ping_group_range": "0\t2147483647",
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.eth0.disable_ipv6": "0",
+    "net.ipv6.conf.lo.disable_ipv6": "0"
+   }
+  }
+ },
+ "steps": [
+  {
+   "args": [
+    "--ipv6",
+    "--subnet",
+    "10.77.0.0/24",
+    "--subnet",
+    "fd00:77::/64",
+    "doze-rs-neta"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "net",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-c1",
+    "--network",
+    "doze-rs-neta"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "run",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-c2",
+    "--network",
+    "doze-rs-neta",
+    "--ip6",
+    "fd00:77::50"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "run",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-c3",
+    "--network",
+    "doze-rs-neta",
+    "--ip",
+    "10.77.0.60"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "run",
+   "warning": ""
+  }
+ ]
+}

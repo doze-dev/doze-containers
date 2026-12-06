@@ -1,0 +1,1428 @@
+{
+ "before": {
+  "networks": [
+   {
+    "Containers": [
+     {
+      "IPv4Address": "172.17.0.2/16",
+      "IPv6Address": "",
+      "Name": "doze-ext4-dev"
+     }
+    ],
+    "IPAM": [
+     {
+      "Gateway": "172.17.0.1",
+      "Subnet": "172.17.0.0/16"
+     }
+    ],
+    "Name": "bridge"
+   },
+   {
+    "Containers": [],
+    "IPAM": [
+     {
+      "Gateway": "172.18.0.1",
+      "Subnet": "172.18.0.0/16"
+     }
+    ],
+    "Name": "regdiff-net"
+   }
+  ]
+ },
+ "bridge": {
+  "Attachable": false,
+  "Containers": [
+   {
+    "IPv4Address": "172.17.0.2/16",
+    "IPv6Address": "",
+    "Name": "doze-ext4-dev"
+   },
+   {
+    "IPv4Address": "172.17.0.3/16",
+    "IPv6Address": "",
+    "Name": "doze-rs-c1"
+   },
+   {
+    "IPv4Address": "172.17.0.4/16",
+    "IPv6Address": "",
+    "Name": "doze-rs-c2"
+   },
+   {
+    "IPv4Address": "172.17.0.5/16",
+    "IPv6Address": "",
+    "Name": "doze-rs-c3"
+   }
+  ],
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": [
+   {
+    "Gateway": "172.17.0.1",
+    "Subnet": "172.17.0.0/16"
+   }
+  ],
+  "Id": "0265085d936189f8e1586551122236e7c25454844b94bb66cc8ad7a622362cc4",
+  "Internal": false,
+  "Labels": {},
+  "Name": "bridge",
+  "Options": {
+   "com.docker.network.bridge.default_bridge": "true",
+   "com.docker.network.bridge.enable_icc": "true",
+   "com.docker.network.bridge.enable_ip_masquerade": "true",
+   "com.docker.network.bridge.host_binding_ipv4": "0.0.0.0",
+   "com.docker.network.bridge.name": "docker0",
+   "com.docker.network.driver.mtu": "1500"
+  }
+ },
+ "containers": {
+  "doze-rs-c1": {
+   "Dns": null,
+   "Domainname": "",
+   "ExtraHosts": null,
+   "Hostname": "06de1b74241d",
+   "Id": "06de1b74241dd1b1f93763548b22e5919a18d31af9560e6f0dd9891efce78cbd",
+   "Links": null,
+   "Name": "doze-rs-c1",
+   "NetworkMode": "bridge",
+   "Networks": {
+    "bridge": {
+     "Aliases": null,
+     "DNSNames": null,
+     "Gateway": "172.17.0.1",
+     "GlobalIPv6Address": "",
+     "GlobalIPv6PrefixLen": 0,
+     "GwPriority": 0,
+     "IPAMConfig": null,
+     "IPAddress": "172.17.0.3",
+     "IPPrefixLen": 16,
+     "IPv6Gateway": "",
+     "Links": null,
+     "MacAddress": "fa:7a:f9:6b:75:14"
+    }
+   },
+   "PortBindings": {
+    "8080/tcp": [
+     {
+      "HostIp": "",
+      "HostPort": "38090-38092"
+     }
+    ]
+   },
+   "Ports": {
+    "8080/tcp": [
+     {
+      "HostIp": "0.0.0.0",
+      "HostPort": "38090"
+     },
+     {
+      "HostIp": "::",
+      "HostPort": "38090"
+     }
+    ]
+   },
+   "Running": true
+  },
+  "doze-rs-c2": {
+   "Dns": null,
+   "Domainname": "",
+   "ExtraHosts": null,
+   "Hostname": "1fb4347f167c",
+   "Id": "1fb4347f167caf59b53b287a8b788bb38df0e1acf393e084d6f518c0071f0fd5",
+   "Links": null,
+   "Name": "doze-rs-c2",
+   "NetworkMode": "bridge",
+   "Networks": {
+    "bridge": {
+     "Aliases": null,
+     "DNSNames": null,
+     "Gateway": "172.17.0.1",
+     "GlobalIPv6Address": "",
+     "GlobalIPv6PrefixLen": 0,
+     "GwPriority": 0,
+     "IPAMConfig": null,
+     "IPAddress": "172.17.0.4",
+     "IPPrefixLen": 16,
+     "IPv6Gateway": "",
+     "Links": null,
+     "MacAddress": "0a:2d:e6:ee:8d:ec"
+    }
+   },
+   "PortBindings": {
+    "8080/tcp": [
+     {
+      "HostIp": "",
+      "HostPort": "38090-38092"
+     }
+    ]
+   },
+   "Ports": {
+    "8080/tcp": [
+     {
+      "HostIp": "0.0.0.0",
+      "HostPort": "38091"
+     },
+     {
+      "HostIp": "::",
+      "HostPort": "38091"
+     }
+    ]
+   },
+   "Running": true
+  },
+  "doze-rs-c3": {
+   "Dns": null,
+   "Domainname": "",
+   "ExtraHosts": null,
+   "Hostname": "3a8e4681bc68",
+   "Id": "3a8e4681bc686a2c3410bc5c31d76cb7e0d4b5aaeb03d4646aaff1b5299c1dfe",
+   "Links": null,
+   "Name": "doze-rs-c3",
+   "NetworkMode": "bridge",
+   "Networks": {
+    "bridge": {
+     "Aliases": null,
+     "DNSNames": null,
+     "Gateway": "172.17.0.1",
+     "GlobalIPv6Address": "",
+     "GlobalIPv6PrefixLen": 0,
+     "GwPriority": 0,
+     "IPAMConfig": null,
+     "IPAddress": "172.17.0.5",
+     "IPPrefixLen": 16,
+     "IPv6Gateway": "",
+     "Links": null,
+     "MacAddress": "36:a0:92:ad:48:ec"
+    }
+   },
+   "PortBindings": {
+    "8080/tcp": [
+     {
+      "HostIp": "",
+      "HostPort": "38090-38092"
+     }
+    ]
+   },
+   "Ports": {
+    "8080/tcp": [
+     {
+      "HostIp": "0.0.0.0",
+      "HostPort": "38092"
+     },
+     {
+      "HostIp": "::",
+      "HostPort": "38092"
+     }
+    ]
+   },
+   "Running": true
+  },
+  "doze-rs-c4": {
+   "Dns": null,
+   "Domainname": "",
+   "ExtraHosts": null,
+   "Hostname": "c2a727cabecd",
+   "Id": "c2a727cabecd609ba50b9205ef49ebb592a4f78176255c74402b0ae27d09b969",
+   "Links": null,
+   "Name": "doze-rs-c4",
+   "NetworkMode": "bridge",
+   "Networks": {},
+   "PortBindings": {
+    "8080/tcp": [
+     {
+      "HostIp": "",
+      "HostPort": "38090-38092"
+     }
+    ]
+   },
+   "Ports": {},
+   "Running": false
+  }
+ },
+ "from_engine_host": {
+  "doze-rs-c1/bridge/v4": {
+   "ping": true,
+   "tcp": true
+  },
+  "doze-rs-c2/bridge/v4": {
+   "ping": true,
+   "tcp": true
+  },
+  "doze-rs-c3/bridge/v4": {
+   "ping": true,
+   "tcp": true
+  },
+  "published-on-loopback/doze-rs-c1:8080": {
+   "ping": true,
+   "tcp": true
+  },
+  "published-on-loopback/doze-rs-c2:8080": {
+   "ping": true,
+   "tcp": true
+  },
+  "published-on-loopback/doze-rs-c3:8080": {
+   "ping": true,
+   "tcp": true
+  }
+ },
+ "name": "ports-host-range",
+ "networks": {},
+ "probes": {
+  "doze-rs-c1": {
+   "etc_hostname": "06de1b74241d\n",
+   "etc_hosts": "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::\tip6-localnet\nff00::\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n172.17.0.3\t06de1b74241d\n",
+   "etc_resolv_conf": "# Generated by Docker Engine.\n# This file can be edited; Docker Engine will not make further changes once it\n# has been modified.\n\nnameserver 192.168.5.1\n\n# Based on host file: '/etc/resolv.conf' (legacy)\n# Overrides: []\n",
+   "getent": {
+    "06de1b74241d": {
+     "addresses": [
+      "172.17.0.3"
+     ],
+     "names": [
+      "06de1b74241d"
+     ],
+     "rc": 0
+    },
+    "1fb4347f167c": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "3a8e4681bc68": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "c2a727cabecd": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c1": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c1.bridge": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c2": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c2.bridge": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c3": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c3.bridge": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c4": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-nope": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "localhost": {
+     "addresses": [
+      "::1"
+     ],
+     "names": [
+      "localhost"
+     ],
+     "rc": 0
+    }
+   },
+   "links": [
+    {
+     "addresses": [
+      {
+       "address": "127.0.0.1/8",
+       "family": "inet",
+       "scope": "host"
+      },
+      {
+       "address": "::1/128",
+       "family": "inet6",
+       "scope": "host"
+      }
+     ],
+     "flags": [
+      "LOOPBACK",
+      "UP",
+      "LOWER_UP"
+     ],
+     "index": 1,
+     "mac": "00:00:00:00:00:00",
+     "mtu": 65536,
+     "name": "lo"
+    },
+    {
+     "addresses": [
+      {
+       "address": "172.17.0.3/16",
+       "family": "inet",
+       "scope": "global"
+      }
+     ],
+     "flags": [
+      "BROADCAST",
+      "MULTICAST",
+      "UP",
+      "LOWER_UP",
+      "M-DOWN"
+     ],
+     "index": 2,
+     "mac": "fa:7a:f9:6b:75:14",
+     "mtu": 1500,
+     "name": "eth0"
+    }
+   ],
+   "lookups": {
+    "a:06de1b74241d": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:1fb4347f167c": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:3a8e4681bc68": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:c2a727cabecd": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c1": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c1.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c2": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c2.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c3": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c3.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c4": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:localhost": {
+     "answers": [
+      "127.0.0.1"
+     ],
+     "in_order": [
+      "127.0.0.1"
+     ],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:06de1b74241d": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:1fb4347f167c": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:3a8e4681bc68": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:c2a727cabecd": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c4": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:localhost": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.1": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.3": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.4": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.5": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    }
+   },
+   "names": [
+    "06de1b74241d",
+    "06de1b74241d"
+   ],
+   "reach": {
+    "doze-rs-c2/bridge/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c3/bridge/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "engine-host": {
+     "ping": true
+    },
+    "gateway/bridge": {
+     "ping": true
+    },
+    "published-via-engine-host/doze-rs-c1:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-engine-host/doze-rs-c2:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-engine-host/doze-rs-c3:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-own-gateway/bridge/doze-rs-c1:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-own-gateway/bridge/doze-rs-c2:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-own-gateway/bridge/doze-rs-c3:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    }
+   },
+   "routes": [
+    "default via 172.17.0.1 dev eth0",
+    "172.17.0.0/16 dev eth0 scope link  src 172.17.0.3"
+   ],
+   "routes6": [],
+   "sysctls": {
+    "net.ipv4.conf.all.rp_filter": "2",
+    "net.ipv4.conf.eth0.accept_local": "0",
+    "net.ipv4.ip_forward": "1",
+    "net.ipv4.ip_unprivileged_port_start": "0",
+    "net.ipv4.ping_group_range": "0\t2147483647",
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.eth0.disable_ipv6": "1",
+    "net.ipv6.conf.lo.disable_ipv6": "0"
+   }
+  },
+  "doze-rs-c2": {
+   "etc_hostname": "1fb4347f167c\n",
+   "etc_hosts": "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::\tip6-localnet\nff00::\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n172.17.0.4\t1fb4347f167c\n",
+   "etc_resolv_conf": "# Generated by Docker Engine.\n# This file can be edited; Docker Engine will not make further changes once it\n# has been modified.\n\nnameserver 192.168.5.1\n\n# Based on host file: '/etc/resolv.conf' (legacy)\n# Overrides: []\n",
+   "getent": {
+    "06de1b74241d": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "1fb4347f167c": {
+     "addresses": [
+      "172.17.0.4"
+     ],
+     "names": [
+      "1fb4347f167c"
+     ],
+     "rc": 0
+    },
+    "3a8e4681bc68": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "c2a727cabecd": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c1": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c1.bridge": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c2": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c2.bridge": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c3": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c3.bridge": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c4": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-nope": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "localhost": {
+     "addresses": [
+      "::1"
+     ],
+     "names": [
+      "localhost"
+     ],
+     "rc": 0
+    }
+   },
+   "links": [
+    {
+     "addresses": [
+      {
+       "address": "127.0.0.1/8",
+       "family": "inet",
+       "scope": "host"
+      },
+      {
+       "address": "::1/128",
+       "family": "inet6",
+       "scope": "host"
+      }
+     ],
+     "flags": [
+      "LOOPBACK",
+      "UP",
+      "LOWER_UP"
+     ],
+     "index": 1,
+     "mac": "00:00:00:00:00:00",
+     "mtu": 65536,
+     "name": "lo"
+    },
+    {
+     "addresses": [
+      {
+       "address": "172.17.0.4/16",
+       "family": "inet",
+       "scope": "global"
+      }
+     ],
+     "flags": [
+      "BROADCAST",
+      "MULTICAST",
+      "UP",
+      "LOWER_UP",
+      "M-DOWN"
+     ],
+     "index": 2,
+     "mac": "0a:2d:e6:ee:8d:ec",
+     "mtu": 1500,
+     "name": "eth0"
+    }
+   ],
+   "lookups": {
+    "a:06de1b74241d": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:1fb4347f167c": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:3a8e4681bc68": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:c2a727cabecd": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c1": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c1.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c2": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c2.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c3": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c3.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c4": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:localhost": {
+     "answers": [
+      "127.0.0.1"
+     ],
+     "in_order": [
+      "127.0.0.1"
+     ],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:06de1b74241d": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:1fb4347f167c": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:3a8e4681bc68": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:c2a727cabecd": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c4": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:localhost": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.1": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.3": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.4": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.5": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    }
+   },
+   "names": [
+    "1fb4347f167c",
+    "1fb4347f167c"
+   ],
+   "reach": {
+    "doze-rs-c1/bridge/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c3/bridge/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "engine-host": {
+     "ping": true
+    },
+    "gateway/bridge": {
+     "ping": true
+    },
+    "published-via-engine-host/doze-rs-c1:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-engine-host/doze-rs-c2:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-engine-host/doze-rs-c3:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-own-gateway/bridge/doze-rs-c1:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-own-gateway/bridge/doze-rs-c2:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-own-gateway/bridge/doze-rs-c3:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    }
+   },
+   "routes": [
+    "default via 172.17.0.1 dev eth0",
+    "172.17.0.0/16 dev eth0 scope link  src 172.17.0.4"
+   ],
+   "routes6": [],
+   "sysctls": {
+    "net.ipv4.conf.all.rp_filter": "2",
+    "net.ipv4.conf.eth0.accept_local": "0",
+    "net.ipv4.ip_forward": "1",
+    "net.ipv4.ip_unprivileged_port_start": "0",
+    "net.ipv4.ping_group_range": "0\t2147483647",
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.eth0.disable_ipv6": "1",
+    "net.ipv6.conf.lo.disable_ipv6": "0"
+   }
+  },
+  "doze-rs-c3": {
+   "etc_hostname": "3a8e4681bc68\n",
+   "etc_hosts": "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::\tip6-localnet\nff00::\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n172.17.0.5\t3a8e4681bc68\n",
+   "etc_resolv_conf": "# Generated by Docker Engine.\n# This file can be edited; Docker Engine will not make further changes once it\n# has been modified.\n\nnameserver 192.168.5.1\n\n# Based on host file: '/etc/resolv.conf' (legacy)\n# Overrides: []\n",
+   "getent": {
+    "06de1b74241d": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "1fb4347f167c": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "3a8e4681bc68": {
+     "addresses": [
+      "172.17.0.5"
+     ],
+     "names": [
+      "3a8e4681bc68"
+     ],
+     "rc": 0
+    },
+    "c2a727cabecd": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c1": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c1.bridge": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c2": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c2.bridge": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c3": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c3.bridge": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-c4": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "doze-rs-nope": {
+     "addresses": [],
+     "names": [],
+     "rc": 2
+    },
+    "localhost": {
+     "addresses": [
+      "::1"
+     ],
+     "names": [
+      "localhost"
+     ],
+     "rc": 0
+    }
+   },
+   "links": [
+    {
+     "addresses": [
+      {
+       "address": "127.0.0.1/8",
+       "family": "inet",
+       "scope": "host"
+      },
+      {
+       "address": "::1/128",
+       "family": "inet6",
+       "scope": "host"
+      }
+     ],
+     "flags": [
+      "LOOPBACK",
+      "UP",
+      "LOWER_UP"
+     ],
+     "index": 1,
+     "mac": "00:00:00:00:00:00",
+     "mtu": 65536,
+     "name": "lo"
+    },
+    {
+     "addresses": [
+      {
+       "address": "172.17.0.5/16",
+       "family": "inet",
+       "scope": "global"
+      }
+     ],
+     "flags": [
+      "BROADCAST",
+      "MULTICAST",
+      "UP",
+      "LOWER_UP",
+      "M-DOWN"
+     ],
+     "index": 2,
+     "mac": "36:a0:92:ad:48:ec",
+     "mtu": 1500,
+     "name": "eth0"
+    }
+   ],
+   "lookups": {
+    "a:06de1b74241d": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:1fb4347f167c": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:3a8e4681bc68": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:c2a727cabecd": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c1": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c1.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c2": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c2.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c3": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c3.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-c4": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NXDOMAIN"
+    },
+    "a:localhost": {
+     "answers": [
+      "127.0.0.1"
+     ],
+     "in_order": [
+      "127.0.0.1"
+     ],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:06de1b74241d": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:1fb4347f167c": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:3a8e4681bc68": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:c2a727cabecd": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c1.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c2.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c3.bridge": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-c4": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:doze-rs-nope": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "aaaa:localhost": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.1": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.3": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.4": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    },
+    "ptr:172.17.0.5": {
+     "answers": [],
+     "in_order": [],
+     "server": "192.168.5.1",
+     "status": "NOERROR"
+    }
+   },
+   "names": [
+    "3a8e4681bc68",
+    "3a8e4681bc68"
+   ],
+   "reach": {
+    "doze-rs-c1/bridge/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "doze-rs-c2/bridge/v4": {
+     "ping": true,
+     "tcp": true
+    },
+    "engine-host": {
+     "ping": true
+    },
+    "gateway/bridge": {
+     "ping": true
+    },
+    "published-via-engine-host/doze-rs-c1:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-engine-host/doze-rs-c2:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-engine-host/doze-rs-c3:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-own-gateway/bridge/doze-rs-c1:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-own-gateway/bridge/doze-rs-c2:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    },
+    "published-via-own-gateway/bridge/doze-rs-c3:8080/tcp": {
+     "ping": true,
+     "tcp": true
+    }
+   },
+   "routes": [
+    "default via 172.17.0.1 dev eth0",
+    "172.17.0.0/16 dev eth0 scope link  src 172.17.0.5"
+   ],
+   "routes6": [],
+   "sysctls": {
+    "net.ipv4.conf.all.rp_filter": "2",
+    "net.ipv4.conf.eth0.accept_local": "0",
+    "net.ipv4.ip_forward": "1",
+    "net.ipv4.ip_unprivileged_port_start": "0",
+    "net.ipv4.ping_group_range": "0\t2147483647",
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.eth0.disable_ipv6": "1",
+    "net.ipv6.conf.lo.disable_ipv6": "0"
+   }
+  }
+ },
+ "steps": [
+  {
+   "args": [
+    "doze-rs-c1",
+    "-p",
+    "38090-38092:8080"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "run",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-c2",
+    "-p",
+    "38090-38092:8080"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "run",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-c3",
+    "-p",
+    "38090-38092:8080"
+   ],
+   "error": "",
+   "exit_code": 0,
+   "kind": "run",
+   "warning": ""
+  },
+  {
+   "args": [
+    "doze-rs-c4",
+    "-p",
+    "38090-38092:8080"
+   ],
+   "error": "docker: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint doze-rs-c4 (551788fab6a9f2220c969ad3d66a8127da1b34570c06eaece5668efc99ff8d0c): all ports are allocated",
+   "exit_code": 125,
+   "kind": "run",
+   "warning": ""
+  }
+ ]
+}

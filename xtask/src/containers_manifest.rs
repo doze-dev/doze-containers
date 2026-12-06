@@ -74,9 +74,10 @@ impl Manifest {
     }
 }
 
-/// What a written `manifest.json` says, read back by `cargo xtask app-bundle` to check a set before packaging it.
-/// xtask has no JSON parser, so this reads only the shape [`Manifest::json`] writes (one file per line), and refuses
-/// anything else: a manifest from somewhere other than this task is not one to package.
+/// What a written `manifest.json` says, read back. doze's `cargo xtask app-bundle` (doze-dev/doze) reads the engine's
+/// manifest with its own copy of this before bundling a release; here it is the tests' round trip, which holds
+/// [`Manifest::json`] to the shape that reader takes (one file per line; anything else is refused).
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Written {
     pub(crate) engine: String,
@@ -86,6 +87,7 @@ pub(crate) struct Written {
     pub(crate) files: Vec<(String, u64, String)>,
 }
 
+#[cfg(test)]
 impl Written {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let value = |key: &str| {
@@ -134,6 +136,7 @@ impl Written {
 }
 
 /// `"name": {"bytes": N, "sha256": "hex"}`, with or without its comma.
+#[cfg(test)]
 fn file_line(line: &str) -> Option<(String, u64, String)> {
     let line = line.strip_suffix(',').unwrap_or(line);
     let (name, rest) = line.strip_prefix('"')?.split_once("\": {\"bytes\": ")?;
