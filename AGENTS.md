@@ -36,7 +36,7 @@ engine has a release of its own (below).
 | `.githooks` | the opt-in hooks and their test |
 | `spikes/e0-containers` | the measurements behind the design; `guest-boot/test-linux.sh` runs doze-guest's root tests |
 | `docs/port/containers` | plan, status, decisions, packaging |
-| `packaging` | what the release workflow runs: `release/` (the version check, a set against its manifest, the macOS tarball), `linux/` (the deb and rpm, their scripts, the smoke test), `darwin/` (the tarball's README, the smoke test). No job of ci.yml runs them |
+| `packaging` | what the release workflow runs: `release/` (the version check, a set against its manifest, the macOS tarball), `linux/` (the deb and rpm, their scripts, the smoke test), `darwin/` (the tarball's README, the smoke test), `homebrew/` (the formula's template, its renderer and smoke test). No job of ci.yml runs them |
 
 Each crate has a `NOTES.md`; the engine's design as built is `crates/doze-containers/ARCHITECTURE.md`.
 
@@ -108,7 +108,8 @@ request's or an agent's.**
   on main, and refuses a set built from a tree with uncommitted changes.
 - A dry run publishes nothing: the label `engine-release-dry-run` on a pull request (after a new push, take it off and
   put it back), or `gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true`. A change to the
-  workflow or to `packaging/` needs one: ci.yml runs none of it.
+  workflow or to `packaging/` needs one: ci.yml runs none of it. ci.yml answers any label but `ci` with a red
+  `all-green` (it must: that check is required), so put `ci` back after the dry-run label, not before.
 - Nothing is published unless the smoke jobs pass: on Linux the deb is installed and a container runs through the
   engine's socket; on macOS the tarball is checked and its daemon answers, but **no VM boots there** (GitHub's runners
   cannot), so a container on macOS is checked on a real Mac.

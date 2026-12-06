@@ -17,10 +17,11 @@
 #                  manifest.json (the programs signed ad hoc, doze-vmm with its virtualization entitlement)
 #   Linux x86_64   doze-containers-<v>-linux-x86_64.tar.gz, doze-containers_<v>_amd64.deb, doze-containers-<v>-1.x86_64.rpm
 #   Linux arm64    doze-containers-<v>-linux-arm64.tar.gz, doze-containers_<v>_arm64.deb, doze-containers-<v>-1.aarch64.rpm
-#   and SHA256SUMS over all of them.
+#   and doze-containers.rb, the Homebrew formula for the macOS tarball (a release asset; pushed to no tap), and
+#   SHA256SUMS over all of them.
 #
 # The product's command, `dzc`, is not built here yet: its code arrives with an SDK tag. The places that will take it
-# are marked `dzc:` below; every package already installs it when a tarball carries `bin/dzc`.
+# are marked `dzc:` below; the formula, the deb and the rpm already install it when a tarball carries `bin/dzc`.
 #
 # Signing: ad hoc. A Developer ID signature and notarisation need the owner's certificate as secrets and a keychain
 # step before `containers-assets` (which signs with `DOZE_SIGN_ID` when it is set); none of that is here.
@@ -222,6 +223,23 @@ jobs:
         run: |
           sh packaging/linux/doze-containers-pkg.sh "dist/doze-containers-$VERSION-linux-${{ matrix.name }}.tar.gz" "$VERSION" "${{ matrix.deb }}" dist
           ls -l dist
+          if dpkg-deb --contents "dist/doze-containers_${VERSION}_${{ matrix.deb }}.deb" | grep -q " \./usr/bin/dzc$"; then
+            echo "::error::the package has /usr/bin/dzc, and the tarball carries no bin/dzc"; exit 1
+          fi
+      # The same script on a copy of the tarball with a stand-in bin/dzc (the engine's test client, so that it is a
+      # program of this machine): the packages must then carry /usr/bin/dzc. These packages are thrown away.
+      - name: With a bin/dzc in the tarball, the package carries /usr/bin/dzc (the deb is looked into)
+        run: |
+          with="$RUNNER_TEMP/with"
+          mkdir -p "$with/unpacked" "$with/pkg"
+          tar -xzf "dist/doze-containers-$VERSION-linux-${{ matrix.name }}.tar.gz" -C "$with/unpacked"
+          mkdir -p "$with/unpacked/doze-containers/bin"
+          cp "$with/unpacked/doze-containers/dzc" "$with/unpacked/doze-containers/bin/dzc"
+          tar -C "$with/unpacked" -czf "$with/engine.tar.gz" doze-containers
+          sh packaging/linux/doze-containers-pkg.sh "$with/engine.tar.gz" "$VERSION" "${{ matrix.deb }}" "$with/pkg"
+          dpkg-deb --contents "$with/pkg/doze-containers_${VERSION}_${{ matrix.deb }}.deb" | tee "$with/deb.list"
+          grep -q "^-rwxr-xr-x .* \./usr/bin/dzc$" "$with/deb.list" || { echo "::error::the deb does not carry /usr/bin/dzc (0755)"; exit 1; }
+          grep -q " \./usr/libexec/doze-containers/dzc$" "$with/deb.list" || { echo "::error::the test client left /usr/libexec/doze-containers"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-${{ matrix.name }}
@@ -275,6 +293,10 @@ jobs:
           path: dist
       - name: The tarball's layout and manifest, the signatures, --version, and the daemon answering (no VM)
         run: sh packaging/darwin/smoke.sh "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" "$VERSION" "$GITHUB_SHA"
+      # The formula the release will carry, installed by this runner's Homebrew from that tarball: without dzc as it is
+      # today, and with a stand-in bin/dzc to see the same formula take it up (packaging/homebrew/smoke.sh).
+      - name: The Homebrew formula installs, with and without bin/dzc
+        run: sh packaging/homebrew/smoke.sh "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" "$VERSION" "$GITHUB_SHA"
 
   # Everything in one place, once every target is built and proved: the files and SHA256SUMS over them.
   assemble:
@@ -289,11 +311,18 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: dist
+      # The Homebrew formula for this release (the url of the tag's release, the tarball's sha256), as a release asset.
+      # It is pushed to no tap: none exists yet (PACKAGING.md §11, "Homebrew").
+      - name: doze-containers.rb
+        run: |
+          sh packaging/homebrew/render.sh "$VERSION" "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" dist/doze-containers.rb
+          ruby -c dist/doze-containers.rb
+          cat dist/doze-containers.rb
       - name: SHA256SUMS, and the list
         run: |
           cd dist
           want="doze-containers-$VERSION-darwin-arm64.tar.gz doze-containers-$VERSION-linux-x86_64.tar.gz doze-containers-$VERSION-linux-arm64.tar.gz
-            doze-containers_${VERSION}_amd64.deb doze-containers_${VERSION}_arm64.deb doze-containers-$VERSION-1.x86_64.rpm doze-containers-$VERSION-1.aarch64.rpm"
+            doze-containers_${VERSION}_amd64.deb doze-containers_${VERSION}_arm64.deb doze-containers-$VERSION-1.x86_64.rpm doze-containers-$VERSION-1.aarch64.rpm doze-containers.rb"
           for f in $want; do [ -f "$f" ] || { echo "::error::$f was not built"; exit 1; }; done
           sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
@@ -335,7 +364,7 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           gh release view "$tag" -R "$REPO" > /dev/null 2>&1 || \
             gh release create "$tag" -R "$REPO" --verify-tag --title "doze-containers $VERSION" \
-              --notes "doze-containers $VERSION: a Docker-compatible container engine that sleeps when nothing uses it and wakes on the first connection. This release is the engine: macOS on Apple silicon (a tarball; the programs are signed ad hoc and not notarised), Linux x86_64 and arm64 (a tarball, a deb and an rpm each). You bring your own \`docker\` command. \`SHA256SUMS\` holds the SHA-256 of each file. Commit $GITHUB_SHA."
+              --notes "doze-containers $VERSION: a Docker-compatible container engine that sleeps when nothing uses it and wakes on the first connection. This release is the engine: macOS on Apple silicon (a tarball; the programs are signed ad hoc and not notarised), Linux x86_64 and arm64 (a tarball, a deb and an rpm each); \`doze-containers.rb\` is the Homebrew formula for the macOS tarball. You bring your own \`docker\` command. \`SHA256SUMS\` holds the SHA-256 of each file. Commit $GITHUB_SHA."
           for attempt in 1 2 3; do
             gh release upload "$tag" -R "$REPO" dist/* --clobber && break
             [ "$attempt" = 3 ] && exit 1
