@@ -231,7 +231,7 @@ with Doze: only `doze-fs`. `doze-compose` has no dependent yet (it is for E4c).
 - Enforced (`xtask/weight-limits.txt`, `.github/workflows/ci.yml`): `doze` 9,000,000 B / 240 pkgs (`weight-doze`);
   doze-app `release-app` 17,806,000 B / 660 pkgs under a 20 MB ceiling (macOS job); doze-aws 20 MB / 310 / 16 MB idle;
   doze-kafka lines. Rules: every rise needs a written reason (`docs/port/weight.md`); `xtask lint-size` (450-line
-  files); `xtask fuzz-check` (a target per `// fuzz:parser`). `docs/port/weight.md` ~l.1614-1640: the app already
+  files); `xtask fuzz-check` (a target per `// fuzz:parser`). doze-dev/doze's `docs/port/weight.md`, "The app's size profile": the app already
   carries the stack daemon and engine; projected ~15.15 MB.
 - The containers gates (PLAN.md §4.2: daemon ≤20 MB resident and 0 idle, warm VM ≤300 MB, no wake-path retries) are
   not in CI. The engine binaries have no line in `weight-limits.txt`.
