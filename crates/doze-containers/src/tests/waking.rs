@@ -18,10 +18,11 @@ use crate::engine::{CreateSpec, Engine, Roused, Trigger, roused};
 use crate::state::{Happening, What};
 use crate::testkit::{World, config, engine as open, eventually, joined};
 
-const TRIGGERS: [Trigger; 5] = [
+const TRIGGERS: [Trigger; 6] = [
     Trigger::Connection { port: 5432 },
     Trigger::Datagram { port: 5353 },
-    Trigger::Exec,
+    Trigger::Exec { tty: false },
+    Trigger::Exec { tty: true },
     Trigger::Start,
     Trigger::Attach,
 ];
@@ -91,7 +92,7 @@ fn a_sleeper_reads_waking_while_it_is_woken_and_docker_clients_see_it_running() 
         let docker = crate::docker::state_word_for_tests(&watching.inspect(&name).unwrap());
         let _ = seen_tx.send((watching.view(&listed).phase, told, docker));
     });
-    engine.rouse(&id, Trigger::Exec).unwrap();
+    engine.rouse(&id, Trigger::Exec { tty: false }).unwrap();
     let (listed, told, docker) = seen.recv().unwrap();
     assert_eq!(listed, ContainerPhase::Waking, "list and inspect, mid-wake");
     assert_eq!(
@@ -206,7 +207,8 @@ fn every_use_in_every_phase_does_what_the_table_says() {
     }
 }
 
-/// The ways in a client has, each saying what it was: a connection names the port on this machine.
+/// The ways in a client has, each saying what it was: a connection names the port on this machine, and an exec
+/// says whether it had a terminal (a shell a person opened) or not (a command, a health check).
 #[test]
 fn a_connection_and_an_exec_each_say_what_woke_the_container() {
     let _one = PORTS
@@ -231,8 +233,27 @@ fn a_connection_and_an_exec_each_say_what_woke_the_container() {
         working_dir: None,
         tty: false,
     };
-    engine.exec_create(exec).unwrap();
+    engine.exec_create(exec.clone()).unwrap();
     assert_eq!(wakes(&live), [(Some(other), "exec".to_owned())]);
+
+    // The same exec with a terminal attached is a person's shell, and says so; with the VM asleep too, the VM's
+    // wake says the same.
+    let shell = sleeper(&engine, &world, "shell", "");
+    engine.stop_engine().unwrap();
+    let _ = wakes(&live);
+    let with_terminal = Exec {
+        container: shell.clone(),
+        tty: true,
+        ..exec
+    };
+    engine.exec_create(with_terminal).unwrap();
+    assert_eq!(
+        wakes(&live),
+        [
+            (None, format!("exec tty of {}", &shell[..12])),
+            (Some(shell), "exec tty".to_owned())
+        ]
+    );
 }
 
 /// A wake that fails: the container is asleep again (a later use tries again; nothing here does), it was told,

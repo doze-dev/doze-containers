@@ -275,7 +275,9 @@ the wake begins until its process runs the container reads `waking` in `containe
 a `container` event (Docker clients see `running` throughout); if the wake fails it reads `asleep` again, with
 another event, and nothing tries again. A wake that works is a `wake` event of its own, after the VM's if the VM
 slept too: its cause is one of `published port 5432`, `published port 5353/udp` (the port on this machine),
-`exec`, `start`, `attach`. The VM's `wake` then has the same cause with ` of <id, 12 digits>` after it.
+`exec` (a command run inside it, with no terminal: a script, a health check), `exec tty` (an exec with a terminal
+attached: a shell a person opened), `start`, `attach`. The VM's `wake` then has the same cause with
+` of <id, 12 digits>` after it.
 
 **The whole wait, then its parts** (`engine/rouse/parts.rs`). A container's wake takes `took_ms` from the use
 arriving (before its lock is waited for) to its process running: the wait the caller had. Its stages say where

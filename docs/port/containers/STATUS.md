@@ -109,7 +109,8 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
 
 - **`waking` is reported** for a sleeping container from the start of its wake to its process running, in
   `container.list`, `inspect` and as a `container` event; Docker clients see `running`. A per-container wake is a
-  `wake` event with what woke it (`published port N`, `published port N/udp`, `exec`, `start`, `attach`), its time
+  `wake` event with what woke it (`published port N`, `published port N/udp`, `exec`, `exec tty` when the exec has a terminal, `start`,
+  `attach`), its time
   and its stages. Checked with the fake agent: the wake held in the middle of the agent's `start`
   (`tests/waking.rs`), and every (phase, trigger) pair through the engine against the table in `engine/rouse.rs`.
 - **The last wake is kept** for the VM and per container, across daemons. Sent since the SDK tag
