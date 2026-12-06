@@ -121,6 +121,10 @@ suite (with `OCI_AUTOMATIC_CROSSMOUNT=0`) expects 202. Fixed: no `from`, no moun
 ## Not done
 
 - No authentication, no `WWW-Authenticate`, no `UNAUTHORIZED`/`DENIED`: the transport or the ECR face owns that.
+  For tests of a client there is a guard behind the feature `test-auth` (`src/testauth.rs`): Basic, Bearer with a
+  token endpoint (`GET` and the OAuth form, refresh tokens, tokens that expire and carry a scope), and 429 on demand.
+  No shipped program is built with it; the `serve` example is, and takes `--auth`, `--account`, `--tls`. Its tokens
+  are predictable on purpose and it checks no signature: it is not a way to protect a registry.
 - No `OCI-Chunk-Min-Length`, no `ETag`/conditional requests, no `OCI-Tag` or `?digest=` extras on a manifest `PUT`
   (later than v1.1.0), no referrers tag-schema fallback (the API itself is served), no paging of referrers.
 - No way to delete a repository, no tag immutability, no non-HTTP API for listing images: the ECR face will need them.

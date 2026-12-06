@@ -323,7 +323,9 @@ version = "0.0.0"
 dependencies = [
  "doze-fs",
  "doze-oci",
+ "doze-oci-registry",
  "proptest",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror",

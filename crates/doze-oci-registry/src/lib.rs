@@ -30,6 +30,8 @@ mod range;
 mod registry;
 mod route;
 mod session;
+#[cfg(feature = "test-auth")]
+pub mod testauth;
 mod uploads;
 
 pub use error::{Error, ErrorCode};
