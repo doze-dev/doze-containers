@@ -13,6 +13,7 @@ fn tagged(tag: &str) -> Request {
     Request {
         tags: vec![tag.into()],
         rm: true,
+        platform: super::fixture_platform(),
         ..Request::default()
     }
 }
