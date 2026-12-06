@@ -24,7 +24,7 @@ pub enum ExitsVerdict {
     Quiet,
     /// It keeps exiting: say so, or say it again with the new numbers.
     KeepsExiting {
-        /// Failed exits in the window (at most [`REMEMBERED`]).
+        /// Failed exits counted (at most 32 are remembered).
         times: u32,
         /// From the first of them to the last.
         within: Millis,
