@@ -113,9 +113,10 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
   and its stages. Checked with the fake agent: the wake held in the middle of the agent's `start`
   (`tests/waking.rs`), and every (phase, trigger) pair through the engine against the table in `engine/rouse.rs`.
 - **The last wake is kept** for the VM and per container, across daemons. Not on the wire yet: the pinned protocol
-  has no field (`EngineView.last_wake`, `ContainerView.last_wake`, `Wake.container` are asked of the SDK).
-- Not checked: a real VM (the fake agent stands in); the frozen stretch still reads `running` (it needs a phase
-  the pinned protocol does not have).
+  (`sdk-v0.3.0`) has the fields (`EngineView.last_wake`, `ContainerView.last_wake`, `Wake.container`) and the
+  engine does not fill them yet.
+- Not checked: a real VM (the fake agent stands in); the frozen stretch still reads `running` (the pinned
+  protocol has the phase, `dozing`, since `sdk-v0.3.0`; the engine does not report it yet).
 
 ## Decisions taken while building (say if any should change)
 
@@ -153,7 +154,8 @@ Taken here, for the owner to confirm:
   is taken back when it ends, and none retries anything. Checked with the fake agent and a fake registry
   (`tests/needs.rs`); the holder lookup's parsers against output recorded from macOS 27 and Ubuntu 24.04, and on
   this Mac `lsof` named the test process that held the port.
-- Not on the wire yet: the kind, the subject and the taking back (the pinned protocol's `needs-you` is a fault).
+- Not on the wire yet: the kind, the subject and the taking back (`sdk-v0.3.0` can carry them; the engine still
+  sends the fault alone).
   Not said by the engine: disk nearly full, an image that runs translated (the storyboard's "worth doing" items
   are for the client to derive from `disk.usage` and `image.list`). Not checked: a holder owned by another user.
 

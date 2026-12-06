@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use doze_containers_proto::control::{
-    Answer, Event, EventKind, Frame, FrameBody, Greeting, Hello, Op, Request,
+    Answer, Event, EventKind, Frame, FrameBody, Greeting, Hello, NeedsYouView, Op, Request,
 };
 use doze_containers_proto::{CONTROL_PROTO, ErrorCode, Fault, wire};
 use doze_fs::fs::Fs;
@@ -278,16 +278,24 @@ pub(crate) fn event_of<F: Fs>(engine: &Engine<F>, happening: &Happening) -> Opti
             cause,
             took_ms,
             stages,
-            // `container` goes with it once the protocol has the field.
+            // `container` is not sent yet: this change moves the SDK tag and nothing else.
             container: _,
         } => EventKind::Wake {
             cause: cause.clone(),
             took_ms: *took_ms,
             stages: stages.clone(),
+            container: None,
         },
-        // The pinned protocol's `needs-you` is a fault alone: the kind, the subject and the taking back of a
-        // notice go with it once the protocol has them. Until then a notice that ended is not sent.
-        What::NeedsYou { fault, .. } => EventKind::NeedsYou(fault.clone()?),
+        // Sent as before the tag moved, the fault alone: the kind, the subject and the taking back of a notice
+        // are not sent yet, so a notice that ended is not sent either.
+        What::NeedsYou { fault, .. } => EventKind::NeedsYou(NeedsYouView {
+            fault: fault.clone()?,
+            kind: String::new(),
+            subject: String::new(),
+            cleared: false,
+            since_ms: 0,
+            details: std::collections::BTreeMap::new(),
+        }),
         What::Other => return None,
     };
     Some(Event {

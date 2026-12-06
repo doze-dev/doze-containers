@@ -38,6 +38,8 @@ impl<F: Fs> Engine<F> {
             slept_at_ms: record.slept_ms.filter(|_| record.asleep),
             last_memory_bytes: record.last_memory_bytes,
             wakes: record.wakes,
+            memory_bytes: None,
+            last_wake: None,
         }
     }
 

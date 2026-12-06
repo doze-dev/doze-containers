@@ -233,7 +233,7 @@ dependencies = [
 [[package]]
 name = "doze-containers-client"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.2.0#0c088b4418c418606f4b6464f2bcf8a342c43152"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.3.0#45abca08e82378596977cf6eb28b555140d16185"
 dependencies = [
  "doze-containers-proto",
  "rustix",
@@ -250,7 +250,7 @@ dependencies = [
 [[package]]
 name = "doze-containers-proto"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.2.0#0c088b4418c418606f4b6464f2bcf8a342c43152"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.3.0#45abca08e82378596977cf6eb28b555140d16185"
 dependencies = [
  "doze-oci",
  "doze-runspec",
@@ -282,7 +282,7 @@ dependencies = [
 [[package]]
 name = "doze-fs"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.2.0#0c088b4418c418606f4b6464f2bcf8a342c43152"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.3.0#45abca08e82378596977cf6eb28b555140d16185"
 dependencies = [
  "rustix",
 ]
@@ -306,7 +306,7 @@ dependencies = [
 [[package]]
 name = "doze-oci"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.2.0#0c088b4418c418606f4b6464f2bcf8a342c43152"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.3.0#45abca08e82378596977cf6eb28b555140d16185"
 dependencies = [
  "doze-fs",
  "flate2",
@@ -332,7 +332,7 @@ dependencies = [
 [[package]]
 name = "doze-os"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.2.0#0c088b4418c418606f4b6464f2bcf8a342c43152"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.3.0#45abca08e82378596977cf6eb28b555140d16185"
 dependencies = [
  "libc",
  "rustix",
@@ -343,7 +343,7 @@ dependencies = [
 [[package]]
 name = "doze-runspec"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.2.0#0c088b4418c418606f4b6464f2bcf8a342c43152"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.3.0#45abca08e82378596977cf6eb28b555140d16185"
 dependencies = [
  "doze-oci",
  "serde",
@@ -372,7 +372,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -782,7 +782,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1027,7 +1027,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1201,7 +1201,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

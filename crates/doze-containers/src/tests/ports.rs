@@ -181,6 +181,7 @@ fn a_wake_is_an_event_with_its_cause_and_the_wire_line_is_held() {
             cause: "docker: POST /containers/create".into(),
             took_ms: 612,
             stages: vec![("kernel booted, agent ready".into(), 258)],
+            container: None,
         },
     };
     assert_eq!(

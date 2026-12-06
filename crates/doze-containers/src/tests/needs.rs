@@ -338,10 +338,11 @@ fn the_wire_carries_a_notice_as_the_pinned_protocol_can_and_dockers_events_carry
         .collect();
     assert_eq!(notices.len(), 2);
     match event_of(&engine, notices[0]).map(|e| e.kind) {
-        Some(EventKind::NeedsYou(fault)) => {
-            assert_eq!(fault.code, ErrorCode::Registry);
+        Some(EventKind::NeedsYou(notice)) => {
+            assert_eq!(notice.fault.code, ErrorCode::Registry);
             assert!(
-                fault
+                notice
+                    .fault
                     .message
                     .starts_with("Pulling registry.test/absent:1 failed: ")
             );

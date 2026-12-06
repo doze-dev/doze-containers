@@ -39,12 +39,12 @@ too_many_arguments = "deny"
 
 # doze's SDK, by git: one spelling for every crate (two spellings of one source would be two copies of each crate).
 [workspace.dependencies]
-doze-fs = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
-doze-oci = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
-doze-runspec = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
-doze-containers-proto = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
-doze-containers-client = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
-doze-os = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.2.0" }
+doze-fs = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.3.0" }
+doze-oci = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.3.0" }
+doze-runspec = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.3.0" }
+doze-containers-proto = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.3.0" }
+doze-containers-client = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.3.0" }
+doze-os = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.3.0" }
 
 [profile.release]
 lto = "fat"
