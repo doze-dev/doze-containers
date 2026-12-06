@@ -5,9 +5,10 @@
 ## What this repository is
 
 The container engine behind doze: a Docker-compatible daemon (`doze-containersd`) that runs images in a small VM on
-macOS (as root, without a VM, on Linux), sleeps when nothing uses it and wakes on the first connection. Containers are a
-part of doze (the app and the CLI); this repository is the engine, and its name is for contributors only. Whether
-there will be a CLI-only edition is not decided: promise none.
+macOS (as root, without a VM, on Linux), sleeps when nothing uses it and wakes on the first connection. It has two
+front doors: inside doze (the app and the CLI) it is simply "Containers", and on its own it is to ship as
+doze-containers, a small download with a CLI and a terminal UI and no window. One engine per machine serves both; a
+doze install adopts an engine that is already there. The standalone CLI is not built yet: promise no date.
 
 - **doze-dev/doze** is the platform. It holds the SDK, the crates other repositories use by git tag `sdk-vX.Y.Z`; this
   engine takes `doze-oci`, `doze-runspec`, `doze-containers-proto`, `doze-containers-client` and `doze-fs` from it. The
