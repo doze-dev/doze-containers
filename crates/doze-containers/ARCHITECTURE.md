@@ -151,7 +151,7 @@ process group, behind the same `Vmm` trait (`hostagent.rs`); everything above th
 | the helper keeping the warm deadline | none: a daemon that exits idle with nothing running stops the agent with it |
 | the data disk | `DATA/host/containers` and `DATA/host/volumes` on the host's file system; no trim (the host trims its own) |
 | the layers share | the layers directory itself; each layer file mounted file-backed where the kernel can, else through a loop device; decided by a probe mount on the data directory's file system at start |
-| the bind share | the host's paths, bound directly |
+| the bind share | the host's paths, bound directly ("Bind mounts from the host") |
 | the agent's mounts | in a mount namespace of its own, receive-only propagation; they never show in the host's table |
 | `set-clock`, DHCP | ignored; resolvers from the host |
 
@@ -171,6 +171,127 @@ systemd socket activation (`spikes/e0-containers/linux/`).
 | Volumes | Directories on the data disk with Docker's copy-up. Anonymous volumes are named by the engine (64 hex digits). A `--rm` container's anonymous volumes are kept in memory only |
 | Logs | On the host, cut into records at line ends (16 KiB at most), two segments, 512 MiB per container by default |
 | File events | FSEvents on the bound directories, and small trees also polled; passed to the agent, which raises an inotify event by setting the file's time to what it is. The host reports that as a change too: a path is told only when its time, size or inode differs from what was last told (`engine/watch/echo.rs`) |
+
+## Bind mounts from the host
+
+`docker run -v ./src:/app`, `--mount type=bind`, Compose's short and long volume syntax. Checked against a real
+engine and VM by `spikes/e0-containers/engine/binds.sh` (macOS) and on a Linux host by
+`spikes/e0-containers/linux/binds.sh`; the measurements are in STATUS.md, "Bind mounts from the Mac".
+
+**The road on macOS is virtio-fs**, the only file-sharing device Virtualization.framework has. One device,
+`doze-binds`, shows several directories and starts with none. A directory is shared when a container that binds
+it starts and taken away when no container record binds from it; a share is the directory bound, or for a bound
+file its directory. The whole home is NOT shared up front, which is what Colima and Docker Desktop do: what a
+container can reach of the Mac is what it was given, and what the VM can reach is the union of what its
+containers were given. The agent mounts the device at `/run/doze/shares/doze-binds` (`nosuid,nodev`) and makes
+each bind from a path beneath a share (`openat2` with `RESOLVE_BENEATH`).
+
+**On a Linux host** there is no share and no watcher: the source is the host's own path, bound directly by the
+agent in its own mount namespace (receive-only propagation).
+
+### What may be bound (`engine/binds/rule.rs`: one table)
+
+| Host | May be bound | Never |
+|---|---|---|
+| macOS | a path that RESOLVES (every link followed) under `/Users`, `/Volumes`, `/tmp` or `/var/folders`, or under a folder the daemon was started with (`--share-root DIR`, any number) | the engine's own folders (data, run, logs) and anything inside them; no flag opens them |
+| Linux | any path, as with Docker there (the engine is root's) | the same |
+
+- The rule is applied at create to the resolved path, before a missing source is made, and the refusal names
+  the path, what it resolves to, the folders shared and the flag. At every start the source is resolved again:
+  one that has become a link to somewhere else is refused, never shared under its old name.
+- A folder that HOLDS the engine's folders may be bound (`-v $HOME:/h` works, as elsewhere): the rule keeps a
+  container from being pointed at the engine's state by accident, it does not hide it from someone who binds
+  their whole home.
+- The built-in list is Docker Desktop's defaults without `/private` (which is also `/etc` and `/var`). **For the
+  owner to confirm.**
+- Docker's socket (`/var/run/docker.sock`) and the engine's own two are not files to share: a container that
+  binds one gets a socket of the agent's whose connections come to the engine.
+
+### What a container, and the VM, can reach
+
+- **A default container**: the folders and files bound into it, read-only where the bind says so. A link inside
+  a bound folder is resolved in the container's own root: one that points outside the folder (absolute, or
+  through `..`) reads the container's files or nothing, never the Mac's.
+- **A privileged container, or code that has broken out into the guest**: every folder shared with the VM right
+  now by any container, read-write (a `:ro` bind is a read-only mount from a writable share, so that file events
+  work; the mount flag is all that protects the Mac's files from such a container), and for a bound file its
+  whole directory. Not the rest of the home. The device's own top is as far as `..` goes; the Mac's file server
+  does not follow a link out of a share for the guest.
+- A source is opened beneath its share by the agent, so an engine that did not resolve, or a link swapped
+  after it looked, cannot make the agent bind something of the guest's. In the VM a bind of a guest path
+  (`/proc`, `/sys`, `/var/lib`) is refused: there is no host path of that name to share. **Not matched**: tools
+  that bind the VM's own `/proc` or `/sys` (cAdvisor, node-exporter), which work under engines whose bind
+  source is the VM.
+
+### Owners and modes on macOS
+
+The Mac's file server decides, not the guest. A file shows as owned by whoever looks: root in a container sees
+`0:0`, uid 1000 sees `1000:1000`, for the same file (the guest keeps an answer about a second, so a user who
+looks within a second of another may be shown the other's). On the Mac everything a container makes belongs to
+the user who runs the engine, whoever made it in the container. Permission bits are checked on the Mac against
+that user: any user in a container can do what the Mac user can. `chmod` changes the Mac file's bits (setuid is
+dropped); `chown` answers success and changes nothing. This is what Colima and Docker Desktop show. `flock` and
+`fcntl` locks hold between containers, not between a container and a Mac process.
+
+### macOS asks the person
+
+A program needs the person's leave to read Desktop, Documents, Downloads and removable or network volumes.
+When a container binds one of them, or the whole home, macOS shows its prompt for the VM helper (`doze-vmm`)
+at the first read, and **that read waits in the container until the prompt is answered**: to the person at the
+terminal it looks like a container that hangs. A project elsewhere under the home (`~/Code`, `~/src`) raises
+nothing. The helper is signed ad hoc for now, so macOS may ask again after an update of the engine. The engine's
+own looks at a bound tree (the count behind the slow-folder warning, the poll) pass over those folders, so the
+daemon raises no prompt of its own (`rule::asked_for`). Seen on a real Mac: `-v $HOME:/h` starts, macOS
+prompts for the Desktop folder; what follows the answer was not checked (it needs a person).
+
+### Docker's rules, as kept
+
+| | |
+|---|---|
+| a `-v` source that is missing | made as a directory (and its parents), owned by the Mac user |
+| a `--mount` source that is missing | refused: `bind source path does not exist: PATH`; made instead when `BindOptions.CreateMountpoint` is set, which Compose's long syntax sends (`create_host_path`, on by default) |
+| a source deleted after create | the start fails by name at once; nothing is made, shared or tried again (Docker makes a `-v` source again at every start: not matched on purpose) |
+| `:ro`, `readonly` | a read-only mount |
+| `:cached`, `:delegated`, `:consistent` | accepted, no meaning (as on Docker Desktop today) |
+| `:z`, `:Z` | accepted, no meaning: neither the Mac nor the VM labels files; on a Linux host containers are not SELinux-labelled yet |
+| propagation (`rshared`, `rslave`, ...) | accepted, set on the mount and shown by inspect, and **nothing travels in either direction**. On macOS there is no mount of the Mac's to send or receive. On a Linux host, checked: a mount made on the host after the container started does not appear in an `:rslave` bind (it does under Docker), and a mount a container makes under an `:rshared` bind does not reach the host (the agent's mount namespace only receives). Not matched; tools that need it (a CSI or FUSE helper in a container) do not work |
+
+### Sleep and wake
+
+Shares live in the VM, so a new VM starts with none. Nothing is restored at boot: a container's folders are
+shown to the device, in one `binds` op, when that container starts (its own wake, a restart policy, a
+`docker start`), and the agent is told of each. A daemon that takes over a running VM asks the agent what is
+shared (`share-list`) before it changes the device. A source that is gone fails that container's start by name
+within the same step; the rest of the wake is not held up and nothing is retried (decision 0014). Measured:
+a `docker start` from a stopped VM takes the same with 0, 1 or 10 folders bound, to within its own spread
+(STATUS.md).
+
+### File events on macOS
+
+virtio-fs tells the guest nothing when a file changes on the Mac. The engine watches every shared directory
+(FSEvents, through `notify`; trees of at most 1,000 entries are also walked every second, a backstop from a day
+when FSEvents on the measuring Mac ran seconds late), gathers changed paths for 50 ms and sends them to the
+agent, which re-reads the path's directory and sets the file's time to what it is: the kernel reports that to
+watchers as `IN_MODIFY`. The Mac reports the agent's touch as a change too; a path is told only when its time,
+size or inode differs from what was last told (`engine/watch/echo.rs`).
+
+- What a watcher gets: `IN_MODIFY` on the file for an edit, a save by rename and a new file; for a removed file
+  an event on its directory. **Never `IN_CREATE`, `IN_DELETE` or `IN_MOVED_*` for a change made on the Mac.**
+  Tools that rescan or rebuild on any event work (chokidar, so vite, webpack and nodemon; Node's `fs.watch`;
+  `inotifywait`); one that adds watches only on `IN_CREATE` of a new directory does not see inside a directory
+  made on the Mac after it started. Where a tool needs those, its polling mode works.
+- A large tree (50,000 files) is watched like a small one: FSEvents is one stream for a tree. Its events were
+  not late or lost in the measurements; only the backstop poll does not cover it.
+- A `:ro` bind has events (its share is writable). A change the container itself makes is told to it once more.
+
+### Speed, said where it is slow
+
+A bound folder is as slow as the framework's device: the guest asks the Mac at every open and stat. Measured,
+it is about 50 times slower than a named volume to unpack or read 10,000 small files and 2 to 4 times for one
+large file (STATUS.md). The engine does not refuse: at create, a bound folder holding more than 10,000 files
+(counted for at most 100 ms) puts one sentence in the answer's `Warnings`, which the docker CLI prints, with the
+cost and the volume that avoids it (`-v deps:/app/node_modules`: a named volume mounted over the heavy folder
+inside the bound tree). `engine/binds/slow.rs`.
 
 ## Networking
 

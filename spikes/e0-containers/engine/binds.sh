@@ -1,9 +1,10 @@
 #!/bin/bash
 # binds.sh: folders of the Mac bound into containers, against a REAL engine and its VM, with the real docker CLI
-# and Compose plugin. One line per check, PASS or FAIL; exits non-zero if any failed. About two minutes.
+# and Compose plugin. One line per check, PASS or FAIL; exits non-zero if any failed. About three minutes.
 #
 # It runs an engine of its own and touches nothing else: a throwaway home under /tmp (never ~/.doze), the socket
 # inside that home, DOCKER_HOST set for this script only. It stops what it started by exact PID and leaves no VM.
+# It never binds the home itself, Desktop, Documents or Downloads (macOS would ask the person).
 # It makes and removes: $HOME/.doze-binds-test.<pid>, /tmp/dzb-t.<pid>, and a 32 MB disk image mounted under
 # /Volumes (hdiutil, no sudo).
 #
@@ -53,7 +54,7 @@ wait_gone() { for _ in $(seq 1 100); do gone "$1" && return 0; sleep 0.1; done; 
 
 daemon_pid=
 start_daemon() {
-  "$bin/doze-containersd" --home "$home" --assets "$assets" --idle-exit-secs never >> "$home/daemon.out" 2>&1 &
+  "$bin/doze-containersd" --home "$home" --assets "$assets" --idle-exit-secs never "$@" >> "$home/daemon.out" 2>&1 &
   daemon_pid=$!
   for _ in $(seq 1 100); do [ -S "$DOZE_CONTAINERS_RUN/docker.sock" ] && docker version >/dev/null 2>&1 && return 0; sleep 0.05; done
   echo "binds.sh: the daemon did not answer (see $home/daemon.out)"; return 1
@@ -76,12 +77,20 @@ cleanup() {
   rm -rf "$H" "$T" "$home/vol.dmg"
   if [ -n "${BINDS_KEEP:-}" ]; then echo "kept: $home"; else rm -rf "$home"; fi
 }
+# An image: pulled, or with BINDS_IMAGES=DIR loaded from DIR (and saved there after the first pull), since every
+# run starts from an empty store and a registry limits how often one address may pull.
+image() {
+  local tar=${BINDS_IMAGES:+$BINDS_IMAGES/$(printf %s "$1" | tr "/:" "__").tar}
+  if [ -n "$tar" ] && [ -f "$tar" ]; then docker load -q -i "$tar" >/dev/null 2>&1 && return 0; fi
+  docker pull -q "$1" >/dev/null || return 1
+  [ -z "$tar" ] || { mkdir -p "$BINDS_IMAGES" && docker save -o "$tar" "$1"; }
+}
 trap cleanup EXIT; trap 'exit 130' INT TERM
 
 mkdir -p "$H/src/sub" "$T" || exit 2
 hdiutil create -size 32m -fs APFS -volname "DozeBinds$$" "$home/vol.dmg" -quiet && hdiutil attach "$home/vol.dmg" -quiet -nobrowse
 start_daemon || exit 1
-d pull -q $A >/dev/null || { echo "binds.sh: cannot pull $A"; exit 1; }
+image $A || { echo "binds.sh: cannot pull $A"; exit 1; }
 run() { d run --rm "$@" 2>&1; }
 
 # ---- 1. A folder under the home, read-write: both sides see the other's files; who owns what ----------------
@@ -186,10 +195,12 @@ has "inspect HostConfig.Binds is what was sent" "$T:/t:ro" "$(d inspect $N-i --f
 d rm $N-i >/dev/null
 
 # ---- 11. File events: a change on the Mac is heard by a watcher in the container, once ---------------------
+d run -d --name $N-ro -v "$H/two:/d:ro" $A sh -c 'inotifyd - /d:cwnd > /tmp/events 2>&1' >/dev/null
 d exec -d $N-a sh -c 'inotifyd - /d:cwnd > /tmp/events 2>&1'; sleep 1.5
 echo edit >> "$H/two/a.txt"; t0=$(now_ms); heard=
 for _ in $(seq 1 100); do d exec $N-a grep -q a.txt /tmp/events 2>/dev/null && { heard=$(( $(now_ms) - t0 )); break; }; sleep 0.1; done
 [ -n "$heard" ] && ok "an edit on the Mac is an inotify event in the container (heard within ${heard} ms, the check's own 100 ms steps included)" || no "an edit on the Mac is an inotify event in the container" "nothing in 10 s: $(d exec $N-a cat /tmp/events 2>&1 | tail -3)"
+has "a watcher on a :ro bind of the folder hears it too" a.txt "$(d exec $N-ro cat /tmp/events 2>&1)"; d rm -f $N-ro >/dev/null
 sleep 5; first=$(d exec $N-a sh -c 'wc -l < /tmp/events'); sleep 5; second=$(d exec $N-a sh -c 'wc -l < /tmp/events')
 is "one edit is not told again and again (events 5 s and 10 s after it)" "$first" "$second"
 [ "${first:-99}" -le 6 ] && ok "one edit raised few events ($first)" || no "one edit raised few events" "$first events: $(d exec $N-a sh -c 'sort /tmp/events | uniq -c' 2>&1)"
@@ -253,6 +264,36 @@ EOF
   [ ! -e "$H/proj/never-made" ] && ok "... and makes nothing" || no "... and makes nothing" "never-made exists"
   (cd "$H/proj" && within 120 docker compose -p $N --profile strict down -v -t 1 >/dev/null 2>&1)
 else no "compose" "no Compose plugin for the docker CLI"; fi
+
+# ---- 15. What may be bound: the rule, its refusals, the flag that adds a folder -------------------------------
+refusal="is not under a folder this engine shares with containers (/Users, /Volumes, /tmp, /var/folders)"
+got=$(run -v /etc:/x:ro $A true; echo "rc=$?")
+has "a folder outside the shared ones (/etc) is refused, naming the rule" "/etc (which is /private/etc) $refusal" "$got"
+has "... and the flag that would allow it, with exit code 125" "--share-root /private/etc" "$got$(case "$got" in *rc=125*) ;; *) echo " NOT-125" ;; esac)"
+hasnt "... exit code 125" NOT-125 "$got$(case "$got" in *rc=125*) ;; *) echo " NOT-125" ;; esac)"
+has "the whole Mac (/) is refused" "$refusal" "$(run -v /:/host:ro $A true)"
+ln -s /etc "$H/to-etc"
+has "a link under the home that leads to /etc is judged by where it leads" "$H/to-etc (which is /private/etc) $refusal" "$(run -v "$H/to-etc:/x:ro" $A true)"
+got=$(run -v "/usr/local/dzb-not-made-$:/x" $A true)
+has "a missing source outside the shared folders is refused" "$refusal" "$got"
+[ ! -e "/usr/local/dzb-not-made-$" ] && ok "... and not made" || no "... and not made" "it exists"
+has "the engine's own data folder is refused" "is in the engine's own folder" "$(run -v "$DOZE_CONTAINERS_DATA:/x:ro" $A true)"
+has "... and a file inside it (the VM's disk)" "is in the engine's own folder" "$(run -v "$DOZE_CONTAINERS_DATA/vm/data.img:/disk" $A true)"
+has "... and its run folder (the sockets other than Docker's own)" "is in the engine's own folder" "$(run -v "$DOZE_CONTAINERS_RUN:/x" $A true)"
+# Not run here: -v "$HOME:/h". The rule allows it (rule.rs's table), but macOS then asks the person whether the VM
+# helper may read the Desktop folder, and the read waits for the answer: a check that needs a click.
+has "a folder outside the roots is refused before the flag (/usr/share/dict)" "$refusal" "$(run -v /usr/share/dict:/d:ro $A true)"
+d rm -f $(docker ps -aq) >/dev/null 2>&1; vm_sleep; stop_daemon; start_daemon --share-root /usr/share/dict
+got=$(run -v /usr/share/dict:/d:ro $A sh -c "test -s /d/words && echo words"); is "... and bound once the engine is started with --share-root /usr/share/dict" words "$got"
+has "... which opens nothing else" "(/Users, /Volumes, /tmp, /var/folders, /usr/share/dict)" "$(run -v /usr/share/man:/m:ro $A true)"
+
+# ---- 16. A folder with a great many files: said once, at create, with the volume that avoids it -------------
+mkdir -p "$H/heavy/src"; (cd "$H/heavy" && for p in $(seq 1 101); do mkdir -p node_modules/p$p; for f in $(seq 1 100); do : > node_modules/p$p/f$f.js; done; done)
+got=$(d create --name $N-heavy -v "$H/heavy:/app" $A true 2>&1); d rm $N-heavy >/dev/null 2>&1
+has "docker create of a folder with more than 10,000 files warns of the cost" "about 50 times slower than in a named volume" "$got"
+has "... and shows the volume to put the heavy folder in" "-v deps:/app/node_modules" "$got"
+got=$(d create --name $N-light -v "$H/heavy/src:/app/src" -v $N-deps:/app/node_modules $A true 2>&1); d rm -v $N-light >/dev/null 2>&1
+hasnt "... and says nothing of a small folder with the volume beside it" WARNING "$got"
 
 echo "binds.sh: $((ran-fails)) of $ran passed"
 [ "$fails" -eq 0 ]

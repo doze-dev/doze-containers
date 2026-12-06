@@ -158,7 +158,7 @@ impl<F: Fs> Engine<F> {
         let image = image.ok_or_else(missing)?;
         let mut spec = spec;
         let anonymous = self.name_anonymous(&image, &mut spec.request)?;
-        binds::resolve(&mut spec.request, &spec.bind_must_exist)?;
+        binds::resolve(&self.config, &mut spec.request, &spec.bind_must_exist)?;
         self.plan_for(&id, &image, &spec.request)?;
         let mut inner = self.lock();
         let name = pick_name(&inner, &id, spec.name)?;

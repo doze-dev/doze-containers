@@ -366,6 +366,10 @@ pub fn config() -> Config {
     config.idle_exit_ms = Some(0);
     // The fake guest's address is no address: published ports go the `dial` road.
     config.relay_via_vm = false;
+    // Tests bind folders under the temporary directory, wherever this host keeps it.
+    config.share_roots = std::fs::canonicalize(std::env::temp_dir())
+        .into_iter()
+        .collect();
     config
 }
 
