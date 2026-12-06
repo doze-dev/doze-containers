@@ -29,8 +29,13 @@ const TRIGGERS: [Trigger; 5] = [
 /// A container that has gone to sleep, and from now on sleeps only after an hour idle: woken, it stays awake.
 fn sleeper(engine: &Arc<Engine<SimFs>>, world: &Arc<World>, name: &str, ports: &str) -> String {
     let id = on(engine, name, NetworkMode::Bridge, ports, Sleep::After(0));
+    // Asleep, and the engine has taken its process's exit (which lets go of the VM): the guest ending the process
+    // comes first, and a test that went on from there met a VM still held (seen on CI's Linux).
     eventually("it is put to sleep", || {
-        engine.inspect(&id).unwrap().asleep && !world.running().contains(&id)
+        let exit_taken = |r: &crate::engine::Runtime| r.ticket.is_none();
+        engine.inspect(&id).unwrap().asleep
+            && !world.running().contains(&id)
+            && engine.lock().runtime.get(&id).is_some_and(exit_taken)
     });
     let mut inner = engine.lock();
     let mut record = inner.store.containers[&id].clone();
