@@ -1,4 +1,4 @@
-//! `dzc`'s terminal side: a stream's bytes to and from this process's standard streams.
+//! `dzc-test`'s terminal side: a stream's bytes to and from this process's standard streams.
 
 use std::io::{IsTerminal, Read, Write};
 use std::os::unix::net::UnixStream;

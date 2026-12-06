@@ -7,7 +7,7 @@ bytes of `logs` over the API, and the big ones (100 MB through attach and throug
 Both engines get the image under one name, `alpine:3` (Moby has it; ours gets a tag on the alpine it pulled from
 public.ecr.aws), so every command is the same text. Everything made is named doze-engine-d-*.
 Prints a table and writes out/differential.tsv. The daemon must be running and told to stay
-(DOZE_CONTAINERS_DAEMON_ARGS="--idle-exit-secs never" dzc engine status).
+(DOZE_CONTAINERS_DAEMON_ARGS="--idle-exit-secs never" dzc-test engine status).
 """
 import hashlib, json, os, re, subprocess, sys, time
 

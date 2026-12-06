@@ -234,12 +234,12 @@ jobs:
           mkdir -p "$with/unpacked" "$with/pkg"
           tar -xzf "dist/doze-containers-$VERSION-linux-${{ matrix.name }}.tar.gz" -C "$with/unpacked"
           mkdir -p "$with/unpacked/doze-containers/bin"
-          cp "$with/unpacked/doze-containers/dzc" "$with/unpacked/doze-containers/bin/dzc"
+          cp "$with/unpacked/doze-containers/dzc-test" "$with/unpacked/doze-containers/bin/dzc"
           tar -C "$with/unpacked" -czf "$with/engine.tar.gz" doze-containers
           sh packaging/linux/doze-containers-pkg.sh "$with/engine.tar.gz" "$VERSION" "${{ matrix.deb }}" "$with/pkg"
           dpkg-deb --contents "$with/pkg/doze-containers_${VERSION}_${{ matrix.deb }}.deb" | tee "$with/deb.list"
           grep -q "^-rwxr-xr-x .* \./usr/bin/dzc$" "$with/deb.list" || { echo "::error::the deb does not carry /usr/bin/dzc (0755)"; exit 1; }
-          grep -q " \./usr/libexec/doze-containers/dzc$" "$with/deb.list" || { echo "::error::the test client left /usr/libexec/doze-containers"; exit 1; }
+          grep -q " \./usr/libexec/doze-containers/dzc-test$" "$with/deb.list" || { echo "::error::the test client left /usr/libexec/doze-containers"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-${{ matrix.name }}

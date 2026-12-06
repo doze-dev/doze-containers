@@ -5,10 +5,10 @@
 #   DATA  <home>/containers/data                 (kept between runs, so images are fetched once)
 #   RUN   <home>/containers/run                  if RUN/engine.sock is at most 103 bytes (a Unix socket's limit),
 #         $TMPDIR/doze-containers-<FNV-1a of home> otherwise
-#   log   <home>/containers/logs/engine.log      (DOZE_HOME is exported, so the daemon `dzc` starts writes there)
+#   log   <home>/containers/logs/engine.log      (DOZE_HOME is exported, so the daemon `dzc-test` starts writes there)
 # DOZE_CONTAINERS_DATA and DOZE_CONTAINERS_RUN, when set, still win (the other passes' env.sh files set both to
 # their own instance). With either set and no DOZE_HOME, the home is not exported and the daemon's log stays
-# RUN/daemon.log (its standard error, as `dzc` starts it). DOZE_CONTAINERS_LOG says which, for scripts that read it.
+# RUN/daemon.log (its standard error, as `dzc-test` starts it). DOZE_CONTAINERS_LOG says which, for scripts that read it.
 here=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 if [ "$(uname -s)" = Linux ]; then
@@ -17,7 +17,7 @@ if [ "$(uname -s)" = Linux ]; then
   export DOZE_CONTAINERS_DATA="${DOZE_CONTAINERS_DATA:-/var/lib/doze-containers}"
   export DOZE_CONTAINERS_RUN="${DOZE_CONTAINERS_RUN:-/run/doze-containers}"
   export DOZE_CONTAINERS_ASSETS="${DOZE_CONTAINERS_ASSETS:-/usr/local/lib/doze-containers}"
-  export DZC="${DZC:-/usr/local/bin/dzc}"
+  export DZC="${DZC:-/usr/local/lib/doze-containers/dzc-test}"
   export DOZE_CONTAINERS_LOG="${DOZE_CONTAINERS_LOG:-$DOZE_CONTAINERS_RUN/daemon.log}"
 fi
 if [ "$(uname -s)" != Linux ] && { [ -n "${DOZE_HOME:-}" ] || { [ -z "${DOZE_CONTAINERS_DATA:-}" ] && [ -z "${DOZE_CONTAINERS_RUN:-}" ]; }; }; then
@@ -50,5 +50,5 @@ export DOZE_CONTAINERS_LOG="${DOZE_CONTAINERS_LOG:-$DOZE_CONTAINERS_RUN/daemon.l
 # manifest the daemon checks), unless DOZE_CONTAINERS_ASSETS names one.
 newest=$(ls -td "$repo"/target/containers-assets/*/manifest.json 2>/dev/null | head -1)
 export DOZE_CONTAINERS_ASSETS="${DOZE_CONTAINERS_ASSETS:-${newest%/manifest.json}}"
-export DZC="${DZC:-$repo/target/release/dzc}"
+export DZC="${DZC:-$repo/target/release/dzc-test}"
 export DOZE_DOCKER_HOST="unix://$DOZE_CONTAINERS_RUN/docker.sock"

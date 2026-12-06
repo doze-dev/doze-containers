@@ -50,8 +50,8 @@ in pass 2/3, the `.doze` name has not).
 
 ## 2. The engine's integration surface
 
-**Binaries** (`crates/doze-containers/Cargo.toml`): `doze-containersd` (`src/bin/daemon/`) and `dzc`
-(`src/bin/dzc/`, a test client, "not to be shipped", notes/HISTORY.md:319). macOS helper `doze-vmm` (Swift,
+**Binaries** (`crates/doze-containers/Cargo.toml`): `doze-containersd` (`src/bin/daemon/`) and `dzc-test`
+(`src/bin/dzc-test/`, a test client, "not to be shipped", notes/HISTORY.md:319). macOS helper `doze-vmm` (Swift,
 `crates/doze-containers/vmm/vmm.swift`, built and ad-hoc signed with `vmm/ent.plist` =
 `com.apple.security.virtualization` by `cargo xtask containers-assets`); one per VM, outlives the daemon, holds the warm-window deadline.
 
@@ -72,7 +72,7 @@ Dev setup: `spikes/e0-containers/engine/env.sh` (`~/.doze-engine-dev/data`, `/tm
 --sleep-heavy-secs N|never --waking-page-ms --registry-port --pull-workers --no-net --socket-group --inherit
 --balloon-continuous --heartbeat-ms --stream-min-mb`. These are what Settings › Engine/Resources would set.
 
-**Starting** today: `dzc` starts the daemon when the socket does not answer; `dzc launch -- docker …` also sets
+**Starting** today: `dzc-test` starts the daemon when the socket does not answer; `dzc-test launch -- docker …` also sets
 `DOCKER_HOST`. `--inherit` takes one listening socket on stdin (launchd `inetdCompatibility` Wait=true; systemd
 `StandardInput=socket`), with no FFI. Linux: `crates/doze-containers/assets/linux/doze-containers.{socket,service}` and
 `install.sh` (root, group `doze-containers`, `/usr/local/lib/doze-containers`, SELinux `bin_t` labels) — built and

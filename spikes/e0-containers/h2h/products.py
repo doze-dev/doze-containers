@@ -105,7 +105,7 @@ class Doze(Product):
         self.data = os.environ.get("DOZE_CONTAINERS_DATA", data)
         self.rundir = os.environ.get("DOZE_CONTAINERS_RUN", rundir)
         self.assets = os.path.join(WORK, "doze", "assets")
-        self.dzc = os.path.join(REPO, "target-h2h", "release", "dzc")
+        self.dzc = os.path.join(REPO, "target-h2h", "release", "dzc-test")
 
     def docker_host(self):
         return f"unix://{self.rundir}/docker.sock"
@@ -147,7 +147,7 @@ class Doze(Product):
         print(f"moved the store from before W3: {old} -> {self.data}", flush=True)
 
     def dzc_(self, *a, timeout=120):
-        return run([self.dzc, *a], env=self.env(), timeout=timeout, nice=0)   # dzc starts the daemon: nice 0
+        return run([self.dzc, *a], env=self.env(), timeout=timeout, nice=0)   # dzc-test starts the daemon: nice 0
 
     def status(self):
         rc, out, _, _ = self.dzc_("engine", "status")
@@ -203,7 +203,7 @@ class Doze(Product):
         return [self.data]
 
     def install_paths(self):
-        return [self.assets, os.path.join(REPO, "target-h2h", "release", "dzc"), os.path.join(REPO, "target-h2h", "release", "doze-containersd")]
+        return [self.assets, os.path.join(REPO, "target-h2h", "release", "dzc-test"), os.path.join(REPO, "target-h2h", "release", "doze-containersd")]
 
     def version(self):
         rev = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()

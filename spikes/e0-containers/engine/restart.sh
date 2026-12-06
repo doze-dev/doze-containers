@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd); . "$here/env.sh"
 "$DZC" engine stop > /dev/null 2>&1
 pkill -TERM -f "doze-containers[d] .*--run $DOZE_CONTAINERS_RUN( |$)"; sleep 2
 # The helper (and its VM) of this run directory too: a daemon that exited idle leaves it running warm, and an
-# older dzc's `engine stop` did not stop it. SIGTERM is its graceful stop (3 s); KILL after 8 s.
+# older dzc-test's `engine stop` did not stop it. SIGTERM is its graceful stop (3 s); KILL after 8 s.
 helper="doze-vm[m] --run $DOZE_CONTAINERS_RUN( |$)"
 if pgrep -f "$helper" > /dev/null; then
   pkill -TERM -f "$helper"

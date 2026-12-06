@@ -16,9 +16,9 @@ what=${1:-all}
 smoke() {
   export DOZE_CONTAINERS_DAEMON_ARGS="--idle-exit-secs never"
   "$DZC" pull public.ecr.aws/docker/library/alpine:3.20 > /dev/null || return 1
-  [ "$("$DZC" run --rm public.ecr.aws/docker/library/alpine:3.20 echo hi)" = hi ] || { echo "smoke: dzc run failed"; return 1; }
+  [ "$("$DZC" run --rm public.ecr.aws/docker/library/alpine:3.20 echo hi)" = hi ] || { echo "smoke: dzc-test run failed"; return 1; }
   [ "$(DOCKER_HOST=$DOZE_DOCKER_HOST docker run --rm public.ecr.aws/docker/library/alpine:3.20 echo hi)" = hi ] || { echo "smoke: docker run failed"; return 1; }
-  echo "smoke: dzc run and docker run print hi"
+  echo "smoke: dzc-test run and docker run print hi"
 }
 smoke || exit 1
 case $what in battery|all) "$here/battery.sh" ;; esac

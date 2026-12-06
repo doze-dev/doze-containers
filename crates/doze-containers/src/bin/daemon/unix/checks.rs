@@ -7,7 +7,7 @@ use super::HOSTED;
 
 /// On a Linux host: refuses a host that lacks what the engine needs (naming each), and finds how the kernel
 /// mounts layer files, by doing it. Says both on standard error, and keeps them in `RUN/host.json` for
-/// `dzc doctor`.
+/// `dzc-test doctor`.
 pub(super) fn preflight(config: &Config) -> Result<Option<&'static str>, String> {
     use doze_containers::host;
     // What this boot of this kernel was found to have is known already: a daemon started by a connection (systemd
@@ -41,7 +41,7 @@ pub(super) fn preflight(config: &Config) -> Result<Option<&'static str>, String>
             .map(|c| format!("{} ({})", c.name, c.detail))
             .collect();
         return Err(format!(
-            "this host cannot run Doze Containers; it lacks: {}. `dzc doctor` says more",
+            "this host cannot run Doze Containers; it lacks: {}. `dzc-test doctor` (beside the daemon) says more",
             names.join("; ")
         ));
     }

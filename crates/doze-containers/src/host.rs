@@ -1,4 +1,4 @@
-//! The Linux host the engine runs on when there is no VM: what it has (for `dzc doctor` and the daemon's refusal
+//! The Linux host the engine runs on when there is no VM: what it has (for `dzc-test doctor` and the daemon's refusal
 //! to start without it), its routes and resolvers (for the engine's networks), and how its kernel mounts EROFS
 //! layer files.
 //!

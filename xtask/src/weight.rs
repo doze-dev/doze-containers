@@ -142,7 +142,7 @@ fn breaches(m: &Measure, limit: &Limit) -> Vec<String> {
 fn binary_of(package: &str) -> &str {
     match package {
         "doze-cli" => "doze",
-        // The containers engine's daemon (its package also builds `dzc`, the test client, which is not shipped).
+        // The containers engine's daemon (its package also builds `dzc-test`, the test client, which is not shipped).
         "doze-containers" => "doze-containersd",
         other => other,
     }

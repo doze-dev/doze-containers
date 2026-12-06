@@ -239,7 +239,7 @@ impl<F: Fs> Engine<F> {
         let early = self.lock().early_exits.remove(&ticket.0);
         if let Some((code, oom)) = early {
             // On a thread of its own, as an exit from the agent is: this start holds the container's lock, and
-            // an exit may need it (`--rm` removes the container). Taken here, it deadlocked (`dzc run --rm`,
+            // an exit may need it (`--rm` removes the container). Taken here, it deadlocked (`dzc-test run --rm`,
             // 41 minutes, 14:21).
             let (engine, owner, ticket) = (Arc::clone(self), id.to_owned(), ticket.clone());
             let _ = std::thread::Builder::new()

@@ -24,7 +24,7 @@ engine has a release of its own (below).
 
 | Path | What lives there |
 |---|---|
-| `crates/doze-containers` | the daemon and its test client `dzc`; `vmm/` the macOS VM helper (Swift); `assets/kernel/` the guest kernel's configuration and its lock; `assets/linux/` the Linux tarball's install files |
+| `crates/doze-containers` | the daemon and its test client `dzc-test` (`dzc` is the product's command, and nothing here may take that name or put the test client on a PATH); `vmm/` the macOS VM helper (Swift); `assets/kernel/` the guest kernel's configuration and its lock; `assets/linux/` the Linux tarball's install files |
 | `crates/doze-guest` | the agent: PID 1 in the VM and the container runtime (`seccomp/` the default profile) |
 | `crates/doze-dockerapi` | the Docker Engine API's wire contract, no server |
 | `crates/doze-oci-registry` | an OCI Distribution registry over the engine's blob store |

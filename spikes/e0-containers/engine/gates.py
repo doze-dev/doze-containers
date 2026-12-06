@@ -2,8 +2,8 @@
 """gates.py [--long]: the gates of PLAN 4.2 against the engine, with the numbers. Prints pass/fail per gate.
 
 What is timed, exactly:
-  cold wake   `dzc run --rm ALPINE echo hi` from the moment dzc is executed to its exit, with the daemon running and
-              the VM stopped (`dzc engine stop` just before). So: the helper's start, the framework's VM start, the
+  cold wake   `dzc-test run --rm ALPINE echo hi` from the moment dzc-test is executed to its exit, with the daemon running and
+              the VM stopped (`dzc-test engine stop` just before). So: the helper's start, the framework's VM start, the
               kernel's boot, the agent's `ready`, set-clock, list, prepare (one layer mounted), start, the output
               carried back, the exit, the removal. Also reported with no daemon running either.
   warm        the same command with the VM up.
@@ -99,7 +99,7 @@ dzc("engine", "stop"); kill_daemon()
 ours = pids(f"doze-containersd.*--run {RUN}( |$)") + pids(f"doze-vmm --run {RUN}( |$)")
 gate("zero processes when idle", not ours, f"{len(ours)} processes of ours with the VM stopped and the daemon gone")
 
-# ---- cold, with no daemon either (the daemon is started by dzc, as launchd would start it)
+# ---- cold, with no daemon either (the daemon is started by dzc-test, as launchd would start it)
 cold_all = []
 for _ in range(10):
     dzc("engine", "stop"); kill_daemon(); spaced()
@@ -132,7 +132,7 @@ known = 0.0
 for name, values in stages.items():
     values = values[-10:]; known += statistics.median(values)
     print(f"        {name:36} median {statistics.median(values):6.1f} ms  worst {max(values):6.1f} ms", flush=True)
-print(f"        {'the rest (dzc, create, attach, first output, exit, removal)':36} about {statistics.median(cold) - known:.0f} ms of the median", flush=True)
+print(f"        {'the rest (dzc-test, create, attach, first output, exit, removal)':36} about {statistics.median(cold) - known:.0f} ms of the median", flush=True)
 
 # ---- warm
 warm = [timed("run", "--rm", ALPINE, "echo", "hi") for _ in range(10)]

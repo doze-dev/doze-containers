@@ -133,11 +133,11 @@ class LinuxDoze(LinuxProduct):
     DROPIN = "/run/systemd/system/doze-containers.service.d/h2h.conf"
     EXES = {"doze-containersd": "daemon", "doze-guest": "agent"}
     AGENT = ("agent",)
-    cold_service_note = ("`dzc engine stop`, then `systemctl stop doze-containers.service` (the socket left listening): "
+    cold_service_note = ("`dzc-test engine stop`, then `systemctl stop doze-containers.service` (the socket left listening): "
                          "the run's first connection starts the daemon (socket activation), which starts the agent")
 
     def __init__(self):
-        self.dzc = "/usr/local/bin/dzc"
+        self.dzc = "/usr/local/lib/doze-containers/dzc-test"
         self.data = self.DATA
 
     def docker_host(self):
@@ -159,9 +159,9 @@ class LinuxDoze(LinuxProduct):
         return unit_active("doze-containers.socket")
 
     def dzc_(self, *a, timeout=120):
-        # dzc starts a daemon of its own when nothing answers: never run it unless systemd's socket is listening
+        # dzc-test starts a daemon of its own when nothing answers: never run it unless systemd's socket is listening
         if not self.socket_active():
-            return 1, "", "doze-containers.socket is not active: dzc not run", 0.0
+            return 1, "", "doze-containers.socket is not active: dzc-test not run", 0.0
         return run([self.dzc, *a], env=self.env(), timeout=timeout, nice=0)
 
     def install_dropin(self):
@@ -241,7 +241,7 @@ class LinuxDoze(LinuxProduct):
         return [self.LIB]
 
     def version(self):
-        bins = {f: _sha16(os.path.join(self.LIB, f)) for f in ("doze-containersd", "doze-guest", "dzc")}
+        bins = {f: _sha16(os.path.join(self.LIB, f)) for f in ("doze-containersd", "doze-guest", "dzc-test")}
         dated = {f: time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(os.path.join(self.LIB, f))))
                  for f in bins if os.path.exists(os.path.join(self.LIB, f))}
         rev = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()

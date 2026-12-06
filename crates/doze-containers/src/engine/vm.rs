@@ -117,7 +117,7 @@ impl<F: Fs> Engine<F> {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let marks = stages.clone();
-            // A wake no start waits on (`dzc engine wake`, a `docker images`) ends here: a start that comes later
+            // A wake no start waits on (`dzc-test engine wake`, a `docker images`) ends here: a start that comes later
             // is not a stage of it, and the time between would read as a wait on DHCP.
             if inner.starting == 0 {
                 stages.clear();

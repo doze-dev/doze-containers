@@ -9,8 +9,8 @@
 # /usr/libexec/doze-containers and the group doze-containers.
 #
 # The product's command: a tarball that carries `doze-containers/bin/dzc` gets it packaged as /usr/bin/dzc; one that
-# does not (every tarball today: the command is not built yet) gives the same package as before. The `dzc` at the
-# tarball's top is the engine's test client and stays in /usr/libexec/doze-containers, off the PATH.
+# does not (every tarball today: the command is not built yet) gives the same package as before. The `dzc-test` at
+# the tarball's top is the engine's test client and stays in /usr/libexec/doze-containers, off the PATH.
 set -eu
 [ $# -eq 4 ] || { echo "usage: $0 TARBALL VERSION ARCH OUT" >&2; exit 64; }
 tarball=$1 version=$2 arch=$3 out=$4
@@ -33,7 +33,7 @@ stage=$work/stage
 mkdir -p "$stage"
 
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -c1-64; }
-for f in doze-containersd doze-guest dzc; do
+for f in doze-containersd doze-guest dzc-test; do
   [ -f "$set_dir/$f" ] || { echo "$0: $tarball has no doze-containers/$f" >&2; exit 1; }
   sum=$(sha "$set_dir/$f")
   # The manifest is one file per line: "name": {"bytes": N, "sha256": "..."} (xtask containers_manifest.rs).

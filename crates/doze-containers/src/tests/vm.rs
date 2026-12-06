@@ -151,7 +151,7 @@ fn starts_across_a_warm_vm_deadline_left_by_the_last_daemon_all_work() {
     }
 }
 
-/// `dzc engine stop` after the daemon exited idle: the client starts a new daemon, whose `resume` may not have
+/// `dzc-test engine stop` after the daemon exited idle: the client starts a new daemon, whose `resume` may not have
 /// taken over the VM the last one left warm. That VM (and so its helper) is stopped all the same, and a `resume`
 /// that comes after the stop does not boot it again. Before, the stop answered at once and the VM ran on.
 #[test]

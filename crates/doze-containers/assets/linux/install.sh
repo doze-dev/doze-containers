@@ -1,6 +1,8 @@
 #!/bin/sh
 # install.sh [--prefix DIR] [--no-systemd] [--group NAME]: installs the engine from this directory.
-#   binaries to PREFIX/lib/doze-containers (doze-containersd, doze-guest) and PREFIX/bin/dzc;
+#   binaries to PREFIX/lib/doze-containers: doze-containersd, doze-guest, and dzc-test, the engine's own test
+#   client, which uninstall.sh stops the engine with. Nothing is put on the PATH: `dzc` is the product's command,
+#   and this tarball does not carry it;
 #   a group (doze-containers by default) whose members may use the sockets;
 #   with systemd: doze-containers.socket (listens on /run/doze-containers/docker.sock, which speaks both the Docker
 #   API and the engine's protocol) and doze-containers.service (started by the first connection; exits when idle,
@@ -23,15 +25,19 @@ while [ $# -gt 0 ]; do
 done
 [ "$(id -u)" = 0 ] || { echo "install.sh: run as root" >&2; exit 1; }
 lib="$prefix/lib/doze-containers"
-mkdir -p "$lib" "$prefix/bin"
+mkdir -p "$lib"
 install -m 0755 "$here/doze-containersd" "$here/doze-guest" "$lib/"
-install -m 0755 "$here/dzc" "$lib/"
+install -m 0755 "$here/dzc-test" "$lib/"
 [ -f "$here/VERSION" ] && install -m 0644 "$here/VERSION" "$lib/VERSION"   # the build's commit, for reports
 # The set's manifest: the daemon checks doze-guest against it at start (doze_containers::assets).
 [ -f "$here/manifest.json" ] && install -m 0644 "$here/manifest.json" "$lib/manifest.json"
 # The uninstaller beside the programs, so the engine can be removed without the tarball it came from.
 [ -f "$here/uninstall.sh" ] && install -m 0755 "$here/uninstall.sh" "$lib/uninstall.sh"
-ln -sf "$lib/dzc" "$prefix/bin/dzc"
+# An install from before the test client was renamed left it as $lib/dzc, linked as PREFIX/bin/dzc. That name is the
+# product's command now: the old program goes, and the link too if it is still that link (anything else there is
+# somebody else's and stays).
+rm -f "$lib/dzc"
+if [ -L "$prefix/bin/dzc" ] && [ "$(readlink "$prefix/bin/dzc")" = "$lib/dzc" ]; then rm -f "$prefix/bin/dzc"; fi
 # SELinux (Fedora, RHEL): a file under .../lib is lib_t, and systemd starts a lib_t program in its own domain
 # (init_t), which may not connect to a registry (Fedora 44, 3 Dec: `avc: denied { name_connect } ... init_t ...
 # http_port_t`, every pull "Permission denied"). Labelled as programs (bin_t, as anything in /usr/local/bin), the

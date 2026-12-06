@@ -28,7 +28,7 @@ The engine is one **asset set**, built by `cargo xtask containers-assets --only 
 | `initramfs.cpio` | the agent (`doze-guest`, static musl) | no: data |
 | `manifest.json` | engine version, commit, clean or dirty, guest protocol, kernel inputs, each file's size and sha256 | no: data |
 
-`dzc` (the test client) is not shipped. Every install carries the same set, byte for byte:
+`dzc-test` (the engine's test client) is never put on a PATH; a Linux install has it beside the daemon (§11). Every install carries the same set, byte for byte:
 
 **Doze.app** (`cargo xtask app-bundle --containers DIR`, `xtask/src/app_containers.rs`):
 
@@ -251,7 +251,7 @@ the `doze` package recommends; and for script installs, `doze containers install
 
 | File | What |
 |---|---|
-| `doze-containers_<v>_linux_{amd64,arm64}.tar.gz` | `cargo xtask containers-assets --only "" --linux <x86_64\|aarch64>`'s tarball, renamed: `doze-containers/` with `doze-containersd`, `doze-guest`, `dzc` (static musl), `manifest.json`, `VERSION`, `install.sh`, `uninstall.sh` and the two systemd units. What a script install fetches (§9) |
+| `doze-containers_<v>_linux_{amd64,arm64}.tar.gz` | `cargo xtask containers-assets --only "" --linux <x86_64\|aarch64>`'s tarball, renamed: `doze-containers/` with `doze-containersd`, `doze-guest`, `dzc-test` (static musl), `manifest.json`, `VERSION`, `install.sh`, `uninstall.sh` and the two systemd units. What a script install fetches (§9) |
 | `doze-containers_<v>_{amd64,arm64}.deb`, `doze-containers-<v>-1.{x86_64,aarch64}.rpm` | made from that tarball by `packaging/linux/doze-containers-pkg.sh` (nfpm, as `doze`'s own packages), so the package and the tarball carry the same bytes under one manifest |
 | `doze_<v>_*.deb`, `doze-<v>-1.*.rpm` | as before, plus `Recommends: doze-containers` (unversioned: a recommends cannot hold two versions together; `doze` checks the engine's protocol at its hello) |
 
@@ -270,7 +270,7 @@ the units from the tarball's (the files `install.sh` renders) for `/usr/libexec/
 
 | Path | What |
 |---|---|
-| `/usr/libexec/doze-containers/{doze-containersd,doze-guest,dzc,manifest.json,VERSION}` | the engine (its assets directory is its program's: `host::default_dirs`). `dzc` is not on the PATH: the maintainer scripts stop the engine with it; `doze containers` is the person's command |
+| `/usr/libexec/doze-containers/{doze-containersd,doze-guest,dzc-test,manifest.json,VERSION}` | the engine (its assets directory is its program's: `host::default_dirs`). `dzc-test`, the engine's test client, is not on the PATH: the maintainer scripts stop the engine with it; `doze containers` is the person's command |
 | `/usr/lib/systemd/system/doze-containers.{socket,service}` | the units: `/run/doze-containers/docker.sock`, mode 0660, group `doze-containers`; `--inherit`, `KillMode=process` |
 | `/usr/lib/sysusers.d/doze-containers.conf` | `g doze-containers -` |
 | `/etc/needrestart/conf.d/doze-containers.conf` | a conffile: Ubuntu's needrestart must not restart the engine after an upgrade (below) |
@@ -291,7 +291,7 @@ script per step for both formats, told apart by their argument):
 | Step | Install | Upgrade (deb `upgrade`, rpm `$1` ≥ 2 / 1) | Remove (deb `remove`, rpm `$1` = 0) | Purge (deb only) |
 |---|---|---|---|---|
 | preinstall | | marks the upgrade (Debian's postinst cannot tell an upgrade from a reinstall after `remove`) | | |
-| postinstall | the group (`systemd-sysusers`, else `groupadd --system`); `restorecon`; `systemctl enable` + `start` of the socket only; prints the group line | the socket left as the administrator had it; an engine with no container is stopped (`dzc engine stop --exit`: the next connection starts the new programs); one with containers keeps the old programs until it is idle, and says so | | |
+| postinstall | the group (`systemd-sysusers`, else `groupadd --system`); `restorecon`; `systemctl enable` + `start` of the socket only; prints the group line | the socket left as the administrator had it; an engine with no container is stopped (`dzc-test engine stop --exit`: the next connection starts the new programs); one with containers keeps the old programs until it is idle, and says so | | |
 | preremove | | nothing | stops the engine (only if something of it runs: a connection would start it), disables and stops the units, then removes what a stopped engine can leave: agent, cgroups, `inet doze_containers` and `ip doze_containers_ports`, the forward-chain rules, `dzc0`/`dz-*`, `/run/doze-containers` | |
 | postremove | | nothing | `daemon-reload`; data and group kept | data (`/var/lib/doze-containers`, refused if something is mounted under it) and the group removed |
 
@@ -524,12 +524,13 @@ ad hoc: no Developer ID, no notarisation (§5 says what those need).
 ### The Linux tarballs
 
 As §8 describes, unchanged, under their release names: one folder `doze-containers/` with `doze-containersd`,
-`doze-guest`, `dzc`, `manifest.json`, `VERSION`, `install.sh`, `uninstall.sh`, `doze-containers.service` and
-`doze-containers.socket`. The `dzc` at the folder's top is **the engine's test client**, which the packages'
-scripts and `uninstall.sh` stop the engine with; it is not the product's command. The product's command will be
-`doze-containers/bin/dzc`, as in the macOS tarball. The two share a name today; when the product's command arrives
-it must either take over what the scripts ask of the test client (`dzc ps`, `dzc engine stop --exit`) or the test
-client must be renamed. Until then `install.sh` still links the test client as `<prefix>/bin/dzc`.
+`doze-guest`, `dzc-test`, `manifest.json`, `VERSION`, `install.sh`, `uninstall.sh`, `doze-containers.service` and
+`doze-containers.socket`. `dzc-test` at the folder's top is **the engine's test client**, which the packages'
+scripts and `uninstall.sh` stop the engine with (`dzc-test ps`, `dzc-test engine stop --exit`); it is not the
+product's command and no installer puts it on a PATH. The product's command will be `doze-containers/bin/dzc`,
+as in the macOS tarball. The test client was called `dzc` and `install.sh` linked it as `<prefix>/bin/dzc`
+until the name was given up: `install.sh` and `uninstall.sh` now remove that link when it is still that link,
+and the old program beside the daemon.
 
 ### Where an installer puts each file
 
@@ -537,7 +538,7 @@ client must be renamed. Until then `install.sh` still links the test client as `
 |---|---|---|---|---|
 | The engine set as shipped | `<prefix>/libexec/doze-containers/` | `Contents/Helpers` and `Contents/Resources/containers` (§1) | `/usr/libexec/doze-containers/` | `/usr/local/lib/doze-containers/` |
 | The engine that runs | a copy: `~/.doze/containers/engine/<engine>-<commit, 12 hex>/` (§4) | the same copy | the package's files | the installed files |
-| `bin/dzc`, when there is one | `<prefix>/bin/dzc` (Homebrew: the keg's `bin`, linked) | not bundled: Doze has `doze containers` | `/usr/bin/dzc` | `<prefix>/bin/dzc` (`install.sh` does not do this yet: it links the test client there) |
+| `bin/dzc`, when there is one | `<prefix>/bin/dzc` (Homebrew: the keg's `bin`, linked) | not bundled: Doze has `doze containers` | `/usr/bin/dzc` | `<prefix>/bin/dzc` (`install.sh` does not do this yet; it puts nothing there) |
 | Data, run, logs | `~/.doze/containers/{data,run,logs}` | the same | `/var/lib/doze-containers`, `/run/doze-containers`, the journal | the same |
 | Activation | a per-user launchd job holding the socket (track E1) | the same job | `doze-containers.socket` (systemd) | the same unit, in `/etc/systemd/system` |
 
