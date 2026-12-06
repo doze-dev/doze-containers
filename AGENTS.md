@@ -45,7 +45,7 @@ Each crate has a `NOTES.md`; the engine's design as built is `crates/doze-contai
 The toolchain is pinned in `rust-toolchain.toml` (rustup installs it); `.prototools` pins `just` and `bun`.
 
 ```sh
-cargo xtask gates              # fmt --check, clippy --workspace --all-targets -D warnings, lint-size, tests
+cargo xtask gates              # fmt --check, clippy --workspace --all-targets -D warnings, lint-size, docs, tests
 cargo xtask gates --quick      # the same without the tests (stamps nothing)
 just hooks                     # once per clone: the pre-commit and pre-push hooks (.githooks)
 bun test tools/ci-plan         # the CI planner's rules, and its assumptions about this tree
