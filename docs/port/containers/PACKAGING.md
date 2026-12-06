@@ -478,3 +478,119 @@ manifest records the number, and the daemon refuses at start a set whose agent s
 Points 2 and 4 are the contract for the adoption work (track P1 of the build plan); what exists today is what the
 table lists, the engine copy's design (§4) and the Linux install paths (§8, §9). Nothing here has run with two
 front doors on one machine yet.
+
+## 11. The release set
+
+What a release of this repository is (`.github/workflows/engine-release.yml`, on a tag `engine/vX.Y.Z`), file by
+file, and where an installer puts each. doze's installer, Doze.app's bundle and every package rely on this layout;
+change it here first. The release is at
+`https://github.com/doze-dev/doze-containers/releases/download/engine/v<v>/<file>`.
+
+| File | For |
+|---|---|
+| `doze-containers-<v>-darwin-arm64.tar.gz` | macOS on Apple silicon |
+| `doze-containers-<v>-linux-x86_64.tar.gz`, `doze-containers-<v>-linux-arm64.tar.gz` | a Linux script install (§9) |
+| `doze-containers_<v>_amd64.deb`, `doze-containers_<v>_arm64.deb` | Debian, Ubuntu |
+| `doze-containers-<v>-1.x86_64.rpm`, `doze-containers-<v>-1.aarch64.rpm` | Fedora, RHEL |
+| `SHA256SUMS` | `sha256sum`'s format, one line per file above; `sha256sum -c SHA256SUMS` (`shasum -a 256 -c` on macOS) |
+
+No Windows build. `<v>` is `X.Y.Z`, the version in `crates/doze-containers/Cargo.toml`, which the hello,
+`engine.status`, `--version` and every manifest give (§10).
+
+### The macOS tarball
+
+One folder, `doze-containers/`:
+
+| Path in the tarball | What | Mode |
+|---|---|---|
+| `libexec/doze-containers/doze-containersd` | the daemon; signed, hardened runtime, no entitlements | 0755 |
+| `libexec/doze-containers/doze-vmm` | the VM helper; signed, hardened runtime, the virtualization entitlement only | 0755 |
+| `libexec/doze-containers/Image` | the guest kernel | 0644 |
+| `libexec/doze-containers/initramfs.cpio` | the agent | 0644 |
+| `libexec/doze-containers/manifest.json` | `engine`, `commit`, `dirty` (false in a release), `guest_proto`, the kernel's inputs, each file's size and sha256 | 0644 |
+| `bin/dzc` | **the product's command. Not in a release yet** (its code arrives with an SDK tag); this is its place | 0755 |
+| `LICENSE`, `NOTICE`, `README.md` | | 0644 |
+
+`libexec/doze-containers` is one whole engine set (§1): the directory the daemon's `--assets` takes, the one
+`cargo xtask app-bundle --containers` takes, and the one the engine copy (§4) is made from. `bin/dzc` beside
+`libexec/` is the rule §4 already gives `doze`: a command finds its engine at `<its directory>/../libexec/doze-containers`.
+`bin/dzc` is not named by `manifest.json`, which describes the engine alone (the set that is copied and that the
+daemon checks); the tarball's line in `SHA256SUMS` covers it.
+
+The programs are signed by `containers-assets` before the manifest is written and never after (§3). Today that is
+ad hoc: no Developer ID, no notarisation (§5 says what those need).
+
+### The Linux tarballs
+
+As §8 describes, unchanged, under their release names: one folder `doze-containers/` with `doze-containersd`,
+`doze-guest`, `dzc`, `manifest.json`, `VERSION`, `install.sh`, `uninstall.sh`, `doze-containers.service` and
+`doze-containers.socket`. The `dzc` at the folder's top is **the engine's test client**, which the packages'
+scripts and `uninstall.sh` stop the engine with; it is not the product's command. The product's command will be
+`doze-containers/bin/dzc`, as in the macOS tarball. The two share a name today; when the product's command arrives
+it must either take over what the scripts ask of the test client (`dzc ps`, `dzc engine stop --exit`) or the test
+client must be renamed. Until then `install.sh` still links the test client as `<prefix>/bin/dzc`.
+
+### Where an installer puts each file
+
+| | macOS: a person's install (Homebrew, a script) | macOS: Doze.app | Linux: deb, rpm | Linux: script install |
+|---|---|---|---|---|
+| The engine set as shipped | `<prefix>/libexec/doze-containers/` | `Contents/Helpers` and `Contents/Resources/containers` (§1) | `/usr/libexec/doze-containers/` | `/usr/local/lib/doze-containers/` |
+| The engine that runs | a copy: `~/.doze/containers/engine/<engine>-<commit, 12 hex>/` (§4) | the same copy | the package's files | the installed files |
+| `bin/dzc` | `<prefix>/bin/dzc` | not bundled: Doze has `doze containers` | `/usr/bin/dzc` | `<prefix>/bin/dzc` |
+| Data, run, logs | `~/.doze/containers/{data,run,logs}` | the same | `/var/lib/doze-containers`, `/run/doze-containers`, the journal | the same |
+| Activation | a per-user launchd job holding the socket (track E1) | the same job | `doze-containers.socket` (systemd) | the same unit, in `/etc/systemd/system` |
+
+`~/.doze` follows `DOZE_HOME`. Both front doors use these paths and no others, which is what lets a later install
+of the other one adopt the engine that is there (§10).
+
+### A newer install replaces the engine and keeps one step back (owner, D5)
+
+On macOS the engine never runs from where it was installed. An installer (Homebrew's formula, a script, Doze.app)
+only puts the set down; the front door then, at install and at its first use after an update:
+
+1. reads its own set's manifest and the manifest of the engine in use (`~/.doze/containers/engine/<name>/`);
+2. if its own is newer (§10, point 2), copies it to `engine/<its name>/` (staged as `.<name>.partial`, every file
+   checked against the manifest's size and sha256, then renamed: §4, point 3) and points the launchd job at it;
+   the running engine goes on with its own files until it is idle, and the next start is the new one;
+3. keeps the copy in use and the one before it, and removes older ones that no daemon or helper holds (§4, point 5);
+4. if its own is the same or older, changes nothing.
+
+Going back one step is pointing the job at the copy before. On Linux the package manager replaces the files in
+place and the engine changes programs when idle (§8, "Upgrades"); the step back is the package manager's
+(`apt install doze-containers=<v>`), and a script install keeps none.
+
+Steps 1 to 4 are designed, not built: the copy is track P1's, the launchd job track E1's. What the release fixes
+today is the layout above, and that every set carries the manifest those steps read.
+
+### Cutting a release, and the dry run
+
+A release is cut by the owner or the coordinator, never by a pull request:
+
+```sh
+# 1. In a pull request: the version, in crates/doze-containers/Cargo.toml and crates/doze-guest/Cargo.toml; merge it.
+# 2. A dry run of main, to see every job green and read the artefact list in the run's summary:
+gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true
+# 3. The tag, on that commit of main. This publishes.
+git tag engine/vX.Y.Z <commit> && git push origin engine/vX.Y.Z
+```
+
+The workflow refuses a tag whose version is not the tree's (and names the fix), a commit that is not on main, and
+a set whose manifest says the tree had uncommitted changes. A pull request that changes the workflow or
+`packaging/` is proved by the label `engine-release-dry-run` (after a new push, take it off and put it back): a
+dry run of that pull request's code, which publishes nothing.
+
+Jobs: `kernel` (ubuntu-24.04-arm; the same cache key as ci.yml's `containers-kernel`, so unchanged kernel inputs
+are not rebuilt once main's nightly run has saved them), `macos` (the set, `packaging/release/verify-set.sh`,
+`packaging/release/darwin-tarball.sh`), `linux` for each architecture (the tarball, `verify-set.sh`,
+`packaging/linux/doze-containers-pkg.sh`), then the proof on fresh runners, and `assemble` (`SHA256SUMS`, the list)
+and `publish` only after it:
+
+- `smoke-linux` (x86_64 and arm64; `packaging/linux/smoke.sh`): installs the deb, checks the socket unit is enabled
+  and listening with no engine running, then with the runner's own `docker` pointed at
+  `/run/doze-containers/docker.sock` runs `docker run --rm hello-world` and `docker ps`, asks the engine its version
+  both ways (§10), removes and purges. Not proved there: the rpm (same staged files, never installed), an upgrade,
+  published ports.
+- `smoke-macos` (`packaging/darwin/smoke.sh`): the tarball's layout, the set against its manifest and size lines,
+  the signatures and the entitlement, `doze-containersd --version`, and the daemon started from the unpacked set
+  answering `_ping` and `/version`. **No VM boots and no container runs**: GitHub's macOS runners have no nested
+  virtualisation. A container on macOS from a release's files is checked on a real Mac, by hand (§6).

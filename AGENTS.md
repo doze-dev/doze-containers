@@ -8,7 +8,8 @@ The container engine behind doze: a Docker-compatible daemon (`doze-containersd`
 macOS (as root, without a VM, on Linux), sleeps when nothing uses it and wakes on the first connection. It has two
 front doors: inside doze (the app and the CLI) it is simply "Containers", and on its own it is to ship as
 doze-containers, a small download with a CLI and a terminal UI and no window. One engine per machine serves both; a
-doze install adopts an engine that is already there. The standalone CLI is not built yet: promise no date.
+doze install adopts an engine that is already there. The standalone CLI (`dzc`) is not built yet: promise no date. The
+engine has a release of its own (below).
 
 - **doze-dev/doze** is the platform. It holds the SDK, the crates other repositories use by git tag `sdk-vX.Y.Z`; this
   engine takes `doze-oci`, `doze-runspec`, `doze-containers-proto`, `doze-containers-client` and `doze-fs` from it. The
@@ -35,7 +36,7 @@ doze install adopts an engine that is already there. The standalone CLI is not b
 | `.githooks` | the opt-in hooks and their test |
 | `spikes/e0-containers` | the measurements behind the design; `guest-boot/test-linux.sh` runs doze-guest's root tests |
 | `docs/port/containers` | plan, status, decisions, packaging |
-| `packaging/linux` | the deb and rpm scripts (no CI job runs them) |
+| `packaging` | what the release workflow runs: `release/` (the version check, a set against its manifest, the macOS tarball), `linux/` (the deb and rpm, their scripts, the smoke test), `darwin/` (the tarball's README, the smoke test). No job of ci.yml runs them |
 
 Each crate has a `NOTES.md`; the engine's design as built is `crates/doze-containers/ARCHITECTURE.md`.
 
@@ -97,9 +98,24 @@ which runs everything, as does the nightly run. `all-green` is the one required 
 
 ## Releases
 
-This repository has no release workflow and cuts no tags of its own today. `cargo xtask containers-assets` builds the
-asset set (kernel, initramfs, helper, daemon, and the Linux tarballs with `--linux`) with a manifest; doze's release
-bundles it. How doze pins and ships it: `docs/port/containers/PACKAGING.md`.
+A tag `engine/vX.Y.Z` on a commit of main releases the engine, which is also the standalone product doze-containers
+(`.github/workflows/engine-release.yml`): the macOS arm64 tarball, the Linux x86_64 and arm64 tarballs, debs and rpms,
+and `SHA256SUMS`, on a GitHub release. **Pushing that tag is the owner's or the coordinator's call, never a pull
+request's or an agent's.**
+
+- The version is the tag's and must be the tree's (`crates/doze-containers/Cargo.toml` and `crates/doze-guest/Cargo.toml`):
+  bump both in a pull request first. The workflow refuses a mismatch and names the fix, refuses a commit that is not
+  on main, and refuses a set built from a tree with uncommitted changes.
+- A dry run publishes nothing: the label `engine-release-dry-run` on a pull request (after a new push, take it off and
+  put it back), or `gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true`. A change to the
+  workflow or to `packaging/` needs one: ci.yml runs none of it.
+- Nothing is published unless the smoke jobs pass: on Linux the deb is installed and a container runs through the
+  engine's socket; on macOS the tarball is checked and its daemon answers, but **no VM boots there** (GitHub's runners
+  cannot), so a container on macOS is checked on a real Mac.
+- The programs are signed ad hoc; there is no Developer ID or notarisation yet.
+
+The layout of every released file, where an installer puts it, and how doze pins and ships the engine:
+`docs/port/containers/PACKAGING.md` (§11 "The release set", §10 for versions and the two front doors).
 
 ## Where to read more
 
