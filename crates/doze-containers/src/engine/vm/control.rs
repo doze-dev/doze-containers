@@ -9,8 +9,9 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
 use super::LOST;
+use crate::engine::needs::Need;
 use crate::engine::{Engine, fault};
-use crate::state::Phase;
+use crate::state::{Phase, WakeRecord};
 
 impl<F: Fs> Engine<F> {
     /// `engine.wake`: the VM is started now.
@@ -137,12 +138,13 @@ impl<F: Fs> Engine<F> {
                 inner.agent.is_some(),
             )
         };
-        let (calibration, last_reclaim, since_ms) = {
+        let (calibration, last_reclaim, since_ms, needs_you) = {
             let inner = self.lock();
             (
                 inner.calibration.clone(),
                 inner.last_reclaim,
                 inner.vm_since_ms,
+                inner.needs.iter().map(Need::view).collect(),
             )
         };
         let footprint_bytes = if awake {
@@ -162,8 +164,8 @@ impl<F: Fs> Engine<F> {
             warm_bytes: calibration.warm_bytes,
             last_reclaim,
             since_ms,
-            last_wake: None,
-            needs_you: Vec::new(),
+            last_wake: calibration.last_wake.as_ref().map(WakeRecord::view),
+            needs_you,
             daemon_bytes: None,
             connect_wakes_in_ms: None,
         }

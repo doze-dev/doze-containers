@@ -4,7 +4,7 @@ use doze_containers_proto::control::{ContainerView, DiskView};
 use doze_fs::fs::Fs;
 
 use super::Engine;
-use crate::state::ContainerRecord;
+use crate::state::{ContainerRecord, WakeRecord};
 
 impl<F: Fs> Engine<F> {
     /// A container as the control protocol shows it.
@@ -17,7 +17,6 @@ impl<F: Fs> Engine<F> {
                 .get(&record.id)
                 .is_some_and(|r| r.waking.is_some())
         };
-        // `record.last_wake` goes with it once the protocol has the field.
         let phase = super::rouse::phase_of(record, waking);
         ContainerView {
             id: record.id.clone(),
@@ -39,7 +38,7 @@ impl<F: Fs> Engine<F> {
             last_memory_bytes: record.last_memory_bytes,
             wakes: record.wakes,
             memory_bytes: None,
-            last_wake: None,
+            last_wake: record.last_wake.as_ref().map(WakeRecord::view),
         }
     }
 

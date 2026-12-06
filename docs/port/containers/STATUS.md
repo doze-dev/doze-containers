@@ -112,9 +112,9 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
   `wake` event with what woke it (`published port N`, `published port N/udp`, `exec`, `start`, `attach`), its time
   and its stages. Checked with the fake agent: the wake held in the middle of the agent's `start`
   (`tests/waking.rs`), and every (phase, trigger) pair through the engine against the table in `engine/rouse.rs`.
-- **The last wake is kept** for the VM and per container, across daemons. Not on the wire yet: the pinned protocol
-  (`sdk-v0.3.0`) has the fields (`EngineView.last_wake`, `ContainerView.last_wake`, `Wake.container`) and the
-  engine does not fill them yet.
+- **The last wake is kept** for the VM and per container, across daemons. Sent since the SDK tag
+  `sdk-v0.3.0`: `EngineView.last_wake`, `ContainerView.last_wake`, and the container a `wake` event is about.
+  Checked through the protocol's own client on a socket, connected after the wake (`tests/late.rs`).
 - Not checked: a real VM (the fake agent stands in); the frozen stretch still reads `running` (the pinned
   protocol has the phase, `dozing`, since `sdk-v0.3.0`; the engine does not report it yet).
 
@@ -154,8 +154,8 @@ Taken here, for the owner to confirm:
   is taken back when it ends, and none retries anything. Checked with the fake agent and a fake registry
   (`tests/needs.rs`); the holder lookup's parsers against output recorded from macOS 27 and Ubuntu 24.04, and on
   this Mac `lsof` named the test process that held the port.
-- Not on the wire yet: the kind, the subject and the taking back (`sdk-v0.3.0` can carry them; the engine still
-  sends the fault alone).
+- On the wire since `sdk-v0.3.0`: the kind, the subject, when it began, the facts, and the taking back
+  (`cleared`); `EngineView.needs_you` is what stands, for a client that connects later (`tests/late.rs`).
   Not said by the engine: disk nearly full, an image that runs translated (the storyboard's "worth doing" items
   are for the client to derive from `disk.usage` and `image.list`). Not checked: a holder owned by another user.
 

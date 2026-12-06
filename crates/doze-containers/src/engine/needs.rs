@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use doze_containers_policy::ExitsVerdict;
+use doze_containers_proto::control::NeedsYouView;
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
@@ -65,12 +66,29 @@ pub struct Need {
     pub since_ms: u64,
 }
 
+impl Need {
+    /// The notice as the control protocol carries it while it stands (`EngineView::needs_you`).
+    #[must_use]
+    pub fn view(&self) -> NeedsYouView {
+        NeedsYouView {
+            fault: self.fault.clone(),
+            kind: self.kind.to_owned(),
+            subject: self.subject.clone(),
+            cleared: false,
+            since_ms: self.since_ms,
+            details: self.details.clone(),
+        }
+    }
+}
+
 fn told(need: &Need, over: bool) -> (What, DockerEvent) {
     let what = What::NeedsYou {
         kind: need.kind.to_owned(),
         subject: need.subject.clone(),
         fault: (!over).then(|| need.fault.clone()),
+        was: over.then(|| need.fault.clone()),
         details: need.details.clone(),
+        since_ms: need.since_ms,
     };
     let mut attributes = need.details.clone();
     attributes.insert("kind".to_owned(), need.kind.to_owned());

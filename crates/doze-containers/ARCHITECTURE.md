@@ -61,8 +61,9 @@ opened with a one-time `StreamTicket`. The ops: `engine.status` (never wakes the
 container while the VM is awake, nothing while it sleeps; not a use: a connection with one open does not keep the
 daemon), `image.pull|list|remove`, `container.create|start|stop|signal|remove|list|inspect|logs|exec|attach`,
 `stream.resize`, `volume.create|list|remove`, `disk.usage`, `disk.reclaim {dry_run, volumes}` (every unused image,
-and unused volumes when asked; answers exactly what went). Events include `Wake {cause, took_ms, stages}` and
-`NeedsYou`. A container's view carries when it went to sleep, its memory just before, and its wakes (for `doze top`).
+and unused volumes when asked; answers exactly what went). Events include `Wake {cause, took_ms, stages, container}` and
+`NeedsYou`. A container's view carries when it went to sleep, its memory just before, its wakes and its last wake
+(for `doze top`); the engine's view carries the VM's last wake and the notices that stand.
 Doze links the light client `doze-containers-client` (the types, a blocking client, `dirs`), never the engine; its
 image types come from `doze-oci` without its `store` feature (no hashing, decompression or file seam).
 
@@ -278,10 +279,9 @@ slept too: its cause is one of `published port 5432`, `published port 5353/udp` 
 boot first when there was one). The VM's `wake` then has the same cause with ` of <id, 12 digits>` after it.
 
 **The last wake is kept**, one for the VM (`calibration.json`) and one per container (its record), with the
-cause, the time, the stages and when: across daemons, for a client that connects after the event. The pinned
-control protocol (`sdk-v0.3.0`) has a field for each and for the container a `wake` event is about; the engine
-holds all three (`Engine::last_wake`, `ContainerRecord::last_wake`, `What::Wake::container`) and does not send
-them yet.
+cause, the time, the stages and when: across daemons, for a client that connects after the event. They are
+sent as `EngineView.last_wake` and `ContainerView.last_wake` (`engine.status`, `container.list`, `inspect`), and a
+`wake` event names the container it is the wake of (none for the VM's).
 
 ## Crash safety
 
@@ -319,9 +319,9 @@ names to an unprivileged caller, asked with `lsof -nP -b -w -iTCP:<port> -sTCP:L
 On macOS an unprivileged `lsof` sees the user's own processes only. A registry that answers 401 or 403 is told as
 "the registry wants a login": the engine pulls without credentials.
 
-The pinned control protocol (`sdk-v0.3.0`) can carry all of a notice; the engine still sends the fault alone, so
-a client gets the sentence and the hint but not the kind, the subject or the taking back, and a notice that ended
-is not sent there yet. Docker's
+On the control protocol a `needs-you` event carries the sentence and its hint, the kind, the subject, when the
+condition began and the facts; one with `cleared` says the condition has ended and carries the sentence it takes
+back. `EngineView.needs_you` is what stands now, oldest first, for a client that connects after the events. Docker's
 event stream carries all of it (a `daemon` event, action `needs-you`, attributes `kind`, `subject`, `state`
 `raised` or `cleared`, `message` and the facts).
 
