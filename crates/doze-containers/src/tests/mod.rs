@@ -8,6 +8,7 @@
 )]
 
 mod doze;
+mod dozing;
 mod framed;
 mod holds;
 mod http;

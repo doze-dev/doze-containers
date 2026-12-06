@@ -201,7 +201,9 @@ fn every_use_in_every_phase_does_what_the_table_says() {
                     let runs = world.running().contains(&id);
                     assert_eq!(runs, at == ContainerPhase::Running, "{case}");
                 }
-                Roused::Join => unreachable!("only a waking container is joined"),
+                Roused::Join | Roused::Thaw => {
+                    unreachable!("a waking container is joined, a dozing one thawed (dozing.rs)")
+                }
             }
         }
     }

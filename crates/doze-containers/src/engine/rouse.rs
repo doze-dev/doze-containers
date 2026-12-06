@@ -68,8 +68,11 @@ pub enum Roused {
     Wake,
     /// It is being woken by an earlier use: this one waits for that wake. Not counted, not announced again.
     Join,
-    /// It runs: its idle clock starts again, and a process the sleep policy froze is thawed.
+    /// It runs: its idle clock starts again.
     Touch,
+    /// It is frozen before sleep (`dozing`): it is thawed at once, and its idle clock starts again. It still held
+    /// its memory, so this is not a wake: nothing is counted and no `wake` is announced.
+    Thaw,
     /// It was never started, or has exited: nothing sleeps, so nothing is woken. What the use then does is its
     /// caller's rule (a `start` starts it, an `exec` is refused, a published port has no listener).
     Pass,
@@ -82,20 +85,23 @@ pub fn roused(phase: ContainerPhase, _by: Trigger) -> Roused {
     match phase {
         ContainerPhase::Asleep => Roused::Wake,
         ContainerPhase::Waking => Roused::Join,
-        // `dozing` is not reported yet (a frozen container reads `running`); it is used as a running one is.
-        ContainerPhase::Running | ContainerPhase::Dozing => Roused::Touch,
+        ContainerPhase::Running => Roused::Touch,
+        ContainerPhase::Dozing => Roused::Thaw,
         ContainerPhase::Created | ContainerPhase::Exited => Roused::Pass,
     }
 }
 
-/// A container's phase as the control protocol names it: `waking` is a sleeper whose wake is under way.
+/// A container's phase as the control protocol names it: `waking` is a sleeper whose wake is under way, and
+/// `dozing` a running one the sleep policy has frozen and not yet put to sleep (`frozen`). A container the user
+/// paused reads `running`, as before: that freeze is theirs, and no connection ends it.
 #[must_use]
-pub fn phase_of(record: &ContainerRecord, waking: bool) -> ContainerPhase {
+pub fn phase_of(record: &ContainerRecord, waking: bool, frozen: bool) -> ContainerPhase {
     use crate::state::Phase;
     match (record.phase, record.asleep) {
         (_, true) if waking => ContainerPhase::Waking,
         (_, true) => ContainerPhase::Asleep,
         (Phase::Created, _) => ContainerPhase::Created,
+        (Phase::Running, _) if frozen => ContainerPhase::Dozing,
         (Phase::Running | Phase::Paused, _) => ContainerPhase::Running,
         (Phase::Exited, _) => ContainerPhase::Exited,
     }
@@ -134,14 +140,15 @@ impl<F: Fs> Engine<F> {
             let Some(record) = inner.store.containers.get(id) else {
                 return Ok(());
             };
-            let waking = inner.runtime.get(id).is_some_and(|r| r.waking.is_some());
-            phase_of(record, waking)
+            let runtime = inner.runtime.get(id);
+            let waking = runtime.is_some_and(|r| r.waking.is_some());
+            phase_of(record, waking, runtime.is_some_and(|r| r.frozen))
         };
         match roused(phase, by) {
             Roused::Pass => Ok(()),
             // A use that joins a wake waits on the container's lock, and finds it awake.
             Roused::Wake | Roused::Join => self.wake_sleeper(id, by),
-            Roused::Touch => self.touch_running(id),
+            Roused::Touch | Roused::Thaw => self.touch_running(id),
         }
     }
 
@@ -158,9 +165,21 @@ impl<F: Fs> Engine<F> {
             (std::mem::take(&mut runtime.frozen), inner.agent.clone())
         };
         if let (true, Some(agent)) = (frozen, agent) {
-            agent.call(Op::Thaw {
+            let thawed = agent.call(Op::Thaw {
                 container: id.to_owned(),
-            })?;
+            });
+            let mut inner = self.lock();
+            if let Err(why) = thawed {
+                // Still frozen, for all that is known: it reads so, and this use is refused. Nothing thaws it
+                // again but the next use.
+                if let Some(runtime) = inner.runtime.get_mut(id) {
+                    runtime.frozen = true;
+                }
+                return Err(why);
+            }
+            // It reads `running` again: everyone listening is told.
+            self.emit(&mut inner, What::Container { id: id.to_owned() }, None);
+            self.changed.notify_all();
         }
         self.schedule_service(id);
         Ok(())
@@ -325,7 +344,7 @@ mod tests {
             (P::Asleep, [Roused::Wake; 6]),
             (P::Waking, [Roused::Join; 6]),
             (P::Exited, [Roused::Pass; 6]),
-            (P::Dozing, [Roused::Touch; 6]),
+            (P::Dozing, [Roused::Thaw; 6]),
         ];
         for (phase, row) in table {
             for (by, expected) in TRIGGERS.into_iter().zip(row) {

@@ -264,13 +264,17 @@ heavy VM sleeps after 60 s ([memory/REPORT.md](../../spikes/e0-containers/engine
 
 **Per-container sleep** is asked for with the label `dev.doze.sleep=<seconds>` (`Sleep::After` on the control
 protocol); the default never sleeps. A sleeping container is frozen, then stopped; Docker clients see it `running`
-with `dev.doze.state=sleeping`. `exec`, `start`, `attach` or a connection to its published port wakes it. It does
+with `dev.doze.state=sleeping`. **The frozen stretch** lasts the idle time again, 30 s at most: its processes are
+stopped in place and it still holds its memory. Control clients read it as `dozing` (`container.list`,
+`inspect`, and a `container` event on entering and on leaving); Docker clients see `running`, with no label for
+it. Any use thaws it at once, before the use is served, and that is not a wake: nothing is counted and no `wake`
+is said. `stop` thaws it before the stop signal. A container the user paused reads `running`, as before. `exec`, `start`, `attach` or a connection to its published port wakes it. It does
 not sleep under a carried connection or a running exec. Restart policy `always` starts with the VM, not with the
 daemon.
 
 **A sleeper's wake, as clients are told it** (`engine/rouse.rs`). What a use does depends on the phase alone:
-asleep, it is woken; waking, the use waits for the wake under way (one wake, counted once); running, its idle
-clock starts again; never started or exited, nothing is woken and the caller's own rule applies. From the moment
+asleep, it is woken; waking, the use waits for the wake under way (one wake, counted once); dozing, it is thawed
+at once; running, its idle clock starts again; never started or exited, nothing is woken and the caller's own rule applies. From the moment
 the wake begins until its process runs the container reads `waking` in `container.list`, `container.inspect` and
 a `container` event (Docker clients see `running` throughout); if the wake fails it reads `asleep` again, with
 another event, and nothing tries again. A wake that works is a `wake` event of its own, after the VM's if the VM

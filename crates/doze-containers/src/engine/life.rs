@@ -124,7 +124,14 @@ impl<F: Fs> Engine<F> {
             self.exited(&id, None, 255, false);
             return self.inspect(&id);
         };
-        if record.phase == Phase::Paused {
+        // Frozen by the user's pause, or by the sleep policy before sleep (`dozing`): thawed first, or the stop
+        // signal would wait in a frozen process until the grace ran out.
+        let dozing = self
+            .lock()
+            .runtime
+            .get_mut(&id)
+            .is_some_and(|r| std::mem::take(&mut r.frozen));
+        if record.phase == Phase::Paused || dozing {
             let _ = agent.call(Op::Thaw {
                 container: id.clone(),
             });
@@ -304,6 +311,10 @@ impl<F: Fs> Engine<F> {
         })?;
         record.phase = if pause { Phase::Paused } else { Phase::Running };
         let mut inner = self.lock();
+        // The freeze is the user's from here, and so is the thaw: it does not read `dozing`.
+        if let Some(runtime) = inner.runtime.get_mut(&id) {
+            runtime.frozen = false;
+        }
         inner
             .store
             .put_container(record.clone(), false)

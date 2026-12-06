@@ -10,14 +10,15 @@ impl<F: Fs> Engine<F> {
     /// A container as the control protocol shows it.
     #[must_use]
     pub fn view(&self, record: &ContainerRecord) -> ContainerView {
-        let waking = record.asleep && {
+        let (waking, frozen) = {
             let inner = self.lock();
-            inner
-                .runtime
-                .get(&record.id)
-                .is_some_and(|r| r.waking.is_some())
+            let runtime = inner.runtime.get(&record.id);
+            (
+                record.asleep && runtime.is_some_and(|r| r.waking.is_some()),
+                runtime.is_some_and(|r| r.frozen),
+            )
         };
-        let phase = super::rouse::phase_of(record, waking);
+        let phase = super::rouse::phase_of(record, waking, frozen);
         ContainerView {
             id: record.id.clone(),
             name: record.name.clone(),
