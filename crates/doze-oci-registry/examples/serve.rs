@@ -1,5 +1,11 @@
-//! Serves a registry over plain HTTP/1.1 so that real clients can be pointed at it:
-//! `cargo run -p doze-oci-registry --example serve -- <directory> <address:port>`.
+//! Serves a registry over HTTP/1.1 so that real clients can be pointed at it:
+//! `cargo run -p doze-oci-registry --example serve -- <directory> <address:port> [options]`.
+//!
+//! Options, all for tests of a client's authentication (the crate's `testauth`):
+//! `--auth basic|bearer`, `--account user:password:pull,repos:push,repos` (a repository list may be `*` or empty),
+//! `--public repository`, `--token-secs N`, `--limit-after N[:retry-after-secs]`,
+//! `--origin https://host:port` (how clients reach it, for the Bearer realm; default from the address), and
+//! `--tls cert.pem key.pem` (HTTPS, which `docker push` wants of anything but this machine's own names).
 //!
 //! This is a test rig, not the engine's listener: blocking sockets from the standard library and a thread for each
 //! connection. It does keep-alive, request bodies by `Content-Length` and by chunked transfer encoding,
@@ -15,12 +21,13 @@
 )]
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use doze_fs::fs::RealFs;
+use doze_oci_registry::testauth::{Account, Scheme, TestAuth};
 use doze_oci_registry::{Config, Headers, Method, Registry, Request, SystemClock};
 
 /// The most bytes of a request line and its headers together.
@@ -28,28 +35,158 @@ const MAX_HEAD: usize = 32 * 1024;
 /// The most bytes of an unread request body the server reads past to keep a connection; more than that and it closes.
 const MAX_DRAIN: u64 = 1024 * 1024;
 
+/// What the command line asked for beside the directory and the address.
+#[derive(Default)]
+struct Options {
+    auth: Option<TestAuth>,
+    origin: Option<String>,
+    tls: Option<Arc<rustls::ServerConfig>>,
+}
+
+fn account(text: &str) -> Account {
+    let mut parts = text.splitn(4, ':');
+    let mut next = || parts.next().unwrap_or_default().to_owned();
+    let list = |text: String| -> Vec<String> {
+        text.split(',')
+            .filter(|r| !r.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    Account {
+        username: next(),
+        password: next(),
+        pull: list(next()),
+        push: list(next()),
+    }
+}
+
+fn tls(cert: &str, key: &str) -> Arc<rustls::ServerConfig> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let certs: Vec<_> = CertificateDer::pem_file_iter(cert)
+        .expect("the certificate file")
+        .map(|c| c.expect("a certificate"))
+        .collect();
+    let key = PrivateKeyDer::from_pem_file(key).expect("the key file");
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .expect("the certificate and its key");
+    Arc::new(config)
+}
+
+fn options(args: &[String]) -> Options {
+    let mut out = Options::default();
+    let mut auth: Option<TestAuth> = None;
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        let value = args
+            .next()
+            .unwrap_or_else(|| panic!("{flag} needs a value"));
+        if flag == "--origin" {
+            out.origin = Some(value.clone());
+            continue;
+        }
+        if flag == "--tls" {
+            let key = args.next().expect("--tls cert.pem key.pem");
+            out.tls = Some(tls(value, key));
+            continue;
+        }
+        if flag == "--auth" {
+            auth = Some(TestAuth::new(match value.as_str() {
+                "basic" => Scheme::Basic,
+                "bearer" => Scheme::Bearer,
+                other => panic!("--auth basic|bearer, not {other}"),
+            }));
+            continue;
+        }
+        let guard = auth
+            .take()
+            .unwrap_or_else(|| panic!("{flag} comes after --auth"));
+        auth = Some(match flag.as_str() {
+            "--account" => guard.account(account(value)),
+            "--public" => guard.public(value),
+            "--token-secs" => guard.token_secs(value.parse().expect("seconds")),
+            "--limit-after" => {
+                let (n, retry) = value
+                    .split_once(':')
+                    .map_or((value.as_str(), None), |(n, r)| (n, Some(r)));
+                guard.limit_after(
+                    n.parse().expect("a count"),
+                    retry.map(|r| r.parse().expect("seconds")),
+                );
+                guard
+            }
+            other => panic!("unknown option {other}"),
+        });
+    }
+    out.auth = auth;
+    out
+}
+
+/// A connection, plain or encrypted.
+trait Stream: Read + Write + Send {}
+impl<S: Read + Write + Send> Stream for S {}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let (dir, address) = match args.as_slice() {
-        [_, dir, address] => (dir, address),
-        _ => panic!("usage: serve <directory> <address:port>"),
+    let (dir, address, rest) = match args.as_slice() {
+        [_, dir, address, rest @ ..] => (dir, address, rest),
+        _ => panic!("usage: serve <directory> <address:port> [options]"),
     };
+    let options = options(rest);
     let registry =
         Registry::open(RealFs, Path::new(dir), Config::default(), SystemClock).expect("open");
-    let registry = Arc::new(registry);
     let listener = TcpListener::bind(address).expect("bind");
-    println!("serving {dir} on http://{}", listener.local_addr().unwrap());
+    let scheme = if options.tls.is_some() {
+        "https"
+    } else {
+        "http"
+    };
+    let at = listener.local_addr().unwrap();
+    let origin = options
+        .origin
+        .clone()
+        .unwrap_or_else(|| format!("{scheme}://{at}"));
+    println!("serving {dir} on {scheme}://{at} (clients reach it at {origin})");
+    let server = Arc::new(Server {
+        registry,
+        auth: options.auth,
+        origin,
+    });
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        let registry = registry.clone();
+        let server = server.clone();
+        let tls = options.tls.clone();
         std::thread::spawn(move || {
-            if let Err(e) = connection(&registry, stream)
+            let served = stream
+                .set_read_timeout(Some(Duration::from_secs(120)))
+                .and_then(|()| stream.set_nodelay(true))
+                .and_then(|()| match tls {
+                    Some(config) => {
+                        let session =
+                            rustls::ServerConnection::new(config).map_err(io::Error::other)?;
+                        connection(&server, rustls::StreamOwned::new(session, stream))
+                    }
+                    None => connection(&server, stream),
+                });
+            if let Err(e) = served
                 && std::env::var_os("SERVE_LOG").is_some()
             {
                 eprintln!("connection ended: {e}");
             }
         });
     }
+}
+
+/// The registry and the guard in front of it, if there is one.
+struct Server {
+    registry: Registry<RealFs>,
+    auth: Option<TestAuth>,
+    origin: String,
 }
 
 /// The start of one request: its line and its headers.
@@ -61,10 +198,10 @@ struct Head {
 }
 
 /// Reads a request's line and headers. `None` if the client closed the connection between requests.
-fn read_head(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Head>> {
+fn read_head<S: Stream>(reader: &mut BufReader<S>) -> io::Result<Option<Head>> {
     let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
     let mut budget = MAX_HEAD;
-    let mut line = |reader: &mut BufReader<TcpStream>| -> io::Result<Option<String>> {
+    let mut line = |reader: &mut BufReader<S>| -> io::Result<Option<String>> {
         let mut raw = Vec::new();
         let got = reader
             .by_ref()
@@ -106,17 +243,17 @@ fn read_head(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Head>> {
 }
 
 /// A request body: none, a counted number of bytes, or chunks.
-enum BodyReader<'a> {
-    Counted(io::Take<&'a mut BufReader<TcpStream>>),
+enum BodyReader<'a, S: Stream> {
+    Counted(io::Take<&'a mut BufReader<S>>),
     Chunked {
-        reader: &'a mut BufReader<TcpStream>,
+        reader: &'a mut BufReader<S>,
         left: u64,
         done: bool,
     },
 }
 
-impl BodyReader<'_> {
-    fn next_chunk(reader: &mut BufReader<TcpStream>) -> io::Result<u64> {
+impl<S: Stream> BodyReader<'_, S> {
+    fn next_chunk(reader: &mut BufReader<S>) -> io::Result<u64> {
         let mut line = String::new();
         reader.by_ref().take(1024).read_line(&mut line)?;
         let size = line.trim().split(';').next().unwrap_or_default();
@@ -135,7 +272,7 @@ impl BodyReader<'_> {
     }
 }
 
-impl Read for BodyReader<'_> {
+impl<S: Stream> Read for BodyReader<'_, S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Counted(reader) => reader.read(buf),
@@ -172,6 +309,8 @@ fn reason(status: u16) -> &'static str {
         204 => "No Content",
         206 => "Partial Content",
         400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         406 => "Not Acceptable",
@@ -207,17 +346,14 @@ fn log<F, S: ToString>(
 }
 
 #[allow(clippy::too_many_lines)] // one request loop, read top to bottom
-fn connection(registry: &Registry<RealFs>, stream: TcpStream) -> io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(120)))?;
-    stream.set_nodelay(true)?;
-    let mut out = stream.try_clone()?;
+fn connection<S: Stream>(server: &Server, stream: S) -> io::Result<()> {
     let mut reader = BufReader::new(stream);
     loop {
         let head = match read_head(&mut reader) {
             Ok(Some(head)) => head,
             Ok(None) => return Ok(()),
             Err(e) => {
-                let _ = out.write_all(
+                let _ = reader.get_mut().write_all(
                     b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                 );
                 return Err(e);
@@ -227,7 +363,9 @@ fn connection(registry: &Registry<RealFs>, stream: TcpStream) -> io::Result<()> 
         let chunked = header("Transfer-Encoding").is_some_and(|v| v.contains("chunked"));
         let length = header("Content-Length").and_then(|v| v.parse::<u64>().ok());
         if header("Expect").is_some_and(|v| v == "100-continue") {
-            out.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+            reader
+                .get_mut()
+                .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
         }
         let mut body = if chunked {
             BodyReader::Chunked {
@@ -246,7 +384,10 @@ fn connection(registry: &Registry<RealFs>, stream: TcpStream) -> io::Result<()> 
             headers: head.headers.clone(),
             body: &mut body,
         };
-        let response = registry.handle(request);
+        let response = match &server.auth {
+            Some(auth) => auth.handle(&server.registry, &server.origin, request),
+            None => server.registry.handle(request),
+        };
         // Whatever of the body the registry did not read is read past, if it is small, so the next request starts
         // in the right place; otherwise the connection ends with this response.
         let drained =
@@ -277,8 +418,9 @@ fn connection(registry: &Registry<RealFs>, stream: TcpStream) -> io::Result<()> 
             text.push_str("Connection: close\r\n");
         }
         text.push_str("\r\n");
+        let out = reader.get_mut();
         out.write_all(text.as_bytes())?;
-        io::copy(&mut response.body.into_reader(), &mut out)?;
+        io::copy(&mut response.body.into_reader(), out)?;
         out.flush()?;
         if close {
             return Ok(());
