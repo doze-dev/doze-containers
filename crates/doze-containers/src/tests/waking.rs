@@ -277,8 +277,8 @@ fn a_wake_that_fails_leaves_the_container_asleep_and_announces_no_wake() {
 }
 
 /// The VM asleep too: its wake and the container's are two events with one cause, the container's stages run
-/// from the request through the VM's boot to its process, and both wakes are kept for a client that connects
-/// later, across a daemon's restart.
+/// from the request through the VM's boot to its process, and the wake is kept for a client that connects
+/// later, across a daemon's restart: as the container's, and as the engine's with the container named.
 #[test]
 fn a_cold_wake_is_kept_for_the_vm_and_for_the_container_across_daemons() {
     let (fs, world) = (SimFs::new(), Arc::new(World::default()));
@@ -299,22 +299,31 @@ fn a_cold_wake_is_kept_for_the_vm_and_for_the_container_across_daemons() {
             (Some(id.clone()), "start".to_owned())
         ]
     );
-    let of_vm = engine.last_wake().expect("the VM's last wake");
+    let of_vm = engine.last_wake().expect("the engine's last wake");
     let of_container = engine
         .inspect(&id)
         .unwrap()
         .last_wake
         .expect("its last wake");
     assert_eq!(of_vm.cause, format!("start of {short}"));
-    assert!(of_vm.at_ms > 0 && of_container.at_ms >= of_vm.at_ms);
+    assert!(of_vm.at_ms > 0);
     let names: Vec<&str> = of_container
         .stages
         .iter()
         .map(|(n, _)| n.as_str())
         .collect();
-    assert_eq!(names.first(), Some(&"helper started, sockets bound"));
+    assert_eq!(
+        names[..2],
+        [crate::engine::ENGINE, "helper started, sockets bound"]
+    );
+    assert!(names.contains(&crate::engine::CONTAINER));
     assert_eq!(names.last(), Some(&"process started"));
-    assert!(of_container.took_ms >= of_vm.took_ms);
+    // One wait, said once: the engine's last wake is the container's, with the container named in its cause.
+    let named = crate::state::WakeRecord {
+        cause: format!("start of {short}"),
+        ..of_container.clone()
+    };
+    assert_eq!(of_vm, named);
 
     // A daemon that comes later reads the same two.
     drop(engine);

@@ -115,6 +115,13 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
 - **The last wake is kept** for the VM and per container, across daemons. Sent since the SDK tag
   `sdk-v0.3.0`: `EngineView.last_wake`, `ContainerView.last_wake`, and the container a `wake` event is about.
   Checked through the protocol's own client on a socket, connected after the wake (`tests/late.rs`).
+- **The whole wait and its parts.** A container's wake is the wait its caller had, and its stages carry the
+  engine's part (`engine`, when the VM slept too) and the container's (`container`), which add up to it; the
+  engine's last wake is then the same wait. Checked on an injected clock with the fake agent, to the millisecond:
+  702 = 431 + 271 with the VM asleep, 271 and no engine part with it awake (`tests/whole.rs`), and the split's
+  three cases as a table (`engine/rouse/parts.rs`). Not built: the same for a first `docker run` into a sleeping
+  engine (a `create` then a `start` of a container that never slept is not a wake from sleep; its `last` line is
+  still the VM's wake alone).
 - Not checked: a real VM (the fake agent stands in); the frozen stretch still reads `running` (the pinned
   protocol has the phase, `dozing`, since `sdk-v0.3.0`; the engine does not report it yet).
 

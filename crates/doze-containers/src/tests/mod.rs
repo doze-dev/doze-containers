@@ -26,4 +26,5 @@ mod stream;
 mod vm;
 mod waking;
 mod warm;
+mod whole;
 mod zero;

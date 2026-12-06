@@ -36,7 +36,7 @@ impl<F: Fs> Engine<F> {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if stages.is_empty() {
-                stages.push(("start", Instant::now()));
+                stages.push(("start", self.clock.now()));
             }
         }
     }

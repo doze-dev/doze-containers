@@ -123,6 +123,9 @@ pub(crate) struct Inner<F: Fs> {
     pub asked: HashMap<String, Instant>,
     /// Why the next wake happens, said by whoever is about to ask for the VM.
     pub wake_cause: Option<String>,
+    /// The VM's last wake by this daemon, on the engine's clock: what a container's wake that waited for it
+    /// takes its engine part from.
+    pub vm_woke: Option<super::rouse::VmWoke>,
     /// The last real wakes' milliseconds and the warm VM's footprint: what `status` quotes for this machine.
     pub calibration: Calibration,
     /// The balloon is inflated right now (a reclaim is under way): a start lets it go first.
@@ -220,6 +223,7 @@ impl<F: Fs> Inner<F> {
             volume_sizes: HashMap::new(),
             asked: HashMap::new(),
             wake_cause: None,
+            vm_woke: None,
             calibration,
             reclaiming: false,
             reclaim_under_load: false,
