@@ -242,7 +242,7 @@ fn counted(node: &str) -> u64 {
     packets.and_then(|n| n.parse().ok()).unwrap_or(u64::MAX)
 }
 
-/// 200 replacements while traffic flows: an open path never closes, a closed one never opens.
+/// 200 or more replacements while traffic flows: an open path never closes, a closed one never opens.
 fn replaced_under_traffic(base: &Policy) {
     let mut other = base.clone();
     other
@@ -297,9 +297,20 @@ fn replaced_under_traffic(base: &Policy) {
     ));
     std::thread::sleep(Duration::from_millis(300));
     let before = std::fs::metadata("/tmp/fw-stream").map_or(0, |m| m.len());
-    for round in 0..200 {
+    // At least 200 replacements, and on until the closed path has been tried more than 1,000 times: how many packets
+    // the flood gets out while 200 replacements run depends on the machine (CI's runners sent 903 once), so the count
+    // is waited for, not hoped for. Bounded, so a flood that never starts still fails below rather than hanging.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut round = 0;
+    while round < 200 || (counted("vm") <= 1000 && std::time::Instant::now() < deadline) {
         let answer = apply(if round % 2 == 0 { &other } else { base });
         assert_eq!(answer, "ok", "replacement {round}");
+        round += 1;
+    }
+    // End on the base policy, as 200 rounds always did.
+    if round % 2 == 1 {
+        assert_eq!(apply(base), "ok", "replacement {round}");
+        round += 1;
     }
     let after = std::fs::metadata("/tmp/fw-stream").map_or(0, |m| m.len());
     std::fs::write("/tmp/fw-stop", "").unwrap();
@@ -322,7 +333,7 @@ fn replaced_under_traffic(base: &Policy) {
     let sent = counted("vm");
     must("ip netns exec fw-vm nft delete table ip probe");
     println!(
-        "200 replacements under traffic: {out_ok} new connections out ({out_bad} failed), {in_ok} in through a published port ({in_bad} failed), the long connection grew from {before} to {after} bytes; of {sent} packets sent from one network at another, {crossed} arrived; {unmasked} unrewritten packets reached the outside from the network without masquerade"
+        "{round} replacements under traffic: {out_ok} new connections out ({out_bad} failed), {in_ok} in through a published port ({in_bad} failed), the long connection grew from {before} to {after} bytes; of {sent} packets sent from one network at another, {crossed} arrived; {unmasked} unrewritten packets reached the outside from the network without masquerade"
     );
     assert!(
         out_ok > 20 && out_bad == 0 && in_ok > 20 && in_bad == 0,
