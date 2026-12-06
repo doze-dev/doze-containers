@@ -1,5 +1,5 @@
 //! `cargo xtask gates [--quick] [--keep-going]`: the checks that run before a commit, in the order that
-//! fails fastest: format, lint, the file-size gate, then the tests. Prints one line per
+//! fails fastest: format, lint, the file-size gate, the docs, then the tests. Prints one line per
 //! step with its time. `--quick` skips the tests; `--keep-going` runs every step even after a failure.
 //!
 //! One cargo at a time and few jobs: a loaded machine gave false failures before (see the PLAN log).
@@ -16,6 +16,8 @@ struct Step {
     name: &'static str,
     program: &'static str,
     args: Vec<String>,
+    /// Set for the step, over what the caller's environment has.
+    env: &'static [(&'static str, &'static str)],
     /// Skipped by `--quick`.
     slow: bool,
 }
@@ -45,6 +47,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         let started = Instant::now();
         let ok = Command::new(step.program)
             .args(&step.args)
+            .envs(step.env.iter().copied())
             .status()
             .is_ok_and(|s| s.success());
         println!(
@@ -94,6 +97,7 @@ fn steps(jobs: u32) -> Vec<Step> {
         name,
         program,
         args: args.iter().map(ToString::to_string).collect(),
+        env: &[],
         slow,
     };
     vec![
@@ -114,6 +118,16 @@ fn steps(jobs: u32) -> Vec<Step> {
             false,
         ),
         step("lint-size", "cargo", &["xtask", "lint-size"], false),
+        // The docs as CI builds them (`.github/ci/check.sh`): a broken intra-doc link fails there, so it fails here.
+        Step {
+            env: &[("RUSTDOCFLAGS", "-D warnings")],
+            ..step(
+                "doc",
+                "cargo",
+                &["doc", "-j", &j, "--workspace", "--no-deps"],
+                false,
+            )
+        },
         // No fuzz-check: no parser here is marked for a fuzz target yet (a follow-up; `cargo xtask fuzz-check` still runs).
         step(
             "test",
@@ -139,7 +153,7 @@ mod tests {
     fn the_cheap_checks_come_before_the_tests() {
         let all = steps(4);
         let names: Vec<_> = all.iter().map(|s| s.name).collect();
-        assert_eq!(names, ["fmt", "clippy", "lint-size", "test"]);
+        assert_eq!(names, ["fmt", "clippy", "lint-size", "doc", "test"]);
         assert!(all.iter().filter(|s| s.slow).all(|s| s.name == "test"));
     }
 
@@ -149,6 +163,20 @@ mod tests {
         let test = all.iter().find(|s| s.name == "test").unwrap();
         assert!(test.args.contains(&"--test-threads=3".to_string()));
         assert!(test.args.windows(2).any(|w| w == ["-j", "3"]));
+    }
+
+    #[test]
+    fn the_docs_are_built_as_ci_builds_them_with_warnings_denied() {
+        let all = steps(4);
+        let doc = all.iter().find(|s| s.name == "doc").unwrap();
+        assert_eq!(doc.env, [("RUSTDOCFLAGS", "-D warnings")]);
+        assert!(doc.args.contains(&"--workspace".to_string()));
+        assert!(doc.args.contains(&"--no-deps".to_string()));
+        assert!(
+            all.iter()
+                .filter(|s| s.name != "doc")
+                .all(|s| s.env.is_empty())
+        );
     }
 
     #[test]

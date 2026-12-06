@@ -78,8 +78,7 @@ impl FakeAgent {
             // An upload: read to its end, kept, and answered with one line as the agent answers.
             let (mut reader, world) = (ours, Arc::clone(&self.0));
             std::thread::spawn(move || {
-                let mut archive = Vec::new();
-                let _ = std::io::Read::read_to_end(&mut reader, &mut archive);
+                let archive = super::read_to_end(&reader, "an upload and its end");
                 world.state.lock().unwrap().unpacked.push(archive);
                 let ok = doze_containers_proto::guest::Frame::Ok {
                     id: 0,

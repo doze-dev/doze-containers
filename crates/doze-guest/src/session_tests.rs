@@ -9,6 +9,36 @@ use doze_containers_proto::frames::{Deframer, push_frame};
 
 use super::{Framed, relay};
 
+/// What `stream` carries up to its end, waited for at most 30 s. Not one blocking `read_to_end`: these tests
+/// run on macOS too, which now and then does not wake a `read` asleep on a Unix socket when the peer half-closes
+/// just as the read goes to sleep, and the relay ends the handler's input that way. The end is there all the
+/// same, so each read gives up after 50 ms and the next one finds it. (On Linux, where the agent runs, the
+/// read is woken.)
+fn to_end(stream: &UnixStream) -> Vec<u8> {
+    stream
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    let (mut got, mut chunk) = (Vec::new(), [0u8; 4096]);
+    loop {
+        match (&mut &*stream).read(&mut chunk) {
+            Ok(0) => return got,
+            Ok(n) => got.extend_from_slice(&chunk[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                assert!(std::time::Instant::now() < until, "no end within 30 s");
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
 /// Reads frames from `engine` until the end frame: the payload.
 fn frames_from(engine: &mut UnixStream) -> Vec<u8> {
     let mut deframer = Deframer::new();
@@ -37,8 +67,7 @@ fn a_session_carries_both_ways_ends_by_frames_and_leaves_the_next_line() {
     let echo = std::thread::spawn(move || {
         let mut handler = handler;
         handler.write_all(b"hello\n").unwrap();
-        let mut input = Vec::new();
-        handler.read_to_end(&mut input).unwrap();
+        let input = to_end(&handler);
         handler.write_all(b"echo:").unwrap();
         handler.write_all(&input).unwrap();
         handler.shutdown(Shutdown::Write).unwrap();
@@ -75,8 +104,7 @@ fn the_engine_gone_without_its_end_frame_cuts_the_session_and_the_handler_sees_i
     engine.write_all(&some).unwrap();
     drop(engine);
     let watcher = std::thread::spawn(move || {
-        let mut got = Vec::new();
-        let _ = handler.read_to_end(&mut got);
+        let got = to_end(&handler);
         // Its writes fail once the relay has shut its side both ways.
         let gone = (0..200).any(|_| {
             std::thread::sleep(Duration::from_millis(5));

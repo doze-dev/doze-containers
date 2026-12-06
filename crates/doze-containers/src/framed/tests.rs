@@ -125,8 +125,8 @@ fn as_a_unix_socket_the_session_is_carried_both_ways() {
     push_frame(&mut down, b"GET / HTTP/1.0\r\n\r\n");
     push_frame(&mut down, b"");
     guest.write_all(&down).unwrap();
-    let mut request = Vec::new();
-    socket.read_to_end(&mut request).unwrap();
+    // (The session ends this direction with a half-close of the pair: read as `testkit::read_to_end` says.)
+    let request = crate::testkit::read_to_end(&socket, "the request and its end");
     assert_eq!(request, b"GET / HTTP/1.0\r\n\r\n");
     socket.write_all(b"HTTP/1.0 200 OK\r\n\r\n").unwrap();
     socket.shutdown(std::net::Shutdown::Write).unwrap();
@@ -153,8 +153,10 @@ fn guest(end: UnixStream, sessions: std::sync::mpsc::Sender<()>) {
             handler
                 .write_all(b"{\"proto\":2,\"peer\":\"agent\"}\n")
                 .unwrap();
-            let mut input = Vec::new();
-            handler.read_to_end(&mut input).unwrap();
+            // The relay ends the input with a half-close of the pair. Not a blocking read to the end: macOS
+            // now and then leaves one asleep on such a half-close, and the session then never got its echo
+            // (about 1 session in 15,000 with three of these tests at once; `testkit::read_to_end`).
+            let input = crate::testkit::read_to_end(&handler, "the handler's input and its end");
             handler.write_all(&input).unwrap();
         });
         match doze_guest::session::relay(&end, &rest, &local) {
@@ -204,7 +206,9 @@ fn sessions_end_whole(name: &str, late: Duration, between: Duration) {
         stream.write_all(format!("input {n}").as_bytes()).unwrap();
         stream.close_write();
         let mut back = Vec::new();
-        stream.read_to_end(&mut back).unwrap();
+        stream.read_to_end(&mut back).unwrap_or_else(|e| {
+            panic!("session {n}: no echo and end within 5 s ({e}); so far {back:?}")
+        });
         assert_eq!(back, format!("input {n}").as_bytes());
         drop(stream);
         sessions.recv_timeout(Duration::from_secs(5)).unwrap();

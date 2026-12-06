@@ -41,7 +41,7 @@ fn usage(problem: &str) -> ExitCode {
          lint-size [--soft N] [--hard N]   file-size gate\n  \
          fuzz-check                        every marked parser has a fuzz target\n  \
          weight [package ...]              binary size, packages, idle memory against the limits file\n  \
-         gates [--quick] [--keep-going]    fmt, clippy, lint-size, fuzz-check, tests
+         gates [--quick] [--keep-going]    fmt, clippy, lint-size, docs, tests\n  \
          containers-assets [--out DIR] [--force] [--only kernel,agent,helper,daemon] [--linux [ARCHES]] [-j N]   engine assets"
     );
     ExitCode::from(2)

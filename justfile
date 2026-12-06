@@ -4,7 +4,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
-# The checks before a push: fmt, clippy, lint-size, tests (`cargo xtask gates`). A pass stamps the tree for pre-push.
+# The checks before a push: fmt, clippy, lint-size, docs, tests (`cargo xtask gates`). A pass stamps the tree for pre-push.
 gates *args:
     cargo xtask gates {{args}}
 
