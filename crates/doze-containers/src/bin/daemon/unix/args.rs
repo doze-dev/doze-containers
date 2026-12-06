@@ -128,6 +128,39 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
     Ok(config)
 }
 
+/// `--print-launchd-job --home DIR [--label LABEL] [-- FLAGS]`: the launchd job that would run this daemon for that
+/// home, as its plist on standard output. Prints, and does nothing else: no file is written and launchd is not
+/// asked anything. The engine copy is the directory this program is in; `FLAGS` are added to the daemon's own.
+#[allow(clippy::print_stdout)] // WHY: the plist is this mode's output
+pub(super) fn print_launchd_job(args: &[String]) -> std::process::ExitCode {
+    use doze_containers::launchd::Job;
+    let own = args.split(|a| a == "--").next().unwrap_or_default();
+    let extra = args.iter().skip(own.len() + 1).cloned();
+    let home = option(own, "--home").or_else(|| std::env::var("DOZE_HOME").ok());
+    let user_home = std::env::var("HOME").ok();
+    let engine = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let (Some(home), Some(user_home), Some(engine)) = (home, user_home, engine) else {
+        eprintln!(
+            "doze-containersd: --print-launchd-job needs --home DIR (or $DOZE_HOME) and $HOME"
+        );
+        return std::process::ExitCode::from(2);
+    };
+    let mut job = Job::engine(
+        std::path::Path::new(&home),
+        std::path::Path::new(&user_home),
+        &std::env::temp_dir(),
+        &engine,
+    );
+    if let Some(label) = option(own, "--label") {
+        job.label = label;
+    }
+    job.arguments.extend(extra);
+    print!("{}", job.plist());
+    std::process::ExitCode::SUCCESS
+}
+
 /// Where the daemon's own log goes: `--log FILE`, else the home's `containers/logs/engine.log` when the home is
 /// known (macOS), else standard error (`--log -` says so explicitly; on Linux journald keeps it).
 pub(super) fn log_file(args: &[String]) -> Option<PathBuf> {

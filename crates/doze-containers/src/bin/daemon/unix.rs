@@ -19,11 +19,30 @@ use doze_fs::fs::RealFs;
 /// Whether this daemon runs on a Linux host, with no VM.
 const HOSTED: bool = cfg!(target_os = "linux");
 
-fn listeners(
-    config: &Config,
-    inherit: bool,
-    group: Option<u32>,
-) -> std::io::Result<Vec<UnixListener>> {
+/// Who holds the daemon's listening socket.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// The daemon binds its own two names in the run directory, and removes them when it exits.
+    ByMe,
+    /// A supervisor passed one as standard input (`--inherit`: systemd, inetd-style).
+    Inherited,
+    /// launchd holds it under the job's `Sockets` entry (`--launchd`).
+    ByLaunchd,
+}
+
+impl Held {
+    fn of(args: &[String]) -> Self {
+        if args.iter().any(|a| a == "--launchd") {
+            Self::ByLaunchd
+        } else if args.iter().any(|a| a == "--inherit") {
+            Self::Inherited
+        } else {
+            Self::ByMe
+        }
+    }
+}
+
+fn bound(config: &Config, inherit: bool, group: Option<u32>) -> std::io::Result<Vec<UnixListener>> {
     if inherit {
         // The listening socket is this process's standard input, as inetd-style activation passes it.
         let held = std::os::fd::AsFd::as_fd(&std::io::stdin()).try_clone_to_owned()?;
@@ -88,7 +107,12 @@ fn resume_in_background(engine: &Arc<Engine<RealFs>>) -> Result<(), String> {
 
 fn run(args: &[String]) -> Result<(), String> {
     let config = config(args)?;
-    let inherit = args.iter().any(|a| a == "--inherit");
+    let held = Held::of(args);
+    // launchd's socket first: a daemon that launchd did not start says so before it makes or opens anything.
+    let from_launchd = match held {
+        Held::ByLaunchd => Some(doze_containers::launchd::listeners()?),
+        Held::Inherited | Held::ByMe => None,
+    };
     std::fs::create_dir_all(&config.run).map_err(|e| format!("{}: {e}", config.run.display()))?;
     // One daemon per run directory: the lock goes with the process.
     let lock = std::fs::File::create(config.run.join("daemon.lock")).map_err(|e| e.to_string())?;
@@ -117,8 +141,11 @@ fn run(args: &[String]) -> Result<(), String> {
     let group = option(args, "--socket-group")
         .map(|g| group_id(&g))
         .transpose()?;
-    let listeners =
-        listeners(&config, inherit, group).map_err(|e| format!("cannot listen: {e}"))?;
+    let listeners = match from_launchd {
+        Some(held) => held,
+        None => bound(&config, held == Held::Inherited, group)
+            .map_err(|e| format!("cannot listen: {e}"))?,
+    };
     for listener in listeners {
         let engine = Arc::clone(&engine);
         std::thread::Builder::new()
@@ -135,7 +162,8 @@ fn run(args: &[String]) -> Result<(), String> {
         signal_hook::flag::register(signal, Arc::clone(&asked_to_stop))
             .map_err(|e| e.to_string())?;
     }
-    until_the_end(&engine, &config, inherit, &asked_to_stop);
+    // Names a supervisor holds are the supervisor's to remove.
+    until_the_end(&engine, &config, held != Held::ByMe, &asked_to_stop);
     Ok(())
 }
 
@@ -231,6 +259,9 @@ pub(crate) fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--doctor") {
         return doctor(&args);
+    }
+    if args.iter().any(|a| a == "--print-launchd-job") {
+        return args::print_launchd_job(&args);
     }
     start_log(&args);
     eprintln!(

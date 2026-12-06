@@ -26,6 +26,7 @@ pub mod handover;
 pub mod host;
 #[cfg(unix)]
 pub mod hostagent;
+pub mod launchd;
 pub mod logs;
 #[cfg(unix)]
 pub mod registry;
