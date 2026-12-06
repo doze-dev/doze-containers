@@ -162,6 +162,10 @@ impl<F: Fs> Engine<F> {
             warm_bytes: calibration.warm_bytes,
             last_reclaim,
             since_ms,
+            last_wake: None,
+            needs_you: Vec::new(),
+            daemon_bytes: None,
+            connect_wakes_in_ms: None,
         }
     }
 

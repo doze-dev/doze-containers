@@ -279,8 +279,9 @@ boot first when there was one). The VM's `wake` then has the same cause with ` o
 
 **The last wake is kept**, one for the VM (`calibration.json`) and one per container (its record), with the
 cause, the time, the stages and when: across daemons, for a client that connects after the event. The pinned
-control protocol (`sdk-v0.2.0`) has no field for either, nor for the container a `wake` event is about; the engine
-holds all three (`Engine::last_wake`, `ContainerRecord::last_wake`, `What::Wake::container`) for the next SDK tag.
+control protocol (`sdk-v0.3.0`) has a field for each and for the container a `wake` event is about; the engine
+holds all three (`Engine::last_wake`, `ContainerRecord::last_wake`, `What::Wake::container`) and does not send
+them yet.
 
 ## Crash safety
 
@@ -318,8 +319,9 @@ names to an unprivileged caller, asked with `lsof -nP -b -w -iTCP:<port> -sTCP:L
 On macOS an unprivileged `lsof` sees the user's own processes only. A registry that answers 401 or 403 is told as
 "the registry wants a login": the engine pulls without credentials.
 
-On the pinned control protocol (`sdk-v0.2.0`) `needs-you` carries a fault alone, so a client gets the sentence
-and the hint but not the kind, the subject or the taking back; a notice that ended is not sent there. Docker's
+The pinned control protocol (`sdk-v0.3.0`) can carry all of a notice; the engine still sends the fault alone, so
+a client gets the sentence and the hint but not the kind, the subject or the taking back, and a notice that ended
+is not sent there yet. Docker's
 event stream carries all of it (a `daemon` event, action `needs-you`, attributes `kind`, `subject`, `state`
 `raised` or `cleared`, `message` and the facts).
 

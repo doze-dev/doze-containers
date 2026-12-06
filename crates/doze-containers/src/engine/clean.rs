@@ -90,6 +90,7 @@ impl<F: Fs> Engine<F> {
                     .map(|v| VolumeGone {
                         name: v.name.clone(),
                         bytes: inner.volume_sizes.get(&v.name).copied().unwrap_or(0),
+                        last_used_ms: None,
                     })
                     .collect()
             };

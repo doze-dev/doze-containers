@@ -71,7 +71,8 @@ pub fn roused(phase: ContainerPhase, _by: Trigger) -> Roused {
     match phase {
         ContainerPhase::Asleep => Roused::Wake,
         ContainerPhase::Waking => Roused::Join,
-        ContainerPhase::Running => Roused::Touch,
+        // `dozing` is not reported yet (a frozen container reads `running`); it is used as a running one is.
+        ContainerPhase::Running | ContainerPhase::Dozing => Roused::Touch,
         ContainerPhase::Created | ContainerPhase::Exited => Roused::Pass,
     }
 }
@@ -285,6 +286,7 @@ mod tests {
             (P::Asleep, [Roused::Wake; 5]),
             (P::Waking, [Roused::Join; 5]),
             (P::Exited, [Roused::Pass; 5]),
+            (P::Dozing, [Roused::Touch; 5]),
         ];
         for (phase, row) in table {
             for (by, expected) in TRIGGERS.into_iter().zip(row) {
