@@ -12,6 +12,7 @@ mod containers_assets;
 mod containers_kernel;
 mod containers_manifest;
 mod containers_parts;
+mod containers_tree;
 mod cpio;
 mod fuzz_check;
 mod gates;
