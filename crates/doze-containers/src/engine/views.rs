@@ -1,21 +1,24 @@
 //! Stored state as the control protocol shows it.
 
-use doze_containers_proto::control::{ContainerPhase, ContainerView, DiskView};
+use doze_containers_proto::control::{ContainerView, DiskView};
 use doze_fs::fs::Fs;
 
 use super::Engine;
-use crate::state::{ContainerRecord, Phase};
+use crate::state::ContainerRecord;
 
 impl<F: Fs> Engine<F> {
     /// A container as the control protocol shows it.
     #[must_use]
     pub fn view(&self, record: &ContainerRecord) -> ContainerView {
-        let phase = match (record.phase, record.asleep) {
-            (_, true) => ContainerPhase::Asleep,
-            (Phase::Created, _) => ContainerPhase::Created,
-            (Phase::Running | Phase::Paused, _) => ContainerPhase::Running,
-            (Phase::Exited, _) => ContainerPhase::Exited,
+        let waking = record.asleep && {
+            let inner = self.lock();
+            inner
+                .runtime
+                .get(&record.id)
+                .is_some_and(|r| r.waking.is_some())
         };
+        // `record.last_wake` goes with it once the protocol has the field.
+        let phase = super::rouse::phase_of(record, waking);
         ContainerView {
             id: record.id.clone(),
             name: record.name.clone(),

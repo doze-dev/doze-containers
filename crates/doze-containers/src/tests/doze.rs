@@ -80,7 +80,7 @@ fn a_container_put_to_sleep_says_when_and_what_it_held_and_counts_its_wakes() {
         "the fake agent's 7 MiB"
     );
     assert_eq!(view.wakes, 0);
-    engine.rouse(&id).unwrap();
+    engine.rouse(&id, crate::engine::Trigger::Start).unwrap();
     let view = engine.view(&engine.inspect(&id).unwrap());
     assert_eq!(view.wakes, 1);
     assert_eq!(view.slept_at_ms, None, "awake: no time asleep");

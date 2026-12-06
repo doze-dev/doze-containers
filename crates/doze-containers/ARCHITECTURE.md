@@ -267,6 +267,21 @@ with `dev.doze.state=sleeping`. `exec`, `start`, `attach` or a connection to its
 not sleep under a carried connection or a running exec. Restart policy `always` starts with the VM, not with the
 daemon.
 
+**A sleeper's wake, as clients are told it** (`engine/rouse.rs`). What a use does depends on the phase alone:
+asleep, it is woken; waking, the use waits for the wake under way (one wake, counted once); running, its idle
+clock starts again; never started or exited, nothing is woken and the caller's own rule applies. From the moment
+the wake begins until its process runs the container reads `waking` in `container.list`, `container.inspect` and
+a `container` event (Docker clients see `running` throughout); if the wake fails it reads `asleep` again, with
+another event, and nothing tries again. A wake that works is a `wake` event of its own, after the VM's if the VM
+slept too: its cause is one of `published port 5432`, `published port 5353/udp` (the port on this machine),
+`exec`, `start`, `attach`; its time runs from the use to the process, and its stages are the start's (the VM's
+boot first when there was one). The VM's `wake` then has the same cause with ` of <id, 12 digits>` after it.
+
+**The last wake is kept**, one for the VM (`calibration.json`) and one per container (its record), with the
+cause, the time, the stages and when: across daemons, for a client that connects after the event. The pinned
+control protocol (`sdk-v0.2.0`) has no field for either, nor for the container a `wake` event is about; the engine
+holds all three (`Engine::last_wake`, `ContainerRecord::last_wake`, `What::Wake::container`) for the next SDK tag.
+
 ## Crash safety
 
 | What | How |

@@ -105,6 +105,18 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
 - A layer may put files in a directory it never mentions. Stacked with overlayfs, an invented directory would replace the
   lower layer's owner and mode, so the converter carries the lower layers' directory metadata forward.
 
+## A container's wake, told (7 Dec)
+
+- **`waking` is reported** for a sleeping container from the start of its wake to its process running, in
+  `container.list`, `inspect` and as a `container` event; Docker clients see `running`. A per-container wake is a
+  `wake` event with what woke it (`published port N`, `published port N/udp`, `exec`, `start`, `attach`), its time
+  and its stages. Checked with the fake agent: the wake held in the middle of the agent's `start`
+  (`tests/waking.rs`), and every (phase, trigger) pair through the engine against the table in `engine/rouse.rs`.
+- **The last wake is kept** for the VM and per container, across daemons. Not on the wire yet: the pinned protocol
+  has no field (`EngineView.last_wake`, `ContainerView.last_wake`, `Wake.container` are asked of the SDK).
+- Not checked: a real VM (the fake agent stands in); the frozen stretch still reads `running` (it needs a phase
+  the pinned protocol does not have).
+
 ## Decisions taken while building (say if any should change)
 
 Owner's decisions: **never below Kiri** on any measured row, equal is acceptable; a head-to-head against Kiri, Colima and Podman on an idle machine decides it (2026-11-29, harness in `spikes/e0-containers/h2h/`); own ext4 formatter (2026-11-29); unknown Compose keys stay a warning (2026-11-28); the cold wake is

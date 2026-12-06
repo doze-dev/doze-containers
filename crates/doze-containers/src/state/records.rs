@@ -164,6 +164,37 @@ pub struct ContainerRecord {
     /// Wakes from sleep since it was created.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wakes: u32,
+    /// Its last wake from sleep: what a client that connects later is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_wake: Option<WakeRecord>,
+}
+
+/// One wake, kept: of the VM (in `calibration.json`) or of a container from sleep (in its record). Only the last
+/// of each is kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WakeRecord {
+    /// What asked for it.
+    pub cause: String,
+    /// Milliseconds from the request until it was ready.
+    pub took_ms: u64,
+    /// The stages in order, each with its milliseconds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<(String, u64)>,
+    /// When it was ready: milliseconds since the Unix epoch.
+    pub at_ms: u64,
+}
+
+impl WakeRecord {
+    /// The wake as the event log tells it: of `container`, or of the VM.
+    #[must_use]
+    pub fn told(self, container: Option<String>) -> crate::state::What {
+        crate::state::What::Wake {
+            cause: self.cause,
+            took_ms: self.took_ms,
+            stages: self.stages,
+            container,
+        }
+    }
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // WHY: serde's skip_serializing_if passes a reference

@@ -109,7 +109,7 @@ fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
         Op::ContainerStart { container } => {
             let id = engine.resolve(&container)?;
             if engine.inspect(&id)?.asleep {
-                engine.rouse(&id)?;
+                engine.rouse(&id, crate::engine::Trigger::Start)?;
                 return Ok(Answer::Container(Box::new(
                     engine.view(&engine.inspect(&id)?),
                 )));

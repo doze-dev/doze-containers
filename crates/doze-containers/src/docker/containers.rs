@@ -168,7 +168,9 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
         Route::ContainerStart { id, .. } => {
             let id = engine.resolve(&id).map_err(api_error)?;
             if engine.inspect(&id).map_err(api_error)?.asleep {
-                engine.rouse(&id).map_err(api_error)?;
+                engine
+                    .rouse(&id, crate::engine::Trigger::Start)
+                    .map_err(api_error)?;
             } else {
                 engine.start(&id).map_err(api_error)?;
             }

@@ -50,6 +50,10 @@ pub enum What {
         /// The stages, each with its milliseconds.
         #[serde(default)]
         stages: Vec<(String, u64)>,
+        /// The container that was woken from sleep; none for a wake of the VM. The pinned control protocol has no
+        /// field for it yet: kept here so that sending it is one line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        container: Option<String>,
     },
     /// Something only Docker's event stream reports (an image was tagged, a volume was made).
     Other,

@@ -35,7 +35,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub use events::{DockerEvent, EventLog, Happening, KEPT, What};
-pub use records::{ContainerRecord, ImageRecord, LayerRecord, NetworkRecord, Phase, VolumeRecord};
+pub use records::{
+    ContainerRecord, ImageRecord, LayerRecord, NetworkRecord, Phase, VolumeRecord, WakeRecord,
+};
 
 /// Everything the engine remembers.
 pub struct Store<F: Fs> {

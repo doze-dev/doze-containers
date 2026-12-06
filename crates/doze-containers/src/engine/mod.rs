@@ -33,6 +33,8 @@ mod reclaim;
 mod reconcile;
 mod remove;
 mod rmi;
+mod rouse;
+pub use rouse::{Roused, Trigger, phase_of, roused};
 mod saveload;
 mod sleep;
 mod start;

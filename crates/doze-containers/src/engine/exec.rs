@@ -37,7 +37,7 @@ impl<F: Fs> Engine<F> {
     /// `not-found`; `conflict` if the container is not running, in Docker's words.
     pub fn exec_create(self: &Arc<Self>, mut spec: Exec) -> Result<String, Fault> {
         let record = self.inspect(&spec.container)?;
-        self.rouse(&record.id)?;
+        self.rouse(&record.id, super::Trigger::Exec)?;
         let record = self.inspect(&record.id)?;
         match record.phase {
             Phase::Running => {}

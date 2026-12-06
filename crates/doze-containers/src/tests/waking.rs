@@ -1,0 +1,319 @@
+//! A sleeping container's wake as clients are told it: the `waking` phase while it lasts, the `wake` event with
+//! what woke it, the last wake kept for a client that comes later, and the table of what a use does in each
+//! phase, driven through the engine. The wake is held in the middle of the agent's `start` (`State::at_call`):
+//! nothing here waits for a moment to happen.
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+use doze_containers_proto::control::{ContainerPhase, EventKind, Exec, Sleep};
+use doze_fs::sim::SimFs;
+use doze_runspec::NetworkMode;
+
+use super::net::{on, up};
+use super::ports::{PORTS, ask, free_port};
+use crate::control::event_of;
+use crate::engine::{CreateSpec, Engine, Roused, Trigger, roused};
+use crate::state::{Happening, What};
+use crate::testkit::{World, config, engine as open, eventually, joined};
+
+const TRIGGERS: [Trigger; 5] = [
+    Trigger::Connection { port: 5432 },
+    Trigger::Datagram { port: 5353 },
+    Trigger::Exec,
+    Trigger::Start,
+    Trigger::Attach,
+];
+
+/// A container that has gone to sleep, and from now on sleeps only after an hour idle: woken, it stays awake.
+fn sleeper(engine: &Arc<Engine<SimFs>>, world: &Arc<World>, name: &str, ports: &str) -> String {
+    let id = on(engine, name, NetworkMode::Bridge, ports, Sleep::After(0));
+    // Asleep, and the engine has taken its process's exit (which lets go of the VM): the guest ending the process
+    // comes first, and a test that went on from there met a VM still held (seen on CI's Linux).
+    eventually("it is put to sleep", || {
+        let exit_taken = |r: &crate::engine::Runtime| r.ticket.is_none();
+        engine.inspect(&id).unwrap().asleep
+            && !world.running().contains(&id)
+            && engine.lock().runtime.get(&id).is_some_and(exit_taken)
+    });
+    let mut inner = engine.lock();
+    let mut record = inner.store.containers[&id].clone();
+    record.sleep = Sleep::After(3600);
+    inner.store.put_container(record, false).unwrap();
+    id
+}
+
+fn phase(engine: &Engine<SimFs>, id: &str) -> ContainerPhase {
+    engine.view(&engine.inspect(id).unwrap()).phase
+}
+
+/// The wakes announced so far: (the container woken, the cause).
+fn wakes(live: &Receiver<Arc<Happening>>) -> Vec<(Option<String>, String)> {
+    live.try_iter()
+        .filter_map(|h| match &h.what {
+            What::Wake {
+                cause, container, ..
+            } => Some((container.clone(), cause.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// From now, the agent's next `start` runs `then` half way: the wake is in flight there.
+fn mid_wake(world: &Arc<World>, then: impl FnOnce() + Send + 'static) {
+    world.state.lock().unwrap().at_call = Some(("start", Box::new(then)));
+}
+
+#[test]
+fn a_sleeper_reads_waking_while_it_is_woken_and_docker_clients_see_it_running() {
+    let (_, world, engine) = up();
+    let id = sleeper(&engine, &world, "db", "");
+    assert_eq!(phase(&engine, &id), ContainerPhase::Asleep);
+    let (_, live) = engine.subscribe(None);
+    let (seen_tx, seen) = channel();
+    let (watching, name) = (Arc::clone(&engine), id.clone());
+    mid_wake(&world, move || {
+        // `container.list` and `container.inspect` are this view; the event is the same view, as a reader gets it.
+        let listed = watching.list().into_iter().find(|c| c.id == name).unwrap();
+        let told: Vec<ContainerPhase> = live
+            .try_iter()
+            .filter_map(|h| match event_of(&watching, &h)?.kind {
+                EventKind::Container(c) if c.id == name => Some(c.phase),
+                _ => None,
+            })
+            .collect();
+        let docker = crate::docker::state_word_for_tests(&watching.inspect(&name).unwrap());
+        let _ = seen_tx.send((watching.view(&listed).phase, told, docker));
+    });
+    engine.rouse(&id, Trigger::Exec).unwrap();
+    let (listed, told, docker) = seen.recv().unwrap();
+    assert_eq!(listed, ContainerPhase::Waking, "list and inspect, mid-wake");
+    assert_eq!(
+        told,
+        [ContainerPhase::Waking],
+        "one `container` event when the wake began, read mid-wake"
+    );
+    assert_eq!(
+        docker, "running",
+        "to a Docker client it never stopped running"
+    );
+    assert_eq!(phase(&engine, &id), ContainerPhase::Running);
+    assert!(world.running().contains(&id));
+}
+
+/// An attach is waking it; `by` arrives in the middle of that wake, on a thread of its own (it waits for the wake,
+/// which waits for this hook).
+fn joins_a_wake(
+    engine: &Arc<Engine<SimFs>>,
+    world: &Arc<World>,
+    id: &str,
+    by: Trigger,
+    live: &Receiver<Arc<Happening>>,
+    case: &str,
+) {
+    let (tx, second) = channel();
+    let (joining, name) = (Arc::clone(engine), id.to_owned());
+    mid_wake(world, move || {
+        assert_eq!(phase(&joining, &name), ContainerPhase::Waking);
+        assert_eq!(roused(phase(&joining, &name), by), Roused::Join);
+        let _ = tx.send(std::thread::spawn(move || joining.rouse(&name, by)));
+        // Long enough for it to be waiting on the wake; were it late it would find the container running, and
+        // nothing below would differ.
+        std::thread::sleep(Duration::from_millis(20));
+    });
+    engine.rouse(id, Trigger::Attach).unwrap();
+    joined(second.recv().unwrap(), case).unwrap();
+    assert_eq!(
+        wakes(live),
+        [(Some(id.to_owned()), "attach".to_owned())],
+        "{case}: one wake, the first use's"
+    );
+    assert_eq!(engine.inspect(id).unwrap().wakes, 1, "{case}");
+    assert_eq!(phase(engine, id), ContainerPhase::Running, "{case}");
+}
+
+/// Every (phase, trigger) pair through the engine: what the table says is what happens, and a wake says what
+/// woke it.
+#[test]
+fn every_use_in_every_phase_does_what_the_table_says() {
+    let phases = [
+        ContainerPhase::Created,
+        ContainerPhase::Running,
+        ContainerPhase::Asleep,
+        ContainerPhase::Waking,
+        ContainerPhase::Exited,
+    ];
+    for at in phases {
+        for by in TRIGGERS {
+            let (_, world, engine) = up();
+            let id = match at {
+                ContainerPhase::Created => {
+                    let spec = CreateSpec {
+                        name: Some("ct".into()),
+                        image: crate::testkit::IMAGE.into(),
+                        sleep: Sleep::After(3600),
+                        ..CreateSpec::default()
+                    };
+                    engine.create(spec).unwrap().id
+                }
+                ContainerPhase::Running | ContainerPhase::Exited => {
+                    on(&engine, "ct", NetworkMode::Bridge, "", Sleep::After(3600))
+                }
+                _ => sleeper(&engine, &world, "ct", ""),
+            };
+            if at == ContainerPhase::Exited {
+                world.exit(&id, 0);
+                eventually("exited", || phase(&engine, &id) == at);
+            }
+            let (_, live) = engine.subscribe(None);
+            let case = format!("{at:?} met by {by:?}");
+            if at == ContainerPhase::Waking {
+                joins_a_wake(&engine, &world, &id, by, &live, &case);
+                continue;
+            }
+            assert_eq!(phase(&engine, &id), at, "{case}: the phase it starts in");
+            let expected = roused(at, by);
+            engine.rouse(&id, by).unwrap();
+            let record = engine.inspect(&id).unwrap();
+            match expected {
+                Roused::Wake => {
+                    assert_eq!(wakes(&live), [(Some(id.clone()), by.cause())], "{case}");
+                    assert_eq!(record.wakes, 1, "{case}");
+                    assert_eq!(
+                        record.last_wake.map(|w| w.cause),
+                        Some(by.cause()),
+                        "{case}"
+                    );
+                    assert_eq!(phase(&engine, &id), ContainerPhase::Running, "{case}");
+                    assert!(world.running().contains(&id), "{case}");
+                }
+                Roused::Touch | Roused::Pass => {
+                    assert_eq!(wakes(&live), [], "{case}: no wake");
+                    assert_eq!((record.wakes, record.last_wake), (0, None), "{case}");
+                    assert_eq!(phase(&engine, &id), at, "{case}: where it was");
+                    let runs = world.running().contains(&id);
+                    assert_eq!(runs, at == ContainerPhase::Running, "{case}");
+                }
+                Roused::Join => unreachable!("only a waking container is joined"),
+            }
+        }
+    }
+}
+
+/// The ways in a client has, each saying what it was: a connection names the port on this machine.
+#[test]
+fn a_connection_and_an_exec_each_say_what_woke_the_container() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    let port = free_port();
+    let id = sleeper(&engine, &world, "web", &format!("127.0.0.1:{port}:80"));
+    let (_, live) = engine.subscribe(None);
+    assert_eq!(ask(port).unwrap(), b"pong");
+    assert_eq!(
+        wakes(&live),
+        [(Some(id.clone()), format!("published port {port}"))]
+    );
+
+    let other = sleeper(&engine, &world, "worker", "");
+    let exec = Exec {
+        container: other.clone(),
+        argv: vec!["true".into()],
+        env: Vec::new(),
+        user: None,
+        working_dir: None,
+        tty: false,
+    };
+    engine.exec_create(exec).unwrap();
+    assert_eq!(wakes(&live), [(Some(other), "exec".to_owned())]);
+}
+
+/// A wake that fails: the container is asleep again (a later use tries again; nothing here does), it was told,
+/// and no wake is announced or counted.
+#[test]
+fn a_wake_that_fails_leaves_the_container_asleep_and_announces_no_wake() {
+    let (_, world, engine) = up();
+    let id = sleeper(&engine, &world, "broken", "");
+    let (_, live) = engine.subscribe(None);
+    // The agent has no root for it when `start` comes: it refuses.
+    let (forgetful, name) = (Arc::clone(&world), id.clone());
+    mid_wake(&world, move || forgetful.forget(&name));
+    let refused = engine.rouse(&id, Trigger::Start).unwrap_err();
+    assert_eq!(refused.message, "not prepared");
+    assert_eq!(phase(&engine, &id), ContainerPhase::Asleep);
+    let happenings: Vec<Arc<Happening>> = live.try_iter().collect();
+    let told = |h: &&Arc<Happening>| matches!(&h.what, What::Container { id: c } if *c == id);
+    assert_eq!(
+        happenings.iter().filter(told).count(),
+        2,
+        "told when the wake began and when it ended without it"
+    );
+    assert!(
+        !happenings
+            .iter()
+            .any(|h| matches!(h.what, What::Wake { .. }))
+    );
+    let record = engine.inspect(&id).unwrap();
+    assert_eq!((record.wakes, record.last_wake), (0, None));
+    assert_eq!(
+        world
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| *c == "start")
+            .count(),
+        2,
+        "its own start, and the one start of the wake: nothing tried again"
+    );
+}
+
+/// The VM asleep too: its wake and the container's are two events with one cause, the container's stages run
+/// from the request through the VM's boot to its process, and both wakes are kept for a client that connects
+/// later, across a daemon's restart.
+#[test]
+fn a_cold_wake_is_kept_for_the_vm_and_for_the_container_across_daemons() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = open(&fs, &world, config());
+    engine
+        .pull(crate::testkit::IMAGE, None, &mut |_| {})
+        .unwrap();
+    let id = sleeper(&engine, &world, "db", "");
+    engine.stop_engine().unwrap();
+    assert_eq!(phase(&engine, &id), ContainerPhase::Asleep);
+    let (_, live) = engine.subscribe(None);
+    engine.rouse(&id, Trigger::Start).unwrap();
+    let short = &id[..12];
+    assert_eq!(
+        wakes(&live),
+        [
+            (None, format!("start of {short}")),
+            (Some(id.clone()), "start".to_owned())
+        ]
+    );
+    let of_vm = engine.last_wake().expect("the VM's last wake");
+    let of_container = engine
+        .inspect(&id)
+        .unwrap()
+        .last_wake
+        .expect("its last wake");
+    assert_eq!(of_vm.cause, format!("start of {short}"));
+    assert!(of_vm.at_ms > 0 && of_container.at_ms >= of_vm.at_ms);
+    let names: Vec<&str> = of_container
+        .stages
+        .iter()
+        .map(|(n, _)| n.as_str())
+        .collect();
+    assert_eq!(names.first(), Some(&"helper started, sockets bound"));
+    assert_eq!(names.last(), Some(&"process started"));
+    assert!(of_container.took_ms >= of_vm.took_ms);
+
+    // A daemon that comes later reads the same two.
+    drop(engine);
+    let later = open(&fs, &world, config());
+    assert_eq!(later.last_wake(), Some(of_vm));
+    assert_eq!(later.inspect(&id).unwrap().last_wake, Some(of_container));
+}

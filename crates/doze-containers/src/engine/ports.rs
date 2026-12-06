@@ -128,18 +128,18 @@ impl<F: Fs> Engine<F> {
                 format!("No such container: {id}"),
             ));
         }
+        // What a wake this connection causes says woke it: the port on this machine, which is the one a person
+        // connected to.
+        let by = super::Trigger::Connection { port: host_port };
         if cold {
-            self.because(format!(
-                "a connection to published port {port} of {}",
-                id.get(..12).unwrap_or(id)
-            ));
+            self.because(format!("{} of {}", by.cause(), id.get(..12).unwrap_or(id)));
         }
         let mut early = if cold {
-            self.hold_or_page(id, client)?
+            self.hold_or_page(id, client, by)?
         } else {
             Vec::new()
         };
-        self.rouse(id)?;
+        self.rouse(id, by)?;
         let agent = self.agent()?;
         // A Linux host: the container's address is this machine's own bridge. One connection, one copy in this
         // process, no request to the agent (as Docker's userland proxy). A container just woken may not listen
@@ -202,7 +202,12 @@ impl<F: Fs> Engine<F> {
     /// are returned to be carried first. Past the threshold, a request that is plainly a browser's (`GET` with
     /// `Accept: text/html`) is answered with the waking page, which refreshes itself, and the connection is
     /// closed; anything else is held, untouched, until the service is there.
-    fn hold_or_page(self: &Arc<Self>, id: &str, client: &TcpStream) -> Result<Vec<u8>, Fault> {
+    fn hold_or_page(
+        self: &Arc<Self>,
+        id: &str,
+        client: &TcpStream,
+        by: super::Trigger,
+    ) -> Result<Vec<u8>, Fault> {
         let (engine, name) = (Arc::clone(self), id.to_owned());
         let done = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&done);
@@ -211,7 +216,7 @@ impl<F: Fs> Engine<F> {
             .stack_size(512 * 1024)
             .spawn(move || {
                 let _ = engine
-                    .rouse(&name)
+                    .rouse(&name, by)
                     .and_then(|()| engine.agent().map(|_| ()));
                 flag.store(true, Ordering::Relaxed);
             });

@@ -178,7 +178,9 @@ fn attach_to<F: Fs>(
 ) -> Result<(), ApiError> {
     let record = x.engine.inspect(id).map_err(api_error)?;
     if record.asleep {
-        x.engine.rouse(&record.id).map_err(api_error)?;
+        x.engine
+            .rouse(&record.id, crate::engine::Trigger::Attach)
+            .map_err(api_error)?;
     }
     let hub = x.engine.hub_of(&record.id);
     let engine = x.engine;
