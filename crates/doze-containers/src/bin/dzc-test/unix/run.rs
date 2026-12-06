@@ -19,7 +19,7 @@ pub(super) fn pull(client: &mut Client, reference: &str) -> Result<(), String> {
     client
         .stream(op, |event| {
             match event.kind {
-                EventKind::Pull(PullProgress::Resolved { layers, bytes }) => {
+                EventKind::Pull(PullProgress::Resolved { layers, bytes, .. }) => {
                     println!("{reference}: {layers} layers, {bytes} bytes")
                 }
                 EventKind::Pull(PullProgress::Layer { digest, state, .. }) => {

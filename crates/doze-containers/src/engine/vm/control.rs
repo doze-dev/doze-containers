@@ -168,6 +168,9 @@ impl<F: Fs> Engine<F> {
             needs_you,
             daemon_bytes: self.daemon_bytes(),
             connect_wakes_in_ms: calibration.connect_wakes_in_ms(),
+            // Not said yet (sdk-v0.4.0 has the fields).
+            warm_secs: None,
+            slept_because: None,
         }
     }
 

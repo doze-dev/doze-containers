@@ -68,6 +68,11 @@ impl<F: Fs> Engine<F> {
             wakes: record.wakes,
             memory_bytes,
             last_wake: record.last_wake.as_ref().map(WakeRecord::view),
+            // Not said yet (sdk-v0.4.0 has the fields; a client shows the rule in their absence).
+            idle_since_ms: None,
+            connections: None,
+            waking_for: None,
+            stopped_by: None,
         }
     }
 
