@@ -14,7 +14,10 @@ use crate::state::{Phase, What};
 use crate::util::{now_ms, now_nanos};
 
 mod control;
+mod hold;
 mod sleep;
+
+pub(crate) use hold::VmHold;
 
 /// The exit code of a container whose VM went away under it, as Docker reports one its daemon lost.
 pub(crate) const LOST: i32 = 255;
@@ -76,7 +79,9 @@ impl<F: Fs> Engine<F> {
         inner.step = None;
         match &booted {
             Ok(agent) => {
-                let _ = inner.vm.started(now_ms());
+                // Up, and whether it stays is the tick's to say (set below): with no warm window and nothing
+                // holding it the policy says `Stop` at once, which was dropped here and left it "stopping".
+                inner.vm.came_up(now_ms());
                 inner.agent = Some(Arc::clone(agent));
                 inner.vm_since_ms = Some(now_ms());
                 self.woke(&mut inner, began);
@@ -314,8 +319,11 @@ impl<F: Fs> Engine<F> {
             inner.clock_set = None;
             self.net_reset(&mut inner);
             inner.problem = Some(fault(ErrorCode::WakeFailed, "the VM stopped unexpectedly"));
-            let _ = inner.vm.stopped(now_ms());
+            // Not `stopped`: that starts the VM again for its holds, and nothing here boots one (the policy read
+            // "waking" from then on). What held it lets go below, each for itself.
+            inner.vm.died();
             inner.vm_since_ms = Some(now_ms());
+            self.execs_lost(&mut inner);
             let running = |c: &&crate::state::ContainerRecord| {
                 matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep
             };

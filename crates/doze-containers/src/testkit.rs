@@ -78,6 +78,9 @@ pub struct State {
     )>,
     /// Archives waiting for their stream to be opened, by ticket.
     archives: HashMap<String, Vec<u8>>,
+    /// Tickets of `archive-put`s whose stream is not open yet, and every archive unpacked so far.
+    unpacks: std::collections::HashSet<String>,
+    pub unpacked: Vec<Vec<u8>>,
     /// Containers whose first process ignores SIGTERM.
     pub stubborn: Vec<String>,
     /// Every request the agent got, by name.

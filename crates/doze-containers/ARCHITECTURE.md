@@ -235,8 +235,20 @@ listen. The agent tries the connect again after 2 ms, then 4, 8, up to 100 ms be
 runs (the hold is then the process's) or the start has failed. Every decision to stop the VM (the window's tick,
 memory pressure, the heavy sleep, `engine.stop`) is made under the wake's lock and takes the agent from the engine
 in the same step (`Engine::settle_vm`, `engine/vm/sleep.rs`): a start that came first keeps the VM up, and one that
-comes after waits for the stop and boots another. Neither is a retry. Other requests that use the agent of an idle
-VM (`docker cp` of a container that is not running, `volume rm`) take no hold yet.
+comes after waits for the stop and boots another. Neither is a retry.
+
+**So does every other request that uses the agent of a VM nothing else keeps up** (`engine/vm/hold.rs`): the files
+of a container that is not running (`docker cp` both ways, `export`, `diff`, `commit`; an archive's stream carries
+the hold until it is dropped), `volume rm`, and `rm` of a stopped container, which holds a VM that is awake and
+never wakes one. The hold is a value, let go when it is dropped. Uses left without one are those whose loss costs
+nothing: reads for a display (`stats`, `df`), the reclaim and the balloon, file events, and the network and
+bind-share clean-up after an exit, all of which a stop of the VM resets anyway.
+
+**Only `settle_vm` carries out a stop.** A container's exit, an exec's end and the end of a wake tell the policy
+without asking it to decide (`Vm::let_go`, `Vm::came_up`), and the tick set right after decides under the wake's
+lock; with no warm window (`--warm-secs 0`, or memory pressure at "critical") that tick is due at once. A VM that
+dies is stopped to the policy (`Vm::died`) and the execs that ran in it let go of it. With no warm window
+`create` does not start a wake early: nothing would hold the VM it boots.
 
 **Sleep is a shutdown.** The agent ends, the VM stops, and the next start is a cold boot. The VM is not saved to
 disk: a restored VM holds the guest's whole memory (see decision 0009).

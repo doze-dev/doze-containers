@@ -70,6 +70,17 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
   `exec_stress.py 300 300` 0 wrong, 0 hung (exec median 15.4 ms, run 30.7 ms); `portstress.py 3` 9,758-10,051
   req/s; the VM powers off on the helper's `shutdown` (protocol 2). 1,043 tests pass.
 
+## After the warm-window race (6 Dec)
+
+- **Holds for every request that uses an idle VM's agent**: files of a container that is not running (`docker cp`,
+  `export`, `diff`, `commit`), `volume rm`, `rm` of a stopped container on a VM that is awake. One test per path
+  with the Mac's memory pressure turning critical in the middle of the agent's request (`tests/holds.rs`); each
+  fails with "the guest powered off" without its hold.
+- **A `Stop` the policy answered was dropped in three places** (reproduced first, `tests/zero.rs`): with
+  `--warm-secs 0` or critical memory pressure, a container's exit, an exec's end and a wake nothing waited on left
+  the policy "stopping" with the VM up for good. Two more of the same family: a VM that died while held read
+  "waking" until the next request, and an exec lost with its VM kept its hold, so the next VM never slept.
+
 ## Found on the way
 
 - **The "start penalty after idle" is mostly the docker CLI paging back in on a memory-starved Mac**, for every engine,

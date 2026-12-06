@@ -186,7 +186,10 @@ impl<F: Fs> Engine<F> {
             record
         };
         if record.in_guest {
-            match self.agent()?.call(Op::VolumeRemove {
+            // Held for the request: a volume no container mounts keeps no VM up by itself.
+            self.because(format!("volume rm {name}"));
+            let hold = self.hold_vm()?;
+            match hold.agent().call(Op::VolumeRemove {
                 name: name.to_owned(),
             }) {
                 Ok(_) => {}

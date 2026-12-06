@@ -74,6 +74,21 @@ impl FakeAgent {
             });
             return Ok(theirs);
         }
+        if state.unpacks.remove(&ticket.0) {
+            // An upload: read to its end, kept, and answered with one line as the agent answers.
+            let (mut reader, world) = (ours, Arc::clone(&self.0));
+            std::thread::spawn(move || {
+                let mut archive = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut reader, &mut archive);
+                world.state.lock().unwrap().unpacked.push(archive);
+                let ok = doze_containers_proto::guest::Frame::Ok {
+                    id: 0,
+                    answer: Answer::Done {},
+                };
+                let _ = reader.write_all(&doze_containers_proto::wire::encode(&ok).unwrap());
+            });
+            return Ok(theirs);
+        }
         if state.ended.contains(&ticket.0) {
             drop(ours);
             return Ok(theirs);
@@ -279,6 +294,11 @@ impl Agent for FakeAgent {
                 let (stat, archive) = World::archive_of(&state, &path)?;
                 state.archives.insert(stdio.0, archive);
                 Ok(Answer::Path(stat))
+            }
+            Op::ArchiveStat { path, .. } => Ok(Answer::Path(World::archive_of(&state, &path)?.0)),
+            Op::ArchivePut { stdio, .. } => {
+                state.unpacks.insert(stdio.0);
+                done()
             }
             Op::Firewall { policy } => {
                 state.firewall = Some(policy);

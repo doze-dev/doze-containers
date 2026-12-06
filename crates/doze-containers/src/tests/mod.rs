@@ -9,6 +9,7 @@
 
 mod doze;
 mod framed;
+mod holds;
 mod http;
 mod images;
 mod life;
@@ -22,3 +23,4 @@ mod state;
 mod stream;
 mod vm;
 mod warm;
+mod zero;
