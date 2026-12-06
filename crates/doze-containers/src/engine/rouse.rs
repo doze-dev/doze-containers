@@ -32,8 +32,12 @@ pub enum Trigger {
         /// The host port.
         port: u16,
     },
-    /// `exec` (also a health check, a shell).
-    Exec,
+    /// `exec`: a command run inside it. With a terminal attached it is a person's shell; without one it is a
+    /// command (a health check, a script), and the two are told apart by the cause.
+    Exec {
+        /// Whether the exec has a terminal.
+        tty: bool,
+    },
     /// `start` of a container that sleeps.
     Start,
     /// `attach`.
@@ -41,14 +45,16 @@ pub enum Trigger {
 }
 
 impl Trigger {
-    /// The cause as the `wake` event carries it. These five forms are the contract with clients, which turn
-    /// them into their own words: `published port 5432`, `published port 5353/udp`, `exec`, `start`, `attach`.
+    /// The cause as the `wake` event carries it. These six forms are the contract with clients, which turn
+    /// them into their own words: `published port 5432`, `published port 5353/udp`, `exec`, `exec tty`, `start`,
+    /// `attach`.
     #[must_use]
     pub fn cause(self) -> String {
         match self {
             Self::Connection { port } => format!("published port {port}"),
             Self::Datagram { port } => format!("published port {port}/udp"),
-            Self::Exec => "exec".to_owned(),
+            Self::Exec { tty: false } => "exec".to_owned(),
+            Self::Exec { tty: true } => "exec tty".to_owned(),
             Self::Start => "start".to_owned(),
             Self::Attach => "attach".to_owned(),
         }
@@ -301,10 +307,11 @@ mod tests {
 
     use super::{Roused, Trigger, roused};
 
-    pub(crate) const TRIGGERS: [Trigger; 5] = [
+    pub(crate) const TRIGGERS: [Trigger; 6] = [
         Trigger::Connection { port: 5432 },
         Trigger::Datagram { port: 5353 },
-        Trigger::Exec,
+        Trigger::Exec { tty: false },
+        Trigger::Exec { tty: true },
         Trigger::Start,
         Trigger::Attach,
     ];
@@ -313,12 +320,12 @@ mod tests {
     #[test]
     fn the_table_of_what_a_use_does_in_each_phase() {
         let table = [
-            (P::Created, [Roused::Pass; 5]),
-            (P::Running, [Roused::Touch; 5]),
-            (P::Asleep, [Roused::Wake; 5]),
-            (P::Waking, [Roused::Join; 5]),
-            (P::Exited, [Roused::Pass; 5]),
-            (P::Dozing, [Roused::Touch; 5]),
+            (P::Created, [Roused::Pass; 6]),
+            (P::Running, [Roused::Touch; 6]),
+            (P::Asleep, [Roused::Wake; 6]),
+            (P::Waking, [Roused::Join; 6]),
+            (P::Exited, [Roused::Pass; 6]),
+            (P::Dozing, [Roused::Touch; 6]),
         ];
         for (phase, row) in table {
             for (by, expected) in TRIGGERS.into_iter().zip(row) {
@@ -328,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn the_causes_are_the_five_forms_clients_read() {
+    fn the_causes_are_the_six_forms_clients_read() {
         let causes: Vec<String> = TRIGGERS.into_iter().map(Trigger::cause).collect();
         assert_eq!(
             causes,
@@ -336,6 +343,7 @@ mod tests {
                 "published port 5432",
                 "published port 5353/udp",
                 "exec",
+                "exec tty",
                 "start",
                 "attach"
             ]
