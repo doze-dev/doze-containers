@@ -492,6 +492,7 @@ change it here first. The release is at
 | `doze-containers-<v>-linux-x86_64.tar.gz`, `doze-containers-<v>-linux-arm64.tar.gz` | a Linux script install (§9) |
 | `doze-containers_<v>_amd64.deb`, `doze-containers_<v>_arm64.deb` | Debian, Ubuntu |
 | `doze-containers-<v>-1.x86_64.rpm`, `doze-containers-<v>-1.aarch64.rpm` | Fedora, RHEL |
+| `doze-containers.rb` | the Homebrew formula for the macOS tarball (below); a release asset, in no tap |
 | `SHA256SUMS` | `sha256sum`'s format, one line per file above; `sha256sum -c SHA256SUMS` (`shasum -a 256 -c` on macOS) |
 
 No Windows build. `<v>` is `X.Y.Z`, the version in `crates/doze-containers/Cargo.toml`, which the hello,
@@ -536,12 +537,37 @@ client must be renamed. Until then `install.sh` still links the test client as `
 |---|---|---|---|---|
 | The engine set as shipped | `<prefix>/libexec/doze-containers/` | `Contents/Helpers` and `Contents/Resources/containers` (§1) | `/usr/libexec/doze-containers/` | `/usr/local/lib/doze-containers/` |
 | The engine that runs | a copy: `~/.doze/containers/engine/<engine>-<commit, 12 hex>/` (§4) | the same copy | the package's files | the installed files |
-| `bin/dzc` | `<prefix>/bin/dzc` | not bundled: Doze has `doze containers` | `/usr/bin/dzc` | `<prefix>/bin/dzc` |
+| `bin/dzc`, when there is one | `<prefix>/bin/dzc` (Homebrew: the keg's `bin`, linked) | not bundled: Doze has `doze containers` | `/usr/bin/dzc` | `<prefix>/bin/dzc` (`install.sh` does not do this yet: it links the test client there) |
 | Data, run, logs | `~/.doze/containers/{data,run,logs}` | the same | `/var/lib/doze-containers`, `/run/doze-containers`, the journal | the same |
 | Activation | a per-user launchd job holding the socket (track E1) | the same job | `doze-containers.socket` (systemd) | the same unit, in `/etc/systemd/system` |
 
 `~/.doze` follows `DOZE_HOME`. Both front doors use these paths and no others, which is what lets a later install
 of the other one adopt the engine that is there (§10).
+
+### Homebrew
+
+`packaging/homebrew/doze-containers.rb.tmpl` is the formula; the release fills in the version and the macOS
+tarball's sha256 (`packaging/homebrew/render.sh`) and uploads the result as the asset `doze-containers.rb`. It is
+for macOS on Apple silicon only (on Linux the engine is a root system service: the deb or the rpm). It installs
+`libexec/doze-containers` whole into the keg's `libexec`, and `bin/dzc` into the keg's `bin` **when the tarball
+has one**: the formula works today with no `dzc`, says so in its caveats, and needs no change the day a tarball
+carries the command. Its test asks the keg's daemon for `--version` and reads the manifest.
+
+`smoke-macos` installs it for real on the runner (`packaging/homebrew/smoke.sh`), from the tarball by a `file://`
+url: once as released, checking afterwards that the keg's set is still its manifest's byte for byte and its
+signatures valid (§5 had this as inferred: Homebrew rewrites only programs that link its own libraries), and once
+from a copy with a stand-in `bin/dzc`, checking that `dzc` lands on the PATH.
+
+**It is in no tap, and the workflow pushes it nowhere.** For `brew install doze-dev/tap/doze-containers` to exist,
+the owner has to decide and provide: a tap repository (`doze-dev/homebrew-tap`; doze's own formula and cask will want
+the same one), a token with write access to it as a secret here, and a last step in `publish` that commits
+`Formula/doze-containers.rb` there. Until then a person can `brew install` only from a tap of their own that holds
+the asset. Nothing starts the engine after `brew install`: activation is `dzc`'s (or Doze's) to install, not the
+formula's.
+
+The same holds for the packages: `packaging/linux/doze-containers-pkg.sh` packages a tarball's `bin/dzc` as
+`/usr/bin/dzc` when there is one and makes the same package as before when there is not; the `linux` job runs it
+both ways (the second with the test client standing in) and looks into the deb.
 
 ### A newer install replaces the engine and keeps one step back (owner, D5)
 
@@ -582,7 +608,7 @@ dry run of that pull request's code, which publishes nothing.
 Jobs: `kernel` (ubuntu-24.04-arm; the same cache key as ci.yml's `containers-kernel`, so unchanged kernel inputs
 are not rebuilt once main's nightly run has saved them), `macos` (the set, `packaging/release/verify-set.sh`,
 `packaging/release/darwin-tarball.sh`), `linux` for each architecture (the tarball, `verify-set.sh`,
-`packaging/linux/doze-containers-pkg.sh`), then the proof on fresh runners, and `assemble` (`SHA256SUMS`, the list)
+`packaging/linux/doze-containers-pkg.sh`), then the proof on fresh runners, and `assemble` (the formula, `SHA256SUMS`, the list)
 and `publish` only after it:
 
 - `smoke-linux` (x86_64 and arm64; `packaging/linux/smoke.sh`): installs the deb, checks the socket unit is enabled
