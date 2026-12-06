@@ -7,7 +7,6 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use doze_containers_proto::guest::{Answer, Op};
 use doze_fs::fs::Fs;
 
 use super::Engine;
@@ -66,10 +65,9 @@ impl<F: Fs> Engine<F> {
         };
         let whole = u64::from(self.config.memory_mb);
         if !held_off {
-            let used: u64 = match agent.call(Op::Stats) {
-                Ok(Answer::Stats(all)) => all.iter().map(|s| s.memory_bytes >> 20).sum(),
-                _ => whole,
-            };
+            let used: u64 = self
+                .sample(&*agent)
+                .map_or(whole, |all| all.iter().map(|s| s.memory_bytes >> 20).sum());
             let next = next_target(current.unwrap_or(whole), used, whole);
             if next != current {
                 self.vmm

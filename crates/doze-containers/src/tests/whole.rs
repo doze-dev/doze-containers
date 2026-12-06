@@ -20,7 +20,7 @@ const START_MS: u64 = 271;
 
 /// The engine's clock from here on: it stands still except that each boot of the fake VM moves it 431 ms and
 /// each `start` the fake agent is asked moves it 271 ms.
-fn timed(engine: &Engine<SimFs>, world: &Arc<World>) {
+pub(super) fn timed(engine: &Engine<SimFs>, world: &Arc<World>) {
     let (base, world) = (Instant::now(), Arc::clone(world));
     engine.clock.inject(move || {
         let state = world.state.lock().unwrap();

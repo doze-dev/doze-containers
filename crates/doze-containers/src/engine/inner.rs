@@ -29,16 +29,37 @@ pub struct Calibration {
     /// The VM's last wake: what a client that connects later is told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_wake: Option<crate::state::WakeRecord>,
+    /// The last whole waits of a connection to a sleeping container's published port while the VM slept too
+    /// (the VM's wake and the container's start together), in milliseconds, oldest first; at most twenty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connect_ms: Vec<u64>,
 }
 
 impl Calibration {
     /// The median of the kept wakes.
     #[must_use]
     pub fn wakes_in_ms(&self) -> Option<u64> {
-        let mut sorted = self.wake_ms.clone();
-        sorted.sort_unstable();
-        sorted.get(sorted.len() / 2).copied()
+        median(&self.wake_ms)
     }
+
+    /// The median of the kept waits of a connection that woke a container and the VM.
+    #[must_use]
+    pub fn connect_wakes_in_ms(&self) -> Option<u64> {
+        median(&self.connect_ms)
+    }
+
+    /// One more such wait; the oldest goes past twenty.
+    pub(crate) fn connected(&mut self, took_ms: u64) {
+        self.connect_ms.push(took_ms);
+        let extra = self.connect_ms.len().saturating_sub(20);
+        self.connect_ms.drain(..extra);
+    }
+}
+
+fn median(of: &[u64]) -> Option<u64> {
+    let mut sorted = of.to_vec();
+    sorted.sort_unstable();
+    sorted.get(sorted.len() / 2).copied()
 }
 
 /// What the engine keeps about a container while the daemon lives and does not write down.
@@ -76,6 +97,8 @@ pub(crate) struct Runtime {
     pub exits: u64,
     /// It sleeps and is being woken right now: the wake's cause. It reads `waking` meanwhile.
     pub waking: Option<String>,
+    /// Its memory in bytes as the agent last said it in a `stats` the engine asked for, and when: of this run.
+    pub memory: Option<(u64, Instant)>,
 }
 
 /// An exec: made, perhaps started, perhaps ended.
@@ -123,6 +146,8 @@ pub(crate) struct Inner<F: Fs> {
     pub asked: HashMap<String, Instant>,
     /// Why the next wake happens, said by whoever is about to ask for the VM.
     pub wake_cause: Option<String>,
+    /// The daemon's own resident memory, as last measured.
+    pub own: super::own::Own,
     /// The VM's last wake by this daemon, on the engine's clock: what a container's wake that waited for it
     /// takes its engine part from.
     pub vm_woke: Option<super::rouse::VmWoke>,
@@ -223,6 +248,7 @@ impl<F: Fs> Inner<F> {
             volume_sizes: HashMap::new(),
             asked: HashMap::new(),
             wake_cause: None,
+            own: super::own::Own::default(),
             vm_woke: None,
             calibration,
             reclaiming: false,

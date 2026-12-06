@@ -9,6 +9,7 @@
 
 mod doze;
 mod dozing;
+mod fields;
 mod framed;
 mod holds;
 mod http;

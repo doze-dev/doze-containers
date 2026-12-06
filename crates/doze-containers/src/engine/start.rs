@@ -282,6 +282,8 @@ impl<F: Fs> Engine<F> {
         runtime.ticket = Some(ticket.clone());
         runtime.pid = pid;
         runtime.started = Some(Instant::now());
+        // A sample of an earlier run is not this one's.
+        runtime.memory = None;
         let generation = runtime.generation;
         inner.touched = true;
         inner
