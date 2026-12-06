@@ -1,6 +1,7 @@
 #!/bin/sh
 # Before a push: every commit pushed must be a tree that passed `cargo xtask gates`. A passing run writes the hash of
-# the tree it checked to <git-dir>/doze-gates-ok (xtask/src/stamp.rs; the last 20, one per line); this hook compares.
+# the tree it checked to <git-dir>/doze-gates-ok (xtask/src/stamp.rs; the last 20, one per line; replaced by a rename,
+# so never read half written); this hook compares.
 # Deleting a branch and pushing a tag pass. DOZE_SKIP_GATES=1 git push bypasses it (a docs-only push; CI still runs).
 # Installed by `just hooks` (git config core.hooksPath .githooks).
 if [ "${DOZE_SKIP_GATES:-}" = 1 ]; then

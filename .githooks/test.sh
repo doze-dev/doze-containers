@@ -1,6 +1,8 @@
 #!/bin/sh
 # The hooks' test: pre-push against real pushes, in temporary repositories. Run by an xtask test
 # (`cargo test -p xtask hooks`), or by hand: sh .githooks/test.sh
+# To look for a failure that depends on timing, run it many times, in several terminals at once:
+#   i=0; while [ $i -lt 2000 ] && sh .githooks/test.sh > /dev/null; do i=$((i+1)); done; echo "$i runs passed"
 set -eu
 hooks=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
@@ -21,11 +23,14 @@ refuses() {
   [ "$(grep -c "pre-push:" "$work/out")" = 1 ] || fail "$name: more than one line"
   echo "ok   $name"
 }
-# What a passing `cargo xtask gates` does (xtask/src/stamp.rs): the working directory's tree, from a temporary index.
+# What a passing `cargo xtask gates` does (xtask/src/stamp.rs): the working directory's tree, from a temporary index
+# that is a copy of the real one. The copy keeps the index's time (cp -p): git reads again any file as new as its
+# index, and a copy with a new time would have it trust what the index says of a file edited since.
 gates_pass() {
   dir=$(git rev-parse --absolute-git-dir)
-  tree=$(GIT_INDEX_FILE="$dir/test-index" git add -A && GIT_INDEX_FILE="$dir/test-index" git write-tree)
-  rm -f "$dir/test-index"
+  cp -p "$dir/index" "$dir/test-index.$$" 2>/dev/null || rm -f "$dir/test-index.$$"
+  tree=$(GIT_INDEX_FILE="$dir/test-index.$$" git add -A && GIT_INDEX_FILE="$dir/test-index.$$" git write-tree)
+  rm -f "$dir/test-index.$$"
   echo "$tree" >> "$dir/doze-gates-ok"
 }
 change() { echo "$1" >> file.txt; }
@@ -80,4 +85,19 @@ passes "a linked worktree, checked" git push -q origin linked
 cd "$work/repo"
 echo "not-a-tree$(git rev-parse 'HEAD^{tree}')" > .git/doze-gates-ok
 refuses "a stamp that only contains the tree's hash" git push -q origin main
+
+# An edit that keeps the file's size. The file, the index that records it and the edit are given one time, as when all
+# three happen within a second; the gates pass later. Git's own index sees the edit (the file is as new as the index,
+# so it is read); a copy of the index with a new time does not, the tree stamped is the one before the edit, and the
+# push of the commit is refused. The change time cannot be set, so this repository does not compare it.
+git config core.trustctime false
+echo three > same.txt; commit eighth
+touch -t 200101010000 same.txt
+git update-index -q --refresh
+touch -t 200101010000 .git/index
+echo seven > same.txt
+touch -t 200101010000 same.txt
+gates_pass
+commit ninth
+passes "an edit that keeps the size, in the second the index was written" git push -q origin main
 echo "hooks: all passed"
