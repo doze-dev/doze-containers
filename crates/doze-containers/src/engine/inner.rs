@@ -62,6 +62,8 @@ pub(crate) struct Runtime {
     pub frozen: bool,
     /// Connections being carried to its published ports right now: it does not sleep under them.
     pub carrying: u32,
+    /// Its failed exits, as the "keeps exiting" rule counts them.
+    pub failures: doze_containers_policy::Exits,
     /// `stop` was asked and its exit has not been seen yet.
     pub stopping: bool,
     /// Whether it has a DNS server of its own (it is on a user-defined network).
@@ -162,6 +164,8 @@ pub(crate) struct Inner<F: Fs> {
     pub uplink: Option<doze_containers_proto::guest::UplinkInfo>,
     /// `Config::hosted`, where the plans are made.
     pub hosted: bool,
+    /// What needs the person right now, oldest first ([`Engine::needs`]).
+    pub needs: Vec<super::needs::Need>,
     /// The listeners on the Mac of each container's published ports.
     pub listeners: HashMap<String, Vec<listen::Bound>>,
     /// When the VM last became awake or asleep, as this daemon saw it (milliseconds since the epoch).
@@ -235,6 +239,7 @@ impl<F: Fs> Inner<F> {
             guest_nets: HashSet::new(),
             policy_sent: None,
             uplink: None,
+            needs: Vec::new(),
             listeners: HashMap::new(),
             vm_since_ms: None,
             exit_asked: false,

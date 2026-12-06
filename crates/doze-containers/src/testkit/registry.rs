@@ -73,6 +73,14 @@ impl Registry {
 impl Transport for Registry {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, Error> {
         self.requests.lock().unwrap().push(request.url.clone());
+        if request.url.contains("/v2/private/") {
+            // A repository that wants a login, and does not say how.
+            return Ok(HttpResponse {
+                status: 401,
+                headers: Vec::new(),
+                body: Box::new(std::io::empty()),
+            });
+        }
         Ok(match self.documents.get(&request.url) {
             Some((kind, bytes)) => HttpResponse {
                 status: 200,

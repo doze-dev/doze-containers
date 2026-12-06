@@ -15,6 +15,7 @@ mod images;
 mod life;
 mod logs;
 mod memory;
+mod needs;
 mod net;
 mod orderings;
 mod ports;

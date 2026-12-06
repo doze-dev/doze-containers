@@ -76,7 +76,7 @@ impl<F: Fs> Engine<F> {
         let began = Instant::now();
         let booted = self.boot();
         let mut inner = self.lock();
-        inner.step = None;
+        let step = inner.step.take();
         match &booted {
             Ok(agent) => {
                 // Up, and whether it stays is the tick's to say (set below): with no warm window and nothing
@@ -85,6 +85,7 @@ impl<F: Fs> Engine<F> {
                 inner.agent = Some(Arc::clone(agent));
                 inner.vm_since_ms = Some(now_ms());
                 self.woke(&mut inner, began);
+                self.need_over(&mut inner, super::needs::WAKE_FAILED, "");
                 if self.config.reclaim_idle_ms.is_some() {
                     self.load_check();
                 }
@@ -96,6 +97,7 @@ impl<F: Fs> Engine<F> {
             Err(why) => {
                 inner.vm.start_failed();
                 inner.problem = Some(why.clone());
+                self.wake_failed(&mut inner, step, why);
             }
         }
         self.emit(&mut inner, What::Engine, None);

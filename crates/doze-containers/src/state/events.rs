@@ -55,6 +55,19 @@ pub enum What {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         container: Option<String>,
     },
+    /// Something needs the person, or no longer does.
+    NeedsYou {
+        /// Which condition (`engine/needs.rs`).
+        kind: String,
+        /// What it is about.
+        subject: String,
+        /// The sentence and what to do; none when the condition has ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fault: Option<doze_containers_proto::Fault>,
+        /// The facts the sentence was made from.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        details: BTreeMap<String, String>,
+    },
     /// Something only Docker's event stream reports (an image was tagged, a volume was made).
     Other,
 }

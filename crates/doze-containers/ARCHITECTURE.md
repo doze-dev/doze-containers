@@ -298,6 +298,31 @@ Checked by power cuts on the simulated disk after every operation of the state a
 fsynced volume writes (8 of 8 rounds), and on Linux 6.8, 20 kills of the daemon and of the agent per operation
 and 5 power cuts of the VM ([HISTORY, "Linux host, second session"](notes/HISTORY.md)).
 
+## What needs the person
+
+The engine says, as a `needs-you` event, the conditions it knows of itself (`engine/needs.rs`). Each has a stable
+kind and a subject, is said once when it begins, said again when what there is to say changes, taken back when it
+ends, and kept in memory (64 at most, the oldest taken back) for a client that connects later (`Engine::needs`).
+None of them makes the engine try anything again (decision 0014).
+
+| Kind | Subject | Begins | Ends |
+|---|---|---|---|
+| `container-keeps-exiting` | the container's id | 3 exits with a code other than 0 within 60 s, not counting a stop the user asked for, a sleep, or a VM that went away (`doze_containers_policy::Exits`) | it exits with 0, is stopped by the user, goes 60 s without failing, or is removed |
+| `port-taken` | the container's id | a start could not have a published port: another container of this engine publishes it, or the bind failed with "address in use" | a start of it binds its ports, or it is removed |
+| `pull-failed` | the reference | a pull failed at the registry or on the disk (not a reference that is not one) | a pull of the same reference works |
+| `wake-failed` | empty (the engine) | a wake of the VM failed; the sentence names the step (`boot`, `agent`, `mounts`) and the problem | a wake works |
+
+A port's holder is named where it can be: another container of this engine by name; else the process the system
+names to an unprivileged caller, asked with `lsof -nP -b -w -iTCP:<port> -sTCP:LISTEN -Fpc` and, where there is no
+`lsof`, `ss -H -ltnp sport = :<port>` (each given 2 s, run only after a bind has failed); else "another program".
+On macOS an unprivileged `lsof` sees the user's own processes only. A registry that answers 401 or 403 is told as
+"the registry wants a login": the engine pulls without credentials.
+
+On the pinned control protocol (`sdk-v0.2.0`) `needs-you` carries a fault alone, so a client gets the sentence
+and the hint but not the kind, the subject or the taking back; a notice that ended is not sent there. Docker's
+event stream carries all of it (a `daemon` event, action `needs-you`, attributes `kind`, `subject`, `state`
+`raised` or `cleared`, `message` and the facts).
+
 ## The asset build
 
 One command builds every asset, from pinned inputs, into a directory of its own:
