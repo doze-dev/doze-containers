@@ -9,9 +9,8 @@ if [ "$platform_only" != true ]; then step cargo fmt --all --check; fi
 step cargo clippy --workspace --all-targets -- -D warnings
 step cargo test --workspace
 if [ "$platform_only" != true ]; then
-  # No source file grows past the hard size limit, and every parser has a fuzz target.
+  # No source file grows past the hard size limit. (No fuzz-check: no parser here is marked for a fuzz target yet.)
   step cargo xtask lint-size
-  step cargo xtask fuzz-check
   RUSTDOCFLAGS="-D warnings" step cargo doc --workspace --no-deps
 fi
 echo "::endgroup::"

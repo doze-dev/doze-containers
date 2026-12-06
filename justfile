@@ -4,7 +4,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
-# The pre-commit checks: fmt, clippy, lint-size, fuzz-check, tests (`cargo xtask gates`).
+# The pre-commit checks: fmt, clippy, lint-size, tests (`cargo xtask gates`).
 gates *args:
     cargo xtask gates {{args}}
 

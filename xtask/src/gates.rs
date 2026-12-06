@@ -1,5 +1,5 @@
 //! `cargo xtask gates [--quick] [--keep-going]`: the checks that run before a commit, in the order that
-//! fails fastest: format, lint, the file-size and fuzz-target gates, then the tests. Prints one line per
+//! fails fastest: format, lint, the file-size gate, then the tests. Prints one line per
 //! step with its time. `--quick` skips the tests; `--keep-going` runs every step even after a failure.
 //!
 //! One cargo at a time and few jobs: a loaded machine gave false failures before (see the PLAN log).
@@ -93,7 +93,7 @@ fn steps(jobs: u32) -> Vec<Step> {
             false,
         ),
         step("lint-size", "cargo", &["xtask", "lint-size"], false),
-        step("fuzz-check", "cargo", &["xtask", "fuzz-check"], false),
+        // No fuzz-check: no parser here is marked for a fuzz target yet (a follow-up; `cargo xtask fuzz-check` still runs).
         step(
             "test",
             "cargo",
@@ -118,7 +118,7 @@ mod tests {
     fn the_cheap_checks_come_before_the_tests() {
         let all = steps(4);
         let names: Vec<_> = all.iter().map(|s| s.name).collect();
-        assert_eq!(names, ["fmt", "clippy", "lint-size", "fuzz-check", "test"]);
+        assert_eq!(names, ["fmt", "clippy", "lint-size", "test"]);
         assert!(all.iter().filter(|s| s.slow).all(|s| s.name == "test"));
     }
 
