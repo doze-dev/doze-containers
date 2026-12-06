@@ -81,6 +81,27 @@ fn image_of<F: Fs>(
     Some((image, config))
 }
 
+/// The mode a `-v source:target:mode` was written with (`ro`, `z`, `ro,cached`), as Docker shows it; empty for
+/// a `--mount` and for a `-v` without one.
+fn bind_mode(record: &ContainerRecord, target: &str) -> String {
+    let binds = record
+        .docker
+        .as_ref()
+        .and_then(|raw| raw.pointer("/HostConfig/Binds"))
+        .and_then(Value::as_array);
+    binds
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find_map(
+            |spec| match spec.split(':').collect::<Vec<_>>().as_slice() {
+                [_, to, mode] if *to == target => Some((*mode).to_owned()),
+                _ => None,
+            },
+        )
+        .unwrap_or_default()
+}
+
 fn mounts(record: &ContainerRecord) -> Vec<Value> {
     record
         .request
@@ -88,7 +109,7 @@ fn mounts(record: &ContainerRecord) -> Vec<Value> {
         .iter()
         .filter_map(|mount| match mount {
             Mount::Bind { source, target, read_only, propagation } => Some(json!({
-                "Type": "bind", "Source": source, "Destination": target, "Mode": "", "RW": !read_only,
+                "Type": "bind", "Source": source, "Destination": target, "Mode": bind_mode(record, target), "RW": !read_only,
                 "Propagation": propagation.map_or("rprivate", doze_runspec::Propagation::as_str),
             })),
             Mount::Volume { name, target, read_only, .. } => {

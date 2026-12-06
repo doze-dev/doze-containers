@@ -43,12 +43,7 @@ pub(crate) fn resolve(
         let path = Path::new(source.as_str());
         if !path.exists() {
             if must_exist.contains(source.as_str()) {
-                return Err(fault(
-                    ErrorCode::Invalid,
-                    format!(
-                        "invalid mount config for type \"bind\": bind source path does not exist: {source}"
-                    ),
-                ));
+                return Err(gone(source));
             }
             std::fs::create_dir_all(path).map_err(|e| {
                 fault(
@@ -62,6 +57,21 @@ pub(crate) fn resolve(
         *source = real.display().to_string();
     }
     Ok(())
+}
+
+/// Docker's words for a bind source that is not there.
+fn gone(source: &str) -> Fault {
+    fault(
+        ErrorCode::Invalid,
+        format!(
+            "invalid mount config for type \"bind\": bind source path does not exist: {source}"
+        ),
+    )
+}
+
+/// What the helper's device is told to show: each share's name in the device, and its directory.
+fn device_set(shares: &Shares) -> BTreeMap<String, String> {
+    shares.iter().map(|(d, n)| (n.clone(), d.clone())).collect()
 }
 
 /// Docker's socket and the engine's own: bound as a socket of the agent's, not through a share.
@@ -92,7 +102,8 @@ fn name_of(dir: &Path) -> String {
 
 impl<F: Fs> Engine<F> {
     /// Before a start: every directory the container binds from is shared, the helper's device shows it and the
-    /// agent knows it.
+    /// agent knows it. The device is changed once for all of them: the helper's `binds` op replaces its whole
+    /// set, so the set sent is always every share there is.
     pub(crate) fn share_binds(
         self: &Arc<Self>,
         agent: &Arc<dyn Agent>,
@@ -102,39 +113,57 @@ impl<F: Fs> Engine<F> {
         if self.config.hosted {
             return Ok(());
         }
-        let sources: Vec<String> = request
-            .mounts
-            .iter()
-            .filter_map(|m| match m {
-                Mount::Bind { source, .. } if !is_engine_socket(source) => Some(source.clone()),
-                _ => None,
-            })
-            .collect();
-        for source in sources {
-            let held = self
-                .lock()
-                .shares
-                .keys()
-                .any(|dir| Path::new(&source).starts_with(dir));
-            if held {
+        let mut new: Vec<(String, String)> = Vec::new();
+        for mount in &request.mounts {
+            let Mount::Bind { source, .. } = mount else {
+                continue;
+            };
+            if is_engine_socket(source) {
                 continue;
             }
-            let dir = share_dir(&source);
-            let name = name_of(&dir);
+            // Gone since the container was made (deleted while it, or the VM, was down): said here, by name.
+            // Nothing is made in its place and its parent is not shared for it.
+            if !Path::new(source).exists() {
+                return Err(gone(source));
+            }
+            let held = |dir: &str| Path::new(source).starts_with(dir);
+            if self.lock().shares.keys().any(|d| held(d)) || new.iter().any(|(d, _)| held(d)) {
+                continue;
+            }
+            let dir = share_dir(source);
+            new.push((dir.display().to_string(), name_of(&dir)));
+        }
+        if !new.is_empty() {
             let dirs = {
                 let mut inner = self.lock();
-                inner.shares.insert(dir.display().to_string(), name.clone());
-                inner
-                    .shares
-                    .iter()
-                    .map(|(d, n)| (n.clone(), d.clone()))
-                    .collect::<BTreeMap<_, _>>()
+                inner.shares.extend(new.iter().cloned());
+                device_set(&inner.shares)
             };
-            self.vmm.set_binds(&dirs)?;
+            if let Err(why) = self.add_shares(agent, &dirs, &new) {
+                let mut inner = self.lock();
+                for (dir, _) in &new {
+                    inner.shares.remove(dir);
+                }
+                return Err(why);
+            }
+        }
+        // Also when every source was shared already (by a daemon before this one, which the agent remembers).
+        self.rewatch();
+        Ok(())
+    }
+
+    fn add_shares(
+        &self,
+        agent: &Arc<dyn Agent>,
+        dirs: &BTreeMap<String, String>,
+        new: &[(String, String)],
+    ) -> Result<(), Fault> {
+        self.vmm.set_binds(dirs)?;
+        for (dir, name) in new {
             let spec = ShareSpec {
-                host_path: dir.display().to_string(),
+                host_path: dir.clone(),
                 tag: TAG.to_owned(),
-                name: Some(name),
+                name: Some(name.clone()),
                 read_only: false,
             };
             match agent.call(Op::ShareAdd(spec)) {
@@ -143,9 +172,23 @@ impl<F: Fs> Engine<F> {
                 Err(f) => return Err(f),
             }
         }
-        // Also when every source was shared already (by a daemon before this one, which the agent remembers).
-        self.rewatch();
         Ok(())
+    }
+
+    /// A daemon that takes over a VM another daemon left: the device still shows what that daemon shared, and
+    /// the agent knows each share. They are this daemon's from now on; without them its first `binds` op would
+    /// take every running container's directory away.
+    pub(crate) fn adopt_shares(&self, agent: &Arc<dyn Agent>) {
+        let Ok(doze_containers_proto::guest::Answer::Shares(listed)) = agent.call(Op::ShareList)
+        else {
+            return;
+        };
+        let mut inner = self.lock();
+        for share in listed {
+            if let (true, Some(name)) = (share.spec.tag == TAG, share.spec.name) {
+                inner.shares.insert(share.spec.host_path, name);
+            }
+        }
     }
 
     /// After a container is removed: shares that no remaining container binds from are taken away.
@@ -189,11 +232,7 @@ impl<F: Fs> Engine<F> {
             for dir in &unused {
                 inner.shares.remove(dir);
             }
-            inner
-                .shares
-                .iter()
-                .map(|(d, n)| (n.clone(), d.clone()))
-                .collect::<BTreeMap<_, _>>()
+            device_set(&inner.shares)
         };
         if agent.is_some() {
             let _ = self.vmm.set_binds(&dirs);

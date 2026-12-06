@@ -193,7 +193,7 @@ pub(crate) fn spec(
     let bind_must_exist = host
         .mounts
         .iter()
-        .filter(|m| m.r#type == "bind")
+        .filter(|m| m.r#type == "bind" && !creates_source(m))
         .map(|m| m.source.clone())
         .collect();
     Ok(CreateSpec {
@@ -206,6 +206,16 @@ pub(crate) fn spec(
         docker: Some(raw),
         bind_must_exist,
     })
+}
+
+/// Whether a `--mount` bind asks for a missing source to be made, as `-v` always does: Docker's
+/// `BindOptions.CreateMountpoint`, which Compose sends for a long-syntax volume (`bind.create_host_path`, on by
+/// default there).
+fn creates_source(mount: &doze_dockerapi::body::Mount) -> bool {
+    mount
+        .bind_options
+        .as_ref()
+        .is_some_and(|options| options.create_mountpoint)
 }
 
 fn devices(host: &HostConfig) -> Vec<Device> {
@@ -282,3 +292,7 @@ pub(crate) fn labels(record: &crate::state::ContainerRecord) -> BTreeMap<String,
     }
     labels
 }
+
+#[cfg(test)]
+#[path = "create_tests.rs"]
+mod tests;

@@ -306,6 +306,9 @@ impl Agent for FakeAgent {
                 std::thread::sleep(Duration::from_millis(takes));
                 done()
             }
+            Op::ShareAdd(spec) => state.shares.add(spec),
+            Op::ShareRemove { host_path } => Ok(state.shares.remove(&host_path)),
+            Op::ShareList => Ok(state.shares.list()),
             _ => done(),
         }
     }

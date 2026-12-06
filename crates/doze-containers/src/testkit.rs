@@ -29,6 +29,7 @@ use crate::vmm::{VmStatus, Vmm};
 mod agent;
 mod ends;
 mod registry;
+pub mod shares;
 
 pub use ends::read_to_end;
 
@@ -108,6 +109,8 @@ pub struct State {
     pub stats_asked: u64,
     /// The last `start` request, as its wire JSON.
     pub last_start: Option<serde_json::Value>,
+    /// The bind device and the agent's shares.
+    pub shares: shares::Shares,
     events: Option<Sender<AgentEvent>>,
     missed: Vec<Event>,
     held: BTreeMap<String, Held>,
@@ -305,6 +308,7 @@ impl Vmm for FakeVmm {
         let existed = state.vm_up;
         if !existed {
             state.boots += 1;
+            state.shares.reset();
             state.vm_up = true;
         }
         Ok(existed)
@@ -350,6 +354,10 @@ impl Vmm for FakeVmm {
     }
     fn balloon(&self, target_mb: Option<u32>) {
         self.0.state.lock().unwrap().balloons.push(target_mb);
+    }
+    fn set_binds(&self, dirs: &BTreeMap<String, String>) -> Result<(), Fault> {
+        self.0.state.lock().unwrap().shares.set(dirs);
+        Ok(())
     }
 }
 
