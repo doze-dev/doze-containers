@@ -21,3 +21,4 @@ mod rm_volumes;
 mod state;
 mod stream;
 mod vm;
+mod warm;

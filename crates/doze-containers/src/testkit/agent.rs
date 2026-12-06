@@ -102,6 +102,19 @@ impl Agent for FakeAgent {
             .unwrap()
             .to_owned();
         state.calls.push(name.clone());
+        if state.at_call.as_ref().is_some_and(|(at, _)| *at == name) {
+            let then = state.at_call.take().map(|(_, then)| then).unwrap();
+            drop(state);
+            then();
+            state = self.0.state.lock().unwrap();
+            if !state.vm_up {
+                // The VM went away under the request.
+                return Err(Fault::new(
+                    ErrorCode::Internal,
+                    "unexpected EOF: the guest powered off",
+                ));
+            }
+        }
         if name == "start" {
             state.last_start = serde_json::to_value(&op).ok();
         }

@@ -26,7 +26,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use doze_containers_policy::{Pressure, VmAction, WarmWindow};
+use doze_containers_policy::Pressure;
 use doze_containers_proto::control::ReclaimView;
 use doze_containers_proto::guest::{Answer, Op};
 use doze_fs::fs::Fs;
@@ -228,19 +228,19 @@ impl<F: Fs> Engine<F> {
     }
 
     /// The Mac's memory pressure, as the warm window takes it; a "critical" one stops an idle VM now.
-    fn host_pressure(self: &Arc<Self>, pressure: Pressure) {
-        let action = {
+    pub(crate) fn host_pressure(self: &Arc<Self>, pressure: Pressure) {
+        {
             let mut inner = self.lock();
             if inner.host_pressure == Some(pressure) {
                 return;
             }
             inner.host_pressure = Some(pressure);
             eprintln!("the Mac's memory pressure is now {pressure:?}");
-            inner.vm.set_pressure(pressure, now_ms())
-        };
-        if action == Some(VmAction::Stop) {
-            let _ = self.stop_vm();
-        } else {
+        }
+        if !matches!(
+            self.settle_vm(|vm| vm.set_pressure(pressure, now_ms())),
+            Ok(true)
+        ) {
             self.schedule_vm_tick();
         }
     }
@@ -269,17 +269,7 @@ impl<F: Fs> Engine<F> {
         eprintln!(
             "the VM sleeps early: idle and holding {held} MB of the Mac's memory (a fresh VM {fresh} MB)"
         );
-        let action = {
-            let mut inner = self.lock();
-            let action = inner.vm.set_warm(WarmWindow::Off, now_ms());
-            let _ = inner
-                .vm
-                .set_warm(WarmWindow::For(self.config.warm_ms), now_ms());
-            action
-        };
-        if action == Some(VmAction::Stop) {
-            let _ = self.stop_vm();
-        }
+        let _ = self.stop_idle_vm();
     }
 
     /// Lets an inflated balloon go at once: the guest is short of memory.

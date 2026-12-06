@@ -76,48 +76,71 @@ impl<F: Fs> Engine<F> {
         let plan = self.plan_for(id, &image, &record.request)?;
         let health = plan.process.health.clone();
         // Counted before the wake, so the wake knows a start waits on it (its stages run on into the start's).
-        self.lock().starting += 1;
-        let agent = match self.agent() {
-            Ok(agent) => agent,
-            Err(fault) => {
-                let mut inner = self.lock();
-                inner.starting = inner.starting.saturating_sub(1);
-                return Err(fault);
-            }
-        };
-        self.refresh_clock(&agent);
-        self.before_start();
-        let started = self.networked(&agent, &record, &image, plan);
+        // And the VM is held from here, before the agent is taken: the warm window does not end under a start in
+        // flight (`Engine::settle_vm`). The hold becomes the running process's, or is let go if there is none.
+        {
+            let mut inner = self.lock();
+            inner.starting += 1;
+            let _ = inner.vm.hold(now_ms());
+        }
+        let started = self.agent().map(|agent| {
+            self.refresh_clock(&agent);
+            self.before_start();
+            let started = self.networked(&agent, &record, &image, plan);
+            (agent, started)
+        });
         {
             let mut inner = self.lock();
             inner.starting = inner.starting.saturating_sub(1);
         }
+        let (agent, started) = match started {
+            Ok(woken) => woken,
+            Err(fault) => {
+                self.release_vm();
+                return Err(fault);
+            }
+        };
         match started {
             Ok((ticket, pid, embedded_dns)) => {
-                let (record, generation) = self.record_started(id, &ticket, pid, by_policy)?;
+                let recorded = self.record_started(id, &ticket, pid, by_policy);
+                if recorded.is_err() {
+                    self.release_vm();
+                }
+                let (record, generation) = recorded?;
                 if let Some(runtime) = self.lock().runtime.get_mut(id) {
                     runtime.embedded_dns = embedded_dns;
                 }
                 self.after_started(&agent, &record, &ticket, generation, health)
             }
             Err(why) => {
-                let mut inner = self.lock();
-                let mut record = inner.store.containers.get(id).cloned().ok_or_else(gone)?;
-                record.error.clone_from(&why.message);
-                record.exit_code = Some(i32::from(why.exit_code.unwrap_or(125)));
-                let _ = inner.store.put_container(record.clone(), false);
-                self.changed.notify_all();
-                drop(inner);
-                // Whoever attached before the start is let go, as Docker lets them go; a `--rm` container that
-                // never ran is removed, which is what its client waits for.
-                self.hub(id).end();
-                if record.auto_remove {
-                    let _ = self.forget(&record);
-                }
-                self.schedule_vm_tick();
-                Err(why)
+                let recorded = self.record_failed(id, &why);
+                self.release_vm();
+                Err(recorded.err().unwrap_or(why))
             }
         }
+    }
+
+    /// A start that the agent refused: the record says why, and nobody waits on a process that never ran.
+    fn record_failed(self: &Arc<Self>, id: &str, why: &Fault) -> Result<(), Fault> {
+        let mut inner = self.lock();
+        let mut record = inner
+            .store
+            .containers
+            .get(id)
+            .cloned()
+            .ok_or_else(|| fault(ErrorCode::NotFound, format!("No such container: {id}")))?;
+        record.error.clone_from(&why.message);
+        record.exit_code = Some(i32::from(why.exit_code.unwrap_or(125)));
+        let _ = inner.store.put_container(record.clone(), false);
+        self.changed.notify_all();
+        drop(inner);
+        // Whoever attached before the start is let go, as Docker lets them go; a `--rm` container that never ran
+        // is removed, which is what its client waits for.
+        self.hub(id).end();
+        if record.auto_remove {
+            let _ = self.forget(&record);
+        }
+        Ok(())
     }
 
     /// The ports to publish at this start: what was asked, every exposed port for `-P`, or, for a container
@@ -227,7 +250,8 @@ impl<F: Fs> Engine<F> {
         Ok(record.clone())
     }
 
-    /// A process runs: the record says so, the VM is held, and the start is announced.
+    /// A process runs: the record says so and the start is announced. The start's hold on the VM is the
+    /// process's from here: its exit lets it go.
     fn record_started(
         &self,
         id: &str,
@@ -259,7 +283,6 @@ impl<F: Fs> Engine<F> {
         runtime.pid = pid;
         runtime.started = Some(Instant::now());
         let generation = runtime.generation;
-        let _ = inner.vm.hold(now_ms());
         inner.touched = true;
         inner
             .store

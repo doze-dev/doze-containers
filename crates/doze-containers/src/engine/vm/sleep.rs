@@ -4,10 +4,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use doze_containers_policy::VmAction;
+use doze_containers_policy::{Vm, VmAction, WarmWindow};
 use doze_containers_proto::Fault;
 use doze_fs::fs::Fs;
 
+use crate::agent::Agent;
 use crate::engine::Engine;
 use crate::state::What;
 use crate::util::now_ms;
@@ -65,28 +66,81 @@ impl<F: Fs> Engine<F> {
         self.timers.after(wait, move || engine.vm_tick());
     }
 
-    fn vm_tick(self: &Arc<Self>) {
-        let action = self.lock().vm.tick(now_ms());
-        if action == Some(VmAction::Stop) {
-            let _ = self.stop_vm();
+    pub(crate) fn vm_tick(self: &Arc<Self>) {
+        // Looked at first without the wake's lock: a tick that has nothing to do (a use moved the window, or a
+        // wake is under way) does not wait for a boot.
+        let due = self.lock().vm.deadline().is_some_and(|at| now_ms() >= at);
+        if due {
+            let _ = self.settle_vm(|vm| vm.tick(now_ms()));
         }
     }
 
-    /// Carries out the policy's `Stop`: the agent's connection is closed, the helper asks the agent to shut
-    /// down and stops the VM, and the policy is told.
-    pub(crate) fn stop_vm(self: &Arc<Self>) -> Result<(), Fault> {
+    /// Asks the policy something that may end in `Stop` (the clock moved, the pressure changed, a hold was let
+    /// go) and, if it does, stops the VM: whether it stopped one.
+    ///
+    /// The decision and the stop are one step to everything else. The policy is asked under the wake's lock, and
+    /// in the moment it says `Stop` the engine no longer has an agent: a request that held the VM before (a start
+    /// in flight holds it from before it takes the agent) keeps it up, and one that comes after finds no agent,
+    /// waits for the stop under the wake's lock and boots a VM of its own. Before, the policy was asked first and
+    /// the agent taken away later, and a start that ran across the warm window's end had its agent closed under
+    /// it ("unexpected EOF: the guest powered off").
+    ///
+    /// # Errors
+    /// A VM that would not stop.
+    pub(crate) fn settle_vm(
+        self: &Arc<Self>,
+        ask: impl FnOnce(&mut Vm) -> Option<VmAction>,
+    ) -> Result<bool, Fault> {
         let _one = self
             .waking
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let agent = {
             let mut inner = self.lock();
+            if ask(&mut inner.vm) != Some(VmAction::Stop) {
+                return Ok(false);
+            }
+            inner.agent.take()
+        };
+        self.stop_vm_locked(agent).map(|()| true)
+    }
+
+    /// Stops the VM now if nothing holds it, whatever is left of its warm window (`engine.stop`, a heavy idle
+    /// VM): whether it stopped one.
+    ///
+    /// # Errors
+    /// A VM that would not stop.
+    pub(crate) fn stop_idle_vm(self: &Arc<Self>) -> Result<bool, Fault> {
+        let warm = WarmWindow::For(self.config.warm_ms);
+        self.settle_vm(|vm| {
+            let action = vm.set_warm(WarmWindow::Off, now_ms());
+            let _ = vm.set_warm(warm, now_ms());
+            action
+        })
+    }
+
+    /// Stops the VM whatever the policy says: for one whose agent this engine does not have (a VM that could not
+    /// be taken over), and for a Linux host's agent when the daemon exits. A VM in use is stopped by
+    /// [`Engine::settle_vm`] only.
+    pub(crate) fn stop_vm(self: &Arc<Self>) -> Result<(), Fault> {
+        let _one = self
+            .waking
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let agent = self.lock().agent.take();
+        self.stop_vm_locked(agent)
+    }
+
+    /// Carries out a `Stop`, with the wake's lock held and the agent already taken from the engine: the agent's
+    /// connection is closed, the helper asks the agent to shut down and stops the VM, and the policy is told.
+    fn stop_vm_locked(self: &Arc<Self>, agent: Option<Arc<dyn Agent>>) -> Result<(), Fault> {
+        {
+            let mut inner = self.lock();
             inner.held.clear();
             inner.clock_set = None;
             self.net_reset(&mut inner);
             self.emit(&mut inner, What::Engine, None);
-            inner.agent.take()
-        };
+        }
         if let Some(agent) = agent {
             agent.close();
         }
@@ -103,6 +157,13 @@ impl<F: Fs> Engine<F> {
             self.lock().vm.start_failed();
         }
         stopped
+    }
+
+    /// Lets go of a hold on the VM that ended without a process to carry it on (a start that failed), and stops
+    /// the VM if its window is over with that.
+    pub(crate) fn release_vm(self: &Arc<Self>) {
+        let _ = self.settle_vm(|vm| vm.release(now_ms()));
+        self.schedule_vm_tick();
     }
 
     /// Before the daemon exits with a warm VM: the VM is told when to stop by itself.
@@ -127,7 +188,8 @@ impl<F: Fs> Engine<F> {
         // be the engine's only process left; a new one starts in milliseconds). One that holds containers stays,
         // and the next daemon takes it over.
         if self.config.hosted {
-            let _ = self.stop_vm();
+            // Asked again under the wake's lock: a start that began since holds it.
+            let _ = self.settle_vm(|vm| (vm.holds() == 0).then_some(VmAction::Stop));
             return;
         }
         let at = deadline.or_else(|| window.map(|w| now_ms().saturating_add(w)));

@@ -231,6 +231,13 @@ listen. The agent tries the connect again after 2 ms, then 4, 8, up to 100 ms be
 | macOS memory pressure | warn shortens the window to a quarter; critical sleeps now |
 | `engine.stop` | the VM; refused while containers run unless `force`, which stops every container first, marked stopped by the user |
 
+**A start in flight holds the VM.** A start takes its hold before it takes the agent and keeps it until its process
+runs (the hold is then the process's) or the start has failed. Every decision to stop the VM (the window's tick,
+memory pressure, the heavy sleep, `engine.stop`) is made under the wake's lock and takes the agent from the engine
+in the same step (`Engine::settle_vm`, `engine/vm/sleep.rs`): a start that came first keeps the VM up, and one that
+comes after waits for the stop and boots another. Neither is a retry. Other requests that use the agent of an idle
+VM (`docker cp` of a container that is not running, `volume rm`) take no hold yet.
+
 **Sleep is a shutdown.** The agent ends, the VM stops, and the next start is a cold boot. The VM is not saved to
 disk: a restored VM holds the guest's whole memory (see decision 0009).
 

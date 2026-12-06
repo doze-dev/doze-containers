@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use doze_containers_policy::{VmAction, VmState, WarmWindow};
+use doze_containers_policy::VmState;
 use doze_containers_proto::control::{EngineView, VmPhase};
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
@@ -11,7 +11,6 @@ use doze_fs::fs::Fs;
 use super::LOST;
 use crate::engine::{Engine, fault};
 use crate::state::Phase;
-use crate::util::now_ms;
 
 impl<F: Fs> Engine<F> {
     /// `engine.wake`: the VM is started now.
@@ -105,17 +104,8 @@ impl<F: Fs> Engine<F> {
                 Err(f) => return Err(f),
             }
         }
-        let action = {
-            let mut inner = self.lock();
-            let action = inner.vm.set_warm(WarmWindow::Off, now_ms());
-            let _ = inner
-                .vm
-                .set_warm(WarmWindow::For(self.config.warm_ms), now_ms());
-            action
-        };
-        if action == Some(VmAction::Stop) {
-            self.stop_vm()?;
-        } else if self.lock().vm.state() == VmState::Up {
+        let stopped = self.stop_idle_vm()?;
+        if !stopped && self.lock().vm.state() == VmState::Up {
             return Err(fault(
                 ErrorCode::Conflict,
                 "the VM is still in use and was not stopped",

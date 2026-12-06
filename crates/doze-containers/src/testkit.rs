@@ -34,6 +34,9 @@ pub use registry::Registry;
 
 pub const IMAGE: &str = "registry.test/app:1";
 
+/// Something a test has happen in the middle of a request.
+pub type Then = Box<dyn FnOnce() + Send>;
+
 #[derive(Default)]
 struct Held {
     state: Option<ContainerState>,
@@ -79,6 +82,11 @@ pub struct State {
     pub stubborn: Vec<String>,
     /// Every request the agent got, by name.
     pub calls: Vec<String>,
+    /// Run once, in the middle of the agent's next request of this name (before it answers): what happens to the
+    /// engine while a request is in flight, without a clock.
+    pub at_call: Option<(&'static str, Then)>,
+    /// Run once, in the middle of the helper's next stop of the VM (before it is down).
+    pub at_stop: Option<Then>,
     /// The firewall policy the agent holds (the last one it applied), and how long applying one takes.
     pub firewall: Option<doze_runspec::net::Policy>,
     pub firewall_ms: u64,
@@ -146,6 +154,11 @@ impl World {
 
     pub fn holds(&self, id: &str) -> bool {
         self.state.lock().unwrap().held.contains_key(id)
+    }
+
+    /// The agent loses a container's root (as an agent that came after the one that prepared it has).
+    pub fn forget(&self, id: &str) {
+        self.state.lock().unwrap().held.remove(id);
     }
 
     /// The process writes to its standard output.
@@ -314,6 +327,11 @@ impl Vmm for FakeVmm {
     }
     fn stop(&self, _grace: Duration) -> Result<(), Fault> {
         let mut state = self.0.state.lock().unwrap();
+        if let Some(then) = state.at_stop.take() {
+            drop(state);
+            then();
+            state = self.0.state.lock().unwrap();
+        }
         state.vm_up = false;
         state.stops += 1;
         state.held.clear();
