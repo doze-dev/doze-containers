@@ -1,5 +1,13 @@
 # Doze Containers: packaging (W4, W6) and CI (W11)
 
+> **Since the repository split (2026-12):** this engine lives in [doze-dev/doze-containers](https://github.com/doze-dev/doze-containers),
+> and the rest of doze in [doze-dev/doze](https://github.com/doze-dev/doze). Paths below that are not in this repository
+> are doze's: the CLI (`crates/doze-cli`), the app (`apps/doze-app`), `crates/doze-os`, the app bundle
+> (`xtask/src/app_*.rs`, `packaging/darwin/engine-smoke.sh`), and the containers protocol in doze's SDK
+> (`crates/doze-oci`, `crates/doze-runspec`, `crates/doze-containers-proto`, `crates/doze-containers-client`, taken
+> here by the tag `sdk-vX.Y.Z`). Branch names below (`containers-plan`, `containers-doze`) are from before the split;
+> their history is in the archive.
+
 Status: built on branch `containers-doze`, 2026-12-04. What the release puts where, how the engine is signed, why the
 manifest stays true after signing, what notarisation needs, the interface `doze containers install` (W5) uses to copy
 the engine out of an install, and what CI checks; for Linux (W6, §8-§9) the `doze-containers` deb and rpm, the
