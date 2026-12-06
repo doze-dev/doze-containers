@@ -424,3 +424,57 @@ daemon `unconfined_service_t`; `alpine echo` and an nginx on a published port (2
 agent, container, nft table or cgroup left, data (566 MB) and group kept, `doze` still installed; `--delete-data -y
 --force` removed the data and the group too. Not run: the deb path (`apt-get` of the engine's package), x86_64,
 and `pkexec` in a graphical session.
+
+## 10. Who is speaking: versions, and two front doors on one machine
+
+One engine serves a machine, and two installs can bring one: doze-containers (the standalone download, `dzc`) and
+Doze (the app and `doze containers`). Each must be able to tell what it is talking to, and which of the two provides
+the engine.
+
+### What says what (checked 2026-12-07, in this tree)
+
+| Where | What it carries | Read by |
+|---|---|---|
+| The control protocol's hello, each way (`{"hello":{"proto":1,"version":"X.Y.Z"}}`) | the control protocol number (`CONTROL_PROTO`) and the sender's version: the engine's in its answer | every client, before its first request (`doze-containers-client`) |
+| `engine.status` (`EngineView.version`) | the engine's version | the Engine page, `status`, doctor |
+| The Docker API's `/version` | `29.0.0-doze.X.Y.Z` | `docker version` |
+| `manifest.json` beside the engine | `engine` (the version), `commit`, `dirty`, `guest_proto`, the kernel's inputs, each file's size and sha256 | an installer before it copies or replaces a set; the daemon at start (`assets.rs`) |
+| `doze-containersd --version` (new with this section) | `doze-containersd X.Y.Z`, then `control protocol N, guest protocol M`; starts nothing | an installer or a release check holding a program it has only unpacked |
+
+All of them give the one version, `crates/doze-containers/Cargo.toml`'s. What none of the running engine's answers
+carries is the commit: the daemon is not told it at build time (no crate here has a build script, and the planner's
+guard keeps it so). The commit is the manifest's, beside the program that is running; a client that needs it reads
+that file. If the hello should carry it, that is a field added to the protocol in doze's SDK (additive, no new
+protocol number).
+
+The engine refuses a hello of another control protocol with a `protocol` fault that names both numbers
+(`control/mod.rs`), and the client refuses an engine's hello the same way, so neither side goes on with a peer it
+cannot understand. The guest protocol never reaches a client: the engine and its agent are built together, the
+manifest records the number, and the daemon refuses at start a set whose agent speaks another (§3, `assets.rs`).
+
+### The rule
+
+1. **One engine per machine, under one home.** macOS: `~/.doze/containers/` (the copies in `engine/`, §4). Linux:
+   `/usr/libexec/doze-containers` or `/usr/local/lib/doze-containers`, with `/var/lib/doze-containers` and
+   `/run/doze-containers` (§8, §9). Whichever front door is installed first puts it there; the second finds it and
+   adopts it: no second daemon, no second data directory, no second socket.
+2. **The newer of the two provides the engine.** A front door carries one engine set (§11) and reads two manifests:
+   its own set's and the installed engine's. If its own `engine` version is higher, it installs its set (when the
+   engine is idle, keeping the one before: §4, point 5); if it is the same or lower, it leaves the installed engine
+   alone and uses it. Nothing ever replaces an engine with an older one, and the same version is not installed twice
+   (a set whose manifest is byte-identical is already there). A set from a tree with uncommitted changes
+   (`"dirty": true`) is a developer's: no release carries one, and an installer does not put one over a clean set.
+3. **The other front door uses that engine over the protocol**, and `CONTROL_PROTO` is the compatibility line: a
+   client and an engine with the same number work together whatever their versions. The number moves only when a
+   field's meaning changes; additions (a new op, a new field with a default) do not move it, so an older client
+   meets a newer engine without knowing, and a newer client asking an older engine for an op it lacks gets a fault
+   for that request and says which side to update, by the version in the hello **(inferred: no two versions exist
+   yet to run it with)**.
+4. **When the numbers differ**, the front door that sees it says so once, names both versions, and names the
+   update: the older side's. It does not start a second engine beside the first.
+5. **On Linux the package manager owns the engine when a package installed it** (§9, step 1): "newer" is then the
+   package's version, and a script install over a package, or the reverse, is refused by name.
+
+Points 2 and 4 are the contract for the adoption work (track P1 of the build plan); what exists today is what the
+table lists, the engine copy's design (§4) and the Linux install paths (§8, §9). Nothing here has run with two
+front doors on one machine yet.

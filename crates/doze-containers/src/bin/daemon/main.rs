@@ -7,6 +7,7 @@
 //!                  [--registry-port N] [--inherit | --launchd] [--socket-group NAME]
 //! doze-containersd --doctor --json [the directory flags]
 //! doze-containersd --print-launchd-job --home DIR [--label LABEL] [-- FLAGS]
+//! doze-containersd --version
 //! ```
 //!
 //! On macOS the directories come from Doze's home (`--home DIR`, else `$DOZE_HOME`; `doze_containers_client::dirs`):
@@ -18,6 +19,7 @@
 //! error. The engine's own registry is off unless `--registry-port N` (5050 is pgAdmin's default port).
 //!
 //! `--doctor --json` prints the host's checks as one JSON document and exits 0 when every required one passes.
+//! `--version` prints `doze-containersd X.Y.Z`, then `control protocol N, guest protocol M`, and starts nothing.
 //!
 //! On Linux there is no VM: the agent runs on the host's kernel (`hostagent`), the daemon must be root, and it
 //! refuses to start on a host that lacks a kernel feature it needs, naming each (`host::checks`). The directories
