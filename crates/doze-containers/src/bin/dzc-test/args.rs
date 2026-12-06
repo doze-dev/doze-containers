@@ -1,4 +1,4 @@
-//! `dzc`'s flags: the few of `docker`'s that the engine's own client needs.
+//! `dzc-test`'s flags: the few of `docker`'s that the engine's own client needs.
 
 /// Flags of `run`, `create` and `exec`, and what is left.
 #[derive(Default)]

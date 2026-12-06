@@ -8,7 +8,7 @@
   Watched throughout: the daemon's RSS, the helper's footprint, the daemon's open descriptors, the data
   directory's size, the event log's size.
 At the end: no container of the soak anywhere (state or agent), no listener on the port, and the agent holds
-nothing the engine does not know (`dzc engine status` running = 0)."""
+nothing the engine does not know (`dzc-test engine status` running = 0)."""
 import json, os, random, socket, subprocess, sys, threading, time
 here = os.path.dirname(os.path.abspath(__file__))
 env = dict(os.environ)

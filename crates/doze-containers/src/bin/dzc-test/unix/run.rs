@@ -112,7 +112,7 @@ pub(super) fn run(dirs: &Dirs, client: &mut Client, f: &Flags) -> Result<u8, Str
             force: true,
             volumes: true,
         });
-        eprintln!("dzc: {}", fault.message);
+        eprintln!("dzc-test: {}", fault.message);
         return Ok(fault.exit_code.unwrap_or(125));
     }
     if f.tty {

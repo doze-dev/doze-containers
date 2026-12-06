@@ -1,5 +1,5 @@
 //! What the host has, checked one thing at a time: root, cgroup v2 and its controllers, the kernel's modules
-//! and options; for `dzc doctor` and the daemon's refusal to start without them.
+//! and options; for `dzc-test doctor` and the daemon's refusal to start without them.
 
 use std::path::Path;
 
@@ -19,7 +19,7 @@ pub enum Found {
     Unknown,
 }
 
-/// One check of the host, as `dzc doctor` prints it.
+/// One check of the host, as `dzc-test doctor` prints it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Check {
     /// What is checked (`overlayfs`, `cgroup2 memory`).
@@ -182,7 +182,7 @@ pub fn cgroup_controllers() -> Option<Vec<String>> {
 }
 
 /// Everything the engine needs of a Linux host, and what helps to know. `root` is whether this process is root
-/// (the daemon must be; `dzc doctor` need not be, and says what it could not see).
+/// (the daemon must be; `dzc-test doctor` need not be, and says what it could not see).
 #[must_use]
 pub fn checks() -> Vec<Check> {
     let kernel = Kernel::read();
@@ -198,7 +198,7 @@ fn root_check() -> Check {
     } else {
         (
             Found::No,
-            "the daemon must run as root (namespaces, cgroups, mounts, netlink); dzc doctor need not"
+            "the daemon must run as root (namespaces, cgroups, mounts, netlink); dzc-test doctor need not"
                 .to_owned(),
         )
     };

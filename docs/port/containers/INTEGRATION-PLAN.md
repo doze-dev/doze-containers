@@ -134,12 +134,12 @@ Order and parallelism at a glance (→ is "needs"):
     `crates/doze-containers/src/client.rs` (138 lines, std `UnixStream`), plus: connect by run dir or socket path,
     hello and proto check (an engine too old or too new is exit 10 with the fix), the `events {since}` stream,
     stream tickets for logs, and `poll` before each read (STATUS "Found on the way": macOS 27 can lose a read
-    wake-up). `dzc` moves onto it, so the engine's own tests exercise it.
+    wake-up). `dzc-test` (the engine's test client, then called `dzc`) moves onto it, so the engine's own tests exercise it.
   - Hello: rename the engine's `peer` to `client` (`doze-control`'s field; nothing has shipped), so both protocols have
     the same hello shape `{"hello":{"proto":N,"client":"cli","version":"…"}}`. The protocols stay separate
     (coordinator's proposal, adopted).
 - **Acceptance:** `cargo tree -e normal -p doze-containers-client` contains no `flate2`, `zlib-rs`, `ruzstd`,
-  `doze-fs`, `doze-guest`, `tokio`; the engine's 34 tests and `dzc` against a real engine pass on the client;
+  `doze-fs`, `doze-guest`, `tokio`; the engine's 34 tests and `dzc-test` against a real engine pass on the client;
   `cargo xtask weight doze-cli` with the client linked by a stub command: est. +40-80 KB and +3-5 packages, inside
   the 9 MB / 240 line (measured and written into `docs/port/weight.md` before W7 merges).
 - **Risk:** medium-low. Feature splits in `doze-oci` touch many `cfg`s; the package count is the tight number (doze
@@ -158,7 +158,7 @@ Order and parallelism at a glance (→ is "needs"):
     `docker/images.rs`, `docker/misc.rs`), for `doze containers clean`.
   - `engine.stop {exit}`: stop containers, VM, then let the daemon exit (`doze containers stop`); `engine.stop`
     without it stays `sleep --force`.
-  - `--doctor --json`: the host checks `dzc doctor` prints today (`host.rs`), so the CLI can show them without
+  - `--doctor --json`: the host checks `dzc-test doctor` prints today (`host.rs`), so the CLI can show them without
     linking the engine.
   - Loopback registry off by default (`--registry-port off`) until ECR (E5) needs it: 5050 is pgAdmin's default
     port **(inferred risk)**, and nothing in M1 uses it.

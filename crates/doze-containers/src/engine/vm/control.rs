@@ -78,7 +78,7 @@ impl<F: Fs> Engine<F> {
     pub fn stop_engine(self: &Arc<Self>) -> Result<EngineView, Fault> {
         // A VM the last daemon left running (it exited idle and left the VM its warm window) is this one's to
         // stop: taken over first, so its containers are stopped and the guest shut down as usual. Before, a
-        // daemon started just for `dzc engine stop` had not taken it over yet and stopped nothing.
+        // daemon started just for `dzc-test engine stop` had not taken it over yet and stopped nothing.
         let adopted = self.take_over_vm();
         if !adopted && self.vmm.running() {
             // Its agent could not be reached: the helper is stopped anyway (and killed if it will not go).

@@ -88,7 +88,7 @@ docker run -d --name $N-s1 $A sleep 600 >/dev/null
 docker run -d --name $N-s2 --privileged $A sh -c 'mkdir /sys/fs/cgroup/init && echo $$ > /sys/fs/cgroup/init/cgroup.procs; sleep 600' >/dev/null
 sleep 1
 check "engine stopping: a container made a cgroup of its own" sh -c "ls -d /sys/fs/cgroup/doze-containers/*/init"
-dzc engine stop >/dev/null 2>&1
+/usr/local/lib/doze-containers/dzc-test engine stop >/dev/null 2>&1
 sleep 0.5
 check "engine stopped: no agent" sh -c "! pgrep -x doze-guest"
 check "engine stopped: no container cgroup" sh -c "[ \$(find /sys/fs/cgroup/doze-containers -mindepth 1 -maxdepth 1 -type d | wc -l) -eq 0 ]"

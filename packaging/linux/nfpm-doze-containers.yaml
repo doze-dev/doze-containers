@@ -14,8 +14,8 @@
 # The label then comes from the distribution's own rules: rpm sets it at install, it survives a relabel, and nothing
 # needs semanage (policycoreutils-python-utils, often absent). Debian and Ubuntu use /usr/libexec too (FHS 3.0).
 #
-# No dependencies: the programs are static (musl). The `dzc` beside the daemon is the engine's own test client, kept
-# there (not on the PATH) because the maintainer scripts stop the engine with it. The product's command, also `dzc`, is
+# No dependencies: the programs are static (musl). `dzc-test` beside the daemon is the engine's own test client, kept
+# there (not on the PATH) because the maintainer scripts stop the engine with it. The product's command, `dzc`, is
 # the tarball's `bin/dzc`: when a tarball carries one, doze-containers-pkg.sh adds it as /usr/bin/dzc at the marked line.
 name: doze-containers
 version: ${VERSION}
@@ -43,8 +43,8 @@ contents:
     dst: /usr/libexec/doze-containers/doze-guest
     file_info:
       mode: 0755
-  - src: ${STAGE}/dzc
-    dst: /usr/libexec/doze-containers/dzc
+  - src: ${STAGE}/dzc-test
+    dst: /usr/libexec/doze-containers/dzc-test
     file_info:
       mode: 0755
   # @PRODUCT_DZC@ (doze-containers-pkg.sh puts /usr/bin/dzc here when the tarball has bin/dzc, and drops this line)

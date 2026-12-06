@@ -19,7 +19,7 @@
 //! - **daemon** (`doze-containersd`, macOS only, not built unless named): the release build, signed the same way
 //!   with no entitlements. A set with it is the whole engine, what `cargo xtask app-bundle --containers` and the
 //!   CLI-only tarball carry (containers_parts.rs; docs/port/containers/PACKAGING.md).
-//! - **linux** (`doze-containers-linux-<arch>.tar.gz`): static musl builds of `doze-containersd`, `dzc` and
+//! - **linux** (`doze-containers-linux-<arch>.tar.gz`): static musl builds of `doze-containersd`, `dzc-test` and
 //!   `doze-guest`, with `assets/linux/` (install, uninstall, the systemd units) and a manifest of their own. ring's C
 //!   is compiled by `clang` freestanding; an LLVM `ar` must be on the PATH (or `LLVM_AR`). `--only "" --linux ARCH`
 //!   builds the tarball alone (no kernel, no agent for the VM), as the release's `linux-packages` job does.
@@ -299,7 +299,7 @@ fn linux_build(arch: &str, jobs: &str) -> Result<PathBuf, String> {
             "--bin",
             "doze-containersd",
             "--bin",
-            "dzc",
+            "dzc-test",
             "-p",
             "doze-guest",
             "--bin",
@@ -317,7 +317,7 @@ fn linux(arch: &str, jobs: &str, out: &Path, manifest: &Manifest) -> Result<(), 
     let stage = stage_root.join("doze-containers");
     std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
     let mut manifest = manifest.clone();
-    for bin in ["doze-containersd", "dzc", "doze-guest"] {
+    for bin in ["doze-containersd", "dzc-test", "doze-guest"] {
         copy(&release.join(bin), &stage.join(bin))?;
         manifest.file(bin, &stage.join(bin))?;
     }

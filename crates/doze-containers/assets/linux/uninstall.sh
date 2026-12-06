@@ -13,9 +13,11 @@ done
 [ "$(id -u)" = 0 ] || { echo "uninstall.sh: run as root" >&2; exit 1; }
 lib="$prefix/lib/doze-containers"
 # A clean stop through the engine, as the package's preremove does, only when something of it runs (a connection to
-# the socket would start a daemon just to stop it). dzc finds the one socket under systemd (docker.sock) itself.
-if [ -x "$lib/dzc" ] && { pgrep -f 'doze-containers[d]( |$)' >/dev/null 2>&1 || [ -f /run/doze-containers/agent/agent.lock ]; }; then
-  DOZE_CONTAINERS_RUN=/run/doze-containers timeout 60 "$lib/dzc" engine stop --exit >/dev/null 2>&1 || true
+# the socket would start a daemon just to stop it). The test client finds the one socket under systemd (docker.sock)
+# itself. An install from before it was renamed has it as $lib/dzc.
+client="$lib/dzc-test"; [ -x "$client" ] || client="$lib/dzc"
+if [ -x "$client" ] && { pgrep -f 'doze-containers[d]( |$)' >/dev/null 2>&1 || [ -f /run/doze-containers/agent/agent.lock ]; }; then
+  DOZE_CONTAINERS_RUN=/run/doze-containers timeout 60 "$client" engine stop --exit >/dev/null 2>&1 || true
 fi
 if [ -d /run/systemd/system ]; then
   systemctl disable --now doze-containers.socket doze-containers.service 2>/dev/null || true
@@ -44,6 +46,8 @@ command -v nft >/dev/null && nft delete table inet doze_containers 2>/dev/null |
 # The published ports' table (kernel translation of IPv4 ports), which the agent leaves if it was killed.
 command -v nft >/dev/null && nft delete table ip doze_containers_ports 2>/dev/null || true
 for i in $(ls /sys/class/net); do case "$i" in dzc0|dz-*) ip link delete "$i" 2>/dev/null || true;; esac; done
-rm -rf "$lib" "$prefix/bin/dzc" /run/doze-containers
+# The link an install from before the rename put on the PATH, if it is still that link.
+if [ -L "$prefix/bin/dzc" ] && [ "$(readlink "$prefix/bin/dzc")" = "$lib/dzc" ]; then rm -f "$prefix/bin/dzc"; fi
+rm -rf "$lib" /run/doze-containers
 [ "$purge" = 1 ] && rm -rf /var/lib/doze-containers
 echo "removed"

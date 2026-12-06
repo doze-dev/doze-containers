@@ -181,7 +181,7 @@ done
 
 # --- nothing is left once the engine stops ----------------------------------------------------------------------
 docker rm -f $(docker ps -aq --filter name=$N-) >/dev/null 2>&1; docker volume rm -f $N-wvol $N-rvol >/dev/null 2>&1
-dzc engine stop >/dev/null 2>&1; sleep 0.5
+/usr/local/lib/doze-containers/dzc-test engine stop >/dev/null 2>&1; sleep 0.5
 end_bad=0
 pgrep -x doze-guest >/dev/null && { log "FAIL  after engine stop: an agent is left"; end_bad=1; }
 [ "$(find /sys/fs/cgroup/doze-containers -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)" -eq 0 ] || { log "FAIL  after engine stop: container cgroups left"; end_bad=1; }

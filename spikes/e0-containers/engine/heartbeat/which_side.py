@@ -9,7 +9,7 @@ IMG = "public.ecr.aws/docker/library/alpine:3.20"
 VARIANTS = {
     "none": None,
     "daemon only (docker version)": ["docker", "version", "--format", "{{.Server.Version}}"],
-    "daemon and helper (dzc engine status)": [env["DZC"], "engine", "status"],
+    "daemon and helper (dzc-test engine status)": [env["DZC"], "engine", "status"],
     "daemon, agent (docker stats --no-stream, one container)": ["docker", "stats", "--no-stream"],
     "daemon, agent (docker top of one container)": ["docker", "top", "doze-engine-tick"],
     "the docker CLI alone, no server (docker -H nowhere version)": ["docker", "--host", "unix:///tmp/doze-nowhere.sock", "version"],

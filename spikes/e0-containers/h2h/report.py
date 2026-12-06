@@ -117,7 +117,7 @@ def write(out):
         L.append("Each cell: median (worst, ± median absolute deviation, n runs). Memory on Linux: PSS of the product's processes "
                  "(/proc/<pid>/smaps_rollup; Doze: daemon and agent; dockerd: dockerd, containerd, shims, docker-proxy; Kiri: kiri, kiri-init) "
                  "plus memory.current of its containers' cgroups; each memory row's note gives the split. The agent (doze-guest, kiri-init) "
-                 "stands for the VM: 'agent stopped' is `dzc engine stop` (Doze), Kiri's sleep; dockerd never sleeps. CPU is utime+stime "
+                 "stands for the VM: 'agent stopped' is `dzc-test engine stop` (Doze), Kiri's sleep; dockerd never sleeps. CPU is utime+stime "
                  "from /proc/<pid>/stat. Every row uses the docker CLI on each product's Docker API socket. Start rows through the timestamping "
                  "proxy (`../idle/tsproxy.py` on CLOCK_MONOTONIC, about 1-2 ms) are split into the docker CLI's own launch and the engine's part "
                  "(first connection to the last byte back). Every row records the host's load and memory (/proc/meminfo) beside it.\n")

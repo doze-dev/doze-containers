@@ -22,7 +22,7 @@ tls = ["dep:ureq", "dep:rustls", "dep:rustls-native-certs"]
 doze-oci = { workspace = true }
 doze-runspec = { workspace = true }
 doze-containers-proto = { workspace = true }
-# The light client: `dzc` speaks to the daemon through it, so the engine's own runs exercise what Doze links; and
+# The light client: `dzc-test` speaks to the daemon through it, so the engine's own runs exercise what Doze links; and
 # the directories under Doze's home, computed the same way on both sides.
 doze-containers-client = { workspace = true }
 doze-containers-policy = { path = "../doze-containers-policy" }
@@ -44,7 +44,7 @@ socket2 = "0.6"
 # lock already, through doze-guest). `stdio`: the daemon's standard error made its log's pipe (`daemonlog`); `fs`:
 # `statfs` of the data directory (APFS on macOS). Both are features doze-os already turns on.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "net", "event", "mount", "pipe", "stdio", "fs"] }
-# `/proc/config.gz` for `dzc doctor` (in the lock already, through doze-oci).
+# `/proc/config.gz` for `dzc-test doctor` (in the lock already, through doze-oci).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # FSEvents on the directories containers bind, told to the guest as `file-events` (in the lock already).
 notify = "8"
@@ -73,7 +73,7 @@ test = false
 doc = false
 
 [[bin]]
-name = "dzc"
-path = "src/bin/dzc/main.rs"
+name = "dzc-test"
+path = "src/bin/dzc-test/main.rs"
 test = false
 doc = false

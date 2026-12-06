@@ -1,7 +1,7 @@
 # doze-containers: notes
 
 The engine of Doze Containers: `doze-containersd`, the macOS VM helper `doze-vmm` (`vmm/vmm.swift`) and the test
-client `dzc`.
+client `dzc-test`.
 
 - The design as it is now: [ARCHITECTURE.md](ARCHITECTURE.md).
 - Why each major choice was made: [docs/port/containers/decisions/](../../docs/port/containers/decisions/README.md).

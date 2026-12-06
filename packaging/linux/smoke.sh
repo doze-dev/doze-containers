@@ -34,6 +34,7 @@ apt-get install -y "$deb"
 said=$("$lib/doze-containersd" --version | head -1)
 [ "$said" = "doze-containersd $version" ] || fail "--version says '$said', not 'doze-containersd $version'"
 "$lib/doze-containersd" --version
+if command -v dzc-test >/dev/null 2>&1; then fail "the engine's test client is on the PATH: $(command -v dzc-test)"; fi
 if [ -e /usr/bin/dzc ]; then echo "the package put dzc on the PATH: /usr/bin/dzc"; else echo "no /usr/bin/dzc in this package (the product's command is not built yet)"; fi
 
 step "activation"
@@ -56,7 +57,7 @@ step "the engine says what it is"
 server=$(timeout 60 docker -H "unix://$sock" version --format '{{.Server.Version}}') || fail "docker version failed"
 echo "docker version: server $server"
 [ "$server" = "29.0.0-doze.$version" ] || fail "the Docker API says server version $server, not 29.0.0-doze.$version"
-status=$(DOZE_CONTAINERS_RUN=/run/doze-containers timeout 60 "$lib/dzc" engine status) || fail "engine.status failed"
+status=$(DOZE_CONTAINERS_RUN=/run/doze-containers timeout 60 "$lib/dzc-test" engine status) || fail "engine.status failed"
 echo "$status"
 echo "$status" | grep -q "\"version\": \"$version\"" || fail "engine.status does not say version $version"
 

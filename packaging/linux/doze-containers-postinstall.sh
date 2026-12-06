@@ -45,11 +45,11 @@ if [ "$upgrade" = 0 ]; then
   echo "  for members of the group $group: sudo usermod -aG $group \$USER, then log out and in (or: newgrp $group)"
   echo "  docker -H unix:///run/doze-containers/docker.sock run --rm hello-world"
 elif [ "$running" = 1 ] && systemctl is-active --quiet doze-containers.service; then
-  # `dzc ps` lists the running, asleep and waking containers under a header line. An engine that cannot be asked is
+  # `dzc-test ps` lists the running, asleep and waking containers under a header line. An engine that cannot be asked is
   # left alone.
-  if listed=$(DOZE_CONTAINERS_RUN=/run/doze-containers timeout 30 "$lib/dzc" ps 2>/dev/null); then
+  if listed=$(DOZE_CONTAINERS_RUN=/run/doze-containers timeout 30 "$lib/dzc-test" ps 2>/dev/null); then
     if [ "$(printf '%s\n' "$listed" | wc -l)" -le 1 ]; then
-      DOZE_CONTAINERS_RUN=/run/doze-containers timeout 60 "$lib/dzc" engine stop --exit >/dev/null 2>&1 || true
+      DOZE_CONTAINERS_RUN=/run/doze-containers timeout 60 "$lib/dzc-test" engine stop --exit >/dev/null 2>&1 || true
     else
       echo "doze-containers: containers are running: the engine keeps its previous version until they stop and it"
       echo "  is idle (or now, ending them: doze containers stop --force)"

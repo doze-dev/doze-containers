@@ -267,7 +267,7 @@ fn a_process_whose_exit_races_the_recording_of_its_start_still_exits() {
 }
 
 /// The same with `--rm`: the early exit removes the container, which needs the container's lock that the start
-/// holds. Taken under the start, it deadlocked (`dzc run --rm`, 41 minutes, 30 Nov 14:21).
+/// holds. Taken under the start, it deadlocked (`dzc-test run --rm`, 41 minutes, 30 Nov 14:21).
 #[test]
 fn a_removed_on_exit_container_whose_process_ends_before_its_start_is_recorded_is_removed() {
     let (_fs, world, engine) = up();

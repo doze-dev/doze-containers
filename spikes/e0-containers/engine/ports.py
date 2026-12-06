@@ -2,7 +2,7 @@
 """ports.py: a published port on the Mac, measured. nginx:alpine with `-p 127.0.0.1:18081:80` and the sleep rule
 `dev.doze.sleep=3` (frozen after 3 s idle, stopped after 3 more).
   connect-to-first-byte of `GET /`, 10 runs each: hot (the container just served), frozen (4 s idle), asleep (the
-  container stopped by the engine, 8 s idle, VM up), and with the VM asleep too (`dzc engine stop` after that).
+  container stopped by the engine, 8 s idle, VM up), and with the VM asleep too (`dzc-test engine stop` after that).
   1 GiB download and small requests per second, through the relay (127.0.0.1) and straight to the VM's address
   (the agent's DNAT), where the Mac can reach it.
 The daemon must be running and told to stay."""

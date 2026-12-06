@@ -1,4 +1,4 @@
-//! `dzc doctor`: everything needed to debug a Linux host, printed and written as JSON. Runs without root and
+//! `dzc-test doctor`: everything needed to debug a Linux host, printed and written as JSON. Runs without root and
 //! says what only root could have seen.
 
 use std::path::{Path, PathBuf};
@@ -119,7 +119,7 @@ fn checks_json(checks: &[host::Check]) -> Value {
     serde_json::to_value(checks).unwrap_or(Value::Null)
 }
 
-/// `dzc doctor [--json PATH]`.
+/// `dzc-test doctor [--json PATH]`.
 pub(crate) fn doctor(run: &Path, data: &Path, args: &[String]) -> Result<u8, String> {
     let root = host::effective_uid() == Some(0);
     let checks = host::checks();
@@ -136,7 +136,7 @@ pub(crate) fn doctor(run: &Path, data: &Path, args: &[String]) -> Result<u8, Str
     };
     let (config, config_from) = host::kernel_config();
     let report = json!({
-        "dzc": env!("CARGO_PKG_VERSION"),
+        "dzc-test": env!("CARGO_PKG_VERSION"),
         "as_root": root,
         "os": host::os_name(),
         "kernel": host::kernel_release(),
@@ -167,12 +167,12 @@ pub(crate) fn doctor(run: &Path, data: &Path, args: &[String]) -> Result<u8, Str
             if root {
                 run.join("doctor.json")
             } else {
-                std::env::temp_dir().join("dzc-doctor.json")
+                std::env::temp_dir().join("dzc-test-doctor.json")
             }
         });
         match std::fs::write(&target, &text) {
             Ok(()) => println!("\nwritten: {}", target.display()),
-            Err(e) => eprintln!("dzc: cannot write {}: {e}", target.display()),
+            Err(e) => eprintln!("dzc-test: cannot write {}: {e}", target.display()),
         }
     }
     // Not being root is the doctor's own state, not the host's: only the kernel's lacks count.

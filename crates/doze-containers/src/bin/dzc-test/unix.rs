@@ -99,7 +99,7 @@ fn said(fault: &Fault) -> String {
 fn show(answer: &Answer) {
     match serde_json::to_string_pretty(answer) {
         Ok(text) => println!("{text}"),
-        Err(e) => eprintln!("dzc: {e}"),
+        Err(e) => eprintln!("dzc-test: {e}"),
     }
 }
 
@@ -331,14 +331,14 @@ pub(crate) fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((name, rest)) = args.split_first() else {
         eprintln!(
-            "usage: dzc doctor|pull|images|rmi|run|create|start|stop|kill|rm|ps|inspect|logs|exec|events|stats|df|clean|volume|engine|launch ..."
+            "usage: dzc-test doctor|pull|images|rmi|run|create|start|stop|kill|rm|ps|inspect|logs|exec|events|stats|df|clean|volume|engine|launch ..."
         );
         return ExitCode::from(64);
     };
     let dirs = match dirs() {
         Ok(dirs) => dirs,
         Err(why) => {
-            eprintln!("dzc: {why}");
+            eprintln!("dzc-test: {why}");
             return ExitCode::from(64);
         }
     };
@@ -346,16 +346,16 @@ pub(crate) fn main() -> ExitCode {
         return match doctor::doctor(&dirs.run, &dirs.data, rest) {
             Ok(code) => ExitCode::from(code),
             Err(why) => {
-                eprintln!("dzc: {why}");
+                eprintln!("dzc-test: {why}");
                 ExitCode::from(125)
             }
         };
     }
     if name == "launch" && rest.first().is_some_and(|a| a == "--docker-socket") {
-        // `export DOCKER_HOST=$(dzc launch --docker-socket)`: the daemon is made to answer, then its Docker
+        // `export DOCKER_HOST=$(dzc-test launch --docker-socket)`: the daemon is made to answer, then its Docker
         // socket is printed in the form DOCKER_HOST takes.
         if let Err(why) = connect(&dirs) {
-            eprintln!("dzc: {why}");
+            eprintln!("dzc-test: {why}");
             return ExitCode::from(125);
         }
         println!("unix://{}", dirs.run.join("docker.sock").display());
@@ -364,11 +364,11 @@ pub(crate) fn main() -> ExitCode {
     if name == "launch" {
         let rest: Vec<&String> = rest.iter().skip_while(|a| *a == "--").collect();
         let Some((program, arguments)) = rest.split_first() else {
-            eprintln!("dzc: launch -- COMMAND...");
+            eprintln!("dzc-test: launch -- COMMAND...");
             return ExitCode::from(64);
         };
         if let Err(why) = connect(&dirs) {
-            eprintln!("dzc: {why}");
+            eprintln!("dzc-test: {why}");
             return ExitCode::from(125);
         }
         let mut command = std::process::Command::new(program);
@@ -377,13 +377,13 @@ pub(crate) fn main() -> ExitCode {
             format!("unix://{}", dirs.run.join("docker.sock").display()),
         );
         let failed = std::os::unix::process::CommandExt::exec(&mut command);
-        eprintln!("dzc: {program}: {failed}");
+        eprintln!("dzc-test: {program}: {failed}");
         return ExitCode::from(127);
     }
     match command(&dirs, name, rest) {
         Ok(code) => ExitCode::from(code),
         Err(why) => {
-            eprintln!("dzc: {why}");
+            eprintln!("dzc-test: {why}");
             ExitCode::from(125)
         }
     }

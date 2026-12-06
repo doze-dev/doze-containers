@@ -21,10 +21,10 @@ bytes, the assets beside the daemon, the log `<home>/containers/logs/engine.log`
 
 | Process | What it is | Lives |
 |---|---|---|
-| `doze-containersd` | The engine. State, blob store, image pulls and conversion, logs, timers, the sleep and wake policy, the control protocol and the Docker Engine API. Threads and blocking I/O, no async runtime | Started by the first client (`dzc`) or by socket activation (`--inherit` takes the listening socket on standard input; `--launchd`, macOS, takes the one launchd holds for the job's `Sockets` entry `Listener`; the job, its plist and the install and removal plans are `src/launchd.rs`, PACKAGING.md section 4). Exits after 30 s idle (`--idle-exit-secs`), but stays while any port is published |
+| `doze-containersd` | The engine. State, blob store, image pulls and conversion, logs, timers, the sleep and wake policy, the control protocol and the Docker Engine API. Threads and blocking I/O, no async runtime | Started by the first client (`dzc-test`) or by socket activation (`--inherit` takes the listening socket on standard input; `--launchd`, macOS, takes the one launchd holds for the job's `Sockets` entry `Listener`; the job, its plist and the install and removal plans are `src/launchd.rs`, PACKAGING.md section 4). Exits after 30 s idle (`--idle-exit-secs`), but stays while any port is published |
 | `doze-vmm` (macOS only) | A Swift helper that owns one VM through Virtualization.framework (`vmm/vmm.swift`). Holds `RUN/vmm.lock` while it lives | Outlives the daemon. A daemon that exits hands it the VM's sleep deadline; at the deadline the helper asks the agent to shut down. A daemon that starts finds it by its lock and takes the VM over |
 | `doze-guest` | The agent and the container runtime: PID 1 in the VM, or `doze-guest --host` as the daemon's root child on a Linux host. Namespaces, cgroup v2, overlayfs over EROFS, seccomp, the device filter, networking, volumes, exec, file copy. All `unsafe` is in `doze-guest/src/sys/` | As long as the VM, or until the engine stops it on a host |
-| `dzc` | The test client for the control protocol (`src/bin/dzc/`), on the light client crate `doze-containers-client` that Doze links. `dzc launch -- docker ...` starts the daemon and sets `DOCKER_HOST`. Not to be shipped | One command |
+| `dzc-test` | The test client for the control protocol (`src/bin/dzc-test/`), on the light client crate `doze-containers-client` that Doze links. `dzc-test launch -- docker ...` starts the daemon and sets `DOCKER_HOST`. Not the product's command, which is `dzc` and is not built here; on Linux it is installed beside the daemon, off the PATH, because the install's own scripts stop the engine with it | One command |
 
 The daemon's modules:
 
@@ -37,7 +37,7 @@ The daemon's modules:
 | `streams.rs`, `framed.rs` | Logs, attach and exec as byte streams; a stream session over a handed-over connection |
 | `agent.rs`, `vmm.rs` | Clients of the guest protocol (trait `Agent`) and of the helper (trait `Vmm`) |
 | `handover.rs` | The pool of vsock connections the helper hands over |
-| `hostagent.rs`, `host.rs` | The `Vmm` of a Linux host: the agent as a child process, the host's checks and `dzc doctor` |
+| `hostagent.rs`, `host.rs` | The `Vmm` of a Linux host: the agent as a child process, the host's checks and `dzc-test doctor` |
 | `registry.rs`, `transport.rs` | `doze-oci-registry` served on loopback with `--registry-port N` (off by default: 5050, its old port, is pgAdmin's default); HTTPS to registries (`ureq`, `rustls`) |
 | `daemonlog.rs` | The daemon's own log (`--log FILE`): its standard error through a pipe, each line stamped, in FILE and FILE.1 |
 | `host/doctor.rs` | `--doctor --json`: the host's checks as one document (Linux: the kernel's; macOS: virtualization, DATA on APFS), the asset set, the socket's path |
@@ -156,7 +156,7 @@ process group, behind the same `Vmm` trait (`hostagent.rs`); everything above th
 
 The daemon refuses to start, naming each missing piece, when it is not root or the kernel lacks cgroup v2 with
 memory, pids and the freezer, overlayfs, EROFS, nftables with NAT, veth, bridges, namespaces, seccomp or cgroup BPF.
-`dzc doctor` prints the same checks without root. Static builds for aarch64 and x86_64 (musl) are installed with
+`dzc-test doctor` prints the same checks without root. Static builds for aarch64 and x86_64 (musl) are installed with
 systemd socket activation (`spikes/e0-containers/linux/`).
 
 ## Storage
@@ -336,7 +336,7 @@ cargo xtask containers-assets [--out DIR] [--force] [--only kernel,agent,helper]
 | `Image` | Linux 6.18.58 from kernel.org, its sha256 checked | `allnoconfig` plus `assets/kernel/{mini,run,boundary,engine}.config`, arm64, in a Debian 12 container pinned by digest on the local Docker engine (whatever `docker` context is current). The resulting `.config` must equal `assets/kernel/config.lock` option for option (toolchain lines aside). Cached in `target/containers-assets/kernel-<key>`, keyed by every input: about 3 minutes on this Mac (4 CPUs of Colima's VM) the first time |
 | `initramfs.cpio` | `doze-guest` for `aarch64-unknown-linux-musl` | static, `opt-level = "z"`, fat LTO, `panic = "abort"`, stripped, linked by `rust-lld`; a `newc` archive with it as `/init` and `/dev/console`, written by the xtask |
 | `doze-vmm` (macOS) | `vmm/vmm.swift` | `swiftc -O`, signed with `vmm/ent.plist` (`com.apple.security.virtualization`), ad hoc unless `DOZE_SIGN_ID` |
-| `doze-containers-linux-<arch>.tar.gz` (`--linux`) | `doze-containersd`, `dzc`, `doze-guest` for musl | static, `rust-lld`, ring's C by `clang` freestanding; with `assets/linux/` (install, uninstall, systemd units) and a manifest |
+| `doze-containers-linux-<arch>.tar.gz` (`--linux`) | `doze-containersd`, `dzc-test`, `doze-guest` for musl | static, `rust-lld`, ring's C by `clang` freestanding; with `assets/linux/` (install, uninstall, systemd units) and a manifest |
 | `manifest.json` | | the engine's version, the source commit and whether the tree was clean, the guest protocol, the kernel's inputs, each file's size and sha256 |
 
 The set is written to `DIR.partial` and renamed when whole; an existing `DIR` is refused without `--force`. The default

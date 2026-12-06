@@ -9,7 +9,7 @@ tarball=$(ls -t "$here"/../../../target/containers-assets/*/doze-containers-linu
 # The first argument is the tarball unless it is an option; the rest go to install.sh.
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then tarball=$1; shift; fi
 if [ -S /run/doze-containers/docker.sock ]; then
-  DOZE_CONTAINERS_RUN=/run/doze-containers timeout 30 /usr/local/bin/dzc engine stop >/dev/null 2>&1 || true
+  DOZE_CONTAINERS_RUN=/run/doze-containers timeout 30 /usr/local/lib/doze-containers/dzc-test engine stop >/dev/null 2>&1 || true
 fi
 systemctl stop doze-containers.service doze-containers.socket 2>/dev/null || true
 pkill -f 'doze-containers[d]( |$)' 2>/dev/null || true   # -f: the name is 16 bytes, the kernel keeps 15
