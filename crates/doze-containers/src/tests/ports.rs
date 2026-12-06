@@ -13,7 +13,7 @@ use crate::testkit::{IMAGE, World, eventually};
 
 /// "ping" to a published port, and its answer to the end. A refused connection is an `Err`; an answer that does not
 /// end within 10 s fails the test (the read is bounded: it must not wait for ever).
-fn ask(port: u16) -> std::io::Result<Vec<u8>> {
+pub(super) fn ask(port: u16) -> std::io::Result<Vec<u8>> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))?;
     read_answer(&mut stream, port)
 }
@@ -38,13 +38,13 @@ fn read_answer(stream: &mut TcpStream, port: u16) -> std::io::Result<Vec<u8>> {
 
 /// The tests that listen on ports of this Mac run one at a time: a port one test found free may be taken by
 /// another before it is bound.
-static PORTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static PORTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A port free on every address, below the ephemeral ranges (macOS 49152-65535, Linux 32768-60999): a port the
 /// kernel handed to `bind(0)` was taken now and then, before the engine bound it, by another test's listener or
 /// outgoing connection, which the kernel takes from the same range ("address already in use", 1 run in 30 with
 /// 32 test threads).
-fn free_port() -> u16 {
+pub(super) fn free_port() -> u16 {
     use std::hash::BuildHasher;
     let seed = std::collections::hash_map::RandomState::new();
     for n in 0u64..1000 {

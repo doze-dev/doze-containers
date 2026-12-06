@@ -278,6 +278,8 @@ pub(crate) fn event_of<F: Fs>(engine: &Engine<F>, happening: &Happening) -> Opti
             cause,
             took_ms,
             stages,
+            // `container` goes with it once the protocol has the field.
+            container: _,
         } => EventKind::Wake {
             cause: cause.clone(),
             took_ms: *took_ms,
@@ -340,7 +342,7 @@ fn byte_stream<F: Fs>(
             let _ = send_logs(engine, &container, &options, &mut to_client, &gone);
         }
         Ticket::Attach { container } => {
-            let _ = engine.rouse(&container);
+            let _ = engine.rouse(&container, crate::engine::Trigger::Attach);
             let hub = engine.hub_of(&container);
             let tty = engine.inspect(&container).is_ok_and(|c| c.request.tty);
             // ctrl-p, ctrl-q with a terminal, as Docker's default.

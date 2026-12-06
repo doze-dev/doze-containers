@@ -38,7 +38,7 @@ impl<F: Fs> Engine<F> {
         self.schedule_service(id);
     }
 
-    fn schedule_service(self: &Arc<Self>, id: &str) {
+    pub(super) fn schedule_service(self: &Arc<Self>, id: &str) {
         let deadline = self
             .lock()
             .runtime
@@ -184,68 +184,6 @@ impl<F: Fs> Engine<F> {
             .wait_timeout_while(inner, patience, |i| !done(i))
             .unwrap_or_else(PoisonError::into_inner);
         done(&inner)
-    }
-
-    /// A use of a container: one that sleeps is started, one that is frozen by the policy is thawed, and the
-    /// idle clock starts again. Called by everything a client does to a container that needs it running.
-    ///
-    /// # Errors
-    /// What starting it refuses.
-    pub fn rouse(self: &Arc<Self>, id: &str) -> Result<(), Fault> {
-        let (asleep, frozen, agent) = {
-            let mut inner = self.lock();
-            let asleep = inner.store.containers.get(id).is_some_and(|c| c.asleep);
-            let Some(runtime) = inner.runtime.get_mut(id) else {
-                return if asleep {
-                    drop(inner);
-                    self.wake_sleeper(id)
-                } else {
-                    Ok(())
-                };
-            };
-            if let Some(service) = runtime.service.as_mut() {
-                let _ = service.activity(now_ms());
-                let _ = service.started(now_ms());
-            }
-            (
-                asleep,
-                std::mem::take(&mut runtime.frozen),
-                inner.agent.clone(),
-            )
-        };
-        if asleep {
-            return self.wake_sleeper(id);
-        }
-        if let (true, Some(agent)) = (frozen, agent) {
-            agent.call(Op::Thaw {
-                container: id.to_owned(),
-            })?;
-        }
-        self.schedule_service(id);
-        Ok(())
-    }
-
-    fn wake_sleeper(self: &Arc<Self>, id: &str) -> Result<(), Fault> {
-        let lock = self.container_lock(id);
-        let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        if !self.inspect(id)?.asleep {
-            return Ok(());
-        }
-        let mut record = self.start_locked(id, true)?;
-        record.wakes = record.wakes.saturating_add(1);
-        record.slept_ms = None;
-        let mut inner = self.lock();
-        // Not flushed: a count for a person (`doze top`), and the start just wrote the record.
-        if let Some(stored) = inner.store.containers.get(id).cloned() {
-            let counted = ContainerRecord {
-                wakes: record.wakes,
-                slept_ms: None,
-                ..stored
-            };
-            inner.store.put_container(counted, false).map_err(host)?;
-        }
-        self.emit_container(&mut inner, &record, "wake");
-        Ok(())
     }
 
     /// `stop` of a container that sleeps: nothing runs, so it only has to be called stopped.

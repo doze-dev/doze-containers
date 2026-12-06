@@ -133,36 +133,16 @@ impl<F: Fs> Engine<F> {
         inner.calibration.wake_ms.push(took_ms);
         let extra = inner.calibration.wake_ms.len().saturating_sub(20);
         inner.calibration.wake_ms.drain(..extra);
-        self.save_calibration(inner);
-        let mut attributes: std::collections::BTreeMap<String, String> = [
-            ("cause".to_owned(), cause.clone()),
-            ("tookMs".to_owned(), took_ms.to_string()),
-            ("name".to_owned(), "doze-containers".to_owned()),
-        ]
-        .into();
-        attributes.insert(
-            "stages".to_owned(),
-            stages
-                .iter()
-                .map(|(n, ms)| format!("{n}: {ms} ms"))
-                .collect::<Vec<_>>()
-                .join("; "),
-        );
-        let docker = crate::state::DockerEvent {
-            kind: "daemon".into(),
-            action: "wake".into(),
-            id: "doze-containers".into(),
-            attributes,
+        let wake = crate::state::WakeRecord {
+            cause,
+            took_ms,
+            stages,
+            at_ms: now_ms(),
         };
-        self.emit(
-            inner,
-            What::Wake {
-                cause,
-                took_ms,
-                stages,
-            },
-            Some(docker),
-        );
+        inner.calibration.last_wake = Some(wake.clone());
+        self.save_calibration(inner);
+        let docker = super::rouse::daemon_wake(&wake);
+        self.emit(inner, wake.told(None), Some(docker));
         // The warm footprint is sampled a little later, when the boot's own allocations have settled.
         let engine = Arc::clone(self);
         self.timers.after(Duration::from_secs(3), move || {

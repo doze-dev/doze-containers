@@ -120,13 +120,9 @@ impl<F: Fs> Engine<F> {
             .containers
             .get(id)
             .is_some_and(|c| c.asleep);
-        if asleep {
-            self.because(format!(
-                "a datagram to published port {port}/udp of {}",
-                id.get(..12).unwrap_or(id)
-            ));
-        }
-        self.rouse(id)?;
+        // The port on this machine, which is the one the datagram was sent to.
+        let host_port = socket.local_addr().map_or(port, |a| a.port());
+        self.rouse(id, super::Trigger::Datagram { port: host_port })?;
         let agent = self.agent()?;
         let ticket = StreamTicket(format!(
             "d-{}-u{}",

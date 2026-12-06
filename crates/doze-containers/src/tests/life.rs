@@ -219,7 +219,7 @@ fn a_sleeping_container_is_running_to_its_clients_and_wakes_on_use() {
     let record = engine.inspect(&id).unwrap();
     assert_eq!(record.phase, Phase::Running, "asleep is not exited");
     assert_eq!(crate::docker::state_word_for_tests(&record), "running");
-    engine.rouse(&id).unwrap();
+    engine.rouse(&id, crate::engine::Trigger::Start).unwrap();
     assert!(world.running().contains(&id) && !engine.inspect(&id).unwrap().asleep);
 }
 

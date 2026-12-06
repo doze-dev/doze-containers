@@ -371,29 +371,6 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    /// Writes the timed wake's stages to the daemon's log, each with the milliseconds it took, and ends the timing.
-    #[allow(clippy::print_stderr)] // WHY: the daemon's log is its standard error
-    fn log_stages(&self) {
-        let stages = std::mem::take(
-            &mut *self
-                .stages
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-        let mut line = String::new();
-        for pair in stages.windows(2) {
-            if let [(_, before), (name, at)] = pair {
-                line.push_str(&format!(
-                    "{name} {:.1} ms; ",
-                    at.duration_since(*before).as_secs_f64() * 1000.0
-                ));
-            }
-        }
-        if !line.is_empty() {
-            eprintln!("cold start stages: {line}");
-        }
-    }
-
     /// One thread per running process carries its stream: output to the log and the attached, input back.
     pub(crate) fn spawn_pump(
         self: &Arc<Self>,

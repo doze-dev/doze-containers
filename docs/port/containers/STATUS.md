@@ -70,6 +70,18 @@ boot and the Mac's DHCP answer). It is handled in the experience, not chased as 
   `exec_stress.py 300 300` 0 wrong, 0 hung (exec median 15.4 ms, run 30.7 ms); `portstress.py 3` 9,758-10,051
   req/s; the VM powers off on the helper's `shutdown` (protocol 2). 1,043 tests pass.
 
+## A container's wake, told (7 Dec)
+
+- **`waking` is reported** for a sleeping container from the start of its wake to its process running, in
+  `container.list`, `inspect` and as a `container` event; Docker clients see `running`. A per-container wake is a
+  `wake` event with what woke it (`published port N`, `published port N/udp`, `exec`, `start`, `attach`), its time
+  and its stages. Checked with the fake agent: the wake held in the middle of the agent's `start`
+  (`tests/waking.rs`), and every (phase, trigger) pair through the engine against the table in `engine/rouse.rs`.
+- **The last wake is kept** for the VM and per container, across daemons. Not on the wire yet: the pinned protocol
+  has no field (`EngineView.last_wake`, `ContainerView.last_wake`, `Wake.container` are asked of the SDK).
+- Not checked: a real VM (the fake agent stands in); the frozen stretch still reads `running` (it needs a phase
+  the pinned protocol does not have).
+
 ## Found on the way
 
 - **The "start penalty after idle" is mostly the docker CLI paging back in on a memory-starved Mac**, for every engine,

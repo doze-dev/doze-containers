@@ -26,6 +26,9 @@ pub struct Calibration {
     pub wake_ms: Vec<u64>,
     /// The warm VM's footprint with nothing running, as last sampled.
     pub warm_bytes: Option<u64>,
+    /// The VM's last wake: what a client that connects later is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_wake: Option<crate::state::WakeRecord>,
 }
 
 impl Calibration {
@@ -69,6 +72,8 @@ pub(crate) struct Runtime {
     pub run: u64,
     /// How many times it has exited while this daemon watched.
     pub exits: u64,
+    /// It sleeps and is being woken right now: the wake's cause. It reads `waking` meanwhile.
+    pub waking: Option<String>,
 }
 
 /// An exec: made, perhaps started, perhaps ended.
@@ -166,6 +171,9 @@ pub(crate) struct Inner<F: Fs> {
     /// How many containers ran when the engine's state was last told (an `Engine` event); `None`: never told.
     /// A container's start or end that changes it tells the engine's state too (`status -w` counts them).
     pub told_running: Option<usize>,
+    /// The stages of the start that last ended its timing ([`Engine::log_stages`]): taken by the wake that
+    /// caused it.
+    pub start_stages: Vec<(String, u64)>,
 }
 
 impl<F: Fs> Inner<F> {
@@ -231,6 +239,7 @@ impl<F: Fs> Inner<F> {
             vm_since_ms: None,
             exit_asked: false,
             told_running: None,
+            start_stages: Vec::new(),
         }
     }
 }
