@@ -116,6 +116,9 @@ share.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileU
 // is replaced while the VM runs (admin op `binds`); the framework has no call to add a device to a running VM.
 let binds = VZVirtioFileSystemDeviceConfiguration(tag: "doze-binds")
 binds.share = VZMultipleDirectoryShare(directories: [:])
+/// What the bind device shows now, by name in the device: the path and the object the framework knows it by.
+/// Read and written on the main queue only.
+var bindsShown: [String: (path: String, directory: VZSharedDirectory)] = [:]
 var devices: [VZDirectorySharingDeviceConfiguration] = [share, binds]
 // x86-64 images through Rosetta, when macOS has it installed: the agent mounts the tag `rosetta` and registers it
 // with binfmt_misc, and says `amd64` among its architectures. Without it (not installed, an Intel Mac) there is no
@@ -506,14 +509,27 @@ func admin(_ line: Data) -> [String: Any] {
     case "binds":
         // {"op":"binds","dirs":{"name":"/path",...}}: the directories the bind device shows from now on, all
         // writable (a `:ro` bind is made read-only in the guest).
+        //
+        // A directory that stays keeps its VZSharedDirectory object. The framework tells directories apart by
+        // the object, not by the path: with a new object for the same path, every bind a running container
+        // has from that directory answers "No such file or directory" from then on (seen on a real VM: the
+        // second `docker run -v` took the first container's folder away).
         let dirs = (request["dirs"] as? [String: String]) ?? [:]
-        let wanted = dirs.mapValues { VZSharedDirectory(url: URL(fileURLWithPath: $0), readOnly: false) }
         let done = DispatchSemaphore(value: 0)
         var found = false
         DispatchQueue.main.async {
+            var wanted: [String: VZSharedDirectory] = [:]
+            var kept: [String: (path: String, directory: VZSharedDirectory)] = [:]
+            for (name, path) in dirs {
+                var directory = VZSharedDirectory(url: URL(fileURLWithPath: path), readOnly: false)
+                if let held = bindsShown[name], held.path == path { directory = held.directory }
+                wanted[name] = directory
+                kept[name] = (path, directory)
+            }
             for device in vm.directorySharingDevices {
                 if let fs = device as? VZVirtioFileSystemDevice, fs.tag == "doze-binds" {
                     fs.share = VZMultipleDirectoryShare(directories: wanted)
+                    bindsShown = kept
                     found = true
                 }
             }

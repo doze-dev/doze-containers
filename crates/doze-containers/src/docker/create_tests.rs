@@ -1,0 +1,108 @@
+//! A Docker client's bind mounts as the engine takes them: which sources must exist already, and what
+//! `inspect` says of each.
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+
+use doze_fs::sim::SimFs;
+use serde_json::{Value, json};
+
+use crate::testkit::{IMAGE, World, config, engine};
+
+fn spec_of(body: &Value) -> crate::engine::CreateSpec {
+    let request = serde_json::from_value(body.clone()).unwrap();
+    super::spec(Some("binds".into()), &request, body.clone()).unwrap()
+}
+
+/// `-v` makes a missing source; `--mount` refuses one; a `--mount` with `CreateMountpoint` (what Compose sends
+/// for a long-syntax volume, `create_host_path` being on by default) makes it, as Docker does.
+#[test]
+fn only_a_mount_without_create_mountpoint_needs_its_source_to_exist() {
+    let spec = spec_of(&json!({
+        "Image": IMAGE,
+        "HostConfig": {
+            "Binds": ["/host/v:/v"],
+            "Mounts": [
+                { "Type": "bind", "Source": "/host/strict", "Target": "/strict" },
+                { "Type": "bind", "Source": "/host/made", "Target": "/made",
+                  "BindOptions": { "CreateMountpoint": true } },
+                { "Type": "volume", "Source": "named", "Target": "/named" },
+            ],
+        },
+    }));
+    let must: Vec<&str> = spec.bind_must_exist.iter().map(String::as_str).collect();
+    assert_eq!(must, ["/host/strict"]);
+    assert_eq!(spec.request.mounts.len(), 4);
+}
+
+/// Docker Desktop's consistency hints and the SELinux labels are accepted on any host and change nothing.
+#[test]
+fn consistency_hints_and_selinux_labels_are_accepted_and_mean_nothing() {
+    let spec = spec_of(&json!({
+        "Image": IMAGE,
+        "HostConfig": { "Binds": [
+            "/host/a:/a:cached", "/host/b:/b:delegated", "/host/c:/c:consistent",
+            "/host/d:/d:z", "/host/e:/e:Z,ro", "/host/f:/f:ro,cached",
+        ] },
+    }));
+    let read_only: Vec<bool> = spec
+        .request
+        .mounts
+        .iter()
+        .map(|m| {
+            matches!(
+                m,
+                doze_runspec::Mount::Bind {
+                    read_only: true,
+                    ..
+                }
+            )
+        })
+        .collect();
+    assert_eq!(read_only, [false, false, false, false, true, true]);
+}
+
+#[test]
+fn inspect_shows_each_bind_with_the_mode_it_was_written_with() {
+    let root = std::env::temp_dir().join(format!("doze-inspect-binds-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let root = std::fs::canonicalize(&root).unwrap();
+    let src = root.join("src").display().to_string();
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let body = json!({
+        "Image": IMAGE,
+        "HostConfig": {
+            "Binds": [format!("{src}:/ro:ro,cached"), format!("{src}:/plain")],
+            "Mounts": [{ "Type": "bind", "Source": src, "Target": "/long", "ReadOnly": true }],
+        },
+    });
+    let record = engine.create(spec_of(&body)).unwrap();
+    let shown = crate::docker::inspect::container(&engine, &record);
+    let _ = std::fs::remove_dir_all(&root);
+    let mounts: Vec<(String, String, bool)> = shown["Mounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            assert_eq!(m["Type"], "bind");
+            assert_eq!(m["Source"], src.as_str());
+            assert_eq!(m["Propagation"], "rprivate");
+            let text = |key: &str| m[key].as_str().unwrap().to_owned();
+            (
+                text("Destination"),
+                text("Mode"),
+                m["RW"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        mounts,
+        [
+            ("/ro".to_owned(), "ro,cached".to_owned(), false),
+            ("/plain".to_owned(), String::new(), true),
+            ("/long".to_owned(), String::new(), false),
+        ]
+    );
+}

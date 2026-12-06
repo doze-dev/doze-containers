@@ -7,6 +7,7 @@
     clippy::indexing_slicing
 )]
 
+mod binds;
 mod doze;
 mod framed;
 mod holds;

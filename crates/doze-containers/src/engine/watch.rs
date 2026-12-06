@@ -4,7 +4,8 @@
 //!
 //! FSEvents (through `notify`) watches every shared directory; paths are gathered for [`GATHER`] and sent in one
 //! request. Nothing here wakes the VM: with no agent, the changes are dropped (a container that wakes reads the
-//! files as they are). A write the guest itself made comes back as an event too; the extra modify is harmless.
+//! files as they are). A write the guest itself made comes back as an event too and is told once; the agent's
+//! own raising of an event comes back as well and is never told (`watch/echo.rs`).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -17,6 +18,8 @@ use doze_fs::fs::Fs;
 use notify::{EventKind, RecursiveMode, Watcher};
 
 use super::Engine;
+
+mod echo;
 
 /// How long changes are gathered before they are sent.
 const GATHER: Duration = Duration::from_millis(50);
@@ -39,6 +42,12 @@ impl std::fmt::Debug for Watch {
 }
 
 impl<F: Fs> Engine<F> {
+    /// The directories watched now.
+    fn watched(&self) -> BTreeSet<String> {
+        let watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        watch.watched.clone()
+    }
+
     /// Makes the watched directories the shared ones.
     #[allow(clippy::print_stderr)] // WHY: a directory that cannot be watched is said in the daemon's log
     pub(crate) fn rewatch(self: &Arc<Self>) {
@@ -187,6 +196,7 @@ fn poll<F: Fs>(engine: &Weak<Engine<F>>, tx: &std::sync::mpsc::Sender<PathBuf>) 
 /// Gathers changed paths and tells the agent, until the engine is gone.
 #[allow(clippy::print_stderr)] // WHY: a refusal goes to the daemon's log
 fn tell<F: Fs>(engine: &Weak<Engine<F>>, rx: &Receiver<PathBuf>) {
+    let mut echoes = echo::Echoes::default();
     while let Ok(first) = rx.recv() {
         let mut paths = BTreeSet::from([first]);
         while let Ok(more) = rx.recv_timeout(GATHER) {
@@ -199,10 +209,22 @@ fn tell<F: Fs>(engine: &Weak<Engine<F>>, rx: &Receiver<PathBuf>) {
             return;
         };
         let agent = engine.lock().agent.clone();
+        let watched = engine.watched();
+        drop(engine);
+        echoes.keep(|path| watched.iter().any(|dir| path.starts_with(dir)));
+        // With no agent the paths are still remembered: what a container that wakes later reads is the file as
+        // it is, and the host's late report of it is not news.
+        let mut paths: Vec<String> = paths
+            .iter()
+            .filter(|path| echoes.news(path, echo::stamp(path)))
+            .map(|p| p.display().to_string())
+            .collect();
         let Some(agent) = agent else {
             continue;
         };
-        let mut paths: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+        if paths.is_empty() {
+            continue;
+        }
         if paths.len() > MOST {
             // A great many at once (a checkout, a build): the directories that hold them stand for them.
             let dirs: BTreeSet<String> = paths

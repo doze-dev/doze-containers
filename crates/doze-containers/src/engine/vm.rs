@@ -217,6 +217,7 @@ impl<F: Fs> Engine<F> {
         if existed {
             // Before the reconcile, which may end containers and so change names and rules.
             self.net_adopt_networks(&agent);
+            self.adopt_shares(&agent);
         } else {
             let mut inner = self.lock();
             self.net_reset(&mut inner);

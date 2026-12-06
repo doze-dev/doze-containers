@@ -130,7 +130,7 @@ holding the agent, and these devices:
 |---|---|
 | data disk | `DATA/vm/data.img`, read-write, serial `doze-data`, `.cached` with `.fsync` (a guest fsync is an fsync of the image) |
 | `doze-layers` | the converted-layers directory, a read-only virtio-fs share, mounted at `/layers` |
-| `doze-binds` | a second virtio-fs share holding the host directories containers bind; starts empty and is replaced at run time (`binds` admin op, `share-add` to the agent) |
+| `doze-binds` | a second virtio-fs share holding the host directories containers bind; starts empty and its set is replaced at run time (`binds` admin op, then `share-add` to the agent). The helper keeps the framework's object for each directory that stays: a new object for the same path cuts every bind made from it. A daemon that takes a VM over asks the agent for its shares (`share-list`) before it changes the set |
 | Rosetta | a share at `/run/rosetta` with its binfmt_misc entry, for `linux/amd64` images |
 | network | Virtualization.framework's NAT; the agent runs DHCP. The last lease is kept (`state/uplink.json`) and used at once on later boots |
 | vsock, balloon, entropy, console | |
@@ -170,7 +170,7 @@ systemd socket activation (`spikes/e0-containers/linux/`).
 | The data disk | An ext4 image formatted by `doze-ext4` on first use: 64 GiB sparse, 64 MiB journal, about 1.7 MB on the host when new. The agent trims (`syncfs`, then `FITRIM`) 2 s after a container's process ends or a container or volume is removed, when the disk was written since the last trim, and looks every 10 minutes |
 | Volumes | Directories on the data disk with Docker's copy-up. Anonymous volumes are named by the engine (64 hex digits). A `--rm` container's anonymous volumes are kept in memory only |
 | Logs | On the host, cut into records at line ends (16 KiB at most), two segments, 512 MiB per container by default |
-| File events | FSEvents on the bound directories, and small trees also polled; passed to the agent |
+| File events | FSEvents on the bound directories, and small trees also polled; passed to the agent, which raises an inotify event by setting the file's time to what it is. The host reports that as a change too: a path is told only when its time, size or inode differs from what was last told (`engine/watch/echo.rs`) |
 
 ## Networking
 
