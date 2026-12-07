@@ -233,7 +233,7 @@ dependencies = [
 [[package]]
 name = "doze-containers-client"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.4.0#7532fd6e95a5aa529876153851e5d3c51dce6c5a"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.5.0#bf3f92976d27a090c0de42d92e221c13266c911e"
 dependencies = [
  "doze-containers-proto",
  "rustix",
@@ -250,7 +250,7 @@ dependencies = [
 [[package]]
 name = "doze-containers-proto"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.4.0#7532fd6e95a5aa529876153851e5d3c51dce6c5a"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.5.0#bf3f92976d27a090c0de42d92e221c13266c911e"
 dependencies = [
  "doze-oci",
  "doze-runspec",
@@ -282,7 +282,7 @@ dependencies = [
 [[package]]
 name = "doze-fs"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.4.0#7532fd6e95a5aa529876153851e5d3c51dce6c5a"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.5.0#bf3f92976d27a090c0de42d92e221c13266c911e"
 dependencies = [
  "rustix",
 ]
@@ -313,7 +313,7 @@ dependencies = [
 [[package]]
 name = "doze-oci"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.4.0#7532fd6e95a5aa529876153851e5d3c51dce6c5a"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.5.0#bf3f92976d27a090c0de42d92e221c13266c911e"
 dependencies = [
  "doze-fs",
  "flate2",
@@ -341,7 +341,7 @@ dependencies = [
 [[package]]
 name = "doze-os"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.4.0#7532fd6e95a5aa529876153851e5d3c51dce6c5a"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.5.0#bf3f92976d27a090c0de42d92e221c13266c911e"
 dependencies = [
  "libc",
  "rustix",
@@ -352,7 +352,7 @@ dependencies = [
 [[package]]
 name = "doze-runspec"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.4.0#7532fd6e95a5aa529876153851e5d3c51dce6c5a"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.5.0#bf3f92976d27a090c0de42d92e221c13266c911e"
 dependencies = [
  "doze-oci",
  "serde",
