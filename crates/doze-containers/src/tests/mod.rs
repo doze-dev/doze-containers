@@ -25,6 +25,7 @@ mod logs;
 mod memory;
 mod needs;
 mod net;
+mod oom;
 mod orderings;
 mod ports;
 mod pushes;

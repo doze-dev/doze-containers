@@ -7,6 +7,7 @@
 //! | `port-taken` | the container's id | a start could not bind a published port another program holds | a start binds its ports, or it is removed |
 //! | `pull-failed` | the reference | a pull failed at the registry or on the disk | a pull of the same reference works |
 //! | `wake-failed` | empty (the engine) | a wake of the VM failed | a wake works |
+//! | `out-of-memory` | the container's id | the kernel killed its process for memory (`oom`), said with the limit it met and the fix ([`oom`]) | a later run ends another way, somebody starts it again, or it is removed |
 //!
 //! Nothing here tries anything again (decision 0014): a notice says what happened and waits for a person.
 
@@ -25,6 +26,9 @@ use crate::state::{ContainerRecord, DockerEvent, What};
 use crate::util::now_ms;
 
 pub mod holder;
+pub mod oom;
+
+pub use oom::OUT_OF_MEMORY;
 
 /// A container exits with a failure again and again.
 pub const KEEPS_EXITING: &str = "container-keeps-exiting";
@@ -161,7 +165,7 @@ impl<F: Fs> Engine<F> {
 
     /// A container is gone: so is everything that was said about it.
     pub(crate) fn needs_gone(&self, inner: &mut Inner<F>, id: &str) {
-        for kind in [KEEPS_EXITING, PORT_TAKEN] {
+        for kind in [KEEPS_EXITING, PORT_TAKEN, OUT_OF_MEMORY] {
             self.need_over(inner, kind, id);
         }
         if let Some(runtime) = inner.runtime.get_mut(id) {

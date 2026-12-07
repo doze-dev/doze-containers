@@ -77,6 +77,9 @@ impl<F: Fs> Engine<F> {
         // Asked for: the user's stop, the engine's sleep, or a VM that went away (no ticket).
         let asked = record.user_stopped || slept || ticket.is_none();
         self.exit_noted(&mut inner, &record, code, asked);
+        if !slept {
+            self.oom_noted(&mut inner, &record, code, oom);
+        }
         // Until its network is let go too, `stop` waits (`holds_ports`): a restart's start must not join the
         // network before this exit has left it, or the leaving takes the new run's addresses and ports away.
         inner.ports_closing.insert(id.to_owned());

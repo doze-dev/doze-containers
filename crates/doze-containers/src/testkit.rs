@@ -185,11 +185,15 @@ impl World {
 
     /// The container's first process ends.
     pub fn exit(&self, id: &str, code: i32) {
-        let mut state = self.state.lock().unwrap();
-        Self::end(&mut state, id, code);
+        Self::end(&mut self.state.lock().unwrap(), id, code, false);
     }
 
-    fn end(state: &mut State, id: &str, code: i32) {
+    /// The kernel kills the container's first process for want of memory.
+    pub fn exit_oom(&self, id: &str) {
+        Self::end(&mut self.state.lock().unwrap(), id, 137, true);
+    }
+
+    fn end(state: &mut State, id: &str, code: i32, oom: bool) {
         let Some(held) = state.held.get_mut(id) else {
             return;
         };
@@ -197,14 +201,14 @@ impl World {
             return;
         };
         held.state = Some(ContainerState::Exited);
-        held.exited = Some((code, false));
+        held.exited = Some((code, oom));
         state.streams.remove(&ticket);
         state.ended.insert(ticket.clone());
         let event = Event::Exited {
             container: id.to_owned(),
             stdio: StreamTicket(ticket),
             exit_code: code,
-            oom: false,
+            oom,
             dropped_bytes: 0,
         };
         match &state.events {
