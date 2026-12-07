@@ -251,3 +251,35 @@ fn release(c: &str) -> Op {
         volumes: Vec::new(),
     }
 }
+
+#[test]
+fn engine_ports_are_for_a_running_container_and_name_each_port_once() {
+    use doze_containers_proto::guest::EnginePort;
+    let port = |port: u16, name: &str| EnginePort {
+        port,
+        name: name.to_owned(),
+    };
+    let ports = |container: &str, ports: Vec<EnginePort>| Op::EnginePorts {
+        container: container.to_owned(),
+        ports,
+    };
+    let mut agent = vm();
+    let early = ask(&mut agent, ports("b", vec![port(5000, "registry")]));
+    assert_eq!(code(early), ErrorCode::NotFound);
+    ask(&mut agent, prepare("b")).unwrap();
+    ask(&mut agent, start_with("b", "t1", &[])).unwrap();
+    ask(&mut agent, ports("b", vec![port(5000, "registry")])).unwrap();
+    let call = agent.runtime().calls.last().unwrap().clone();
+    assert_eq!(call, "ports b:5000=registry");
+    for bad in [
+        vec![port(0, "registry")],
+        vec![port(5000, "")],
+        vec![port(5000, "a/b")],
+        vec![port(5000, "a"), port(5000, "b")],
+    ] {
+        assert_eq!(code(ask(&mut agent, ports("b", bad))), ErrorCode::Invalid);
+    }
+    // An empty list is how the engine closes them.
+    ask(&mut agent, ports("b", Vec::new())).unwrap();
+    assert_eq!(agent.runtime().calls.last().unwrap(), "ports b:");
+}

@@ -94,6 +94,9 @@ mod host;
 mod more;
 mod net;
 mod ops;
+mod unknown;
+#[cfg(target_os = "linux")]
+pub(crate) use unknown::refusal;
 
 impl<R: Runtime> Agent<R> {
     /// An agent with nothing prepared.
