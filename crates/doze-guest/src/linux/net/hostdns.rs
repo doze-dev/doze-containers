@@ -51,7 +51,8 @@ struct Inner {
 pub(crate) struct HostDns {
     inner: Mutex<Inner>,
     /// What answers are handed to forwards from (loopback, in the agent's namespace).
-    sender: UdpSocket,
+    /// Made with the first connection: an agent with no helper keeps no descriptor for it.
+    sender: OnceLock<UdpSocket>,
 }
 
 static HOST: OnceLock<Option<HostDns>> = OnceLock::new();
@@ -62,10 +63,9 @@ pub(crate) fn host() -> Option<&'static HostDns> {
         if crate::linux::on_host() {
             return None;
         }
-        let sender = UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).ok()?;
         Some(HostDns {
             inner: Mutex::default(),
-            sender,
+            sender: OnceLock::new(),
         })
     })
     .as_ref()
@@ -114,7 +114,13 @@ impl HostDns {
         if inner.absent {
             return false;
         }
-        match connect() {
+        let sender = || {
+            let bound = self.sender.get().is_some()
+                || UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                    .is_ok_and(|s| self.sender.set(s).is_ok() || self.sender.get().is_some());
+            bound.then_some(())
+        };
+        match connect().filter(|_| sender().is_some()) {
             Some(conn) => {
                 let conn = Arc::new(conn);
                 inner.conn = Some(Arc::clone(&conn));
@@ -195,7 +201,9 @@ impl HostDns {
             if let Some(id) = message.get_mut(..2) {
                 id.copy_from_slice(&waiting.id.to_be_bytes());
             }
-            let _ = self.sender.send_to(&message, waiting.reply_to);
+            if let Some(sender) = self.sender.get() {
+                let _ = sender.send_to(&message, waiting.reply_to);
+            }
         }
         let mut inner = self.lock();
         inner.conn = None;
