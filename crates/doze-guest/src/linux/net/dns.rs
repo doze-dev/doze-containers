@@ -19,7 +19,8 @@
 //!
 //! **Before the VM's first lease** (the first 130 to 260 ms after a boot, while the host's side of the network
 //! answers nothing) the VM has no address or route, so no resolver can be asked. A question to pass on then waits for
-//! the lease, looked for every [`LEASE_LOOK`], for at most [`LEASE_WAIT`], and is passed on when it comes; it
+//! the lease, looked for every [`LEASE_LOOK`], up to [`LEASE_WAIT`] after the DHCP client began, and is passed on
+//! when it comes (a VM whose network has not answered by then has none, and is answered SERVFAIL at once); it
 //! was answered SERVFAIL at once, and a program started with the VM (BuildKit resolving a base image just after a
 //! wake) failed on it. This is waiting for the network to be there, as `dialwait` waits for a port to listen:
 //! nothing is asked twice.
@@ -52,8 +53,10 @@ use tcp::serve_tcp;
 const ADDRESS: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 11);
 /// How long one upstream resolver is waited for (Moby's `extIOTimeout`).
 const UPSTREAM_WAIT: Duration = Duration::from_secs(4);
-/// How long a question waits for the VM's first lease at most (the DHCP client's own first tries fit in it).
-const LEASE_WAIT: Duration = Duration::from_secs(5);
+/// How long after the DHCP client began a question still waits for the first lease: the lease comes in 130 to
+/// 260 ms when the network is there, and a VM with no answer from its network by then is one with none, whose
+/// questions are answered SERVFAIL at once, as before (as Docker answers them).
+const LEASE_WAIT: Duration = Duration::from_secs(1);
 /// How often a question waiting for the lease looks for it.
 const LEASE_LOOK: Duration = Duration::from_millis(20);
 /// The most forwards on their way at once, per container.
@@ -87,10 +90,14 @@ impl Shared {
             .unwrap_or_default()
     }
 
-    /// Whether the VM's lease is still to come: an interface, no lease, and the DHCP client not given up.
+    /// Whether the VM's first lease is still to come: an interface, no lease, the DHCP client not given up and
+    /// begun less than [`LEASE_WAIT`] ago.
     fn lease_coming(&self) -> bool {
         let state = self.uplink.lock().unwrap_or_else(PoisonError::into_inner);
-        !state.interface.is_empty() && state.lease.is_none() && state.failed.is_none()
+        let early = state
+            .began
+            .is_some_and(|began| began.elapsed() < LEASE_WAIT);
+        early && !state.interface.is_empty() && state.lease.is_none() && state.failed.is_none()
     }
 
     /// The answer to a packet if the view has one (an error response for a packet that is not a question),
@@ -350,10 +357,10 @@ impl Udp {
         let now = Instant::now();
         let mut at = 0;
         while let Some(forward) = self.in_flight.get_mut(at) {
-            if let Some(since) = forward.awaiting_lease.filter(|_| forward.deadline <= now) {
+            if forward.awaiting_lease.is_some() && forward.deadline <= now {
                 forward.rest = self.shared.upstream(&self.shared.view());
                 let coming = self.shared.lease_coming();
-                if coming && since.elapsed() < LEASE_WAIT {
+                if coming {
                     forward.deadline = now + LEASE_LOOK;
                     at += 1;
                     continue;

@@ -42,6 +42,8 @@ pub(crate) struct State {
     pub lease: Option<Lease>,
     /// How long the first lease took, from the first DISCOVER to the address being set.
     pub took: Option<Duration>,
+    /// When the DHCP client began: a DNS question asked in its first moments waits for the lease (`net/dns.rs`).
+    pub began: Option<Instant>,
     /// Why there is no lease, when the client gave up.
     pub failed: Option<String>,
 }
@@ -283,6 +285,7 @@ fn keep(socket: &OwnedFd, mac: [u8; 6], mut lease: Lease, shared: &Shared) -> Le
 /// Starts the uplink's thread and returns where its state is kept.
 pub(crate) fn start() -> Shared {
     let shared = Shared::default();
+    shared.lock().unwrap_or_else(PoisonError::into_inner).began = Some(Instant::now());
     let state = Arc::clone(&shared);
     let spawned = std::thread::Builder::new()
         .name("uplink".into())

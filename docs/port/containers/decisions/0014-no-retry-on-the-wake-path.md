@@ -23,7 +23,8 @@ nothing in Linux or the guest protocol says when it has.
 - A browser that waits more than 1 s on a wake gets a waking page with `Refresh: 1`; other clients are held.
 - The wait is for the service, not for the engine.
 - A wait of the same kind (7 Dec 2026): a DNS question a container asks before the VM's first lease (its first
-  130 to 260 ms) waits for the lease, for at most 5 s, instead of being answered SERVFAIL; nothing is asked twice
+  130 to 260 ms) waits for the lease, up to 1 s after the VM's DHCP client began, instead of being answered SERVFAIL
+  at once (a VM with no network by then still gets SERVFAIL at once); nothing is asked twice
   (`doze-guest/src/linux/net/dns.rs`).
 - Also kept, outside the wake path: a bounded retry when re-binding a port this engine released less than 5 s ago
   (up to 1 s; see ARCHITECTURE.md, "Known workarounds").
