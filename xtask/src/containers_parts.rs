@@ -83,7 +83,7 @@ pub(crate) fn daemon(out: &Path, jobs: &str) -> Result<(), String> {
     sign(out, DAEMON_ID, None)
 }
 
-/// The size lines of a set (`xtask/containers-asset-limits.txt`, reasons in docs/port/weight.md): a file it built
+/// The size lines of a set (`xtask/containers-asset-limits.txt`, reasons in docs/port/containers/WEIGHT.md): a file it built
 /// over its line fails the build. Files with no line are not judged.
 pub(crate) fn check_sizes(set: &Path) -> Result<(), String> {
     let path = repo().join("xtask/containers-asset-limits.txt");
@@ -105,7 +105,7 @@ pub(crate) fn check_sizes(set: &Path) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{} (a line moves only with a written reason in docs/port/weight.md)",
+        "{} (a line moves only with a written reason in docs/port/containers/WEIGHT.md)",
         over.join("; ")
     ))
 }

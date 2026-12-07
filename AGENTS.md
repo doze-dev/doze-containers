@@ -73,8 +73,7 @@ booting its VM needs a real Mac; GitHub's macOS runners have no nested virtualis
 - No `.rs` file over 450 lines (`cargo xtask lint-size`; it warns from 300). Clippy also denies functions over 70
   lines, `unwrap`, `expect`, `panic!` and indexing outside tests, and `unsafe` is forbidden (`Cargo.toml`, `clippy.toml`).
 - Weight is a feature. The lines in `xtask/weight-limits.txt` and `xtask/containers-asset-limits.txt` move only with a
-  written reason in `docs/port/weight.md` of doze-dev/doze ("Doze Containers: the engine's lines"); that file is not in
-  this repository.
+  dated, written reason in `docs/port/containers/WEIGHT.md`.
 - A parser marked `// fuzz:parser <target>` needs that fuzz target (`cargo xtask fuzz-check`). There are none today;
   the first one must also put fuzz-check back into gates and `check.sh`.
 - No Python for new tooling: bun/TypeScript, or xtask. The exceptions are the record: the spike scripts in

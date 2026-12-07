@@ -1,6 +1,6 @@
 //! `cargo xtask weight [package ...]`: builds a package in release mode and measures what it weighs:
 //! binary size, packages linked, and resident memory at idle. Each package has a line in
-//! `xtask/weight-limits.txt`; a number over its limit fails. Weight is a feature (docs/port/weight.md):
+//! `xtask/weight-limits.txt`; a number over its limit fails. Weight is a feature (docs/port/containers/WEIGHT.md):
 //! a limit only moves with a written reason.
 //!
 //! The limits file has one package per line: `package max_bytes max_packages max_rss_kb args...`, where
