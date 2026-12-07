@@ -76,7 +76,13 @@ fn ports(host: &HostConfig) -> Result<Vec<doze_runspec::PortMapping>, ApiError> 
     let mut out = Vec::new();
     for (key, bindings) in &host.port_bindings {
         for binding in bindings.iter().flatten() {
-            let host_part = match (binding.host_ip.as_str(), binding.host_port.as_str()) {
+            // `HostPort: "0"` is "any free port" to Moby, as an empty one is: the Docker client of Moby 29 sends
+            // it for every port it publishes without one (Testcontainers' `ExposedPorts`, so its Ryuk).
+            let port = match binding.host_port.as_str() {
+                "0" => "",
+                port => port,
+            };
+            let host_part = match (binding.host_ip.as_str(), port) {
                 ("", port) => format!("{port}:"),
                 (ip, port) if ip.contains(':') => format!("[{ip}]:{port}:"),
                 (ip, port) => format!("{ip}:{port}:"),

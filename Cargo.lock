@@ -222,6 +222,7 @@ dependencies = [
  "rustix",
  "rustls",
  "rustls-native-certs",
+ "ruzstd",
  "serde",
  "serde_json",
  "signal-hook",

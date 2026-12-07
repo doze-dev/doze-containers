@@ -140,26 +140,31 @@ fn list<F: Fs>(
     intermediate_too: bool,
 ) -> Result<(), ApiError> {
     let engine = x.engine;
-    let wanted = |tags: &[String]| {
-        let named = |want: &String| {
-            tags.iter()
-                .any(|t| t == want || t.split(':').next() == Some(want.as_str()))
-        };
-        (filters.get("reference").is_empty() || filters.get("reference").iter().any(named))
-            && filters
-                .get("dangling")
-                .first()
-                .is_none_or(|d| (d == "true") == tags.is_empty())
-    };
+    let filter = super::imagefilter::ImageFilter::for_list(filters)?;
     let all: Vec<Value> = engine
         .images()
         .iter()
         // A classic build's intermediate images are listed with `-a` only, as Moby lists them.
         .filter(|i| intermediate_too || !crate::build::classic::only_intermediate(i))
-        .filter(|i| wanted(&inspect::names(i).0))
+        .filter(|i| {
+            let tags = inspect::names(i).0;
+            filter.dangling().is_none_or(|d| d == tags.is_empty())
+                && filter.keeps(&tags, &labels_of(engine, i), i.pulled_ms)
+        })
         .map(|i| inspect::image_summary(engine, i))
         .collect();
     x.json(200, &all)
+}
+
+/// An image's labels, from its config; none when the config cannot be read.
+fn labels_of<F: Fs>(
+    engine: &crate::engine::Engine<F>,
+    image: &crate::state::ImageRecord,
+) -> std::collections::BTreeMap<String, String> {
+    engine
+        .config_of(image)
+        .map(|c| c.config.labels.clone())
+        .unwrap_or_default()
 }
 
 fn remove<F: Fs>(
@@ -200,10 +205,9 @@ fn prune<F: Fs>(
     filters: &doze_dockerapi::Filters,
 ) -> Result<(), ApiError> {
     let engine = x.engine;
-    let all = filters
-        .get("dangling")
-        .first()
-        .is_some_and(|d| d == "false" || d == "0");
+    let filter = super::imagefilter::ImageFilter::for_prune(filters)?;
+    // Without `dangling` a prune is of untagged images; `dangling=false` is of every unused one.
+    let all = filter.dangling() == Some(false);
     let used: Vec<_> = engine
         .list()
         .iter()
@@ -211,7 +215,12 @@ fn prune<F: Fs>(
         .collect();
     let mut deleted = Vec::new();
     for image in engine.images() {
-        if !used.contains(&image.digest) && (all || image.references.is_empty()) {
+        let keeps = filter.keeps(
+            &inspect::names(&image).0,
+            &labels_of(engine, &image),
+            image.pulled_ms,
+        );
+        if !used.contains(&image.digest) && (all || image.references.is_empty()) && keeps {
             let done = engine
                 .remove_image(&image.digest.to_string(), false)
                 .map_err(api_error)?;

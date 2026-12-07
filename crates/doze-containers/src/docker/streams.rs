@@ -116,7 +116,8 @@ fn exec_start<F: Fs>(x: &mut Exchange<'_, F>, exec: &str) -> Result<(), ApiError
     let view = x.engine.exec_inspect(exec).map_err(api_error)?;
     let stream = match x.engine.exec_start(exec) {
         Ok(stream) => stream,
-        Err(f) if !body.detach && f.code == ErrorCode::Conflict => {
+        // Started before, or a program that could not be run (its exit code is the exec's now, 126 or 127).
+        Err(f) if !body.detach && (f.code == ErrorCode::Conflict || f.exit_code.is_some()) => {
             refuse_on_stream(x, view.spec.tty, &f.message);
             return Ok(());
         }
@@ -169,10 +170,13 @@ fn exec_start<F: Fs>(x: &mut Exchange<'_, F>, exec: &str) -> Result<(), ApiError
     Ok(())
 }
 
-/// A start of an exec that has started already, not detached: Moby takes the connection over, answers 200 and
-/// writes the refusal as the exec's output (a stdout frame when there is no terminal), never an error status.
-/// Compose's `watch` attaches to every exec it makes and then starts it again (`tarDockerClient.Exec`); an error
-/// status there was a failed sync to it ("Error handling changed files") though the files had arrived.
+/// A start that fails, not detached: Moby takes the connection over first, answers 101 or 200 and writes the
+/// refusal as the exec's output (a stdout frame when there is no terminal), never an error status. Two cases
+/// reach here. An exec started already: Compose's `watch` attaches to every exec it makes and then starts it
+/// again (`tarDockerClient.Exec`), and an error status was a failed sync to it ("Error handling changed files")
+/// though the files had arrived. A program that cannot be run (`/bin/sh` in an image without one): the client
+/// reads the exit code (126, 127) from the exec's inspect, as Testcontainers' port wait does in its Ryuk, which
+/// has no shell; a 404 to the attach failed its every container.
 fn refuse_on_stream<F: Fs>(x: &mut Exchange<'_, F>, tty: bool, message: &str) {
     let Some((mut to_client, _from_client, close)) = x.hijack(if tty { RAW } else { MULTIPLEXED })
     else {

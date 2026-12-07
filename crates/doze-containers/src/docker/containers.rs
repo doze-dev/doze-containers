@@ -230,11 +230,14 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
         }
         Route::ContainerUpdate { id } => update(x, &id),
         Route::Commit(params) => commit(x, params),
-        Route::ContainerPrune(_) => {
+        Route::ContainerPrune(filters) => {
+            let filter =
+                super::imagefilter::PruneFilter::read(&filters, &["label", "label!", "until"])?;
             let stopped: Vec<_> = engine
                 .list()
                 .into_iter()
                 .filter(|c| matches!(inspect::state_word(c), "exited" | "created"))
+                .filter(|c| filter.keeps(&labels(c), c.created_ms))
                 .filter(|c| !crate::build::kit::is_managed(&c.request.labels))
                 .collect();
             for container in &stopped {

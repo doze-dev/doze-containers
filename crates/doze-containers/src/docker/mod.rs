@@ -7,6 +7,7 @@ mod containers;
 mod create;
 mod files;
 pub mod http;
+mod imagefilter;
 mod images;
 pub(crate) mod inspect;
 mod login;

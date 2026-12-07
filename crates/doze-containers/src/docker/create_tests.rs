@@ -1,5 +1,5 @@
 //! A Docker client's bind mounts as the engine takes them: which sources must exist already, and what
-//! `inspect` says of each.
+//! `inspect` says of each; published ports as a client writes them.
 #![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
@@ -103,6 +103,36 @@ fn inspect_shows_each_bind_with_the_mode_it_was_written_with() {
             ("/ro".to_owned(), "ro,cached".to_owned(), false),
             ("/plain".to_owned(), String::new(), true),
             ("/long".to_owned(), String::new(), false),
+        ]
+    );
+}
+
+/// A host port of `"0"` is any free port, as an empty one is (Moby's allocator takes 0 as "pick one"); Moby 29's
+/// Go client writes `"0"` for a port published without one, and Testcontainers' Ryuk was published on port 0.
+#[test]
+fn a_host_port_of_zero_is_any_free_port() {
+    let spec = spec_of(&json!({
+        "Image": IMAGE,
+        "ExposedPorts": { "8080/tcp": {} },
+        "HostConfig": { "PortBindings": {
+            "8080/tcp": [{ "HostIp": "", "HostPort": "0" }],
+            "53/udp": [{ "HostIp": "127.0.0.1", "HostPort": "0" }],
+            "9000/tcp": [{ "HostIp": "", "HostPort": "9001" }],
+        } },
+    }));
+    let mut ports: Vec<_> = spec
+        .request
+        .ports
+        .iter()
+        .map(|p| (p.container_port, p.host_port))
+        .collect();
+    ports.sort_by_key(|p| p.0);
+    assert_eq!(
+        ports,
+        [
+            (53, doze_runspec::HostPort::Any),
+            (8080, doze_runspec::HostPort::Any),
+            (9000, doze_runspec::HostPort::Fixed(9001)),
         ]
     );
 }

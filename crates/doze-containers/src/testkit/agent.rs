@@ -185,6 +185,10 @@ impl Agent for FakeAgent {
             Op::Exec {
                 container, stdio, ..
             } => {
+                if let Some(code) = state.exec_fails {
+                    let why = "exec: \"/bin/sh\": stat /bin/sh: no such file or directory";
+                    return Err(Fault::new(ErrorCode::NotFound, why).with_exit_code(code));
+                }
                 state.execs.insert(stdio.0, container);
                 Ok(Answer::Started { pid: 43 })
             }

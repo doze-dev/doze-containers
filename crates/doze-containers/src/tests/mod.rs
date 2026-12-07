@@ -7,6 +7,7 @@
     clippy::indexing_slicing
 )]
 
+mod archiveput;
 mod binds;
 mod build_login;
 mod doze;

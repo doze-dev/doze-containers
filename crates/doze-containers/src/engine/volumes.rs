@@ -212,11 +212,16 @@ impl<F: Fs> Engine<F> {
     }
 
     /// `volumes/prune`: removes the volumes no container mounts; `all` takes named ones too, as Docker's
-    /// `--all` does. Answers the names removed.
+    /// `--all` does, and `chosen` says, from their labels, which the client's filters take. Answers the names
+    /// removed.
     ///
     /// # Errors
     /// What removing one refuses.
-    pub fn volume_prune(self: &Arc<Self>, all: bool) -> Result<Vec<String>, Fault> {
+    pub fn volume_prune(
+        self: &Arc<Self>,
+        all: bool,
+        chosen: &dyn Fn(&std::collections::BTreeMap<String, String>) -> bool,
+    ) -> Result<Vec<String>, Fault> {
         let unused: Vec<String> = {
             let inner = self.lock();
             inner
@@ -224,7 +229,7 @@ impl<F: Fs> Engine<F> {
                 .volumes
                 .values()
                 .filter(|v| (all || v.anonymous) && users(&inner, &v.name).is_empty())
-                .filter(|v| !crate::build::kit::is_managed(&v.labels))
+                .filter(|v| !crate::build::kit::is_managed(&v.labels) && chosen(&v.labels))
                 .map(|v| v.name.clone())
                 .collect()
         };
