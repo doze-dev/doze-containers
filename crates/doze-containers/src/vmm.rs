@@ -180,6 +180,20 @@ impl Helper {
         Ok(disk)
     }
 
+    /// The last boot's lease (`uplink.json`, kept by `engine/net/uplink.rs`) as `ADDRESS/PREFIX,ROUTER`, for the
+    /// VM's interface to have before the Mac's DHCP server answers: without it a container started at once after
+    /// a boot had no way out for its first ~150 ms (the agent's `uplink/hint.rs`).
+    fn uplink_hint(&self) -> Option<String> {
+        let bytes = std::fs::read(self.config.state().join("uplink.json")).ok()?;
+        let info: doze_containers_proto::guest::UplinkInfo = serde_json::from_slice(&bytes).ok()?;
+        match (info.address?.to_string(), info.router?) {
+            (address, std::net::IpAddr::V4(router)) if !address.contains(':') => {
+                Some(format!("{address},{router}"))
+            }
+            _ => None,
+        }
+    }
+
     fn spawn(&self) -> Result<(), Fault> {
         for name in ["vmm.sock", "vsock.sock"] {
             let _ = std::fs::remove_file(self.path(name));
@@ -205,6 +219,8 @@ impl Helper {
             .arg(self.config.cpus.to_string());
         if !self.config.net {
             command.arg("--no-net");
+        } else if let Some(hint) = self.uplink_hint() {
+            command.arg("--uplink").arg(hint);
         }
         // Its own process group: a Ctrl-C at the daemon's terminal, or the daemon's exit, is not the VM's.
         command

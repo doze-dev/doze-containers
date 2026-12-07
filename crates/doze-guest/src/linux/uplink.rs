@@ -1,4 +1,5 @@
-//! The VM's own interface: brought up, given an address by DHCP, and kept (the lease is renewed).
+//! The VM's own interface: brought up, given the last boot's address at once when the engine names it
+//! (`uplink/hint.rs`), given an address by DHCP, and kept (the lease is renewed).
 //!
 //! This runs on a thread of its own from the first moment of the boot and holds nothing else up: the agent is
 //! ready for the engine whether or not the lease has arrived. What the lease says (address, router,
@@ -32,6 +33,8 @@ use crate::linux::nl::Rtnl;
 use crate::netlink::replies::Link;
 use crate::netlink::rtnl::{self, Change};
 use crate::sys;
+
+mod hint;
 
 /// What is known of the VM's own interface.
 #[derive(Debug, Clone, Default)]
@@ -169,6 +172,8 @@ fn apply(rtnl: &mut Rtnl, link: &Link, lease: &Lease, before: Option<&Lease>) ->
     }
     if let Some(old) = before {
         let _ = rtnl.call(|seq| rtnl::del_address(seq, link.index, old.address.into(), old.prefix));
+        // The old default route may outlive its address (it names no source): taken away, so the new one is made.
+        let _ = rtnl.call(|seq| rtnl::del_default_route(seq, false));
     }
     rtnl.call(|seq| rtnl::new_address(seq, link.index, lease.address.into(), lease.prefix))?;
     if let Some(mtu) = lease.mtu {
@@ -187,6 +192,33 @@ fn apply(rtnl: &mut Rtnl, link: &Link, lease: &Lease, before: Option<&Lease>) ->
         rtnl.call(|seq| rtnl::new_route(seq, None, router.into(), link.index))?;
     }
     Ok(())
+}
+
+/// The last boot's lease, from the kernel's command line, put on the interface now (`uplink/hint.rs`): what is
+/// on the interface, or none.
+fn hinted(rtnl: &mut Rtnl, link: &Link) -> Option<Lease> {
+    let line = std::fs::read_to_string("/proc/cmdline").ok()?;
+    let lease = hint::from_cmdline(&line)?;
+    hint::probe_fast(&link.name, true);
+    match apply(rtnl, link, &lease, None) {
+        Ok(()) => {
+            log(&format!(
+                "{}: {}/{} router {:?} from the last boot, until DHCP answers",
+                link.name, lease.address, lease.prefix, lease.router
+            ));
+            Some(lease)
+        }
+        Err(why) => {
+            log(&format!(
+                "{}: the last boot's lease could not be put on: {why}",
+                link.name
+            ));
+            hint::probe_fast(&link.name, false);
+            let _ = rtnl
+                .call(|seq| rtnl::del_address(seq, link.index, lease.address.into(), lease.prefix));
+            None
+        }
+    }
 }
 
 fn first_ethernet(rtnl: &mut Rtnl) -> io::Result<Option<Link>> {
@@ -224,10 +256,14 @@ fn run(shared: &Shared) -> io::Result<()> {
         )
     })?;
     let socket = open_socket(&link.name)?;
-    let mut held: Option<Lease> = None;
+    let mut held = hinted(&mut rtnl, &link);
+    let mut fast = held.is_some();
     loop {
         let lease = acquire(&socket, mac)?;
         apply(&mut rtnl, &link, &lease, held.as_ref())?;
+        if std::mem::take(&mut fast) {
+            hint::probe_fast(&link.name, false);
+        }
         {
             let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
             if state.took.is_none() {

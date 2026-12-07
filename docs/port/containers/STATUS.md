@@ -2,7 +2,7 @@
 
 What is built, and how each piece was checked. The design is in [PLAN.md](PLAN.md); the experiments are in the other files of
 this folder; the design as it is now is in `crates/doze-containers/ARCHITECTURE.md`, the major choices in
-[decisions/](decisions/README.md). Last updated 2026-12-08 (`docker cp` and Compose `watch` with their real clients, below).
+[decisions/](decisions/README.md). Last updated 2026-12-08 (`docker cp`, Compose `watch`, and the first container after a wake, below).
 
 ## Rule for this period
 
@@ -176,6 +176,29 @@ Not matched:
   reason for both.
 - **The Mac's search domains are not applied:** a container's `resolv.conf` decides its search list.
 - **The helper's line moved:** 216,200 → 246,200 B (`WEIGHT.md`).
+
+## The first container after a wake reaches the internet (8 Dec)
+
+`apk update` in the first container after a VM boot failed for both of Alpine's repositories on 6 of 6 boots
+("Permission denied"); the second container worked. The container's process ran 0.10 s after the boot, and the
+VM's own interface got its address and route from the Mac's DHCP server only at 0.23 to 0.33 s, so its first
+connection out failed at once. The VM also got a new IP address every boot (a new random Ethernet address).
+Decision 0018 has the measurements and the choice.
+
+- **Built:** the VM keeps one Ethernet address per data disk (`DATA/vm/mac`), so the Mac gives it the same IP
+  address boot after boot; the engine names the last lease to the next boot (`doze-vmm --uplink`, the kernel's
+  `doze.uplink=`), and the agent puts it on the interface from its first moment, asking for the router every 20 ms
+  until the Mac answers. A packet sent before then waits in the VM's kernel instead of failing.
+- **Checked** with `spikes/e0-containers/engine/first-out.sh` (`--warm-secs 5`, the first container of each boot
+  runs `apk update`, then a timed cold start after the next sleep): **148 of 154 first containers over five runs**
+  (0 of 6 before), and `docker run --rm alpine true` from a VM asleep at a median of 213 to 217 ms (208 before).
+  Holding a container's process in the engine until the lease came also worked (25 of 25) but cost 174 ms on every
+  cold start (382 ms, behind Kiri's 291): not taken.
+- **Left:** 6 of 154 boots had one repository of the two answer "temporary error (try again later)" after 7 to 8 s
+  while the other fetched; the cause is not found. The same hour, `apk update` in containers of a VM kept awake: 91 of 100,
+  9 stalled until a 60 s bound: the downloads stall now and then whether or not the VM just woke (to chase). When the Mac gives the VM a different address than
+  the last (not seen with the kept Ethernet address), connections begun in the first ~0.2 s are cut when the lease
+  replaces the hint; a new Ethernet address is never hinted.
 
 ## Decisions taken while building (say if any should change)
 

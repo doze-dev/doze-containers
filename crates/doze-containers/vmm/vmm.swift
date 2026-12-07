@@ -70,7 +70,7 @@ do {
 }
 guard let run = options["--run"], let kernel = options["--kernel"], let initrd = options["--initrd"],
       let data = options["--data"], let layers = options["--layers"] else {
-    FileHandle.standardError.write("usage: doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--cpus N] [--no-net]\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--cpus N] [--no-net] [--uplink ADDRESS/PREFIX,ROUTER]\n".data(using: .utf8)!)
     exit(64)
 }
 let sockets = ["vmm.sock", "vsock.sock"].map { run + "/" + $0 }
@@ -94,7 +94,26 @@ loader.initialRamdiskURL = URL(fileURLWithPath: initrd)
 let cmdlineExtra = ProcessInfo.processInfo.environment["DOZE_VMM_CMDLINE_EXTRA"].map { " " + $0 } ?? ""
 // swiotlb=noforce: the VM's virtio devices address all of memory, so the kernel's bounce buffer is never used and
 // need not be set up (kernel booted to agent ready 186 -> 175 ms median of 10, cold run 304 -> 271 ms, load ~3).
-loader.commandLine = "console=hvc0 rdinit=/init quiet swiotlb=noforce" + cmdlineExtra
+// One Ethernet address for this data disk's VM, boot after boot (kept beside the disk): the Mac's DHCP server then
+// gives the same IP address every time (a new random Ethernet address each boot got a new IP address each boot).
+let macPath = (data as NSString).deletingLastPathComponent + "/mac"
+var vmMAC = VZMACAddress.randomLocallyAdministered()
+var macIsNew = true
+if let kept = try? String(contentsOfFile: macPath, encoding: .utf8),
+   let mac = VZMACAddress(string: kept.trimmingCharacters(in: .whitespacesAndNewlines)) {
+    vmMAC = mac
+    macIsNew = false
+} else if !flags.contains("--no-net") {
+    try? vmMAC.string.write(toFile: macPath, atomically: true, encoding: .utf8)
+}
+// --uplink ADDRESS/PREFIX,ROUTER: the last boot's lease, put on the VM's interface before DHCP answers (the agent's
+// uplink/hint.rs). Only digits, dots, a slash and a comma are passed on, and nothing with a new Ethernet address:
+// the lease named was another address's, and a hint DHCP then replaces cuts the connections made under it.
+var uplinkHint = ""
+if !macIsNew, let h = options["--uplink"], h.count <= 40, h.allSatisfy({ "0123456789./,".contains($0) }) {
+    uplinkHint = " doze.uplink=" + h
+}
+loader.commandLine = "console=hvc0 rdinit=/init quiet swiotlb=noforce" + uplinkHint + cmdlineExtra
 cfg.bootLoader = loader
 let consoleLog = open(run + "/console.log", O_CREAT | O_WRONLY | O_TRUNC, 0o600)
 let console = VZVirtioConsoleDeviceSerialPortConfiguration()
@@ -108,6 +127,7 @@ cfg.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration(
 if !flags.contains("--no-net") {
     let network = VZVirtioNetworkDeviceConfiguration()
     network.attachment = VZNATNetworkDeviceAttachment()
+    network.macAddress = vmMAC
     cfg.networkDevices = [network]
 }
 let share = VZVirtioFileSystemDeviceConfiguration(tag: "doze-layers")
