@@ -115,17 +115,19 @@ impl<T: Tap> Relay<'_, T> {
                     pairs.tapped_up.insert(up);
                 }
             }
-            Err(_) => self.down.reset(stream, Reason::REFUSED_STREAM),
+            Err(_) => match self.failure() {
+                Some(why) => return self.unavailable_once(stream, &why),
+                None => self.down.reset(stream, Reason::REFUSED_STREAM),
+            },
+        }
+        // The server failed while this call was being opened: `fail` may have looked before it was there.
+        if let Some(why) = self.failure() {
+            self.unavailable_once(stream, &why);
         }
     }
 
     fn client_did(&self, event: Event) {
-        let failed = self
-            .failed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(why) = failed {
+        if let Some(why) = self.failure() {
             return self.refuse(event, &why);
         }
         match event {

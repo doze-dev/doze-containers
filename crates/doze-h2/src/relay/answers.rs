@@ -63,26 +63,38 @@ impl<T: Tap> Relay<'_, T> {
     /// The server could not be had: every call open is answered UNAVAILABLE with why, and so is every call the
     /// client opens from now on.
     pub(super) fn fail(&self, why: String) {
+        // Said first: a call the client opens while the open ones are answered then answers itself (`opened`).
+        *self.failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(why.clone());
         let open: Vec<u32> = self.pairs().up.keys().copied().collect();
         for down in open {
-            self.down.send_headers(down, &unavailable(&why), true);
-            self.pairs().forget(down);
-            self.tap.ended(down);
+            self.unavailable_once(down, &why);
         }
-        *self.failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
         self.up.close();
+    }
+
+    /// Answers one client call UNAVAILABLE, once, and forgets it.
+    pub(super) fn unavailable_once(&self, stream: u32, why: &str) {
+        let first = self.pairs().refused.insert(stream);
+        if first {
+            self.down.send_headers(stream, &unavailable(why), true);
+            self.pairs().forget(stream);
+            self.tap.ended(stream);
+        }
+    }
+
+    /// Why the server could not be had, once that is known.
+    pub(super) fn failure(&self) -> Option<String> {
+        self.failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// A client's event after the server could not be had.
     pub(super) fn refuse(&self, event: Event, why: &str) {
         match event {
-            Event::Headers { stream, .. } => {
-                // Once per stream: a client may send trailers after its request.
-                let first = self.pairs().refused.insert(stream);
-                if first {
-                    self.down.send_headers(stream, &unavailable(why), true);
-                }
-            }
+            // Once per stream: a client may send trailers after its request.
+            Event::Headers { stream, .. } => self.unavailable_once(stream, why),
             Event::Data { stream, data, .. } => self.down.release(stream, data.len()),
             Event::Reset { .. } | Event::GoAway { .. } => {}
         }
