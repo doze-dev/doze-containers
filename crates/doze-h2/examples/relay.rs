@@ -8,10 +8,6 @@
 //! `docker buildx create --driver remote unix://LISTEN.sock` then speak through this crate both ways: it is
 //! grpc-go's server to them and grpc-go's client to buildkitd. `spikes/e0-containers/buildkit/h2-peers.sh`
 //! runs it.
-#![allow(unreachable_pub)]
-
-mod pair;
-
 #[cfg(unix)]
 fn main() -> std::io::Result<()> {
     use std::net::Shutdown;
@@ -37,11 +33,15 @@ fn main() -> std::io::Result<()> {
                     client.try_clone()?,
                     server.try_clone()?,
                 );
-                Ok(pair::relay(
+                let (shut_client, shut_server) = (
+                    move || drop(c2.shutdown(Shutdown::Both)),
+                    move || drop(s2.shutdown(Shutdown::Both)),
+                );
+                Ok(doze_h2::relay::relay(
                     (client, cw),
                     (server, sw),
-                    || drop(c2.shutdown(Shutdown::Both)),
-                    || drop(s2.shutdown(Shutdown::Both)),
+                    (&shut_client, &shut_server),
+                    &doze_h2::relay::Bytes,
                 ))
             };
             match run() {
