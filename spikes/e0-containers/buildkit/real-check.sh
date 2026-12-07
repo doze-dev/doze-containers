@@ -6,8 +6,8 @@
 #
 # Start the engine for it with a short builder idle time and warm window, so that the sleep checks end soon:
 #   doze-containersd ... --builder-idle-secs 20 --warm-secs 30      (macOS: the VM then sleeps)
-# BUILDER_IDLE (20) and VM_SLEEP_WAIT (120) are how long the script waits for each; AMD64=1 adds an amd64 build. On a Linux host there is no VM:
-# "after the sleep" is after the builder stopped. Needs curl, and network for Docker Hub (alpine, busybox).
+# BUILDER_IDLE (20) and VM_SLEEP_WAIT (120) are how long the script waits for each; AMD64=0 leaves out the amd64
+# build. On a Linux host there is no VM: "after the sleep" is after the builder stopped. Needs curl, and network for Docker Hub (alpine, busybox).
 # It makes and removes a directory under $TMPDIR (never the home) and images named dzbk-check-*; it prunes the
 # engine's BuildKit cache (the throwaway engine's: never point it at an engine whose cache you want).
 set -u
@@ -103,14 +103,17 @@ printf 'services:\n  app:\n    build: .\n    image: dzbk-check-compose\n' > "$W/
 out=$( (cd "$W/compose" && bounded 600 docker compose build 2>&1) )
 is "docker compose build" "built by compose" "$(docker run --rm dzbk-check-compose 2>&1 || printf %s "$out" | tail -3)"
 
-# 9. An amd64 image built on an arm64 machine: AMD64=1 only. Not working yet (7 Dec 2026): in the macOS VM BuildKit
-# does not take the VM's Rosetta (its handler's interpreter is not in the builder's mounts), falls back to its own
-# QEMU, and every RUN exits 255. A follow-up.
-if [ "${AMD64:-0}" = 1 ]; then
-  printf 'FROM alpine:3.20\nRUN uname -m > /arch\nCMD ["cat", "/arch"]\n' > "$W/base/Dockerfile.amd64"
-  out=$(build --platform linux/amd64 -t dzbk-check-amd64 -f "$W/base/Dockerfile.amd64" "$W/base")
-  got=$(docker run --rm --platform linux/amd64 dzbk-check-amd64 2>&1)
-  is "an amd64 build on arm64 (RUN ran as x86_64)" "x86_64" "${got:-$(printf %s "$out" | tail -3)}"
+# 9. An amd64 image built on an arm64 machine (AMD64=0 leaves it out): in the macOS VM its RUN steps run through
+# Rosetta, on a Linux host through BuildKit's QEMU; the image is kept and runs.
+arm=$(uname -m); if [ "${AMD64:-1}" = 1 ] && { [ "$arm" = arm64 ] || [ "$arm" = aarch64 ]; }; then
+  printf 'FROM alpine:3.20\nRUN apk add --no-cache file >/dev/null && echo "ran as $(uname -m)"\n' > "$W/base/Dockerfile.amd64"
+  out=$(build --no-cache --platform linux/amd64 -t dzbk-check-amd64 -f "$W/base/Dockerfile.amd64" "$W/base")
+  case "$out" in *"ran as x86_64"*) ok "an amd64 build on arm64: its RUN ran as x86_64" ;; *) no "an amd64 build's RUN ran as x86_64" "$out" ;; esac
+  is "the image kept is amd64" "amd64" "$(docker image inspect -f '{{.Architecture}}' dzbk-check-amd64 2>&1)"
+  # Running it needs x86-64 translation on the machine: Rosetta in the VM; on a Linux host, QEMU's binfmt if installed.
+  if [ "$(uname -s)" = Darwin ]; then
+    is "the amd64 image runs (Rosetta)" "x86_64" "$(docker run --rm --platform linux/amd64 dzbk-check-amd64 uname -m 2>&1)"
+  fi
 fi
 
 # 10. /build/prune (docker system prune, a CLI without buildx) wakes the builder and frees the real figure.

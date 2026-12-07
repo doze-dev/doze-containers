@@ -147,20 +147,19 @@ Built in #33 (the relay, the builder, the import) and #34 (FROM a local image, `
 
 | Checked | How |
 |---|---|
-| The stock docker CLI, buildx and Compose against a real engine, re-runnable | `spikes/e0-containers/buildkit/real-check.sh`: **17 of 17 on a Linux host** (Lima, Ubuntu 24.04 arm64, docker 29.1.3 + buildx 0.30.1, the rootless builder) and **18 of 18 on this Mac** (docker 29.7.1 + buildx 0.39.1, the VM sleeping between builds). It covers a multi-stage build with a cache mount, a secret and a heredoc; the cache hit after the VM slept; FROM an image built here; a plain build against `--pull`; Compose `build`; the builder hidden and its removal refused; `df` without waking; and `/build/prune` freeing the real figure |
+| The stock docker CLI, buildx and Compose against a real engine, re-runnable | `spikes/e0-containers/buildkit/real-check.sh`: **19 of 19 on a Linux host** (Lima, Ubuntu 24.04 arm64, docker 29.1.3 + buildx 0.30.1, the rootless builder) and **21 of 21 on this Mac** (docker 29.7.1 + buildx 0.39.1, the VM sleeping between builds). It covers a multi-stage build with a cache mount, a secret and a heredoc; the cache hit after the VM slept; FROM an image built here; a plain build against `--pull`; Compose `build`; the builder hidden and its removal refused; `df` without waking; `/build/prune` freeing the real figure; and an amd64 build on arm64 (its RUN as x86_64: Rosetta in the VM, BuildKit's QEMU on a Linux host; kept as amd64; run through Rosetta on the Mac) |
 | The relay's pieces | Tests of the Solve rewrite and its answer, the progress step and renaming, the builder's config and commands, the pinned digests; `doze-h2`'s tap, slow answers and UNAVAILABLE on real sockets, `fuzz_grpc`; the agent's `engine-ports` rules and the answer to an unknown op |
 | A builder that cannot be had | The CLI says why: `Unavailable: Doze Containers could not start its builder for docker build: …`. buildx does not fall back to its own |
 
 Not done, not checked:
-- **amd64 builds on arm64.** In the VM, BuildKit does not take the VM's Rosetta and falls back to its own QEMU,
-  and every RUN exits 255 (`AMD64=1` runs the check).
 - **A second DNS fault at a wake.** A question about 0.2 s after boot can go unanswered for 2.5 to 5 s: 2 builds in
   15 right after a sleep failed on it with #32 in.
 - **An engine whose data was wiped leaves its bridges on a Linux host**, and the next engine reuses their subnet,
   so containers on that network get no way out. It was found by deleting a test engine's data; the stale bridge
   had to be removed by hand.
 - **RUN steps on a Linux host get public DNS servers**, and their network is BuildKit's host network.
-- **A `--platform` build FROM a local image of another platform** fails.
+- **A `--platform` build FROM an image built here** gets the image built here, whatever its platform (as the
+  classic builder). FROM a pulled image it gets the platform asked for.
 - **The weight:** see decision 0016. Both lines hold, and 108 KB is left on macOS.
 
 ## Decisions taken while building (say if any should change)

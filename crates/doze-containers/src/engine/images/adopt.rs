@@ -49,12 +49,27 @@ impl<F: Fs> Engine<F> {
             match Manifest::parse(&read(top)?, None).map_err(registry)? {
                 Manifest::Image(manifest) => (top.clone(), manifest),
                 Manifest::Index(index) => {
-                    let chosen = index.select(&Platform::host_linux()).ok_or_else(|| {
-                        fault(
-                            ErrorCode::Registry,
-                            "no image for this platform in the index",
-                        )
-                    })?;
+                    // An index with one image (a build for another platform, `--platform linux/amd64` on
+                    // arm64, and its attestations) is that image: it runs here through Rosetta or QEMU.
+                    let images: Vec<_> = index
+                        .manifests
+                        .iter()
+                        .filter(|d| !d.is_attestation() && d.platform.is_some())
+                        .collect();
+                    let only = || {
+                        (images.len() == 1)
+                            .then(|| images.first().copied())
+                            .flatten()
+                    };
+                    let chosen = index
+                        .select(&Platform::host_linux())
+                        .or_else(only)
+                        .ok_or_else(|| {
+                            fault(
+                                ErrorCode::Registry,
+                                "no image for this platform in the index",
+                            )
+                        })?;
                     match Manifest::parse(&read(&chosen.digest)?, None).map_err(registry)? {
                         Manifest::Image(manifest) => (chosen.digest.clone(), manifest),
                         Manifest::Index(_) => {
