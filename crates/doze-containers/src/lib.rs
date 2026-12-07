@@ -29,6 +29,8 @@ pub mod hostagent;
 pub mod launchd;
 pub mod logs;
 #[cfg(unix)]
+pub mod readable;
+#[cfg(unix)]
 pub mod registry;
 #[cfg(unix)]
 pub mod serve;

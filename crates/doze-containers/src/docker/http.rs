@@ -21,9 +21,25 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
+/// What a connection is read from and written to. [`Stream::await_readable`] is called before each read that
+/// may block: a Unix socket waits there in `poll` ([`crate::readable`]: on macOS a blocking read can sleep through
+/// the client's half-close); anything else has nothing to do.
+pub trait Stream: Read + Write {
+    /// Waits until there is something to read, or the end.
+    fn await_readable(&self) {}
+}
+
+impl Stream for UnixStream {
+    fn await_readable(&self) {
+        crate::readable::before_read(self);
+    }
+}
+
+impl Stream for std::net::TcpStream {}
+
 /// One client connection.
 #[derive(Debug)]
-pub struct Conn<S: Read + Write = UnixStream> {
+pub struct Conn<S: Stream = UnixStream> {
     stream: S,
     /// Bytes read from the client and not yet used: the start of the next request, when requests are pipelined.
     pending: Vec<u8>,
@@ -60,7 +76,7 @@ fn head_bytes(status: u16, headers: &[(&str, String)]) -> Vec<u8> {
     text.into_bytes()
 }
 
-impl<S: Read + Write> Conn<S> {
+impl<S: Stream> Conn<S> {
     /// A connection, with any bytes already read from it.
     pub fn new(stream: S, first: Vec<u8>) -> Self {
         Self {
@@ -73,6 +89,7 @@ impl<S: Read + Write> Conn<S> {
         // Straight into what is held, 64 KiB at most (a body streamed through comes in fewer, larger reads).
         let had = self.pending.len();
         self.pending.resize(had + 64 * 1024, 0);
+        self.stream.await_readable();
         let read = self
             .stream
             .read(self.pending.get_mut(had..).unwrap_or_default());
@@ -260,14 +277,14 @@ impl<S: Read + Write> Conn<S> {
 
 /// A request's body, read as it arrives.
 #[derive(Debug)]
-pub struct BodyStream<'a, S: Read + Write> {
+pub struct BodyStream<'a, S: Stream> {
     conn: &'a mut Conn<S>,
     framing: Body,
     ready: Vec<u8>,
     at: usize,
 }
 
-impl<S: Read + Write> BodyStream<'_, S> {
+impl<S: Stream> BodyStream<'_, S> {
     /// Reads and throws away what is left of the body, up to `most` bytes; says whether the body ended (the
     /// connection can then take another request).
     pub fn drain(&mut self, most: u64) -> bool {
@@ -277,7 +294,7 @@ impl<S: Read + Write> BodyStream<'_, S> {
     }
 }
 
-impl<S: Read + Write> Read for BodyStream<'_, S> {
+impl<S: Stream> Read for BodyStream<'_, S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         while self.at >= self.ready.len() {
             if self.framing.done() {

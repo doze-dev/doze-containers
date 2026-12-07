@@ -236,7 +236,8 @@ impl Duplex for Framed {
     fn unix(&self) -> Option<UnixStream> {
         let (ours, theirs) = UnixStream::pair().ok()?;
         let (mut from_guest, mut to_guest) = (self.split().ok()?, self.split().ok()?);
-        let (mut down, mut up) = (ours.try_clone().ok()?, ours);
+        // The far end's user may end its side with a half-close: the read of it waits in `poll` (`readable`).
+        let (mut down, mut up) = (ours.try_clone().ok()?, crate::readable::Waited(ours));
         std::thread::Builder::new()
             .name("framed-down".into())
             .stack_size(128 * 1024)
