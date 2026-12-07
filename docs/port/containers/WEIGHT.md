@@ -29,3 +29,13 @@ about 65 KB (+1.1%, measured on aarch64 Linux) and no package: push shares the p
 
 Measured 7,386,480 B by CI's `weight-containers` with the same private-registry work (480 B over), for the same
 reasons as the macOS line above; 77 packages against a line of 80, unchanged. New line: the measured size plus 5%.
+
+### 2026-12-07: `doze-vmm` 216,200 → 246,200 B
+
+Measured 224,944 B (from 197,472 B) with the VM's DNS answered by the Mac (decision 0017): a vsock listener, the
+question parser and the answers it makes, and the calls into libresolv's `dns_query` (`dns.swift`,
+`dnsquestion.swift`; the helper now links `libresolv`). The first container after a wake waited 2.5 s for its
+first name, because the Mac's DNS proxy behind the VM's NAT answers nothing for about 2.3 s after each boot; the
+helper is the one place on the Mac that lives as long as the VM and can call the system's resolver (the daemon may
+exit while containers run, and the engine's Rust forbids the `unsafe` a C call needs). New line: the measured size
+plus 5%, plus 10,000 B.

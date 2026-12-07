@@ -313,6 +313,32 @@ pub(crate) fn vsock_bind(socket: BorrowedFd<'_>, port: u32) -> io::Result<()> {
     }
 }
 
+/// Connects a socket made with `AF_VSOCK` to `port` of the host (`VMADDR_CID_HOST`): a connection the VM opens to
+/// its helper on the Mac (the DNS of `linux/net/hostdns.rs`).
+///
+/// # Errors
+/// The kernel's refusal: no vsock transport, or nothing listens on the port.
+#[allow(unsafe_code)]
+pub(crate) fn vsock_connect_host(socket: BorrowedFd<'_>, port: u32) -> io::Result<()> {
+    // SAFETY: an all-zero sockaddr_vm is a valid value of the type (integers and padding only).
+    let mut address: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
+    address.svm_family =
+        libc::sa_family_t::try_from(libc::AF_VSOCK).map_err(|_| io::ErrorKind::InvalidInput)?;
+    address.svm_port = port;
+    address.svm_cid = libc::VMADDR_CID_HOST;
+    let length = libc::socklen_t::try_from(size_of::<libc::sockaddr_vm>())
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: connect reads `length` bytes from the pointer, which is to a live, initialised sockaddr_vm of exactly
+    // that size; the descriptor is open (borrowed for the call).
+    let connected =
+        unsafe { libc::connect(socket.as_raw_fd(), (&raw const address).cast(), length) };
+    if connected == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// Puts `SIGPIPE` back to its default (to end the process). Rust's runtime ignores it in the agent, an ignored
 /// signal stays ignored across `execve`, and a container's program must start as it would under any shell.
 #[allow(unsafe_code)]

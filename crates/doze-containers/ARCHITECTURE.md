@@ -397,6 +397,22 @@ default bridge, user networks, `host`, `none` and `container:<id>` are built. `h
 `host-gateway` are the VM's router (the Mac) on macOS and the default bridge's gateway on a Linux host. Linux host
 networks are `dzc0` and `dz-<id>` on 10.208.0.0/12 and 10.224.0.0/12, off Docker's and Podman's ranges.
 
+### Names in the VM: answered by the Mac (decision 0017)
+
+The VM's resolver, the Mac's DNS proxy behind Virtualization.framework's NAT, answers nothing for about 2.3 s after
+each boot. So in the VM, a question for the VM's resolvers goes to the helper instead:
+
+- The agent's DNS server (127.0.0.11; on the default bridge too, which catches what the container sends to port 53 of
+  the resolvers its `resolv.conf` names) sends it over vsock port 10243.
+- The helper asks the Mac's resolver (libresolv's `dns_query`: split DNS, a VPN's domains, `/etc/resolver`) and
+  sends back the whole answer.
+- The engine leaves a DNS view's `upstream` empty in the VM for "the VM's resolvers"; `--dns` servers are asked
+  over the network as named.
+- A question the Mac has not answered in 4 s gets SERVFAIL.
+- Code: agent `linux/net/hostdns.rs`, helper `vmm/dns.swift` and `vmm/dnsquestion.swift` (its parser, fuzzed by
+  `fuzz/fuzz_targets/fuzz_host_dns.swift`).
+- Checked by `spikes/e0-containers/engine/dns-wake.sh`.
+
 ### Published ports on macOS
 
 The daemon listens on the Mac for each binding. Each connection takes one of two roads (`engine/ports.rs`; the NAT

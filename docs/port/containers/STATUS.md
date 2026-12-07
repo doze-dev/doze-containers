@@ -152,15 +152,30 @@ Built in #33 (the relay, the builder, the import) and #34 (FROM a local image, `
 | A builder that cannot be had | The CLI says why: `Unavailable: Doze Containers could not start its builder for docker build: …`. buildx does not fall back to its own |
 
 Not done, not checked:
-- **A second DNS fault at a wake.** A question about 0.2 s after boot can go unanswered for 2.5 to 5 s: 2 builds in
-  15 right after a sleep failed on it with #32 in.
-- **An engine whose data was wiped leaves its bridges on a Linux host**, and the next engine reuses their subnet,
-  so containers on that network get no way out. It was found by deleting a test engine's data; the stale bridge
-  had to be removed by hand.
+- **DNS at a wake:** the first lookup after a wake now answers at once (#39, below).
+- **Bridges a wiped engine left on a Linux host:** removed when an agent starts (#38).
 - **RUN steps on a Linux host get public DNS servers**, and their network is BuildKit's host network.
 - **A `--platform` build FROM an image built here** gets the image built here, whatever its platform (as the
   classic builder). FROM a pulled image it gets the platform asked for.
 - **The weight:** see decision 0016. Both lines hold, and 108 KB is left on macOS.
+
+## The VM's names: answered by the Mac (7 Dec)
+
+The first container after a wake waited 2.5 s for its first name. The Mac's DNS proxy behind the VM's NAT answers
+nothing for about 2.3 s after each boot (decision 0017 has the measurements). In the VM, names now go over vsock
+to the helper, which asks the Mac's resolver.
+
+| Checked | How |
+|---|---|
+| The first lookups after a wake | `spikes/e0-containers/engine/dns-wake.sh` on this Mac, each lookup timed against the VM's uptime, the first at 0.11 s. **25 of 25 wakes on the default bridge and 25 of 25 on a user network had no lookup slower than 0.5 s or without an answer.** Before: 9 of 9 on the default bridge waited 2.5 s for the first |
+| The Mac's resolver configuration | From a container: `postgres.market.doze` (the owner's running stack, through `/etc/resolver/doze`, read-only) resolves; MX records come back whole |
+| The helper's parser of guest bytes | `fuzz_host_dns` (Swift, a fuzzer of our own: Xcode's Swift has no libFuzzer): 200,000,000 runs, no failure |
+
+Not matched:
+- **No name and no records both come back as no records:** NOERROR, never NXDOMAIN. libresolv and dnssd give one
+  reason for both.
+- **The Mac's search domains are not applied:** a container's `resolv.conf` decides its search list.
+- **The helper's line moved:** 216,200 → 246,200 B (`WEIGHT.md`).
 
 ## Decisions taken while building (say if any should change)
 
