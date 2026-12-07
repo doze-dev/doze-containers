@@ -224,6 +224,7 @@ impl<F: Fs> Engine<F> {
                 .volumes
                 .values()
                 .filter(|v| (all || v.anonymous) && users(&inner, &v.name).is_empty())
+                .filter(|v| !crate::build::kit::is_managed(&v.labels))
                 .map(|v| v.name.clone())
                 .collect()
         };

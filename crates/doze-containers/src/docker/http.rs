@@ -269,6 +269,21 @@ impl<S: Stream> Conn<S> {
         Ok((self.stream, self.pending))
     }
 
+    /// Hands the connection over after `101 Switching Protocols` to `protocol` (BuildKit's `h2c`). Returns the stream
+    /// and any bytes the client had already sent.
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn switch(mut self, protocol: &str) -> io::Result<(S, Vec<u8>)> {
+        let headers = [
+            ("Connection", "Upgrade".to_owned()),
+            ("Upgrade", protocol.to_owned()),
+        ];
+        self.stream.write_all(&head_bytes(101, &headers))?;
+        self.stream.flush()?;
+        Ok((self.stream, self.pending))
+    }
+
     /// The connection underneath.
     pub fn stream(&self) -> &S {
         &self.stream

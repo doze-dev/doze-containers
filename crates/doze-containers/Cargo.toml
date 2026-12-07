@@ -29,6 +29,7 @@ doze-containers-policy = { path = "../doze-containers-policy" }
 doze-dockerapi = { path = "../doze-dockerapi" }
 # The registry the daemon serves on loopback, over the engine's own blob store.
 doze-oci-registry = { path = "../doze-oci-registry" }
+doze-h2 = { path = "../doze-h2" }
 doze-fs = { workspace = true }
 # The data disk is formatted by our own formatter the first time: no mke2fs anywhere.
 doze-ext4 = { path = "../doze-ext4" }

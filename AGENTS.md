@@ -29,7 +29,7 @@ engine has a release of its own (below).
 | `crates/doze-dockerapi` | the Docker Engine API's wire contract, no server |
 | `crates/doze-oci-registry` | an OCI Distribution registry over the engine's blob store |
 | `crates/doze-ext4` | the ext4 formatter for data disks (`examples/mkdisk`) |
-| `crates/doze-h2` | HTTP/2 frames, HPACK and one connection's state, blocking and by hand, for the relay of BuildKit's gRPC (no other crate here uses it yet); `fuzz/` its fuzz targets |
+| `crates/doze-h2` | HTTP/2 frames, HPACK and one connection's state, blocking and by hand, for the engine's relay of BuildKit's gRPC (`doze-containers/src/build/kit`), with the relay itself and gRPC messages read field by field; `fuzz/` its fuzz targets |
 | `crates/doze-containers-policy` | the sleep and wake state machines |
 | `crates/doze-compose` | the Compose file reader (no other crate here uses it yet) |
 | `xtask` | `gates`, `lint-size`, `fuzz-check`, `weight`, `containers-assets` (kernel, initramfs, helper, daemon) and the size lines |

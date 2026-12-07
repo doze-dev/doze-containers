@@ -130,6 +130,7 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
         }
     }
     config.share_roots = share_roots(args)?;
+    config.builder = builder(args, config.builder.clone())?;
     // The log's folder is the engine's own, like its data and run directories: never bound into a container.
     config.own_dirs = log_file(args)
         .and_then(|log| log.parent().map(Path::to_path_buf))
@@ -205,4 +206,35 @@ pub(super) fn log_bytes(args: &[String]) -> Result<u64, String> {
         v.parse::<u64>()
             .map_err(|_| "--log-bytes takes a number".to_owned())
     })
+}
+
+/// The builder of BuildKit builds: `--builder-image REF` (a company mirror of the pinned `moby/buildkit`),
+/// `--builder-idle-secs N` (how long it runs after the last build), `--builder-cache-mb N` (what BuildKit keeps
+/// of its cache).
+fn builder(
+    args: &[String],
+    base: doze_containers::build::kit::Settings,
+) -> Result<doze_containers::build::kit::Settings, String> {
+    let mut settings = base;
+    if let Some(image) = option(args, "--builder-image") {
+        image
+            .parse::<doze_oci::Reference>()
+            .map_err(|_| format!("--builder-image: {image:?} is not an image reference"))?;
+        settings.image = image;
+    }
+    let number = |flag: &str| {
+        option(args, flag)
+            .map(|v| {
+                v.parse::<u64>()
+                    .map_err(|_| format!("{flag} takes a number"))
+            })
+            .transpose()
+    };
+    if let Some(secs) = number("--builder-idle-secs")? {
+        settings.idle = std::time::Duration::from_secs(secs);
+    }
+    if let Some(mb) = number("--builder-cache-mb")? {
+        settings.cache_keep_bytes = mb.saturating_mul(1_000_000);
+    }
+    Ok(settings)
 }

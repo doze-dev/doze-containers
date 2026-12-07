@@ -127,6 +127,8 @@ pub struct Engine<F: Fs> {
     pub(crate) pulling: Mutex<()>,
     /// FSEvents on the shared directories, told to the agent.
     pub(crate) watch: Mutex<watch::Watch>,
+    /// The builder BuildKit builds are relayed to (`build/kit`).
+    pub(crate) kit: crate::build::kit::Kit,
 }
 
 impl<F: Fs> std::fmt::Debug for Engine<F> {
@@ -214,6 +216,7 @@ impl<F: Fs> Engine<F> {
             stages: Mutex::new(Vec::new()),
             clock: clock::Clock::default(),
             watch: Mutex::new(watch::Watch::default()),
+            kit: crate::build::kit::Kit::default(),
             pulling: Mutex::new(()),
             config,
         });

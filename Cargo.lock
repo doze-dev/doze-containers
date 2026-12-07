@@ -211,6 +211,7 @@ dependencies = [
  "doze-ext4",
  "doze-fs",
  "doze-guest",
+ "doze-h2",
  "doze-oci",
  "doze-oci-registry",
  "doze-os",
