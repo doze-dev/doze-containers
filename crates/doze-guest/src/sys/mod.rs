@@ -407,3 +407,23 @@ pub(crate) fn fitrim(dir: BorrowedFd<'_>) -> io::Result<u64> {
         Err(io::Error::last_os_error())
     }
 }
+
+/// Grows the ext4 file system the descriptor is on to `blocks` blocks of its own size, while it is mounted
+/// (`EXT4_IOC_RESIZE_FS`, what `resize2fs` does online). The device must already be that large.
+///
+/// # Errors
+/// The kernel's refusal: not ext4, a size it cannot reach (beyond the device, or smaller), or no permission.
+#[allow(unsafe_code)]
+pub(crate) fn ext4_resize(dir: BorrowedFd<'_>, blocks: u64) -> io::Result<()> {
+    /// `_IOW('f', 16, __u64)` of `<linux/ext4.h>`.
+    const EXT4_IOC_RESIZE_FS: u32 = 0x4008_6610;
+    let count = blocks;
+    // SAFETY: EXT4_IOC_RESIZE_FS reads exactly one u64 through the pointer, which is to a live, initialised u64
+    // borrowed for the call; the descriptor is open (borrowed for the call).
+    let done = unsafe { libc::ioctl(dir.as_raw_fd(), EXT4_IOC_RESIZE_FS as _, &raw const count) };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}

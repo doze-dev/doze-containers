@@ -64,10 +64,25 @@ impl Gauge {
     /// How long until the next reading, after one that found `free_bytes`.
     #[must_use]
     pub fn next_look(self, disk_bytes: u64, free_bytes: u64) -> Duration {
+        self.next_look_above(disk_bytes, free_bytes, &[])
+    }
+
+    /// The same, for the first the level could reach going down of `also` (the marks where the disk is grown and
+    /// said to be nearly full, `crate::diskgrow`) and the full mark. A mark the level is under already is not
+    /// waited for.
+    #[must_use]
+    pub fn next_look_above(self, disk_bytes: u64, free_bytes: u64, also: &[u64]) -> Duration {
         if self.full {
             return Duration::from_secs(1);
         }
-        let away = free_bytes.saturating_sub(marks(disk_bytes).0);
+        let mark = also
+            .iter()
+            .copied()
+            .chain([marks(disk_bytes).0])
+            .filter(|m| *m <= free_bytes)
+            .max()
+            .unwrap_or(0);
+        let away = free_bytes.saturating_sub(mark);
         let millis = away.saturating_mul(1000) / FASTEST;
         Duration::from_millis(millis.clamp(250, 30_000))
     }
@@ -147,6 +162,30 @@ mod tests {
         full.read(disk, 0);
         assert_eq!(full.next_look(disk, 0), Duration::from_secs(1));
         assert_eq!(full.next_look(disk, 63 * MIB), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn it_looks_for_the_nearest_mark_above_full_and_not_for_one_already_passed() {
+        let gauge = Gauge::default();
+        let disk = 64 * GIB;
+        // 8 GiB over the grow mark: two seconds of the fastest writer, not fourteen.
+        assert_eq!(
+            gauge
+                .next_look_above(disk, 16 * GIB, &[8 * GIB, 2 * GIB])
+                .as_secs(),
+            2
+        );
+        // Under the grow mark already (a disk that cannot grow): the nearly-full mark is next.
+        assert_eq!(
+            gauge
+                .next_look_above(disk, 6 * GIB, &[8 * GIB, 2 * GIB])
+                .as_secs(),
+            1
+        );
+        assert_eq!(
+            gauge.next_look_above(disk, 60 * GIB, &[]),
+            gauge.next_look(disk, 60 * GIB)
+        );
     }
 
     proptest::proptest! {

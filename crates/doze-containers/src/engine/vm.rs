@@ -311,10 +311,15 @@ impl<F: Fs> Engine<F> {
                     crate::serve::connection(self, stream);
                 }
             }
+            AgentEvent::Guest(Event::Disk {
+                full,
+                disk_bytes,
+                disk_free_bytes,
+            }) => {
+                let mut inner = self.lock();
+                self.disk_level(&mut inner, full, disk_bytes, disk_free_bytes);
+            }
             AgentEvent::Gone => self.agent_gone(),
-            // Events of protocol additions this engine does nothing with yet (a container's connection to the
-            // engine's socket, the data disk's level): ignored, as the protocol's rules of change ask.
-            AgentEvent::Guest(_) => {}
         }
     }
 

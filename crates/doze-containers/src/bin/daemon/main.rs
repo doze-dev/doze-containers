@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! doze-containersd [--home DIR] [--data DIR] [--run DIR] [--assets DIR] [--log FILE|-] [--log-bytes N]
-//!                  [--memory MB] [--boot-memory MB] [--cpus N] [--warm-secs N] [--pull-workers N] [--stream-min-mb N] [--push-chunk-mb N]
+//!                  [--memory MB] [--boot-memory MB] [--cpus N] [--disk-max-gib N] [--warm-secs N] [--pull-workers N]
+//!                  [--stream-min-mb N] [--push-chunk-mb N]
 //!                  [--heartbeat-ms N]
 //!                  [--balloon-continuous] [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net]
 //!                  [--registry-port N] [--share-root DIR]... [--inherit | --launchd] [--socket-group NAME]

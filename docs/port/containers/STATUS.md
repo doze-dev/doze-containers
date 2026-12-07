@@ -238,7 +238,7 @@ Taken here, for the owner to confirm:
   this Mac `lsof` named the test process that held the port.
 - On the wire since `sdk-v0.3.0`: the kind, the subject, when it began, the facts, and the taking back
   (`cleared`); `EngineView.needs_you` is what stands, for a client that connects later (`tests/late.rs`).
-  Not said by the engine: disk nearly full, an image that runs translated (the storyboard's "worth doing" items
+  Not said by the engine: an image that runs translated (the storyboard's "worth doing" items
   are for the client to derive from `disk.usage` and `image.list`). Not checked: a holder owned by another user.
 - **`out-of-memory` (8 Dec)**: every exit the kernel caused for want of memory (the agent's `oom`, from the
   container's `memory.events`) is said with the limit it met and the fix: its own limit ("cache ran out of memory:
@@ -533,6 +533,26 @@ For comparison, a 24 GiB ceiling with no memory on demand: 563 MiB fresh.
   those pages (under its own memory pressure) and the 30 s balloon look returns them, or until the VM sleeps.
   Virtualization.framework frees no page the guest touched that macOS has not compressed (memory/REPORT.md).
 - Not checked: the Mac at memory pressure with this kernel; a ceiling past 27 GiB; an Intel Mac.
+
+## Resources on demand: the data disk (8 Dec)
+
+Decision 0021. Before each boot the daemon makes the disk's sparse file larger (twice what it holds, at least
+128 GiB, within the Mac's free space less a twentieth; `--disk-max-gib` caps it); while the VM runs the agent grows
+the ext4 inside it, mounted, when under an eighth is free (by half again, at least 8 GiB). Under a thirty-second
+free (only reached once it cannot grow) the engine raises `disk-nearly-full`, at the agent's full mark `disk-full`;
+room again takes both back. The disk watch was already there and is the only thing that looks (`statvfs`, at the
+pace the fastest writer could reach the next mark: once a second at most, every 15 to 30 s with room).
+
+Checked on this Mac (`DOZE_CONTAINERS_NEW_DISK_MB=2048`, the release kernel, this branch's agent):
+
+| Run | What happened |
+|---|---|
+| a 2 GiB disk, no cap | device made 128 GiB at the boot (`the data disk's device: 128 GiB, was 2 GiB`); a container wrote 1.7 GiB into a volume at 774 MB/s and `df` inside showed 9,855 MiB after: grown 2,048 → 10,240 MiB under it |
+| `--disk-max-gib 3` | grown 2,048 → 3,072 MiB; at 182 MiB free `The containers' disk is nearly full: 182 MiB free of 2.8 GiB, and it cannot grow until the engine wakes again` (facts `disk_bytes`, `free_bytes`, `mac_free_bytes`); at 0 free `The containers' disk is full`; the files removed, both taken back |
+
+Not checked: a grow past 16 TiB (needs `meta_bg` the kernel turns on itself, and 64-bit block numbers, which the
+disk has); the Mac's own disk filling under a disk that grew into it (the device is set again at each boot from
+what is free then); the hint's words in the app (the client shows `fault.hint`).
 
 ## Not built yet
 

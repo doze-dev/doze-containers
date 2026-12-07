@@ -19,6 +19,9 @@ pub struct Config {
     pub boot_memory_mb: u32,
     /// The guest's CPUs: the daemon gives it every core of the Mac unless told.
     pub cpus: u32,
+    /// The most the VM's data disk may grow to, in bytes (`--disk-max-gib`); `None`, as far as the Mac's free space
+    /// allows (decision 0021). A disk already larger is not made smaller.
+    pub disk_max_bytes: Option<u64>,
     /// How long an idle VM stays up, in milliseconds (PLAN 4.2: 30 minutes).
     pub warm_ms: u64,
     /// How long the daemon stays with no client, no running container and no pull before it exits.
@@ -86,6 +89,7 @@ impl Config {
             memory_mb: 2048,
             boot_memory_mb: crate::vmsize::BOOT_MB,
             cpus: 4,
+            disk_max_bytes: None,
             warm_ms: 30 * 60 * 1000,
             idle_exit_ms: Some(30_000),
             net: true,

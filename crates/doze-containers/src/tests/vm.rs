@@ -270,7 +270,9 @@ fn the_continuous_balloon_shrinks_in_steps_and_lets_go_at_once_under_pressure() 
         [1792, 1536, 1280, 1024, 768, 512, 256].map(Some),
         "256 MB a tick, never at once"
     );
-    world.pressure();
+    world.event(doze_containers_proto::guest::Event::Pressure {
+        level: "some".into(),
+    });
     eventually("let go", || {
         world.state.lock().unwrap().balloons.last() == Some(&None)
     });

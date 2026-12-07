@@ -224,7 +224,7 @@ holding the agent, and these devices:
 
 | Device | What it is |
 |---|---|
-| data disk | `DATA/vm/data.img`, read-write, serial `doze-data`, `.cached` with `.fsync` (a guest fsync is an fsync of the image) |
+| data disk | `DATA/vm/data.img`, read-write, serial `doze-data`, `.cached` with `.fsync` (a guest fsync is an fsync of the image). A sparse file made larger before each boot, as far as the Mac's free space allows, and its ext4 grown while mounted when it nears full (decision 0021) |
 | `doze-layers` | the converted-layers directory, a read-only virtio-fs share, mounted at `/layers` |
 | `doze-binds` | a second virtio-fs share holding the host directories containers bind; starts empty and its set is replaced at run time (`binds` admin op, then `share-add` to the agent). The helper keeps the framework's object for each directory that stays: a new object for the same path cuts every bind made from it. A daemon that takes a VM over asks the agent for its shares (`share-list`) before it changes the set |
 | Rosetta | a share at `/run/rosetta` with its binfmt_misc entry, for `linux/amd64` images |

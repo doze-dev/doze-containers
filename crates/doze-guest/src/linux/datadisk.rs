@@ -50,6 +50,24 @@ pub(crate) const MOUNT_POINT: &str = "/data";
 /// An id no process has: the reserve is for `CAP_SYS_RESOURCE` alone.
 pub(crate) const RESERVED_FOR: u32 = 65_533;
 
+/// The data disk's device size and its file system's (block size and bytes, from the superblock as the kernel
+/// keeps it), for growing it online (`diskwatch`, decision 0021). `None` with no disk, or one that cannot be read.
+pub(crate) fn sizes() -> Option<(u64, u32, u64)> {
+    let device = device()?;
+    let name = device.file_name()?;
+    let sectors: u64 = fs::read_to_string(Path::new("/sys/block").join(name).join("size"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    let mut superblock = vec![0u8; ext4sb::LENGTH];
+    let mut disk = File::open(&device).ok()?;
+    disk.seek(SeekFrom::Start(ext4sb::OFFSET)).ok()?;
+    disk.read_exact(&mut superblock).ok()?;
+    let known = ext4sb::check(&superblock).ok()?;
+    Some((sectors.saturating_mul(512), known.block_size, known.bytes))
+}
+
 fn device() -> Option<PathBuf> {
     for entry in fs::read_dir("/sys/block").ok()?.flatten() {
         let serial = fs::read_to_string(entry.path().join("serial")).unwrap_or_default();
