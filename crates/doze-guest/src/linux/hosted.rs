@@ -132,6 +132,30 @@ fn end_leftovers(cgroups: &Path) {
     }
 }
 
+/// Removes the engine's bridges an agent before this one left (`crate::bridges`): those with no port.
+fn end_leftover_bridges() {
+    let Ok(mut rtnl) = crate::linux::nl::Rtnl::open() else {
+        return;
+    };
+    let links = rtnl.links().unwrap_or_default();
+    let mut removed = Vec::new();
+    for bridge in crate::bridges::unheld(&links) {
+        let index = bridge.index;
+        if rtnl
+            .call(|seq| crate::netlink::rtnl::del_link(seq, index))
+            .is_ok()
+        {
+            removed.push(bridge.name.clone());
+        }
+    }
+    if !removed.is_empty() {
+        log(&format!(
+            "removed bridge(s) an agent before this one left: {}",
+            removed.join(", ")
+        ));
+    }
+}
+
 /// What `--host` does before anything else: its own mounts, then the lock. `Err` is the exit code.
 fn take_host(flags: &Flags) -> Result<Option<std::fs::File>, ExitCode> {
     super::ON_HOST.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -179,6 +203,7 @@ pub(crate) fn hosted(args: &[String]) -> ExitCode {
     };
     if flags.host {
         end_leftovers(&layout.cgroups);
+        end_leftover_bridges();
     }
     let data = flags
         .data

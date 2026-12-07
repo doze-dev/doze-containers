@@ -45,6 +45,7 @@
 pub mod agent;
 pub mod backlog;
 pub mod binds;
+pub mod bridges;
 pub mod capmask;
 pub mod cgroupfs;
 pub mod changeset;
