@@ -3,6 +3,7 @@
 use std::io::Write;
 use std::time::Duration;
 
+use doze_containers_proto::ErrorCode;
 use doze_containers_proto::control::Exec;
 use doze_dockerapi::body::{ExecCreateRequest, ExecStartRequest};
 use doze_dockerapi::parse::{Timestamp, parse_timestamp};
@@ -113,7 +114,14 @@ fn exec_create<F: Fs>(x: &mut Exchange<'_, F>, id: &str) -> Result<(), ApiError>
 fn exec_start<F: Fs>(x: &mut Exchange<'_, F>, exec: &str) -> Result<(), ApiError> {
     let body: ExecStartRequest = x.parse()?;
     let view = x.engine.exec_inspect(exec).map_err(api_error)?;
-    let stream = x.engine.exec_start(exec).map_err(api_error)?;
+    let stream = match x.engine.exec_start(exec) {
+        Ok(stream) => stream,
+        Err(f) if !body.detach && f.code == ErrorCode::Conflict => {
+            refuse_on_stream(x, view.spec.tty, &f.message);
+            return Ok(());
+        }
+        Err(f) => return Err(api_error(f)),
+    };
     if let Some([rows, cols]) = body.console_size {
         let _ = x.engine.resize(
             exec,
@@ -159,6 +167,26 @@ fn exec_start<F: Fs>(x: &mut Exchange<'_, F>, exec: &str) -> Result<(), ApiError
         bridge(stream, to_client, from_client, keys, close, before_close);
     }
     Ok(())
+}
+
+/// A start of an exec that has started already, not detached: Moby takes the connection over, answers 200 and
+/// writes the refusal as the exec's output (a stdout frame when there is no terminal), never an error status.
+/// Compose's `watch` attaches to every exec it makes and then starts it again (`tarDockerClient.Exec`); an error
+/// status there was a failed sync to it ("Error handling changed files") though the files had arrived.
+fn refuse_on_stream<F: Fs>(x: &mut Exchange<'_, F>, tty: bool, message: &str) {
+    let Some((mut to_client, _from_client, close)) = x.hijack(if tty { RAW } else { MULTIPLEXED })
+    else {
+        return;
+    };
+    let line = format!("{message}\r\n");
+    let mut out = Vec::with_capacity(line.len() + 8);
+    if !tty {
+        out.extend_from_slice(&[1, 0, 0, 0]);
+        out.extend_from_slice(&u32::try_from(line.len()).unwrap_or(u32::MAX).to_be_bytes());
+    }
+    out.extend_from_slice(line.as_bytes());
+    let _ = to_client.write_all(&out).and_then(|()| to_client.flush());
+    close();
 }
 
 fn exec_inspect<F: Fs>(x: &mut Exchange<'_, F>, exec: &str) -> Result<(), ApiError> {

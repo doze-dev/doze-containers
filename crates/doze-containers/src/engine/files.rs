@@ -21,6 +21,16 @@ fn ticket(kind: &str) -> StreamTicket {
     ))
 }
 
+/// The agent names a container by its id; Docker names it as the client did (`Could not find the file /x in
+/// container web`).
+fn as_given(name: &str, id: &str) -> impl Fn(Fault) -> Fault + use<> {
+    let (ours, theirs) = (format!("in container {id}"), format!("in container {name}"));
+    move |mut f| {
+        f.message = f.message.replace(&ours, &theirs);
+        f
+    }
+}
+
 fn unexpected(op: &str, answer: &Answer) -> Fault {
     fault(ErrorCode::Protocol, format!("`{op}` answered {answer:?}"))
 }
@@ -64,10 +74,16 @@ impl<F: Fs> Engine<F> {
     /// `not-found` in Docker's words.
     pub fn path_stat(self: &Arc<Self>, name: &str, path: &str) -> Result<PathStat, Fault> {
         let id = self.resolve(name)?;
-        match self.files_agent(&id)?.agent().call(Op::ArchiveStat {
-            container: id,
-            path: path.to_owned(),
-        })? {
+        let given = as_given(name, &id);
+        match self
+            .files_agent(&id)?
+            .agent()
+            .call(Op::ArchiveStat {
+                container: id,
+                path: path.to_owned(),
+            })
+            .map_err(given)?
+        {
             Answer::Path(stat) => Ok(stat),
             other => Err(unexpected("archive-stat", &other)),
         }
@@ -85,11 +101,16 @@ impl<F: Fs> Engine<F> {
         let id = self.resolve(name)?;
         let hold = self.files_agent(&id)?;
         let stdio = ticket("cp");
-        let stat = match hold.agent().call(Op::ArchiveGet {
-            container: id,
-            path: path.to_owned(),
-            stdio: stdio.clone(),
-        })? {
+        let given = as_given(name, &id);
+        let stat = match hold
+            .agent()
+            .call(Op::ArchiveGet {
+                container: id,
+                path: path.to_owned(),
+                stdio: stdio.clone(),
+            })
+            .map_err(given)?
+        {
             Answer::Path(stat) => stat,
             other => return Err(unexpected("archive-get", &other)),
         };
@@ -113,6 +134,7 @@ impl<F: Fs> Engine<F> {
         let id = self.resolve(name)?;
         let hold = self.files_agent(&id)?;
         let agent = hold.agent();
+        let given = as_given(name, &id);
         let stdio = ticket("cp");
         let op = Op::ArchivePut {
             container: id,
@@ -121,7 +143,7 @@ impl<F: Fs> Engine<F> {
             no_overwrite_dir_non_dir: overwrite_guard,
             chown,
         };
-        agent.call(op)?;
+        agent.call(op).map_err(&given)?;
         let mut stream = agent.open_stream(&stdio)?;
         let io = |e: std::io::Error| {
             fault(
@@ -147,7 +169,7 @@ impl<F: Fs> Engine<F> {
         stream.close();
         match doze_containers_proto::wire::decode::<doze_containers_proto::guest::Frame>(&line) {
             Ok(doze_containers_proto::guest::Frame::Ok { .. }) => Ok(()),
-            Ok(doze_containers_proto::guest::Frame::Err { fault, .. }) => Err(fault),
+            Ok(doze_containers_proto::guest::Frame::Err { fault, .. }) => Err(given(fault)),
             _ => Err(fault(
                 ErrorCode::Internal,
                 "the agent did not say whether the archive was unpacked",

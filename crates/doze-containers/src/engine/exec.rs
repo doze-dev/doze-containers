@@ -90,10 +90,17 @@ impl<F: Fs> Engine<F> {
                 format!("No such exec instance: {exec}"),
             )
         })?;
-        if state.running || state.exit_code.is_some() {
+        // Moby's words: Compose reads them on the stream of a second start (`docker/streams.rs`).
+        if state.running {
             return Err(fault(
                 ErrorCode::Conflict,
-                format!("exec command has already run: {exec}"),
+                format!("Error: Exec command {exec} is already running"),
+            ));
+        }
+        if state.exit_code.is_some() {
+            return Err(fault(
+                ErrorCode::Conflict,
+                format!("Error: Exec command {exec} has already run"),
             ));
         }
         let record = self.inspect(&state.container)?;
