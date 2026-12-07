@@ -15,9 +15,12 @@ use super::{Framed, relay};
 /// same, so each read gives up after 50 ms and the next one finds it. (On Linux, where the agent runs, the
 /// read is woken.)
 fn to_end(stream: &UnixStream) -> Vec<u8> {
-    stream
-        .set_read_timeout(Some(Duration::from_millis(50)))
-        .unwrap();
+    // macOS refuses socket options (EINVAL) on a socket whose peer has already closed, which the relay can do before
+    // this runs (CI's macos-check, 2026-12-08). Then the end is already there and a read cannot sleep past it, so
+    // the timeout is not needed; any other refusal is still a failure.
+    if let Err(e) = stream.set_read_timeout(Some(Duration::from_millis(50))) {
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{e}");
+    }
     let until = std::time::Instant::now() + Duration::from_secs(30);
     let (mut got, mut chunk) = (Vec::new(), [0u8; 4096]);
     loop {
