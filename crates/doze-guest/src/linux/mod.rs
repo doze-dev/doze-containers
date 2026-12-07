@@ -27,6 +27,7 @@ mod hostports;
 mod hostsock;
 mod init;
 mod layers;
+mod memwatch;
 mod net;
 mod nftsend;
 mod nl;

@@ -43,6 +43,7 @@ pub mod transport;
 pub mod util;
 #[cfg(unix)]
 pub mod vmm;
+pub mod vmsize;
 
 #[cfg(all(test, unix))]
 mod testkit;

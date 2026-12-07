@@ -215,6 +215,8 @@ impl Helper {
             .arg(self.config.layers())
             .arg("--memory")
             .arg(self.config.memory_mb.to_string())
+            .arg("--boot-memory")
+            .arg(self.config.boot_memory_mb.to_string())
             .arg("--cpus")
             .arg(self.config.cpus.to_string());
         if !self.config.net {

@@ -26,6 +26,7 @@ while building and stands until the owner says otherwise.
 | [0017](0017-the-vms-names-resolved-by-the-mac.md) | The VM's names are resolved by the Mac, over vsock | coordinator, 7 Dec |
 | [0018](0018-the-vms-uplink-from-its-first-moment.md) | The VM's uplink from its first moment: a kept Ethernet address and the last lease on the command line | for the owner to confirm |
 | [0019](0019-udp-ports-wake-and-hold-the-first-datagram.md) | A sleeping container's UDP port stays held, wakes it, and delivers the datagram that woke it | for the owner to confirm |
+| [0020](0020-memory-and-cpus-on-demand.md) | Memory and CPUs on demand: a high ceiling, memory added in blocks as containers need it, every core | built; the way memory grows for the owner to confirm |
 
 Smaller choices taken while building have no record of their own; they are listed in STATUS.md ("Decisions taken
 while building") and in [notes/HISTORY.md](../../../../crates/doze-containers/notes/HISTORY.md), "Decisions the

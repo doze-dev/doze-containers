@@ -490,6 +490,49 @@ Not matched or not checked: socat's `fork` echo loses some of many large datagra
 too (16 of 20), so that case is sent one after another; a UDP server that binds in a network namespace other than
 its container's first process is not waited for; IPv6 between containers (no IPv6 networks are made); a published
 port on an IPv6 address of the Mac other than `::1`.
+## Resources on demand: memory and CPUs (8 Dec)
+
+Decision 0020. The VM's ceiling is most of the Mac's memory (all but a quarter, at least 4 GiB kept: 27 GiB on this
+36 GiB Mac), its kernel starts with 2 GiB of it, and the agent adds 128 MiB blocks while containers need them (the
+containers' `memory.high` raises a `high` event; no sampling). It has every core (`NR_CPUS` 8 to 64). `--memory`,
+`--boot-memory` and `--cpus` still set them.
+
+Measured on this Mac (M5 Max, 36 GiB, 18 cores, macOS 27). Each run: a fresh engine, one `docker run --rm alpine
+true`, 20 s, then 180 s idle; per process the deltas of `proc_pid_rusage` (instructions retired and interrupt
+wakeups do not depend on which core type ran the work; CPU time does, by up to 2x, which is why `ps` times of
+single runs disagreed). Median of 5 (of 3 for 4 CPUs), range after; load average 1 to 7:
+
+| VM process, 180 s idle | before (main: 2 GiB, 4 CPUs) | after (27 GiB ceiling, 18 CPUs) | after, `--cpus 4` |
+|---|---|---|---|
+| instructions retired | 74.9 M (66.3-78.2) | 91.4 M (71.3-93.5), +22% | 67.1 M (67.1-75.6) |
+| interrupt wakeups | 1,501 (1,300-1,675) | 1,822 (1,407-1,849), +21% | 1,392 (1,360-1,554) |
+| CPU time | 88.9 ms (55-99) | 97.3 ms (51-116) | 67.1 ms (48-91) |
+| footprint | 92 MiB | 104 MiB | 93 MiB |
+
+The helper and the daemon are the same before and after (helper 4.7 M instructions, 18 wakeups; daemon 35 M
+instructions, about 1,700 wakeups in 180 s on main too).
+
+- **Why idle costs more: the vCPUs, nothing else.** With the same build at 4 CPUs the VM is as quiet as main (memory
+  on demand adds nothing at idle: the agent's watcher sleeps in `poll`). Each idle vCPU wakes a few times a minute
+  for the guest kernel's own per-CPU work: in 120 s idle the guest's RCU softirqs went from 82 (4 CPUs) to 159 (18),
+  timer and scheduler softirqs spread over all 18 (`/proc/softirqs`). That is +1.8 wakeups a second and about 92,000
+  instructions a second: under 0.01% of one core.
+- **Where the 12 MiB more goes: also the vCPUs.** At 4 CPUs the same build is 93 MiB. In the guest, 18 CPUs against 4:
+  per-CPU areas 1,512 against 336 KiB, kernel stacks 3,172 against 1,664 KiB, slab 12.0 against 9.9 MiB, 2.1 MiB more
+  reserved at boot; the rest (about 5 MiB) is per-vCPU state on the Mac's side and the per-CPU free-page lists.
+- If those numbers are too much for the brag, the fix is vCPUs on demand: the kernel brings up 4 and the agent onlines
+  the rest on CPU pressure (`/proc/pressure/cpu` trigger) and offlines them when the last container exits; it needs
+  `HOTPLUG_CPU` in the kernel. Not built here.
+
+For comparison, a 24 GiB ceiling with no memory on demand: 563 MiB fresh.
+
+- A container that wrote 3 GiB to `/dev/shm` (`--shm-size=4g`) got it in 0.69 s, no restart, no kill: the agent
+  added 1,024 then 1,152 MiB (4,173 MiB in the kernel after). After it exited the VM held 3,229 MiB for 60 s, then
+  slept as a heavy idle VM (decision 0008): 0 MiB.
+- **Limit, plainly**: memory a container freed stays the VM's while anything keeps the VM up, until macOS compresses
+  those pages (under its own memory pressure) and the 30 s balloon look returns them, or until the VM sleeps.
+  Virtualization.framework frees no page the guest touched that macOS has not compressed (memory/REPORT.md).
+- Not checked: the Mac at memory pressure with this kernel; a ceiling past 27 GiB; an Intel Mac.
 
 ## Not built yet
 

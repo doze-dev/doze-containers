@@ -63,7 +63,13 @@ fn base_config(args: &[String], home: Option<&Dirs>) -> Result<Config, String> {
     Ok(if HOSTED {
         Config::hosted(&data, &run, &assets)
     } else {
-        Config::new(&data, &run, &assets)
+        let mut config = Config::new(&data, &run, &assets);
+        // Every core, and most of the Mac's memory as the ceiling (decision 0020).
+        if let Some(ram) = doze_containers::vmsize::mac_memory_bytes() {
+            config.memory_mb = doze_containers::vmsize::ceiling_mb(ram);
+        }
+        config.cpus = doze_containers::vmsize::mac_cpus();
+        config
     })
 }
 
@@ -79,6 +85,9 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
     };
     if let Some(mb) = number("--memory")? {
         config.memory_mb = u32::try_from(mb).unwrap_or(config.memory_mb);
+    }
+    if let Some(mb) = number("--boot-memory")? {
+        config.boot_memory_mb = u32::try_from(mb).unwrap_or(config.boot_memory_mb);
     }
     if let Some(cpus) = number("--cpus")? {
         config.cpus = u32::try_from(cpus).unwrap_or(config.cpus);

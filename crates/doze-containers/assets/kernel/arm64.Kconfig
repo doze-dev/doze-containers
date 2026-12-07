@@ -1,0 +1,8 @@
+# Appended to arch/arm64/Kconfig before the configuration is made (xtask/src/containers_kernel.rs). Upstream offers
+# the sysfs `probe` file (drivers/base/memory.c, arch-independent) only on x86 and powerpc; the engine's agent adds the
+# VM's memory through it as containers need it (decision 0020), so arm64 is given the same option here. Nothing else
+# of the kernel's source is changed.
+
+config ARCH_MEMORY_PROBE
+	bool "Enable sysfs memory/probe interface"
+	depends on MEMORY_HOTPLUG
