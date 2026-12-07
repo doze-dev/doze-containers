@@ -85,6 +85,8 @@ fn answers_events_and_streams_are_sorted_out() {
             memory_bytes: 1,
             cpu_usec: 2,
             pids: 3,
+            rx_bytes: None,
+            tx_bytes: None,
         };
         control
             .write_all(&line(&Frame::Ok {

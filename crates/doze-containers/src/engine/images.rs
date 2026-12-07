@@ -386,6 +386,7 @@ impl<F: Fs> Engine<F> {
             unique_bytes,
             shared_bytes,
             pulled_ms: image.pulled_ms,
+            origin: None,
         }
     }
 }

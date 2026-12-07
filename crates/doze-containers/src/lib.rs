@@ -7,6 +7,7 @@
 // INTEGRATION-MAP.md); there the crate builds its platform-neutral parts only, so the workspace checks pass.
 #[cfg(unix)]
 pub mod agent;
+pub(crate) mod asker;
 pub mod assets;
 #[cfg(unix)]
 pub mod build;

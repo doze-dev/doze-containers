@@ -13,6 +13,14 @@ use crate::engine::needs::Need;
 use crate::engine::{Engine, fault};
 use crate::state::{Phase, WakeRecord};
 
+/// Why the VM slept when a client stopped it: `asked by cli`.
+fn asked() -> String {
+    format!(
+        "asked by {}",
+        crate::asker::client().as_deref().unwrap_or("the engine")
+    )
+}
+
 impl<F: Fs> Engine<F> {
     /// `engine.wake`: the VM is started now.
     ///
@@ -83,7 +91,7 @@ impl<F: Fs> Engine<F> {
         let adopted = self.take_over_vm();
         if !adopted && self.vmm.running() {
             // Its agent could not be reached: the helper is stopped anyway (and killed if it will not go).
-            self.stop_vm()?;
+            self.stop_vm(asked())?;
         }
         let running: Vec<String> = {
             let inner = self.lock();
@@ -99,13 +107,13 @@ impl<F: Fs> Engine<F> {
                 .collect()
         };
         for id in running {
-            match self.stop(&id, None) {
+            match self.stop_by(&id, None, crate::asker::client()) {
                 Ok(_) => {}
                 Err(f) if f.code == ErrorCode::Unchanged => {}
                 Err(f) => return Err(f),
             }
         }
-        let stopped = self.stop_idle_vm()?;
+        let stopped = self.stop_idle_vm(asked())?;
         if !stopped && self.lock().vm.state() == VmState::Up {
             return Err(fault(
                 ErrorCode::Conflict,
@@ -147,6 +155,10 @@ impl<F: Fs> Engine<F> {
                 inner.needs.iter().map(Need::view).collect(),
             )
         };
+        let (warm_secs, slept_because) = {
+            let inner = self.lock();
+            (super::warm::secs_of(&inner.vm), inner.slept_because.clone())
+        };
         let footprint_bytes = if awake {
             self.vmm.status().map_or(0, |s| s.footprint_bytes)
         } else {
@@ -168,9 +180,8 @@ impl<F: Fs> Engine<F> {
             needs_you,
             daemon_bytes: self.daemon_bytes(),
             connect_wakes_in_ms: calibration.connect_wakes_in_ms(),
-            // Not said yet (sdk-v0.4.0 has the fields).
-            warm_secs: None,
-            slept_because: None,
+            warm_secs,
+            slept_because: slept_because.filter(|_| vm == VmPhase::Asleep),
         }
     }
 

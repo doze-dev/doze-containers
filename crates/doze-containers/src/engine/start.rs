@@ -236,6 +236,7 @@ impl<F: Fs> Engine<F> {
         self.spawn_pump(agent, id, ticket, record.request.tty);
         self.begin_health(id, generation, health);
         self.begin_service(id);
+        self.first_sample(id, generation);
         let early = self.lock().early_exits.remove(&ticket.0);
         if let Some((code, oom)) = early {
             // On a thread of its own, as an exit from the agent is: this start holds the container's lock, and
@@ -273,6 +274,7 @@ impl<F: Fs> Engine<F> {
         record.error.clear();
         record.started_ms = Some(now_ms());
         record.finished_ms = None;
+        record.stopped_by = None;
         record.ticket = Some(ticket.0.clone());
         if !by_policy {
             record.user_stopped = false;

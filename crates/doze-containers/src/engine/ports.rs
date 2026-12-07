@@ -81,6 +81,7 @@ impl<F: Fs> Engine<F> {
                 engine.busy();
                 // Counted from the accept: a container a connection woke must not go back to sleep before it is reached.
                 engine.carrying(&id, 1);
+                engine.tell_use(&id);
                 let _ = client.set_nodelay(true);
                 match engine.relay(&id, port, host_port, &client) {
                     Ok(()) => {}

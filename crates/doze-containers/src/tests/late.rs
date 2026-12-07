@@ -101,6 +101,7 @@ fn a_client_that_connects_after_a_wake_and_a_notice_is_told_both() {
             took_ms: of_vm.took_ms,
             stages: of_vm.stages.clone(),
             at_ms: of_vm.at_ms,
+            client: None,
         })
     );
     let container = listed(&mut client, &id);
@@ -112,6 +113,7 @@ fn a_client_that_connects_after_a_wake_and_a_notice_is_told_both() {
             took_ms: of_container.took_ms,
             stages: of_container.stages.clone(),
             at_ms: of_container.at_ms,
+            client: None,
         })
     );
     match client

@@ -44,6 +44,7 @@ fn sent(
                     took_ms,
                     stages,
                     container,
+                    client,
                 } => Some((
                     container,
                     WakeView {
@@ -51,6 +52,7 @@ fn sent(
                         took_ms,
                         stages,
                         at_ms: event.at_ms,
+                        client,
                     },
                 )),
                 _ => None,

@@ -18,7 +18,7 @@ use crate::engine::{CreateSpec, Engine};
 use crate::testkit::{IMAGE, eventually};
 
 /// The engine's sockets served on a real Unix socket (the engine itself on the simulated disk).
-fn listening(engine: &Arc<Engine<SimFs>>, name: &str) -> PathBuf {
+pub(super) fn listening(engine: &Arc<Engine<SimFs>>, name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("dzw2-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

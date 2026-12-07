@@ -167,6 +167,10 @@ pub struct ContainerRecord {
     /// Its last wake from sleep: what a client that connects later is told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_wake: Option<WakeRecord>,
+    /// Who stopped it, while it is stopped by someone (`docker stop`, `compose stop`, a control client's
+    /// name): cleared when it starts again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<String>,
 }
 
 /// One wake, kept: of the VM (in `calibration.json`) or of a container from sleep (in its record). Only the last
@@ -182,6 +186,9 @@ pub struct WakeRecord {
     pub stages: Vec<(String, u64)>,
     /// When it was ready: milliseconds since the Unix epoch.
     pub at_ms: u64,
+    /// The client that asked over the control protocol, by its hello's name; none for any other cause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
 }
 
 impl WakeRecord {
@@ -194,6 +201,7 @@ impl WakeRecord {
             took_ms: self.took_ms,
             stages: self.stages.clone(),
             at_ms: self.at_ms,
+            client: self.client.clone(),
         }
     }
 
@@ -205,6 +213,7 @@ impl WakeRecord {
             took_ms: self.took_ms,
             stages: self.stages,
             container,
+            client: self.client,
         }
     }
 }

@@ -1,4 +1,4 @@
-//! The rest of a container's life: stop, kill, wait, pause, rename, update, remove.
+//! The rest of a container's life: stop, wait, pause, rename, update, remove.
 
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
@@ -96,12 +96,25 @@ impl<F: Fs> Engine<F> {
         name: &str,
         grace_secs: Option<u32>,
     ) -> Result<ContainerRecord, Fault> {
+        self.stop_by(name, grace_secs, None)
+    }
+
+    /// [`Engine::stop`], saying who stopped it (`ContainerView::stopped_by`) until it starts again.
+    ///
+    /// # Errors
+    /// As [`Engine::stop`].
+    pub fn stop_by(
+        self: &Arc<Self>,
+        name: &str,
+        grace_secs: Option<u32>,
+        by: Option<String>,
+    ) -> Result<ContainerRecord, Fault> {
         let id = self.resolve(name)?;
         let lock = self.container_lock(&id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let mut record = self.inspect(&id)?;
         if record.asleep {
-            return self.stop_sleeper(record);
+            return self.stop_sleeper(record, by);
         }
         if !Self::is_up(&record) {
             return Err(fault(
@@ -110,6 +123,7 @@ impl<F: Fs> Engine<F> {
             ));
         }
         record.user_stopped = true;
+        record.stopped_by = by;
         {
             let mut inner = self.lock();
             inner
@@ -167,7 +181,7 @@ impl<F: Fs> Engine<F> {
 
     /// The signal that asks this container to stop and the seconds it then gets: the request's, the image's,
     /// or SIGTERM and ten.
-    fn stop_rule(&self, record: &ContainerRecord) -> (i32, u32) {
+    pub(super) fn stop_rule(&self, record: &ContainerRecord) -> (i32, u32) {
         let image = self
             .lock()
             .store
@@ -197,7 +211,7 @@ impl<F: Fs> Engine<F> {
     }
 
     /// Docker's `kill` event: a signal was sent, whoever asked.
-    fn emit_kill(&self, record: &ContainerRecord, signal: i32) {
+    pub(super) fn emit_kill(&self, record: &ContainerRecord, signal: i32) {
         let mut shown = record.clone();
         shown
             .request
@@ -205,49 +219,6 @@ impl<F: Fs> Engine<F> {
             .insert("signal".into(), signal.to_string());
         let mut inner = self.lock();
         self.emit_container(&mut inner, &shown, "kill");
-    }
-
-    /// `container.signal`.
-    ///
-    /// # Errors
-    /// `invalid` for a signal that is not one, `conflict` for a container that is not running.
-    pub fn kill(self: &Arc<Self>, name: &str, signal: &str) -> Result<(), Fault> {
-        let number = i32::from(
-            parse_signal(signal)
-                .map_err(|e| fault(ErrorCode::Invalid, e.to_string()))?
-                .number(),
-        );
-        let mut record = self.inspect(name)?;
-        let refused = |record: &ContainerRecord| {
-            let message = format!(
-                "cannot kill container: {name}: container {} is not running",
-                record.id
-            );
-            fault(ErrorCode::Conflict, message)
-        };
-        if !Self::is_up(&record) {
-            return Err(refused(&record));
-        }
-        let agent = self.lock().agent.clone().ok_or_else(|| refused(&record))?;
-        if matches!(number, 2 | 3 | 9 | 15) || number == self.stop_rule(&record).0 {
-            record.user_stopped = true;
-            self.lock()
-                .store
-                .put_container(record.clone(), false)
-                .map_err(host)?;
-        }
-        if record.phase == Phase::Paused && number == 9 {
-            let _ = agent.call(Op::Thaw {
-                container: record.id.clone(),
-            });
-        }
-        agent.call(Op::Signal {
-            container: record.id.clone(),
-            signal: number,
-            all: number == 9,
-        })?;
-        self.emit_kill(&record, number);
-        Ok(())
     }
 
     /// `wait`: blocks until the container is as `what` says, and answers its exit code. `gone` is asked now and

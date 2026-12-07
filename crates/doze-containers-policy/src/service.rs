@@ -98,6 +98,15 @@ impl Service {
         self.connections
     }
 
+    /// When its idle clock started, while that clock runs: it is awake, nothing is connected and its rule ends.
+    /// It sleeps (freezes first) at this plus its rule's idle time, unless it is used.
+    #[must_use]
+    pub fn idle_since(&self) -> Option<Millis> {
+        let ends = matches!(self.config.sleep, SleepRule::After(_));
+        (self.state == ServiceState::Awake && self.connections == 0 && ends)
+            .then_some(self.last_activity)
+    }
+
     /// Whether it needs the VM up: everything but asleep.
     #[must_use]
     pub fn needs_vm(&self) -> bool {
@@ -250,6 +259,33 @@ mod tests {
         assert_eq!(s.state(), ServiceState::Asleep);
         assert!(!s.needs_vm());
         assert_eq!(s.deadline(), None);
+    }
+
+    #[test]
+    fn the_idle_clock_is_told_only_while_it_runs() {
+        let mut s = awake();
+        assert_eq!(s.idle_since(), None, "a connection is open");
+        s.connection_closed(1000);
+        assert_eq!(s.idle_since(), Some(1000));
+        s.activity(2000);
+        assert_eq!(s.idle_since(), Some(2000), "a use starts it again");
+        s.tick(2000 + 5 * MINUTE);
+        assert_eq!(
+            s.idle_since(),
+            None,
+            "frozen: its own clock is the freeze's"
+        );
+        let mut never = Service::new(ServiceConfig {
+            sleep: SleepRule::Never,
+            ..config()
+        });
+        never.activity(0);
+        never.started(0);
+        assert_eq!(
+            never.idle_since(),
+            None,
+            "a rule that never ends has no clock"
+        );
     }
 
     #[test]

@@ -142,12 +142,12 @@ separate); then `Request {id, op}` and `Frame {id, ok|err|event|end}`,
 multiplexed by id, with `cancel` to end a stream. A process's bytes (logs, attach, exec) use a second connection
 opened with a one-time `StreamTicket`. The ops: `engine.status` (never wakes the VM), `engine.wake`,
 `engine.stop {force, exit}` (refused while containers run unless `force`; with `exit` the daemon exits after),
+`engine.warm {secs}` (sets the warm window and keeps it in `settings.json`, which wins over `--warm-secs`),
 `events {since}` (resumable by sequence number, never wakes), `stats {interval_ms}` (a sample of every running
 container while the VM is awake, nothing while it sleeps; not a use: a connection with one open does not keep the
 daemon), `image.pull|list|remove`, `container.create|start|stop|signal|remove|list|inspect|logs|exec|attach`,
 `stream.resize`, `volume.create|list|remove`, `disk.usage`, `disk.reclaim {dry_run, volumes}` (every unused image,
-and unused volumes when asked; answers exactly what went). Events include `Wake {cause, took_ms, stages, container}` and
-`NeedsYou`. A container's view carries when it went to sleep, its memory just before, its wakes and its last wake
+and unused volumes when asked; answers exactly what went). Events include `Wake {cause, took_ms, stages, container, client}` (`client`: the hello's name of the control client that asked, set per request on its thread by `asker.rs`), `NeedsYou`, an `Engine` event at each wake step (`boot`, `agent`, `mounts`; a failed wake keeps its step). Each control request is logged (`control: top asked engine.wake`). A container's view carries when it went to sleep, its memory just before, its wakes and its last wake
 (for `doze top`); the engine's view carries the VM's last wake and the notices that stand.
 
 **Measured, or absent** (none of these is estimated):
@@ -156,7 +156,8 @@ and unused volumes when asked; answers exactly what went). Events include `Wake 
 |---|---|---|
 | `EngineView.daemon_bytes` | the daemon's own resident memory | Linux: `VmRSS` of `/proc/self/status`. macOS: `/bin/ps -o rss= -p <own pid>` (about 2 ms; the call that would answer in-process needs `unsafe`). Taken when the engine's state is asked for and the last figure is older than 10 s; a daemon nobody looks at measures nothing (`engine/own.rs`) |
 | `EngineView.connect_wakes_in_ms` | what a connection to a sleeping container's published port waits when the VM sleeps too | the median of the last twenty such waits (the VM's wake and the container's start together), kept in `calibration.json`; absent until there has been one |
-| `ContainerView.memory_bytes` | a running or dozing container's memory | its figure in the last `stats` the engine asked the agent for anything (a `stats` stream, Docker's `stats`, the load check every 30 s on macOS, the balloon), if that was within 90 s and in this run. The list asks the agent nothing. Absent asleep, exited, and until a first sample |
+| `ContainerView.memory_bytes` | a running or dozing container's memory | its figure in the last `stats` the engine asked the agent for anything (a `stats` stream, Docker's `stats`, the load check every 30 s on macOS, the balloon, and one a second after each start or wake), if that was within 90 s and in this run. The list asks the agent nothing. Absent asleep, exited, and until a first sample |
+| `ContainerView.idle_since_ms`, `connections` | when its sleep rule's clock started; the connections carried to its published ports | the sleep policy's last activity while it is awake with nothing carried and no exec running; the relay's count while it has published ports. A change of use alone is told as a `container` event at most every 5 s (`USE_TOLD`), the last change when that is up |
 | `VolumeGone.last_used_ms` (`disk.reclaim`) | when a volume nothing uses was last used | when the last container that mounted it stopped (or fell asleep), noted as that container is removed, in `volumes.run`. Absent for a volume no started container mounted, and for one whose containers an engine before this one removed |
 Doze links the light client `doze-containers-client` (the types, a blocking client, `dirs`), never the engine; its
 image types come from `doze-oci` without its `store` feature (no hashing, decompression or file seam).

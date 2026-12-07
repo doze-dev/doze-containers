@@ -236,7 +236,9 @@ impl<F: Fs> Engine<F> {
             eprintln!("the Mac's memory pressure is now {pressure:?}");
         }
         if !matches!(
-            self.settle_vm(|vm| vm.set_pressure(pressure, now_ms())),
+            self.settle_vm(Some("memory was short".to_owned()), |vm| {
+                vm.set_pressure(pressure, now_ms())
+            }),
             Ok(true)
         ) {
             self.schedule_vm_tick();
@@ -267,7 +269,7 @@ impl<F: Fs> Engine<F> {
         eprintln!(
             "the VM sleeps early: idle and holding {held} MB of the Mac's memory (a fresh VM {fresh} MB)"
         );
-        let _ = self.stop_idle_vm();
+        let _ = self.stop_idle_vm(format!("it held {held} MB while idle"));
     }
 
     /// Lets an inflated balloon go at once: the guest is short of memory.

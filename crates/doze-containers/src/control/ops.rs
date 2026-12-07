@@ -64,6 +64,7 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
             container,
             follow,
             tail,
+            ..
         } => {
             let container = engine.resolve(&container)?;
             Answer::Stream(engine.issue(Ticket::Logs {
@@ -102,6 +103,7 @@ fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
     Ok(match op {
         Op::EngineWake => Answer::Engine(engine.wake()?),
         Op::EngineStop { force, exit } => Answer::Engine(engine.engine_stop(force, exit)?),
+        Op::EngineWarm { secs } => Answer::Engine(engine.set_warm(secs)?),
         Op::DiskReclaim { dry_run, volumes } => {
             Answer::Reclaimed(engine.reclaim_disk(dry_run, volumes)?)
         }
@@ -119,10 +121,15 @@ fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
         Op::ContainerStop {
             container,
             grace_secs,
-        } => Answer::Container(Box::new(engine.view(&engine.stop(&container, grace_secs)?))),
-        Op::ContainerSignal { container, signal } => {
-            engine.kill(&container, &signal).map(|()| done())?
+        } => {
+            let by = crate::asker::client();
+            Answer::Container(Box::new(
+                engine.view(&engine.stop_by(&container, grace_secs, by)?),
+            ))
         }
+        Op::ContainerSignal { container, signal } => engine
+            .kill_by(&container, &signal, crate::asker::client())
+            .map(|()| done())?,
         Op::ContainerRemove {
             container,
             force,
@@ -172,6 +179,7 @@ fn progress_of(event: PullEvent) -> PullProgress {
             digest,
             state: state.to_owned(),
             done_bytes: bytes,
+            reference: None,
         },
     }
 }
@@ -220,6 +228,8 @@ pub(super) fn stats<F: Fs>(
                     cpu_usec: s.cpu_usec,
                     cpu_percent,
                     pids: s.pids,
+                    net_rx_bytes: s.rx_bytes,
+                    net_tx_bytes: s.tx_bytes,
                 }
             })
             .collect::<Vec<_>>();

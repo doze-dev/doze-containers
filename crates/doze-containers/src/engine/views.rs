@@ -11,6 +11,17 @@ use crate::state::{ContainerRecord, WakeRecord};
 /// looks. Older than that it is not what the container holds now, and it is left out.
 pub(crate) const SAMPLE_KEPT: std::time::Duration = std::time::Duration::from_secs(90);
 
+/// How long after a container's process starts its first memory sample is taken ([`Engine::first_sample`]): long
+/// enough for a program to have loaded, soon enough that a list opened now shows it.
+const FIRST_SAMPLE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// What [`Engine::view`] takes from the running engine.
+#[derive(Default)]
+struct Live {
+    idle_since_ms: Option<u64>,
+    connections: Option<u32>,
+}
+
 impl<F: Fs> Engine<F> {
     /// One `stats` of the agent, and each container's memory kept from it as last sampled. Every `stats` the
     /// engine asks goes through here, so the list can show memory without asking for one of its own.
@@ -28,24 +39,52 @@ impl<F: Fs> Engine<F> {
         Some(all)
     }
 
+    /// A second after a container's process starts (a start, a wake, a restart), one `stats` of the agent, and
+    /// everyone listening is told the container with its memory: without it `memory_bytes` was absent until a
+    /// meter or the load check next asked, up to 30 s on. Nothing is asked if that run has ended or the VM sleeps.
+    pub(crate) fn first_sample(self: &std::sync::Arc<Self>, id: &str, generation: u64) {
+        let (engine, id) = (std::sync::Arc::clone(self), id.to_owned());
+        self.timers.after(FIRST_SAMPLE, move || {
+            let agent = {
+                let inner = engine.lock();
+                let same = inner
+                    .runtime
+                    .get(&id)
+                    .is_some_and(|r| r.generation == generation && r.ticket.is_some());
+                inner.agent.clone().filter(|_| same)
+            };
+            let Some(agent) = agent else {
+                return;
+            };
+            if engine.sample(&*agent).is_some() {
+                let mut inner = engine.lock();
+                engine.emit(&mut inner, crate::state::What::Container { id }, None);
+            }
+        });
+    }
+
     /// A container as the control protocol shows it.
     #[must_use]
     pub fn view(&self, record: &ContainerRecord) -> ContainerView {
-        let (waking, frozen, sampled) = {
+        let (waking_for, frozen, sampled, live) = {
             let inner = self.lock();
             let runtime = inner.runtime.get(&record.id);
             (
-                record.asleep && runtime.is_some_and(|r| r.waking.is_some()),
+                runtime
+                    .and_then(|r| r.waking.clone())
+                    .filter(|_| record.asleep),
                 runtime.is_some_and(|r| r.frozen),
                 runtime.and_then(|r| r.memory),
+                Self::live(&inner, &record.id),
             )
         };
-        let phase = super::rouse::phase_of(record, waking, frozen);
+        let phase = super::rouse::phase_of(record, waking_for.is_some(), frozen);
+        let up = matches!(phase, ContainerPhase::Running | ContainerPhase::Dozing);
+        let exited = phase == ContainerPhase::Exited;
         // What it holds while it runs or is frozen, if the engine has a sample of this run that is not old: one
         // it took for something else (a `stats` stream, the load check). Nothing is asked of the agent here.
-        let holds = matches!(phase, ContainerPhase::Running | ContainerPhase::Dozing);
         let memory_bytes = sampled
-            .filter(|(_, at)| holds && at.elapsed() <= SAMPLE_KEPT)
+            .filter(|(_, at)| up && at.elapsed() <= SAMPLE_KEPT)
             .map(|(bytes, _)| bytes);
         ContainerView {
             id: record.id.clone(),
@@ -68,11 +107,32 @@ impl<F: Fs> Engine<F> {
             wakes: record.wakes,
             memory_bytes,
             last_wake: record.last_wake.as_ref().map(WakeRecord::view),
-            // Not said yet (sdk-v0.4.0 has the fields; a client shows the rule in their absence).
-            idle_since_ms: None,
-            connections: None,
-            waking_for: None,
-            stopped_by: None,
+            idle_since_ms: live
+                .idle_since_ms
+                .filter(|_| phase == ContainerPhase::Running),
+            connections: live.connections.filter(|_| up),
+            waking_for,
+            stopped_by: record.stopped_by.clone().filter(|_| exited),
+            oom: exited.then_some(record.oom),
+        }
+    }
+
+    /// What only the running engine knows of a container: its idle clock (while nothing it carries or runs keeps
+    /// it in use) and the connections carried to its published ports (when it has any the engine relays).
+    fn live(inner: &super::Inner<F>, id: &str) -> Live {
+        let Some(runtime) = inner.runtime.get(id) else {
+            return Live::default();
+        };
+        let exec = inner.execs.values().any(|e| e.container == id && e.running);
+        let idle_since_ms = runtime
+            .service
+            .as_ref()
+            .and_then(doze_containers_policy::Service::idle_since)
+            .filter(|_| runtime.carrying == 0 && !exec);
+        let relayed = inner.listeners.get(id).is_some_and(|l| !l.is_empty());
+        Live {
+            idle_since_ms,
+            connections: relayed.then_some(runtime.carrying),
         }
     }
 

@@ -24,6 +24,7 @@ pub use hosted::{HOST_BRIDGE, HOST_BRIDGE_PREFIX};
 pub mod hub;
 mod images;
 mod inner;
+mod kill;
 pub mod life;
 mod listen;
 pub mod needs;
@@ -54,7 +55,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use doze_containers_policy::{Vm, WarmWindow};
+use doze_containers_policy::Vm;
 use doze_containers_proto::control::Sleep;
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
@@ -197,7 +198,7 @@ impl<F: Fs> Engine<F> {
         let calibration = doze_fs::fs::read_file(&fs, &config.state().join("calibration.json"))?
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let vm = Vm::new(WarmWindow::For(config.warm_ms));
+        let vm = Vm::new(vm::initial(&fs, &config));
         let engine = Arc::new(Self {
             fs,
             registry,
@@ -354,6 +355,7 @@ impl<F: Fs> Engine<F> {
         let mut inner = self.lock();
         if inner.agent.is_none() {
             inner.wake_cause = Some(cause.into());
+            inner.wake_client = crate::asker::client();
         }
     }
 
