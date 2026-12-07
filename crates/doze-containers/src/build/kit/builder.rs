@@ -342,6 +342,8 @@ impl<F: Fs> Engine<F> {
             state.phase = Phase::Starting;
             id
         };
+        // What the cache holds, kept for `docker system df` and `/build/prune` while the builder is stopped.
+        self.builder_measure(&id);
         let _ = self.remove(&id, true, false);
         {
             let mut state = self.kit.lock();

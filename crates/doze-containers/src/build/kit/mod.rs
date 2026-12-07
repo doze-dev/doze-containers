@@ -20,9 +20,11 @@ pub mod grpc;
 pub mod image;
 pub mod import;
 pub mod later;
+pub mod mirror;
 pub mod progress;
 pub mod session;
 pub mod solve;
+pub mod usage;
 
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};

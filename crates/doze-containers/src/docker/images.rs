@@ -271,7 +271,17 @@ fn build_prune<F: Fs>(
         ids: params.filters.get("id").to_vec(),
         keep_bytes: keep.and_then(|b| u64::try_from(b).ok()),
     };
-    let (deleted, freed) = x.engine.prune_build_cache(&prune).map_err(api_error)?;
+    let (mut deleted, mut freed) = x.engine.prune_build_cache(&prune).map_err(api_error)?;
+    // BuildKit's cache too (`docker system prune`, `docker builder prune` without buildx): its records, and what
+    // they held.
+    for gone in x
+        .engine
+        .builder_prune_for_docker(params.all)
+        .map_err(api_error)?
+    {
+        freed += gone.bytes;
+        deleted.push(gone.id);
+    }
     x.json(
         200,
         &json!({ "CachesDeleted": deleted, "SpaceReclaimed": freed }),

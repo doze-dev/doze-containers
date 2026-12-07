@@ -76,6 +76,44 @@ fn refused_to_builder(method: &str, path: &str) -> bool {
     writes && !ours
 }
 
+/// What the engine answers the builder itself, before the registry: a refusal of a write outside its builds'
+/// repositories, or the mirror of the engine's own images (`build/kit/mirror.rs`).
+fn for_builder<F: Fs>(
+    engine: &Arc<Engine<F>>,
+    method: &str,
+    path: &str,
+    query: &str,
+) -> Option<crate::build::kit::mirror::Answer> {
+    if refused_to_builder(method, path) {
+        let body = br#"{"errors":[{"code":"DENIED","message":"the builder writes only to its builds' repositories"}]}"#;
+        let headers = vec![
+            ("Content-Type", "application/json".to_owned()),
+            ("Content-Length", body.len().to_string()),
+        ];
+        return Some((403, headers, Box::new(io::Cursor::new(body.to_vec()))));
+    }
+    let (name, kind, last) = parts(path)?;
+    matches!(method, "GET" | "HEAD")
+        .then(|| engine.builder_mirror(name, kind, last, query))
+        .flatten()
+}
+
+/// Sends an answer of the engine's own; says whether the connection can take another request.
+fn send_own<S: crate::docker::http::Stream>(
+    conn: &mut Conn<S>,
+    head: &crate::docker::http::Head,
+    (status, headers, body): crate::build::kit::mirror::Answer,
+) -> io::Result<bool> {
+    let whole = conn.body(head)?.drain(MAX_DRAIN);
+    let mut body = if head.method == "HEAD" {
+        Box::new(io::empty())
+    } else {
+        body
+    };
+    conn.send_stream(status, &headers, &mut body)?;
+    Ok(whole)
+}
+
 /// Serves one connection to the registry until it ends.
 ///
 /// # Errors
@@ -88,17 +126,16 @@ pub fn connection<F: Fs, S: crate::docker::http::Stream>(
     let mut conn = Conn::new(stream, Vec::new());
     while let Some(head) = conn.head()? {
         let (path, query) = head.target.split_once('?').unwrap_or((&head.target, ""));
-        if served == Served::Builder && refused_to_builder(&head.method, path) {
-            let body = br#"{"errors":[{"code":"DENIED","message":"the builder writes only to its builds' repositories"}]}"#;
-            let headers = [("Content-Type", "application/json".to_owned())];
-            let whole = conn.body(&head)?.drain(MAX_DRAIN);
-            conn.send(403, &headers, body, false)?;
-            if !whole {
+        let named = parts(path);
+        let own = (served == Served::Builder)
+            .then(|| for_builder(engine, &head.method, path, query))
+            .flatten();
+        if let Some(answer) = own {
+            if !send_own(&mut conn, &head, answer)? {
                 break;
             }
             continue;
         }
-        let named = parts(path);
         if let (Some((name, "blobs", digest)), "HEAD" | "GET") = (named, head.method.as_str()) {
             engine.offer_blob(name, digest);
         }
