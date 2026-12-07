@@ -12,6 +12,7 @@ mod build_login;
 mod doze;
 mod dozing;
 mod enginesock;
+mod execstart;
 mod fields;
 mod framed;
 mod holds;

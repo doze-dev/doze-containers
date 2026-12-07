@@ -2,7 +2,7 @@
 
 What is built, and how each piece was checked. The design is in [PLAN.md](PLAN.md); the experiments are in the other files of
 this folder; the design as it is now is in `crates/doze-containers/ARCHITECTURE.md`, the major choices in
-[decisions/](decisions/README.md). Last updated 2026-12-07 (bind mounts on a real VM, below).
+[decisions/](decisions/README.md). Last updated 2026-12-08 (`docker cp` and Compose `watch` with their real clients, below).
 
 ## Rule for this period
 
@@ -355,6 +355,39 @@ one request at its start, and the agent finds each within a millisecond.
   CA goes in the system's trust store or `SSL_CERT_FILE`; plain HTTP is for `localhost`, `127.0.0.1` and
   `[::1]` only); client certificates; `docker search` (refused in words: it is Docker Hub's index, not a
   registry's API); BuildKit's own road for logins (its session), which belongs to the BuildKit work.
+
+## `docker cp` and Compose `watch`, with their real clients (8 Dec)
+
+| Checked | How |
+|---|---|
+| `docker cp` both ways, against Moby | `spikes/e0-containers/parity/cp.sh` prints one line per case; the same script against Moby 29.1.3 on the same Linux host is the reference. **On a Linux host (Lima, Ubuntu 24.04, arm64) all 30 lines are Moby's.** On this Mac (docker 29.7.1) all 30 are Moby's too but for what the Mac itself decides: the group of a file under `/tmp` (wheel, as BSD gives a new file its folder's group) and the umask (022 against Lima's 002). Cases: a file, a folder to a new and an existing path, a folder's contents (`src/.`), a rename, a folder onto a file, a missing parent, `-a` as the container's user (1234:5678) and without it (the client's owner), a tar stream in and out (owners 33/44 kept in the stream), a link and `-L`, a missing path, a file to standard output, `/etc/hostname`, a stopped container both ways, a container never started, a named volume, a bind |
+| 100 MiB each way | the same checksum; Mac 174 ms in, 165 ms out; Linux host 58 and 55 ms (Moby on that host: 77 and 99 ms) |
+| Compose `watch` | `spikes/e0-containers/parity/watch.sh`, Compose 5.4.0 on this Mac and 2.40.3 on the Linux host: **17 of 17 on both, and on Moby**. Every action: `sync` (an edit, a new file, a new folder, a removal, a move, an `ignore`, 5 MB, 200 files at once, a name with spaces and accents: each seen in the container 0.5-0.7 s after the change, as on Moby), `sync+restart` (the same container, restarted), `sync+exec`, `rebuild` (a new image and container through BuildKit), a sync after the rebuild, and no error in Compose's log |
+
+Fixed by these checks:
+- **Compose's `watch` logged "Error handling changed files" for every removal** although the files went. It
+  attaches to each exec it makes (which starts it) and then starts it again; Moby answers that second start, when
+  it is not detached, with 200 and the refusal as the exec's output, and an error status only when detached. The
+  engine answered 409. Now as Moby, in Moby's words (`Error: Exec command <id> is already running`; `tests/execstart.rs`).
+- **`docker cp`'s "Could not find the file /x in container ..."** named the container by its full id; Docker names
+  it as the client did.
+
+How Compose's `watch` reaches a container, for what it needs of the engine: it watches the project on the host
+itself and syncs by `exec` (`tar -x` from the exec's input, `rm -rf` for removals), so it needs exec with input and
+the half-close at its end, and nothing of bind mounts or file events.
+
+Not matched, not checked: a `cp` into a container whose root is read-only (`--read-only`) and into a `tmpfs` mount
+(Moby's answers differ by path); a `watch` with `initial_sync`; `cp` of more than 100 MiB.
+
+File events in bound folders, measured on a real VM with two watchers in containers and changes made on the Mac:
+an edit, a new file, a new folder with a file in it, a later edit inside it, a move and a removal. Node 22's
+`fs.watch(…, {recursive: true})` heard every one (it reads a folder again on any event). `inotifywait -m -r`
+heard only `MODIFY` (and the agent's `.doze-file-event` made and removed at the top of the bound folder for
+each new or removed file), so it set no watch on the new folder and missed the edit inside it. That is how
+every watcher behaves that adds watches on `IN_CREATE` of a folder: Rust's `notify` (watchexec, cargo-watch,
+Python's watchfiles, so `uvicorn --reload`), Go's fsnotify wrappers, Python's watchdog. The gap stands: the
+guest can raise those events only by making, moving or removing the name itself, which would change the Mac's
+files under the person's own tools, so it needs the guest's kernel to raise them on the agent's word (to come).
 
 ## Not built yet
 
