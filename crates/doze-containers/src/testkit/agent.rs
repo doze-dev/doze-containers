@@ -22,7 +22,7 @@ impl FakeAgent {
     fn signal(state: &mut State, container: &str, signal: i32) {
         let ignores = signal != 9 && state.stubborn.iter().any(|s| s == container);
         if !ignores && matches!(signal, 9 | 15 | 2 | 3) {
-            World::end(state, container, 128 + signal);
+            World::end(state, container, 128 + signal, false);
         }
     }
 }
@@ -171,11 +171,11 @@ impl Agent for FakeAgent {
                         while began.elapsed() < after {
                             std::hint::spin_loop();
                         }
-                        World::end(&mut world.state.lock().unwrap(), &container, 0);
+                        World::end(&mut world.state.lock().unwrap(), &container, 0, false);
                     });
                 }
                 if state.ends_at_once {
-                    World::end(&mut state, &container, 0);
+                    World::end(&mut state, &container, 0, false);
                     // The exit is handled before the answer arrives, as it was in the hang seen for real.
                     drop(state);
                     std::thread::sleep(Duration::from_millis(30));

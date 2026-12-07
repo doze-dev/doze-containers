@@ -276,6 +276,7 @@ impl<F: Fs> Engine<F> {
         record.ticket = Some(ticket.0.clone());
         if !by_policy {
             record.user_stopped = false;
+            self.oom_restarted(&mut inner, id);
         }
         let runtime = inner.runtime.entry(id.to_owned()).or_default();
         runtime.generation += 1;

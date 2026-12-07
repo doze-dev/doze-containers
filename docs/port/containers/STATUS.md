@@ -240,6 +240,14 @@ Taken here, for the owner to confirm:
   (`cleared`); `EngineView.needs_you` is what stands, for a client that connects later (`tests/late.rs`).
   Not said by the engine: disk nearly full, an image that runs translated (the storyboard's "worth doing" items
   are for the client to derive from `disk.usage` and `image.list`). Not checked: a holder owned by another user.
+- **`out-of-memory` (8 Dec)**: every exit the kernel caused for want of memory (the agent's `oom`, from the
+  container's `memory.events`) is said with the limit it met and the fix: its own limit ("cache ran out of memory:
+  the kernel stopped it at its limit of 256 MiB", hint: a higher `-m` or `mem_limit`) or, with none, the memory all
+  containers share (the VM's ceiling; the hint names `--memory`, stopping others, or a limit of its own). Facts:
+  `container`, `exit_code`, `limit` (`container`, `vm` or `host`), `limit_bytes`. Taken back when a later run ends
+  another way, when somebody starts it again (a restart by its policy does not), or when it is removed
+  (`tests/oom.rs`, `engine/needs/oom.rs`). The container's page reads `ContainerView.oom` (sent by track E1c's
+  engine change); the notice adds no field to the protocol.
 
 ## Bind mounts from the Mac, and on a Linux host (7 Dec)
 
