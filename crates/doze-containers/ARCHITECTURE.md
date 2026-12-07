@@ -75,11 +75,25 @@ store (`SSL_CERT_FILE` names another; there is no `certs.d` and no insecure-regi
 `IdentityToken` when the token service gave one for `offline_token=true`), 401 with the refusal in words. A
 registry that asks nothing of `/v2/` has checked nothing, as with Docker.
 
+**A push** (`engine/push.rs`) goes through the same session, with the login its request carried. What is sent is
+what the store holds, byte for byte: a pulled layer goes back as the blob its registry served (the store keeps
+it beside the EROFS image, so the manifest's digests hold); a layer a build or a commit made goes as the tar it
+was made as, uncompressed, as its manifest says. Nothing is compressed again, which would change digests, so
+such a layer is a larger upload than Docker's gzip. For each blob: `HEAD`; if it is absent and the image has
+another name at the same registry, `POST ?mount=<digest>&from=<that repository>` (201: nothing is sent); else
+`POST` and one `PUT` of the whole blob, or, with `--push-chunk-mb N`, `PATCH`es of that size (not less than the
+registry's `OCI-Chunk-Min-Length`) and a closing `PUT`. Chunks are off by default: nothing resumes an upload, so
+they buy nothing, and some registries take one part only. Then the manifest of this platform under the tag. The
+engine holds one platform of an image and never pushes an index that names manifests it lacks. A body is opened
+afresh if a 401 answers it (a token ran out), once. A refusal is told to the client that asked; a push leaves no
+notice.
+
 Not built: credentials on the control protocol's `image.pull` (a Docker client is the way to pull a private
 image); a `Retry-After` given as a date (told as "did not say"); the `account` parameter Docker adds to a
 token request; client certificates.
 
-Held by `tests/login.rs` (each refusal, each kind of login, the token's life, the origin rule) and
+Held by `tests/login.rs` (each refusal, each kind of login, the token's life, the origin rule), `tests/pushes.rs`
+(mount, whole, parts, refusals, a body sent again) and
 `tests/secrets.rs`: the test binary is run again for one walk through every kind of login, failures and a 429
 included, and its whole standard error (the daemon's log) and every answer, event frame of both protocols,
 notice, list and inspect are searched for the planted password, the tokens the registry issued and the headers

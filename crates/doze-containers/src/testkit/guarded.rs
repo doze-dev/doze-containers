@@ -104,7 +104,7 @@ impl Wire for Guarded {
         let mut body: Box<dyn Read + '_> = match request.body {
             None => Box::new(std::io::empty()),
             Some(Body::Bytes(bytes)) => Box::new(bytes),
-            Some(Body::Source(open, _)) => open()?,
+            Some(Body::Source(source, _)) => source.open()?,
         };
         let mut asked = Request::new(Method::parse(request.method), target).body(&mut body);
         let mut authorised = "";

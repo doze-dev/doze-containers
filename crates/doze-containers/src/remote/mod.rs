@@ -33,10 +33,16 @@ pub enum Body<'a> {
     /// Bytes in memory: a manifest, a form.
     Bytes(&'a [u8]),
     /// A reader opened afresh for each sending, and how many bytes it gives.
-    Source(
-        &'a (dyn Fn() -> std::io::Result<Box<dyn Read + 'a>> + Sync),
-        u64,
-    ),
+    Source(&'a dyn Reopen, u64),
+}
+
+/// Bytes that can be read from their start again: a blob of the store, or a part of one.
+pub trait Reopen: Sync {
+    /// A reader at the first byte.
+    ///
+    /// # Errors
+    /// The disk refusing.
+    fn open(&self) -> std::io::Result<Box<dyn Read + '_>>;
 }
 
 impl std::fmt::Debug for Body<'_> {

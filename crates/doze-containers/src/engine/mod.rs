@@ -113,8 +113,6 @@ pub struct Engine<F: Fs> {
     pub(crate) transport: crate::remote::GetOnly,
     /// The way out the daemon gave: every method a login or a push needs.
     pub(crate) wire: std::sync::OnceLock<Box<dyn crate::remote::Wire>>,
-    /// What pushes go out through, when the daemon gave one.
-    pub(crate) upload: std::sync::OnceLock<Box<dyn crate::transport::Upload + Send + Sync>>,
     pub(crate) timers: Arc<Timers>,
     pub(crate) inner: Mutex<Inner<F>>,
     pub(crate) changed: Condvar,
@@ -205,7 +203,6 @@ impl<F: Fs> Engine<F> {
             vmm,
             transport: crate::remote::GetOnly(transport),
             wire: std::sync::OnceLock::new(),
-            upload: std::sync::OnceLock::new(),
             timers: Timers::start(),
             inner: Mutex::new(Inner {
                 hosted: config.hosted,

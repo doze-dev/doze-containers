@@ -7,7 +7,7 @@
 //! scenario prints every answer a client got, every event frame of both protocols, every notice, and the lists
 //! and inspects. The parent then looks for the planted password, the tokens the registry handed out, and every
 //! header that carried them. Every way a login arrives is walked: Basic, Bearer with a password, an identity
-//! token, a registry token, a login that fails, a limit (429), and headers and bodies that do not parse.
+//! token, a registry token, a login that fails, a limit (429), headers and bodies that do not parse, and a push.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -254,10 +254,27 @@ fn pull_walk(guarded: &Guarded, engine: &Arc<Engine<SimFs>>, socket: &Path, iden
         "pull, kept",
         &http(socket, "POST", &target, Some(&sent[0]), ""),
     );
+    push_walk(socket, &sent);
     engine
         .pull("guarded.test/team/absent:1", None, &mut |_| {})
         .unwrap_err();
     everything_kept(engine, socket);
+}
+
+/// docker push: with the login, with a wrong one, with none.
+fn push_walk(socket: &Path, sent: &[String]) {
+    let tag = "/images/guarded.test%2Fteam%2Fapp:1/tag?repo=guarded.test%2Fteam%2Fown&tag=2";
+    show("tag", &http(socket, "POST", tag, None, ""));
+    let push = "/images/guarded.test%2Fteam%2Fown/push?tag=2";
+    show(
+        "push, the password",
+        &http(socket, "POST", push, Some(&sent[0]), ""),
+    );
+    show(
+        "push, a wrong password",
+        &http(socket, "POST", push, Some(&sent[1]), ""),
+    );
+    show("push, no login", &http(socket, "POST", push, None, ""));
 }
 
 /// The walk itself. A plain run of the tests passes through: it has work only in the process the test below
@@ -299,6 +316,8 @@ fn nothing_of_a_login_is_logged_told_or_shown() {
         ("invalid X-Registry-Auth header", 2),
         ("the body is not the JSON of a login", 2),
         ("pull-failed", 2),
+        ("Mounted from team/app", 2),
+        ("2: digest: sha256:", 2),
     ] {
         let found = said.matches(text).count();
         assert!(
