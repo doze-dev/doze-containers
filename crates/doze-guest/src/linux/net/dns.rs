@@ -28,7 +28,7 @@
 //! **A new view** replaces the old between two questions. A forward on its way is finished as it was asked.
 
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -43,9 +43,13 @@ use rustix::time::Timespec;
 
 use super::inside;
 use crate::linux::uplink;
-use crate::nft::{Action, Chain, Family, Hook, Match, Rule, Ruleset};
 
+mod sockets;
 mod tcp;
+
+use sockets::open_sockets;
+
+use super::hostdns;
 
 use tcp::serve_tcp;
 
@@ -123,55 +127,6 @@ pub(crate) struct Server {
     _stop: OwnedFd,
 }
 
-/// Opens the server's two sockets in the calling thread's namespace (a container's). As under Docker they
-/// are on ports the kernel picks, and two address-translation rules in the container's own namespace send
-/// what the container addresses to 127.0.0.11:53 there; replies come back as from port 53 (the kernel undoes
-/// the translation). Port 53 itself stays free, so a container may run a DNS server of its own on every
-/// address. If the rules cannot be made, the sockets are on port 53 itself, which answers the same and takes
-/// the port.
-fn open_sockets() -> io::Result<(UdpSocket, TcpListener)> {
-    let any = SocketAddr::new(ADDRESS.into(), 0);
-    let (udp, tcp) = (UdpSocket::bind(any)?, TcpListener::bind(any)?);
-    let rule = |l4: u8, port: u16| Rule {
-        matches: vec![
-            Match::Family(Family::V4),
-            Match::L4(l4),
-            Match::Daddr(ADDRESS.into()),
-            Match::Dport(53),
-        ],
-        action: Action::Dnat(ADDRESS.into(), port),
-    };
-    let rules = vec![
-        rule(17, udp.local_addr()?.port()),
-        rule(6, tcp.local_addr()?.port()),
-    ];
-    let chain = Chain {
-        name: "dns",
-        nat: true,
-        hook: Hook::Output,
-        priority: -100,
-        accept: true,
-        rules,
-    };
-    // In the container's own network namespace, so the VM's table name is no other program's.
-    let ruleset = Ruleset {
-        table: crate::nft::TABLE,
-        ipv4_only: false,
-        uplink: String::new(),
-        sets: Vec::new(),
-        chains: vec![chain],
-        isolated_bridges: Vec::new(),
-        routes: Vec::new(),
-    };
-    match crate::linux::nftsend::apply(&crate::nft::batch(&ruleset, 1)) {
-        Ok(()) => Ok((udp, tcp)),
-        Err(_) => {
-            let at = SocketAddr::new(ADDRESS.into(), 53);
-            Ok((UdpSocket::bind(at)?, TcpListener::bind(at)?))
-        }
-    }
-}
-
 fn random_u16() -> u16 {
     let mut bytes = [0u8; 2];
     let _ = rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty());
@@ -179,13 +134,16 @@ fn random_u16() -> u16 {
 }
 
 impl Server {
-    /// Opens 127.0.0.11:53 (UDP and TCP) inside `netns` and serves `view` there.
+    /// Opens 127.0.0.11:53 (UDP and TCP) inside `netns` and serves `view` there; what the container sends to
+    /// port 53 of the addresses `also` (the resolvers its `resolv.conf` names, for a container on the default
+    /// bridge) comes here too.
     pub(crate) fn start(
         netns: BorrowedFd<'_>,
         view: DnsView,
         uplink: uplink::Shared,
+        also: &[Ipv4Addr],
     ) -> io::Result<Self> {
-        let (udp, tcp) = inside(netns, open_sockets)?;
+        let (udp, tcp) = inside(netns, || open_sockets(also))?;
         let (stop_read, stop_write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
         let shared = Arc::new(Shared {
             view: RwLock::new(Arc::new(view)),
@@ -307,6 +265,14 @@ impl Udp {
             awaiting_lease: None,
         };
         let room = self.in_flight.len() < MAX_IN_FLIGHT;
+        // In the VM, a question for the VM's resolvers is the Mac's to answer (`hostdns`): at once, even before the
+        // lease, and with the Mac's split DNS. A view that names resolvers of its own (`--dns`) is asked as named.
+        if room
+            && view.upstream.is_empty()
+            && let Some(host) = hostdns::host().filter(|h| h.available())
+        {
+            return self.ask_host(host, forward);
+        }
         // Whatever resolvers the view names: before the lease the VM has no address or route to reach them by.
         let waits = room && self.shared.lease_coming();
         // Its socket meanwhile is one of its own that nothing answers (the clone of the server's would be read for
@@ -326,10 +292,27 @@ impl Udp {
         }
     }
 
+    /// Sends a question to the Mac (`hostdns`): its answer comes to a socket of the forward's own, on loopback.
+    fn ask_host(&mut self, host: &'static hostdns::HostDns, mut forward: Forward) {
+        let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0));
+        let Ok((socket, at)) = local.and_then(|s| Ok((s.try_clone()?, s.local_addr()?))) else {
+            return self.fail(&forward);
+        };
+        forward.socket = socket;
+        forward.sent_id = random_u16();
+        forward.deadline = Instant::now() + UPSTREAM_WAIT;
+        if host.ask(&forward.query, forward.sent_id, at) {
+            self.in_flight.push(forward);
+        } else {
+            self.fail(&forward);
+        }
+    }
+
     /// A reply arrived for forward `at`: if it carries the id that was sent, it goes to the client under the
-    /// client's id. Anything else is not an answer to this question and is dropped.
+    /// client's id. Anything else is not an answer to this question and is dropped. One longer than a UDP answer
+    /// may be (the Mac's, read over TCP) is sent truncated, so that the client asks again over TCP.
     fn reply(&mut self, at: usize) {
-        let mut buffer = [0u8; 4096];
+        let mut buffer = vec![0u8; 65_536];
         let Some(forward) = self.in_flight.get(at) else {
             return;
         };
@@ -348,7 +331,17 @@ impl Udp {
         if let Some(id) = reply.get_mut(..2) {
             id.copy_from_slice(&forward.query.id.to_be_bytes());
         }
-        let _ = self.socket.send_to(reply, forward.client);
+        // The client's own limit (EDNS), 512 bytes without it.
+        let limit = usize::from(forward.query.udp_size.max(512)).min(MAX_UDP);
+        if reply.len() > limit {
+            let mut short = build_response(&forward.query, Rcode::NoError, &[], limit);
+            if let Some(flags) = short.get_mut(2) {
+                *flags |= 0x02;
+            }
+            let _ = self.socket.send_to(&short, forward.client);
+        } else {
+            let _ = self.socket.send_to(reply, forward.client);
+        }
         self.in_flight.swap_remove(at);
     }
 

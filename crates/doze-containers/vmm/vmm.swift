@@ -585,6 +585,9 @@ for s in [SIGTERM, SIGINT] {
     source.resume()
     _ = Unmanaged.passRetained(source as AnyObject)
 }
+// The VM's names, resolved by the Mac (dns.swift): listening before the VM starts, so that the agent's first
+// question, at the first moment of the boot, finds the port open (one that is refused makes the agent use the NAT).
+serveHostDNS(vm)
 vm.start { result in
     switch result {
     case .failure(let error): fail("start failed: \(error)", 1)

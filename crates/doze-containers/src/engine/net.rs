@@ -68,6 +68,19 @@ fn resolv_conf(uplink: &UplinkInfo) -> Vec<u8> {
         .into_bytes()
 }
 
+/// In the VM, a DNS server's questions for the engine host's resolvers go to the VM's own (an empty `upstream`), which
+/// the agent hands to the Mac's resolver (`doze-guest`'s `hostdns`): the VM's resolver, the Mac's NAT, answers
+/// nothing for its first seconds after a boot. Resolvers a container names itself (`--dns`) are asked as named.
+fn vm_resolvers(mut plan: NetPlan, hosted: bool, request: &ContainerRequest) -> NetPlan {
+    if !hosted
+        && request.dns.is_empty()
+        && let Some(view) = plan.dns.as_mut()
+    {
+        view.upstream.clear();
+    }
+    plan
+}
+
 /// The plan of one container's networking from the state as it is.
 pub(crate) fn plan_of<F: Fs>(
     inner: &Inner<F>,
@@ -110,6 +123,7 @@ pub(crate) fn plan_of<F: Fs>(
         host_resolv_conf: &resolv_conf(&uplink),
         host_gateway: &mac,
     })
+    .map(|plan| vm_resolvers(plan, inner.hosted, request))
     .map_err(invalid)
 }
 
@@ -183,11 +197,16 @@ impl<F: Fs> Engine<F> {
     pub(crate) fn refresh_names(&self, agent: &Arc<dyn Agent>, but: &str) {
         let views: Vec<_> = {
             let inner = self.lock();
-            let resolvers = inner
-                .uplink
-                .as_ref()
-                .map(|u| u.resolvers.clone())
-                .unwrap_or_default();
+            // In the VM, none: the agent asks the Mac (`vm_resolvers`).
+            let resolvers = if inner.hosted {
+                inner
+                    .uplink
+                    .as_ref()
+                    .map(|u| u.resolvers.clone())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let served = |(id, r): (&String, &super::Runtime)| {
                 (r.ticket.is_some() && r.embedded_dns && id != but).then(|| id.clone())
             };

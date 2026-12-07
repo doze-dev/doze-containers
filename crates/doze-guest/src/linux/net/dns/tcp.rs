@@ -60,8 +60,20 @@ fn tcp_client(mut stream: TcpStream, shared: &Shared) {
     while let Ok(packet) = read_message(&mut stream) {
         let response = match shared.decide(&packet, MAX_TCP) {
             Ok(response) => response,
-            Err((query, view)) => ask_tcp(&packet, &shared.upstream(&view))
-                .unwrap_or_else(|| build_response(&query, Rcode::ServFail, &[], MAX_TCP)),
+            Err((query, view)) => {
+                // In the VM the Mac answers what goes to the VM's resolvers (`hostdns`).
+                let host = view
+                    .upstream
+                    .is_empty()
+                    .then(super::super::hostdns::host)
+                    .flatten()
+                    .filter(|h| h.available());
+                let asked = match host {
+                    Some(host) => host.ask_wait(&query, UPSTREAM_WAIT),
+                    None => ask_tcp(&packet, &shared.upstream(&view)),
+                };
+                asked.unwrap_or_else(|| build_response(&query, Rcode::ServFail, &[], MAX_TCP))
+            }
         };
         if write_message(&mut stream, &response).is_err() {
             break;

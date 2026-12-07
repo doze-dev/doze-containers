@@ -56,14 +56,24 @@ fn macos_only(what: &str) -> Result<(), String> {
     }
 }
 
-/// `doze-vmm`: `vmm/vmm.swift` by `swiftc -O`, signed with `vmm/ent.plist` (the virtualization entitlement, and
-/// only it).
+/// `doze-vmm`: `vmm/vmm.swift` (the program) with `vmm/dns.swift` and `vmm/dnsquestion.swift` and the C header
+/// `vmm/dns.h`, by `swiftc -O`, signed with `vmm/ent.plist` (the virtualization entitlement, and only it). Swift
+/// runs top-level code only from a file called `main.swift`, so `vmm.swift` is compiled under that name.
 pub(crate) fn helper(out: &Path) -> Result<(), String> {
     macos_only("the helper")?;
     let vmm = repo().join("crates/doze-containers/vmm");
+    let staged = work().join("helper-src");
+    std::fs::create_dir_all(&staged).map_err(|e| format!("{}: {e}", staged.display()))?;
+    let main = staged.join("main.swift");
+    std::fs::copy(vmm.join("vmm.swift"), &main).map_err(|e| format!("{}: {e}", main.display()))?;
     sh(Command::new("xcrun")
         .args(["swiftc", "-O", "-swift-version", "5"])
-        .arg(vmm.join("vmm.swift"))
+        .arg(&main)
+        .arg(vmm.join("dns.swift"))
+        .arg(vmm.join("dnsquestion.swift"))
+        .arg("-import-objc-header")
+        .arg(vmm.join("dns.h"))
+        .arg("-lresolv")
         .arg("-o")
         .arg(out))?;
     sign(out, HELPER_ID, Some(&vmm.join("ent.plist")))

@@ -100,7 +100,7 @@ impl Net {
             // A container that began on the default bridge alone has no server; connected to a user-defined
             // network later, it gets one (and the engine points its resolv.conf at it).
             None => {
-                let server = dns::Server::start(attached.netns.as_fd(), view, uplink);
+                let server = dns::Server::start(attached.netns.as_fd(), view, uplink, &[]);
                 attached.dns = Some(server.map_err(|e| {
                     net_fault(format!("starting the DNS server of {container}"), &e)
                 })?);

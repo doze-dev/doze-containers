@@ -4,7 +4,8 @@
 //! // fuzz:parser fuzz_frame
 //! ```
 //!
-//! and the target `crates/<crate>/fuzz/fuzz_targets/fuzz_frame.rs` must exist. A marker without a target
+//! and the target `crates/<crate>/fuzz/fuzz_targets/fuzz_frame.rs` must exist (`.swift` for a parser in Swift: the
+//! macOS helper's). A marker without a target
 //! fails the build, so a new parser cannot land unfuzzed.
 
 use std::fs;
@@ -55,10 +56,17 @@ fn crate_dir(source: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(first.as_os_str()).join(name.as_os_str()))
 }
 
+/// The target is in the crate's `fuzz/fuzz_targets`, in the parser's own language: a Rust parser's is a cargo-fuzz
+/// target, the macOS helper's Swift parser's a Swift fuzzer of its own (Xcode's Swift has no libFuzzer).
 fn has_target(p: &Parser) -> bool {
+    let extension = p
+        .source
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("rs");
     crate_dir(&p.source).is_some_and(|c| {
         c.join("fuzz/fuzz_targets")
-            .join(format!("{}.rs", p.target))
+            .join(format!("{}.{extension}", p.target))
             .is_file()
     })
 }
@@ -84,7 +92,7 @@ fn scan(dir: &Path, out: &mut Vec<Parser>) -> io::Result<()> {
             if !matches!(name, "target" | "corpus" | "artifacts" | "fuzz") {
                 scan(&path, out)?;
             }
-        } else if path.extension().is_some_and(|e| e == "rs") {
+        } else if path.extension().is_some_and(|e| e == "rs" || e == "swift") {
             out.extend(markers(&path, &fs::read_to_string(&path)?));
         }
     }

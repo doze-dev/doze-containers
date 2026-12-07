@@ -23,18 +23,19 @@ mod dialudp;
 mod dialwait;
 mod dns;
 mod forward;
+mod hostdns;
 mod links;
 
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::PoisonError;
 
 use doze_containers_proto::guest::{Answer, NetworkSpec, UplinkInfo};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
-use doze_runspec::net::{Cidr, Interface, NetPlan, Policy};
+use doze_runspec::net::{Cidr, DnsView, Interface, NetPlan, Policy};
 use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 
 pub(crate) use dial::Dials;
@@ -253,9 +254,30 @@ impl Net {
         for interface in &plan.interfaces {
             self.learn(interface);
         }
-        if let Some(view) = &plan.dns {
-            let server =
-                dns::Server::start(attached.netns.as_fd(), view.clone(), self.uplink.clone());
+        // A container on the default bridge asks the resolvers its `resolv.conf` names, as under Docker. In the VM
+        // those are the Mac's NAT, which answers nothing for its first seconds: there it gets the DNS server too,
+        // with no names of its own, and its questions to those resolvers come to it and go to the Mac (`hostdns`).
+        let bridge_only = plan.dns.is_none()
+            && !plan.interfaces.is_empty()
+            && hostdns::host().is_some_and(hostdns::HostDns::available);
+        let resolvers = if bridge_only {
+            nameservers(plan.resolv_conf.as_deref())
+        } else {
+            Vec::new()
+        };
+        let view = plan.dns.clone().or_else(|| {
+            (!resolvers.is_empty()).then(|| DnsView {
+                forward: true,
+                ..DnsView::default()
+            })
+        });
+        if let Some(view) = view {
+            let server = dns::Server::start(
+                attached.netns.as_fd(),
+                view,
+                self.uplink.clone(),
+                &resolvers,
+            );
             attached.dns =
                 Some(server.map_err(|e| {
                     net_fault(format!("starting the DNS server of {container}"), &e)
@@ -351,4 +373,14 @@ impl Net {
     pub(crate) fn uplink_answer(&self) -> Answer {
         Answer::Uplink(self.uplink())
     }
+}
+
+/// The IPv4 resolvers a `resolv.conf` names.
+fn nameservers(resolv_conf: Option<&str>) -> Vec<Ipv4Addr> {
+    resolv_conf
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("nameserver"))
+        .filter_map(|a| a.trim().parse().ok())
+        .collect()
 }
