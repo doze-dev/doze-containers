@@ -101,7 +101,7 @@ fn a_udp_dial_has_the_rules_of_any_dial() {
 }
 
 #[test]
-fn a_wait_turns_a_tcp_dial_into_one_that_waits_and_means_nothing_for_udp() {
+fn a_wait_turns_a_dial_into_one_that_waits_for_the_port() {
     let mut agent = Agent::new(Fake::default());
     ask(&mut agent, prepare("c")).unwrap();
     started(ask(&mut agent, start("c", "t1")));
@@ -117,8 +117,13 @@ fn a_wait_turns_a_tcp_dial_into_one_that_waits_and_means_nothing_for_udp() {
     assert!(ask(&mut agent, dial("d2", Some("udp"), 2000)).is_ok());
     assert!(ask(&mut agent, dial("d3", Some("tcp"), 0)).is_ok());
     let seen = agent.runtime().carried.clone();
+    let pid = *agent.runtime().running.keys().next().unwrap();
     assert_eq!(
         seen,
-        vec![Carries::TcpWithin(2000), Carries::Udp, Carries::Tcp]
+        vec![
+            Carries::TcpWithin(2000),
+            Carries::UdpWithin(2000, pid),
+            Carries::Tcp
+        ]
     );
 }

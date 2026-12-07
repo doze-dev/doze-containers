@@ -26,7 +26,7 @@ app yet").
 | `doze-containers-proto` | The control protocol (clients to the engine) and the guest protocol (the engine to the agent), as wire types and a codec, framed as `doze-control` frames its own | 10 tests that hold the wire lines byte for byte | nothing speaks the control protocol yet |
 | `doze-guest` | The agent: PID 1 in the VM and the container runtime. Namespaces, cgroup v2, overlay over EROFS layers (disks at boot, or files of a virtio-fs share), `pivot_root`, capabilities, a device filter (eBPF) and Docker's default seccomp profile; exec with and without a terminal; freeze; OOM, memory-pressure and disk-full events; vsock with one connection per stream; a persistent data disk; named and anonymous volumes with Docker's copy-up; networking (bridges and veths by netlink, the embedded DNS server, nftables by hand, published ports, `dial` for TCP and UDP); file copy, `diff`, `export`, `top`, live `update`; x86-64 images through Rosetta. All `unsafe` in `src/sys/` (22 blocks) | Rerun here on our kernel: `all` 117, `net` 74, `volumes` 27, `tty` 5, `engine-ops` 16, `rosetta` 71, `disk-full` 12; macOS 185+. The 102 networking scenarios recorded from Docker replay with real packets on Linux 6.8; `docker cp` matched on 71 of 81 recorded cases; postgres on a volume survives a hard kill of the VM | a full Linux-ring run with every change in; a quiet machine (bind mounts: "Bind mounts from the Mac", below) |
 | `doze-ext4` | Our own ext4 formatter: an empty, sparse data disk made on the host | 47 tests. **Byte-identical to `mke2fs` 1.47.0 on 48 option sets**; `e2fsck` clean; mounted under a workload on Linux 6.8 and our 6.18; 24 crash cuts with journal replay; the agent's volume tests on its images | x86-64 kernels; Windows hosts; e2fsprogs other than 1.47.0 |
-| `doze-containers` | **The engine**, standalone: a daemon with its own socket, a Swift helper that owns the VM and outlives the daemon, crash-safe state, the control protocol and a test client (`dzc-test`), the container lifecycle with logs on the host, sleep and wake, networking, published ports on the Mac that wake a sleeping container, the data disk from `doze-ext4`, and a Docker API socket | 34 tests. **The real `docker` CLI and the real Compose plugin run against it.** Rerun here: `docker run` from a sleeping VM in 431 ms; a published nginx answering from fully asleep in 695 ms; `compose up --wait`/`down -v`. Agent's runs: battery 18 of 28, side by side with Moby 50 of 54, a soak of 29,384 runs with 30 daemon kills | the registry inside it, `docker build`, UDP and IPv6 relays (pass 3, in progress); memory returned to macOS; launchd |
+| `doze-containers` | **The engine**, standalone: a daemon with its own socket, a Swift helper that owns the VM and outlives the daemon, crash-safe state, the control protocol and a test client (`dzc-test`), the container lifecycle with logs on the host, sleep and wake, networking, published ports on the Mac that wake a sleeping container, the data disk from `doze-ext4`, and a Docker API socket | 34 tests. **The real `docker` CLI and the real Compose plugin run against it.** Rerun here: `docker run` from a sleeping VM in 431 ms; a published nginx answering from fully asleep in 695 ms; `compose up --wait`/`down -v`. Agent's runs: battery 18 of 28, side by side with Moby 50 of 54, a soak of 29,384 runs with 30 daemon kills | the registry inside it, `docker build` (UDP and IPv6 published ports: below, 8 Dec); memory returned to macOS; launchd |
 
 Subagents wrote every crate but `doze-oci` and `doze-containers-policy` from written briefs. Their tests and the
 checks named above were run again here; their code was not read line by line. Each has a `NOTES.md` with a "Not verified"
@@ -453,11 +453,41 @@ serves as any container's socket bind.
 Not checked: Testcontainers for Java and Node (each has its own Docker client), Ryuk in privileged mode, a test
 killed with `-9` mid-run (to Ryuk the same as an exit: its connection drops).
 
+## UDP and IPv6 published ports, from the host (8 Dec)
+
+`spikes/e0-containers/parity/ports.sh` with the host's own clients (curl, perl sockets, dig), `SLEEP=1` for a
+container that sleeps (`dev.doze.sleep`) and `DZC` for the VM asleep too: **25 of 25 on this Mac, 23 of 23 on a
+Linux host** (no VM there). Moby 29.1.3 on that host passed the same cases (the sleep ones are Doze's own) but
+the 8 KiB datagrams sent at once, which the echo server loses (16 of 20).
+
+| Checked | Mac | Linux host |
+|---|---|---|
+| TCP on 127.0.0.1 and ::1 for one `-p`; inspect shows `0.0.0.0` and `::`; a binding to 127.0.0.1 only and to [::1] only (and not the other family); `[::]` alone is IPv6 only | yes | yes |
+| UDP echo on 127.0.0.1 and ::1; 50 clients at once each answered its own; 8 KiB datagrams; 9,300 bytes and 65,507 bytes (UDP's most) on both families | yes | yes |
+| A real DNS server (dnsmasq) behind a published port: A over UDP on 127.0.0.1, AAAA over UDP on ::1, TCP on ::1; 200 questions in a row | 200 in 1.2 s | 200 in 2.9 s |
+| A sleeping container woken by its first datagram, the datagram answered (the server binds 1 s after its start) | 1,113 ms, IPv4 and IPv6 alike | 1,125 and 1,118 ms |
+| Woken by its first TCP connection over IPv6 | 45 ms | 20 ms |
+| The VM asleep too, woken with the container by one datagram | 1,294 ms | (no VM) |
+
+Fixed by these checks:
+- **The datagram that woke a sleeping container was lost**: it reached the container before its program had
+  bound the port, so the kernel answered "port unreachable"; the client's own retry decided (with the previous
+  agent: no answer in 10 s, both families). The agent now holds it until the container's process has a socket
+  bound to the port, as a TCP connection waits for its port to listen (decision 0019).
+- **An answer over 9,216 bytes from a container never reached a client on the Mac**: macOS sends no datagram
+  larger than a socket's send buffer, 9,216 bytes by default (`net.inet.udp.maxdgram`). Each published UDP socket
+  now has a send buffer for the largest datagram. (A client on the Mac needs the same for its own large datagrams.)
+
+Not matched or not checked: socat's `fork` echo loses some of many large datagrams that arrive at once, on Moby
+too (16 of 20), so that case is sent one after another; a UDP server that binds in a network namespace other than
+its container's first process is not waited for; IPv6 between containers (no IPv6 networks are made); a published
+port on an IPv6 address of the Mac other than `::1`.
+
 ## Not built yet
 
 | Piece | State |
 |---|---|
-| The registry inside the engine, `docker build` (BuildKit), UDP and IPv6 port relays, the wake event, the waking page, calibration | in progress in `doze-containers` (pass 3) |
+| The registry inside the engine, `docker build` (BuildKit), the wake event, the waking page, calibration (UDP and IPv6 ports: checked, above) | in progress in `doze-containers` (pass 3) |
 | Returning a warm VM's memory to macOS (balloon, free-page reporting) | in progress; a warm VM grew to 405 MB in the soak and keeps it |
 | Hooking into Doze: launchd/systemd socket activation, `.doze` names, the app's pages, the CLI | after doze-kafka, doze-app and doze-aws wrap up; facts for it in `crates/doze-containers/notes/HISTORY.md` |
 | Linux host (no VM) | **built and tested in Lima VMs** (section below), head-to-heads on 7.0 and 6.8 done (3 Dec); Fedora 44 (SELinux enforcing) run, an install fix found; not yet: a real x86-64 host |

@@ -429,7 +429,9 @@ road's budget in `engine/ports/budget.rs`):
 A connection to a sleeping container wakes it (and the VM). Its first connection is a session with `wait_ms`
 30 s; a browser-shaped `GET` that waits more than 1 s gets a 503 page with `Refresh: 1`. UDP bindings use the
 agent's `dial` op with `"protocol":"udp"` and length-framed datagrams, one session per client address, ended after
-60 s without traffic. Each `::` binding is an IPv6-only socket of its own. Ports under 1024 are bound on the
+60 s without traffic. A datagram that wakes a sleeping container is held in the agent until the container's process has
+a socket bound to the port (its namespace's `/proc/<pid>/net/udp`, at most 30 s; decision 0019), and each published UDP
+socket has a send buffer for the largest datagram (macOS sends nothing over 9,216 bytes by default). Each `::` binding is an IPv6-only socket of its own. Ports under 1024 are bound on the
 wildcard address (macOS allows that without root) and other addresses are refused.
 
 ### Published ports on a Linux host

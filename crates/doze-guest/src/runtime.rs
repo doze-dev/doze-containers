@@ -281,6 +281,10 @@ pub enum Carries {
     /// A TCP connection to a port that may not be listening yet: tried again, in the guest, until it listens
     /// or this many milliseconds have passed.
     TcpWithin(u64),
+    /// A connected UDP socket to a port nothing may be bound to yet (a container just woken): made once a
+    /// socket of the process with this pid (in its network namespace) is bound to the port, or once this many
+    /// milliseconds have passed. A datagram sent before then would be answered "port unreachable" and lost.
+    UdpWithin(u64, u32),
 }
 
 impl Carries {

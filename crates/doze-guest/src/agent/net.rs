@@ -81,17 +81,19 @@ impl<R: Runtime> Agent<R> {
         stdio: &StreamTicket,
         (protocol, wait_ms): (Option<&str>, u64),
     ) -> Result<Answer, Fault> {
-        // A wait means something for TCP only: a UDP port has no state to wait for.
-        let carries = Carries::named(protocol).map(|carries| match carries {
-            Carries::Tcp if wait_ms > 0 => Carries::TcpWithin(wait_ms),
-            other => other,
-        });
-        let Some(carries) = carries else {
+        let Some(carries) = Carries::named(protocol) else {
             let said = protocol.unwrap_or_default();
             let message = format!("dial: unknown protocol {said:?} (tcp or udp)");
             return Err(fault(ErrorCode::Invalid, message));
         };
         let pid = self.running(container)?.0;
+        // A wait: for TCP, until the port listens; for UDP, until the container's process has a socket bound to
+        // it (its network namespace's table, through its pid).
+        let carries = match carries {
+            Carries::Tcp if wait_ms > 0 => Carries::TcpWithin(wait_ms),
+            Carries::Udp if wait_ms > 0 => Carries::UdpWithin(wait_ms, pid),
+            other => other,
+        };
         self.free_ticket(stdio)?;
         self.runtime.net(NetCall::Dial {
             container,
