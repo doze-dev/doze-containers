@@ -35,6 +35,42 @@ pub(super) fn socket(to: SocketAddr) -> std::io::Result<UdpSocket> {
     Ok(socket)
 }
 
+/// Waits until the process `pid` has a UDP socket bound to `port` in its network namespace, for at most
+/// `bound`: looked at after 2 ms, then 4, 8, up to 100 ms between looks, as `dialwait` tries a TCP port. A
+/// container just woken has not bound its port yet, and a datagram sent before it has is lost (the kernel
+/// answers "port unreachable"). Returns whether it was seen bound; when it never is, the datagrams are sent
+/// anyway, as they would be to a running container.
+pub(super) fn wait_bound(pid: u32, port: u16, bound: Duration) -> bool {
+    let deadline = Instant::now() + bound;
+    let mut pause = Duration::from_millis(2);
+    loop {
+        if ["udp", "udp6"].iter().any(|table| {
+            std::fs::read_to_string(format!("/proc/{pid}/net/{table}"))
+                .is_ok_and(|text| holds_port(&text, port))
+        }) {
+            return true;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        std::thread::sleep(pause.min(left));
+        pause = (pause * 2).min(Duration::from_millis(100));
+    }
+}
+
+/// Whether a `/proc/net/udp` or `udp6` table (from the guest's own kernel) has a socket whose local port is
+/// `port`: the second column is `ADDRESS:PORT`, the port in hexadecimal.
+pub(super) fn holds_port(table: &str, port: u16) -> bool {
+    table.lines().skip(1).any(|line| {
+        line.split_whitespace()
+            .nth(1)
+            .and_then(|local| local.rsplit_once(':'))
+            .and_then(|(_, hex)| u16::from_str_radix(hex, 16).ok())
+            == Some(port)
+    })
+}
+
 /// Ends the socket for every holder: a read that is waiting returns at once.
 pub(super) fn close(socket: &UdpSocket) {
     let _ = rustix::net::shutdown(socket, rustix::net::Shutdown::Both);
@@ -134,4 +170,39 @@ pub(super) fn carry(conn: &Conn, socket: &UdpSocket, idle: Duration) {
     conn.close();
     let _ = engine.join();
     close(socket);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::holds_port;
+
+    /// Tables as Linux 6.18 writes them: dnsmasq on 53, socat on 7 over IPv6, a client's connected socket.
+    const UDP: &str = "   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops
+  158: 00000000:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 21874 2 0000000000000000 0
+  901: 0B0011AC:D2A0 0B0011AC:0035 01 00000000:00000000 00:00000000 00000000     0        0 21990 2 0000000000000000 0
+";
+    const UDP6: &str = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops
+   12: 00000000000000000000000000000000:0007 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 30001 2 0000000000000000 0
+";
+
+    #[test]
+    fn a_port_is_found_by_its_local_column_in_hexadecimal() {
+        assert!(holds_port(UDP, 53));
+        assert!(
+            holds_port(UDP, 53920),
+            "a connected socket's local port counts too"
+        );
+        assert!(!holds_port(UDP, 7));
+        assert!(holds_port(UDP6, 7));
+        assert!(!holds_port(UDP6, 53));
+    }
+
+    #[test]
+    fn the_header_and_odd_lines_are_nothing() {
+        assert!(!holds_port("", 0));
+        assert!(!holds_port(
+            "   sl  local_address rem_address\n  1: 00000000\n  2:\n  3: x:zz\n",
+            0
+        ));
+    }
 }

@@ -16,6 +16,13 @@ use doze_fs::fs::Fs;
 use super::Engine;
 use crate::agent::Duplex;
 
+/// How long the agent waits, after a wake, for the container to bind the port a datagram woke it for: as long
+/// as a TCP connection waits for its port to listen.
+const WOKEN_WAIT_MS: u64 = 30_000;
+
+/// The send buffer of a published UDP socket: room for the largest datagram, twice.
+const SEND_BUFFER: usize = 2 * 65_536;
+
 /// How long a client's session lives without a datagram.
 const IDLE: Duration = Duration::from_secs(60);
 
@@ -37,6 +44,9 @@ pub(super) fn bind(address: SocketAddr) -> io::Result<UdpSocket> {
     if address.is_ipv6() {
         socket.set_only_v6(true)?;
     }
+    // macOS sends no datagram larger than its send buffer, 9,216 bytes by default (`net.inet.udp.maxdgram`): an
+    // answer from the container up to UDP's 65,507 must go back whole, as it does from Moby's proxy on Linux.
+    socket.set_send_buffer_size(SEND_BUFFER)?;
     socket.bind(&address.into())?;
     Ok(socket.into())
 }
@@ -136,11 +146,13 @@ impl<F: Fs> Engine<F> {
                 address: None,
                 stdio: ticket.clone(),
                 protocol: Some("udp".into()),
-                wait_ms: 0,
+                // A container just woken has not bound its port yet: the agent sends nothing until it has (or
+                // the bound has passed), so the datagram that woke it is answered, not lost to "port
+                // unreachable".
+                wait_ms: if asleep { WOKEN_WAIT_MS } else { 0 },
             })
         };
-        // A UDP socket in the guest can be made before the program binds; only a container that just woke
-        // might not be there yet.
+        // The agent answers before the wait; only a container whose process is not there yet refuses.
         let begun = Instant::now();
         let mut dialled = dial();
         while asleep

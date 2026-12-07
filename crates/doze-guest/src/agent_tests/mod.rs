@@ -180,7 +180,10 @@ impl Runtime for Fake {
                 carries,
                 ..
             } => {
-                let udp = matches!(carries, crate::runtime::Carries::Udp);
+                let udp = matches!(
+                    carries,
+                    crate::runtime::Carries::Udp | crate::runtime::Carries::UdpWithin(..)
+                );
                 self.carried.push(*carries);
                 let detail = format!("{container} {port}{}", if udp { " udp" } else { "" });
                 ("net_dial", detail)

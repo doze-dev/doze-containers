@@ -87,7 +87,12 @@ impl Dials {
                 "the stream ticket is in use",
             ));
         }
-        if let Carries::TcpWithin(ms) = carries {
+        let waits = match carries {
+            Carries::TcpWithin(ms) => Some((ms, None)),
+            Carries::UdpWithin(ms, pid) => Some((ms, Some(pid))),
+            Carries::Tcp | Carries::Udp => None,
+        };
+        if let Some((ms, udp)) = waits {
             let bound = Duration::from_millis(ms);
             let pending = Arc::new(Pending::default());
             inner
@@ -96,12 +101,20 @@ impl Dials {
             drop(inner);
             let (dials, ticket) = (self.clone(), ticket.to_owned());
             std::thread::spawn(move || {
-                let outcome = dialwait::connect(to, bound).map(|stream| {
-                    let _ = stream.set_nodelay(true);
-                    dials
-                        .lock()
-                        .waiting
-                        .insert(ticket, (Made::Tcp(stream), Instant::now()));
+                let made = match udp {
+                    None => dialwait::connect(to, bound).map(|stream| {
+                        let _ = stream.set_nodelay(true);
+                        Made::Tcp(stream)
+                    }),
+                    Some(pid) => {
+                        dialudp::wait_bound(pid, to.port(), bound);
+                        dialudp::socket(to)
+                            .map(Made::Udp)
+                            .map_err(|e| host(format!("a UDP socket to {to}"), e))
+                    }
+                };
+                let outcome = made.map(|made| {
+                    dials.lock().waiting.insert(ticket, (made, Instant::now()));
                 });
                 pending.settle(outcome);
             });
@@ -115,7 +128,7 @@ impl Dials {
                 let _ = stream.set_nodelay(true);
                 Made::Tcp(stream)
             }
-            Carries::TcpWithin(_) => return Ok(()),
+            Carries::TcpWithin(_) | Carries::UdpWithin(..) => return Ok(()),
             Carries::Udp => Made::Udp(
                 dialudp::socket(to).map_err(|e| host(format!("a UDP socket to {to}"), e))?,
             ),
