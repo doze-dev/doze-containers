@@ -226,7 +226,7 @@ holding the agent, and these devices:
 | `doze-layers` | the converted-layers directory, a read-only virtio-fs share, mounted at `/layers` |
 | `doze-binds` | a second virtio-fs share holding the host directories containers bind; starts empty and its set is replaced at run time (`binds` admin op, then `share-add` to the agent). The helper keeps the framework's object for each directory that stays: a new object for the same path cuts every bind made from it. A daemon that takes a VM over asks the agent for its shares (`share-list`) before it changes the set |
 | Rosetta | a share at `/run/rosetta` with its binfmt_misc entry, for `linux/amd64` images |
-| network | Virtualization.framework's NAT; the agent runs DHCP. The last lease is kept (`state/uplink.json`) and used at once on later boots |
+| network | Virtualization.framework's NAT; the agent runs DHCP. The VM keeps one Ethernet address (`DATA/vm/mac`), so the Mac gives it the same IP address each boot. The last lease is kept (`state/uplink.json`), used by the engine at once on later boots, and put on the VM's interface from its first moment (`doze-vmm --uplink`, the kernel's `doze.uplink=`, the agent's `uplink/hint.rs`): a container started before the Mac's DHCP answer has a way out (decision 0018) |
 | vsock, balloon, entropy, console | |
 
 The guest is 2 GiB and 4 CPUs in the measurements (`--memory`, `--cpus`). The helper also starts a write-out of
