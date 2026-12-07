@@ -17,6 +17,13 @@
 //! container cannot see or reach those sockets. At most [`MAX_IN_FLIGHT`] forwards are open per container;
 //! past that, and when every resolver has failed, the client gets SERVFAIL at once.
 //!
+//! **Before the VM's first lease** (the first 130 to 260 ms after a boot, while the host's side of the network
+//! answers nothing) the VM has no address or route, so no resolver can be asked. A question to pass on then waits for
+//! the lease, looked for every [`LEASE_LOOK`], for at most [`LEASE_WAIT`], and is passed on when it comes; it
+//! was answered SERVFAIL at once, and a program started with the VM (BuildKit resolving a base image just after a
+//! wake) failed on it. This is waiting for the network to be there, as `dialwait` waits for a port to listen:
+//! nothing is asked twice.
+//!
 //! **A new view** replaces the old between two questions. A forward on its way is finished as it was asked.
 
 use std::io;
@@ -45,6 +52,10 @@ use tcp::serve_tcp;
 const ADDRESS: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 11);
 /// How long one upstream resolver is waited for (Moby's `extIOTimeout`).
 const UPSTREAM_WAIT: Duration = Duration::from_secs(4);
+/// How long a question waits for the VM's first lease at most (the DHCP client's own first tries fit in it).
+const LEASE_WAIT: Duration = Duration::from_secs(5);
+/// How often a question waiting for the lease looks for it.
+const LEASE_LOOK: Duration = Duration::from_millis(20);
 /// The most forwards on their way at once, per container.
 pub(crate) const MAX_IN_FLIGHT: usize = 100;
 
@@ -74,6 +85,12 @@ impl Shared {
             .as_ref()
             .map(|lease| lease.dns.iter().copied().map(IpAddr::from).collect())
             .unwrap_or_default()
+    }
+
+    /// Whether the VM's lease is still to come: an interface, no lease, and the DHCP client not given up.
+    fn lease_coming(&self) -> bool {
+        let state = self.uplink.lock().unwrap_or_else(PoisonError::into_inner);
+        !state.interface.is_empty() && state.lease.is_none() && state.failed.is_none()
     }
 
     /// The answer to a packet if the view has one (an error response for a packet that is not a question),
@@ -208,6 +225,8 @@ struct Forward {
     /// The resolvers not tried yet.
     rest: Vec<IpAddr>,
     deadline: Instant,
+    /// Since when it waits for the VM's first lease (no resolver yet), if it does.
+    awaiting_lease: Option<Instant>,
 }
 
 impl Forward {
@@ -278,8 +297,22 @@ impl Udp {
             packet: packet.to_vec(),
             rest: self.shared.upstream(&view),
             deadline: Instant::now(),
+            awaiting_lease: None,
         };
-        if self.in_flight.len() < MAX_IN_FLIGHT && forward.send() {
+        let room = self.in_flight.len() < MAX_IN_FLIGHT;
+        // Whatever resolvers the view names: before the lease the VM has no address or route to reach them by.
+        let waits = room && self.shared.lease_coming();
+        // Its socket meanwhile is one of its own that nothing answers (the clone of the server's would be read for
+        // the next client's question).
+        let idle = waits
+            .then(|| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok())
+            .flatten();
+        if let Some(idle) = idle {
+            forward.socket = idle;
+            forward.awaiting_lease = Some(Instant::now());
+            forward.deadline = Instant::now() + LEASE_LOOK;
+            self.in_flight.push(forward);
+        } else if room && forward.send() {
             self.in_flight.push(forward);
         } else {
             self.fail(&forward);
@@ -317,6 +350,16 @@ impl Udp {
         let now = Instant::now();
         let mut at = 0;
         while let Some(forward) = self.in_flight.get_mut(at) {
+            if let Some(since) = forward.awaiting_lease.filter(|_| forward.deadline <= now) {
+                forward.rest = self.shared.upstream(&self.shared.view());
+                let coming = self.shared.lease_coming();
+                if coming && since.elapsed() < LEASE_WAIT {
+                    forward.deadline = now + LEASE_LOOK;
+                    at += 1;
+                    continue;
+                }
+                forward.awaiting_lease = None;
+            }
             if forward.deadline > now || forward.send() {
                 at += 1;
             } else {
