@@ -4,8 +4,9 @@
 # doze-containers (its binary doze-containersd: the Doze Containers engine's daemon, a program of its own beside doze;
 # docs/port/containers/PACKAGING.md), W11 of the integration plan, 2026-12-04: 7,033,664 B on x86_64 Linux (the zig cross
 # build, release profile; CI's own build replaces the figure) and 76 packages. The line is that plus 5% and four packages
-# of room (docs/port/containers/WEIGHT.md). No idle server here: on Linux the daemon runs as
+# of room (docs/port/containers/WEIGHT.md); 2026-12-07, with private registries: 7,386,480 B, the line that plus 5%.
+# No idle server here: on Linux the daemon runs as
 # root only and this job does not; its idle memory (7.9 MB with the VM asleep, PLAN §4.2's line is 20 MB) is weighed on
 # macOS by doze's packaging/darwin/engine-smoke.sh (doze-dev/doze), on the bundled engine. The macOS programs, kernel and initramfs have their lines
 # in xtask/containers-asset-limits.txt.
-doze-containers 7386000 80 0
+doze-containers 7755800 80 0

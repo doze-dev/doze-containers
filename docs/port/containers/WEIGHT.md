@@ -24,3 +24,8 @@ the Mac (#21, #23), the holds and waking/dozing reports (#6, #7, #14-#18), needs
 before every Unix-socket read (#22); the registry work then crossed a 16 KiB page. The registry stack itself adds
 about 65 KB (+1.1%, measured on aarch64 Linux) and no package: push shares the pull's HTTP agent. New line:
 5,559,504 B plus 5%, plus 10,000 B.
+
+### 2026-12-07: `doze-containers` on x86_64 Linux 7,386,000 → 7,755,800 B
+
+Measured 7,386,480 B by CI's `weight-containers` with the same private-registry work (480 B over), for the same
+reasons as the macOS line above; 77 packages against a line of 80, unchanged. New line: the measured size plus 5%.
