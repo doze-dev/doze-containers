@@ -16,7 +16,7 @@
 //! it would not know the engine's images.
 
 use std::io::{self, Read};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::Arc;
 
 use doze_fs::fs::Fs;
@@ -48,17 +48,56 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, listener: &TcpListener) {
             .stack_size(512 * 1024)
             .spawn(move || {
                 engine.busy();
-                let _ = connection(&engine, stream);
+                let _ = stream.set_nodelay(true);
+                let _ = connection(&engine, stream, Served::Port);
                 engine.idle();
             });
     }
 }
 
-fn connection<F: Fs>(engine: &Arc<Engine<F>>, stream: TcpStream) -> io::Result<()> {
-    stream.set_nodelay(true)?;
+/// Who a connection is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Served {
+    /// The loopback port (`--registry-port`): the user's own `docker push` and `pull`.
+    Port,
+    /// The builder of BuildKit builds, on its own loopback (`build/kit`): it reads anything, and writes only to a
+    /// build's own repository under `doze-build/`, which the engine imports from and nothing is adopted from by
+    /// itself. A Dockerfile's `RUN` step that reaches the port can then not put an image under a name.
+    Builder,
+}
+
+/// Whether the builder may not make this request.
+fn refused_to_builder(method: &str, path: &str) -> bool {
+    let writes = !matches!(method, "GET" | "HEAD");
+    let ours = path
+        .strip_prefix("/v2/")
+        .and_then(|p| p.strip_prefix(crate::build::kit::PUSHED_REPOSITORY))
+        .is_some_and(|p| p.starts_with('/') && !p.contains(".."));
+    writes && !ours
+}
+
+/// Serves one connection to the registry until it ends.
+///
+/// # Errors
+/// The connection fails.
+pub fn connection<F: Fs, S: crate::docker::http::Stream>(
+    engine: &Arc<Engine<F>>,
+    stream: S,
+    served: Served,
+) -> io::Result<()> {
     let mut conn = Conn::new(stream, Vec::new());
     while let Some(head) = conn.head()? {
         let (path, query) = head.target.split_once('?').unwrap_or((&head.target, ""));
+        if served == Served::Builder && refused_to_builder(&head.method, path) {
+            let body = br#"{"errors":[{"code":"DENIED","message":"the builder writes only to its builds' repositories"}]}"#;
+            let headers = [("Content-Type", "application/json".to_owned())];
+            let whole = conn.body(&head)?.drain(MAX_DRAIN);
+            conn.send(403, &headers, body, false)?;
+            if !whole {
+                break;
+            }
+            continue;
+        }
         let named = parts(path);
         if let (Some((name, "blobs", digest)), "HEAD" | "GET") = (named, head.method.as_str()) {
             engine.offer_blob(name, digest);
@@ -97,8 +136,8 @@ fn connection<F: Fs>(engine: &Arc<Engine<F>>, stream: TcpStream) -> io::Result<(
             response.body.into_reader()
         };
         conn.send_stream(status, &out, &mut body)?;
-        if let (Some((name, "manifests", reference)), "PUT", 201, Some(digest)) =
-            (named, head.method.as_str(), status, digest)
+        if let (Some((name, "manifests", reference)), "PUT", 201, Some(digest), Served::Port) =
+            (named, head.method.as_str(), status, digest, served)
         {
             let host = head.header("host").unwrap_or("localhost");
             engine.pushed(host, name, reference, &digest);
@@ -113,3 +152,6 @@ fn connection<F: Fs>(engine: &Arc<Engine<F>>, stream: TcpStream) -> io::Result<(
     }
     Ok(())
 }
+
+/// A stream the agent hands over (the builder's connection to the engine's registry): its reads wait on their own.
+impl crate::docker::http::Stream for Box<dyn crate::agent::Duplex> {}

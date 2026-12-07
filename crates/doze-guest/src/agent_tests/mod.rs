@@ -250,6 +250,15 @@ impl Runtime for Fake {
                 return Ok(Answer::Done {});
             }
             HostCall::Sockets(paths) => ("sockets", paths.join(",")),
+            HostCall::Ports {
+                container, ports, ..
+            } => {
+                let named = ports.iter().map(|p| format!("{}={}", p.port, p.name));
+                (
+                    "ports",
+                    format!("{container}:{}", named.collect::<Vec<_>>().join(",")),
+                )
+            }
             HostCall::Touch(paths) => ("touch", format!("{paths:?}")),
         };
         self.call(what, detail)?;

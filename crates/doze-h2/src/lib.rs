@@ -5,8 +5,10 @@
 pub mod endpoint;
 pub mod error;
 pub mod frame;
+pub mod grpc;
 pub mod hpack;
 pub mod io;
+pub mod relay;
 
 pub use endpoint::{Config, Endpoint, Event, Refused, Role, Sent};
 pub use error::{Error, Reason};

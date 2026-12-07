@@ -39,6 +39,7 @@ fn listed<F: Fs>(x: &Exchange<'_, F>, params: &ListParams) -> Vec<ContainerRecor
         let shown = params.all || any_status || params.limit.is_some() || matches!(word, "running" | "paused");
         let labels = labels(c);
         shown
+            && !crate::build::kit::is_managed(&c.request.labels)
             && filters.exact_match("status", word)
             && named(filters.get("name"), &c.name)
             && (filters.get("id").is_empty() || filters.get("id").iter().any(|p| c.id.starts_with(p.as_str())))
@@ -186,9 +187,18 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
         Route::ContainerKill { id, signal } => engine
             .kill(&id, signal.as_deref().unwrap_or("SIGKILL"))
             .map_err(api_error)?,
-        Route::ContainerRemove { id, params } => engine
-            .remove(&id, params.force, params.volumes)
-            .map_err(api_error)?,
+        Route::ContainerRemove { id, params } => {
+            let record = engine.inspect(&id).map_err(api_error)?;
+            if crate::build::kit::is_managed(&record.request.labels) {
+                return Err(crate::build::kit::refusal(&format!(
+                    "container {}",
+                    record.name
+                )));
+            }
+            engine
+                .remove(&id, params.force, params.volumes)
+                .map_err(api_error)?;
+        }
         Route::ContainerRename { id, name } => engine.rename(&id, &name).map_err(api_error)?,
         Route::ContainerPause { id } => engine.pause(&id, true).map_err(api_error)?,
         Route::ContainerUnpause { id } => engine.pause(&id, false).map_err(api_error)?,
@@ -198,15 +208,9 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// The 501 of each call the engine has nothing behind, saying what it waits for.
-fn absent(route: &Route) -> ApiError {
-    match route {
-        Route::Grpc | Route::Session => not_yet(
-            "BuildKit sessions on the engine's own socket",
-            "use buildx's docker-container driver, which runs BuildKit as a container here",
-        ),
-        _ => not_yet("this call", "nothing in the engine is behind it"),
-    }
+/// The 501 of each call the engine has nothing behind.
+fn absent(_route: &Route) -> ApiError {
+    not_yet("this call", "nothing in the engine is behind it")
 }
 
 pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
@@ -231,6 +235,7 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
                 .list()
                 .into_iter()
                 .filter(|c| matches!(inspect::state_word(c), "exited" | "created"))
+                .filter(|c| !crate::build::kit::is_managed(&c.request.labels))
                 .collect();
             for container in &stopped {
                 engine

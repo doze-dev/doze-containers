@@ -31,3 +31,9 @@ name = "fuzz_endpoint"
 path = "fuzz_targets/fuzz_endpoint.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "fuzz_grpc"
+path = "fuzz_targets/fuzz_grpc.rs"
+test = false
+doc = false

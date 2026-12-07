@@ -95,6 +95,7 @@ fn all_networks<F: Fs>(x: &Exchange<'_, F>) -> Vec<Listed> {
         .engine
         .network_list()
         .iter()
+        .filter(|(n, _, _)| !crate::build::kit::is_managed(&n.labels))
         .map(|(n, created, on)| {
             (
                 n.name.clone(),
@@ -164,7 +165,9 @@ fn network_prune<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         .engine
         .network_list()
         .iter()
-        .filter(|(n, _, on)| on.is_empty() && !n.is_default_bridge())
+        .filter(|(n, _, on)| {
+            on.is_empty() && !n.is_default_bridge() && !crate::build::kit::is_managed(&n.labels)
+        })
         .map(|(n, _, _)| n.name.clone())
         .collect();
     let stopped_users: Vec<String> = x
@@ -285,7 +288,8 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
                 .volumes()
                 .iter()
                 .filter(|(v, users)| {
-                    filters.fuzzy_match("name", &v.name)
+                    !crate::build::kit::is_managed(&v.labels)
+                        && filters.fuzzy_match("name", &v.name)
                         && filters.match_kv_list("label", &v.labels)
                         && dangling(users)
                 })
@@ -314,6 +318,13 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
             x.json(200, &volume_json(&record, None))
         }
         Route::VolumeRemove { name, .. } => {
+            let managed = engine
+                .volumes()
+                .iter()
+                .any(|(v, _)| v.name == name && crate::build::kit::is_managed(&v.labels));
+            if managed {
+                return Err(crate::build::kit::refusal(&format!("volume {name}")));
+            }
             engine.volume_remove(&name).map_err(api_error)?;
             x.empty(204);
             Ok(())

@@ -24,6 +24,7 @@ use crate::ids::Layout;
 use crate::linux::channel::Channel;
 use crate::linux::conn::Conn;
 use crate::linux::host;
+use crate::linux::hostports::Held;
 
 /// How long a connection waits for the engine to come for it.
 const UNCLAIMED: Duration = Duration::from_secs(30);
@@ -40,9 +41,9 @@ struct Listening {
 struct Inner {
     /// The listening socket of each host path.
     listening: BTreeMap<String, Listening>,
-    waiting: HashMap<String, (UnixStream, Instant)>,
+    waiting: HashMap<String, (Held, Instant)>,
     /// The two ends of every connection being copied, to close them all when the engine goes.
-    live: Vec<(String, Conn, UnixStream)>,
+    live: Vec<(String, Conn, Held)>,
     next: u64,
     channel: Option<Arc<Channel>>,
 }
@@ -109,7 +110,8 @@ impl Sockets {
             std::thread::spawn(move || {
                 for stream in listener.incoming().flatten() {
                     if active.load(Ordering::Relaxed) {
-                        sockets.arrived(&path, stream);
+                        let container = sockets.container_of(&stream);
+                        sockets.arrived(&path, Held::Unix(stream), container);
                     }
                 }
             });
@@ -137,8 +139,8 @@ impl Sockets {
         (!id.is_empty()).then(|| id.to_owned())
     }
 
-    fn arrived(&self, socket: &str, stream: UnixStream) {
-        let container = self.container_of(&stream);
+    /// A connection to the engine came, to the socket or port called `socket`, from a process of `container`.
+    pub(crate) fn arrived(&self, socket: &str, stream: Held, container: Option<String>) {
         let mut inner = self.lock();
         inner
             .waiting

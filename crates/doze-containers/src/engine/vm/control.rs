@@ -179,6 +179,7 @@ impl<F: Fs> Engine<F> {
     pub fn resume(self: &Arc<Self>) {
         self.resume_state();
         self.resumed();
+        self.builder_adopt();
     }
 
     fn resume_state(self: &Arc<Self>) {

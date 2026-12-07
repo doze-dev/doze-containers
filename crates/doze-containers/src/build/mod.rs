@@ -1,5 +1,6 @@
-//! Image builds the engine runs itself. BuildKit builds go to a BuildKit in a container (buildx's
-//! `docker-container` driver); `classic` is Moby's legacy builder, for `DOCKER_BUILDKIT=0` and the clients that
-//! send `POST /build` without a session.
+//! Image builds. BuildKit builds (`docker build` on a current CLI) are relayed to a BuildKit the engine runs as a
+//! container of its own (`kit`); `classic` is Moby's legacy builder, for `DOCKER_BUILDKIT=0` and the clients
+//! without buildx, which send `POST /build`.
 
 pub mod classic;
+pub mod kit;

@@ -91,7 +91,7 @@ fn frame(shared: &Shared, channel: &Channel, line: &[u8], refusal: Option<&Fault
                         fault: Fault::new(ErrorCode::Protocol, message),
                     });
                 }
-                Err(_) => channel.answer(&Frame::Err { id: 0, fault }),
+                Err(_) => channel.answer(&crate::agent::refusal(line, fault)),
             }
             return false;
         }

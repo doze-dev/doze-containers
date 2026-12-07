@@ -21,6 +21,7 @@ use rustix::mount::{MountFlags, mount};
 use crate::binds::{EVENT_FILE, HostBind, HostBinds, share_root};
 use crate::ids::{Layout, split_last};
 use crate::linux::host;
+use crate::linux::hostports::Ports;
 use crate::linux::hostsock::Sockets;
 use crate::plan::{ChildConfig, Target};
 use crate::runtime::HostCall;
@@ -35,6 +36,8 @@ pub(crate) struct Host {
     pending: BTreeMap<String, HostBinds>,
     /// The listening sockets that stand for the engine's.
     pub(crate) sockets: Sockets,
+    /// The TCP ports in containers that lead to the engine.
+    pub(crate) ports: Ports,
 }
 
 /// What one path of a `file-events` request came to.
@@ -51,6 +54,7 @@ impl Host {
             mounted: BTreeSet::new(),
             pending: BTreeMap::new(),
             sockets: Sockets::new(layout),
+            ports: Ports::default(),
         }
     }
 
@@ -65,6 +69,11 @@ impl Host {
                 self.pending.insert(container.to_owned(), binds.clone());
             }
             HostCall::Sockets(paths) => self.sockets.listen_for(paths)?,
+            HostCall::Ports {
+                container,
+                pid,
+                ports,
+            } => self.ports.set(&self.sockets, container, pid, ports)?,
             HostCall::Touch(paths) => return Ok(Answer::Raised(self.touch(paths))),
         }
         Ok(Answer::Done {})

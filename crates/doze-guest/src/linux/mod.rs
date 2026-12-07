@@ -23,6 +23,7 @@ mod diskwatch;
 mod enter;
 mod greet;
 mod hosted;
+mod hostports;
 mod hostsock;
 mod init;
 mod layers;

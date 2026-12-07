@@ -133,6 +133,7 @@ impl LinuxRuntime {
         if let Some(container) = self.first.remove(&pid) {
             self.pids.remove(&container);
             self.net.ended(&container);
+            self.host.ports.close(&container);
         }
         let stream = self
             .tickets

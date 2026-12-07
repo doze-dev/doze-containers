@@ -67,6 +67,8 @@ pub struct Config {
     pub share_roots: Vec<PathBuf>,
     /// Folders of the engine's own beside `data` and `run` (its log's): never bound into a container.
     pub own_dirs: Vec<PathBuf>,
+    /// The builder BuildKit builds run in: its image, how long it runs after a build, what it keeps of its cache.
+    pub builder: crate::build::kit::Settings,
 }
 
 impl Config {
@@ -99,6 +101,7 @@ impl Config {
             hosted: false,
             share_roots: Vec::new(),
             own_dirs: Vec::new(),
+            builder: crate::build::kit::Settings::default(),
         }
     }
 
@@ -110,6 +113,7 @@ impl Config {
             reclaim_idle_ms: None,
             sleep_heavy_ms: None,
             balloon_continuous: false,
+            builder: crate::build::kit::Settings::for_host(true),
             ..Self::new(data, run, assets)
         }
     }

@@ -313,6 +313,16 @@ pub enum HostCall<'a> {
     },
     /// Listen for connections to the engine's socket, one listening socket for each host path.
     Sockets(&'a [String]),
+    /// Listen on `127.0.0.1` in the network namespace of a running container (its first process `pid`) for each
+    /// port, every connection announced under the port's name; the container's ports before are closed.
+    Ports {
+        /// The container.
+        container: &'a str,
+        /// Its first process.
+        pid: u32,
+        /// The ports.
+        ports: &'a [doze_containers_proto::guest::EnginePort],
+    },
     /// Raise a modify event on each path (a share's root, relative to where shares are mounted, and the
     /// path beneath it); `None` is a path in no share. Answers `raised`.
     Touch(&'a [Option<(String, String)>]),

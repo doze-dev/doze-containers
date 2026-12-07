@@ -6,7 +6,7 @@ both upgraded to cleartext HTTP/2). A relay must end HTTP/2 on both sides, becau
 traffic has to be rewritten. The daemon has no async runtime (decision 0002), so the `h2` crate, which needs
 tokio, is out: this is HTTP/2 and HPACK by hand, blocking, with no dependency.
 
-Nothing in the daemon uses it yet.
+The engine relays `docker build` through it (`doze-containers/src/build/kit`).
 
 ## What is in it
 
@@ -16,6 +16,8 @@ Nothing in the daemon uses it yet.
 | `hpack` | A whole decoder (static and dynamic tables, Huffman, size updates), and an encoder that keeps no table |
 | `endpoint` | One end of a connection, client or server, as a state machine with no I/O: bytes in, events out, bytes to write asked for |
 | `io` | An endpoint over a byte stream with the caller's threads: one reads, one writes, any sends |
+| `relay` | Two connections joined stream for stream; a `Tap` is handed the whole gRPC messages of the streams it wants (a slow answer on a thread of its own, and every call answered UNAVAILABLE when the server could not be had) |
+| `grpc` | A stream's DATA as whole gRPC messages, and protocol buffers read and written field by field with no schema |
 
 **No I/O in the core.** `Endpoint::receive` takes bytes in any cut and queues events and answers;
 `Endpoint::write` appends what may be written now. Every rule is then tested, and fuzzed, without a socket
@@ -70,7 +72,7 @@ wait for each other.
 | RFC 9113's connection rules against a server and a client: the preface, the first frame, stream numbers, idle and closed streams, header blocks that are cut, settings ranges, window overflow, DATA over a window, PING, push, GOAWAY | `tests/rules.rs` |
 | Two endpoints back to back: bodies far over the windows, a stalled stream beside a live one, turns, trailers, resets, the stream limit; any cut of the bytes gives the same events; any bytes at all are survived | `tests/endpoint.rs` |
 | Sockets and threads: 24 MiB each way at once on four streams through the relay example | `tests/io.rs` |
-| Fuzzing: `fuzz_frame`, `fuzz_hpack` (with a round trip through our encoder), `fuzz_endpoint` (both roles, any cut, answering as it goes) | `fuzz/` |
+| Fuzzing: `fuzz_frame`, `fuzz_hpack` (with a round trip through our encoder), `fuzz_endpoint` (both roles, any cut, answering as it goes), `fuzz_grpc` (messages in any cut, protocol buffers read and written back) | `fuzz/` |
 | **Real peers, both ways**: buildkitd (grpc-go's server) behind the relay example; buildctl and buildx's remote driver (grpc-go's clients) in front of it | `spikes/e0-containers/buildkit/h2-peers.sh` |
 
 The Huffman table, the static table and Appendix C's examples (`tests/common/rfc7541_examples.rs`) were cut
@@ -84,7 +86,8 @@ from the RFC's text by a script, not typed.
   memory peaked at 5 MB.
 - Fuzzing on an M5 Max: 40 s and then 7 minutes a target, no failure (the counts are in the pull request).
 - Size: the relay example against the same program copying bytes blindly, release profile, macOS arm64:
-  +44 KB of `__text`, +50 KB on disk. The daemon does not link the crate yet; its line is measured when it does.
+  +44 KB of `__text`, +50 KB on disk. With the BuildKit relay (7 Dec) the daemon grew +181,024 B on macOS arm64
+  (+166,080 B of `__text`) and +196,640 B on Linux arm64, both under their lines (`docs/port/containers/WEIGHT.md`).
 
 ### Not checked
 

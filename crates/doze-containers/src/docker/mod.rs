@@ -160,6 +160,15 @@ impl<F: Fs> Exchange<'_, F> {
         split_hijacked(stream, early, label)
     }
 
+    /// Takes the connection over after `101 Switching Protocols` to `protocol`, as BuildKit's `/grpc` and `/session`
+    /// ask (`Upgrade: h2c`).
+    pub(crate) fn switch(&mut self, protocol: &str) -> Option<Hijacked> {
+        self.begun = true;
+        let (stream, early) = self.conn.take()?.switch(protocol).ok()?;
+        let label = format!("{} {}", self.head.method, self.head.target);
+        split_hijacked(stream, early, label)
+    }
+
     /// The request's body as JSON of a type; an empty body is the type's default.
     pub(crate) fn parse<T: serde::de::DeserializeOwned + Default>(&self) -> Result<T, ApiError> {
         doze_dockerapi::body::parse_body_or_default(&self.body)
@@ -410,6 +419,7 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         | Route::NetworkConnect { .. }
         | Route::NetworkDisconnect { .. } => misc::answer(x, routed.route),
         Route::Build(params) => crate::build::classic::answer(x, params),
+        Route::Grpc | Route::Session => crate::build::kit::answer(x, &routed.route),
         other => containers::answer(x, other),
     }
 }

@@ -281,6 +281,12 @@ impl<F: Fs> Engine<F> {
                 ));
                 self.emit(&mut inner, What::Engine, None);
             }
+            AgentEvent::Guest(Event::SocketConnection { socket, stdio, .. })
+                if socket == crate::build::kit::REGISTRY_SOCKET =>
+            {
+                // The builder reaching the engine's registry on its own loopback (`engine-ports`).
+                self.serve_builder_registry(&stdio);
+            }
             AgentEvent::Guest(Event::SocketConnection { stdio, .. }) => {
                 // A program in a container connected to the engine's own socket (Testcontainers' Ryuk binds it):
                 // the stream is served as any client of the engine is.

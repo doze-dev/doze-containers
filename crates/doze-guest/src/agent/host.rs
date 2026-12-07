@@ -30,6 +30,7 @@ pub(super) fn about_host(op: &Op) -> bool {
             | Op::ShareRemove { .. }
             | Op::ShareList
             | Op::EngineSockets { .. }
+            | Op::EnginePorts { .. }
             | Op::FileEvents { .. }
     )
 }
@@ -96,6 +97,15 @@ impl<R: Runtime> Agent<R> {
                 self.host.sockets = paths.into_iter().collect();
                 Ok(DONE)
             }
+            Op::EnginePorts { container, ports } => {
+                check_ports(&ports)?;
+                let pid = self.running(&container)?.0;
+                self.runtime.host(HostCall::Ports {
+                    container: &container,
+                    pid,
+                    ports: &ports,
+                })
+            }
             Op::FileEvents { paths } => {
                 let located: Vec<Option<(String, String)>> = paths
                     .iter()
@@ -154,4 +164,23 @@ impl<R: Runtime> Agent<R> {
         self.host.used.insert(container.to_owned(), used);
         Ok(())
     }
+}
+
+/// An `engine-ports` list: each port above 0 and named once, each name a short word (it is what the engine is
+/// told a connection is for).
+fn check_ports(ports: &[doze_containers_proto::guest::EnginePort]) -> Result<(), Fault> {
+    let mut seen = BTreeSet::new();
+    for port in ports {
+        let named = !port.name.is_empty()
+            && port.name.len() <= 64
+            && port
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if port.port == 0 || !named || !seen.insert(port.port) {
+            let text = format!("engine-ports: port {} named {:?}", port.port, port.name);
+            return Err(fault(ErrorCode::Invalid, text));
+        }
+    }
+    Ok(())
 }

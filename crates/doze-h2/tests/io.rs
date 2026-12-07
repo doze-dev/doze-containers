@@ -1,4 +1,4 @@
-//! The crate over real sockets with real threads: a client, the example's relay and an echoing server, with
+//! The crate over real sockets with real threads: a client, the crate's relay and an echoing server, with
 //! bodies far over every window going both ways at once on several streams. A relay that held a lock over a
 //! write, or waited for a window on a reading thread, would stop here.
 #![cfg(unix)]
@@ -10,15 +10,13 @@
 )]
 
 mod common;
-#[allow(dead_code, unreachable_pub)]
-#[path = "../examples/relay/pair.rs"]
-mod pair;
 
 use std::collections::HashMap;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::thread;
 
+use doze_h2::grpc::{Message, frame};
 use doze_h2::io::connection;
 use doze_h2::{Config, Event, Field, Role};
 
@@ -82,11 +80,13 @@ fn bodies_both_ways_through_a_relay() {
             relay_down.try_clone().unwrap(),
             relay_up.try_clone().unwrap(),
         );
-        pair::relay(
+        let shut_down = move || drop(d2.shutdown(Shutdown::Write));
+        let shut_up = move || drop(u2.shutdown(Shutdown::Write));
+        doze_h2::relay::relay(
             (relay_down, dw),
             (relay_up, uw),
-            move || drop(d2.shutdown(Shutdown::Write)),
-            move || drop(u2.shutdown(Shutdown::Write)),
+            (&shut_down, &shut_up),
+            &doze_h2::relay::Bytes,
         )
     });
 
@@ -137,5 +137,96 @@ fn bodies_both_ways_through_a_relay() {
     client_end.shutdown(Shutdown::Both).unwrap();
     let (client_why, _) = relay.join().unwrap();
     assert_eq!(client_why, "closed");
+    server.join().unwrap();
+}
+
+/// Turns every request message round and puts a mark after every response.
+struct Turn;
+
+impl doze_h2::relay::Tap for Turn {
+    fn wants(&self, _stream: u32, fields: &[Field]) -> bool {
+        doze_h2::grpc::header(fields, b":path") == Some(b"/tapped")
+    }
+    fn request(&self, _stream: u32, mut message: Message) -> Message {
+        message.bytes.reverse();
+        message
+    }
+    fn response(&self, _stream: u32, mut message: Message) -> Message {
+        message.bytes.push(b'!');
+        message
+    }
+}
+
+#[test]
+fn a_tapped_stream_is_carried_as_messages_and_rewritten_both_ways() {
+    let (client_end, relay_down) = UnixStream::pair().unwrap();
+    let (relay_up, server_end) = UnixStream::pair().unwrap();
+    let server = thread::spawn(move || echo(server_end));
+    let relay = thread::spawn(move || {
+        let (dw, uw) = (
+            relay_down.try_clone().unwrap(),
+            relay_up.try_clone().unwrap(),
+        );
+        let (d2, u2) = (
+            relay_down.try_clone().unwrap(),
+            relay_up.try_clone().unwrap(),
+        );
+        let shut_down = move || drop(d2.shutdown(Shutdown::Write));
+        let shut_up = move || drop(u2.shutdown(Shutdown::Write));
+        doze_h2::relay::relay(
+            (relay_down, dw),
+            (relay_up, uw),
+            (&shut_down, &shut_up),
+            &Turn,
+        )
+    });
+    let (handle, mut reader) = connection(
+        Role::Client,
+        Config::default(),
+        client_end.try_clone().unwrap(),
+    );
+    let writer = handle.clone();
+    let out = client_end.try_clone().unwrap();
+    let w = thread::spawn(move || writer.run_writer(out, |_| {}));
+    let mut fields = common::request();
+    fields.retain(|f| f.name != b":path");
+    fields.push(Field::new(":path", "/tapped"));
+    let id = handle.open(&fields, false).unwrap();
+    // Two messages, cut across DATA frames anywhere.
+    let wire = [
+        frame(&Message {
+            compressed: false,
+            bytes: b"abc".to_vec(),
+        }),
+        frame(&Message {
+            compressed: false,
+            bytes: b"hello".to_vec(),
+        }),
+    ]
+    .concat();
+    for piece in wire.chunks(3) {
+        assert!(handle.send_data(id, piece.to_vec(), false));
+    }
+    assert!(handle.send_data(id, Vec::new(), true));
+    let (mut got, mut messages) = (Vec::new(), doze_h2::grpc::Messages::new(1 << 10));
+    loop {
+        match reader.event().unwrap().expect("the relay closed early") {
+            Event::Data { stream, data, .. } => {
+                handle.release(stream, data.len());
+                messages.push(&data, &mut got).unwrap();
+            }
+            Event::Headers {
+                end_stream: true, ..
+            } => break,
+            Event::Headers { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    let bodies: Vec<&[u8]> = got.iter().map(|m| m.bytes.as_slice()).collect();
+    assert_eq!(bodies, [&b"cba!"[..], b"olleh!"]);
+    handle.close();
+    w.join().unwrap().unwrap();
+    client_end.shutdown(Shutdown::Both).unwrap();
+    relay.join().unwrap();
     server.join().unwrap();
 }

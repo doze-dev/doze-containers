@@ -22,7 +22,9 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
     match route {
         Route::Ping { .. } => {
             let extra = vec![
-                ("Builder-Version", "1".to_owned()),
+                // BuildKit: `/grpc` and `/session` are served (`build/kit`). The CLI uses BuildKit whatever this
+                // says when buildx is installed; without buildx it reads `2` and asks for it.
+                ("Builder-Version", "2".to_owned()),
                 (
                     "Cache-Control",
                     "no-cache, no-store, must-revalidate".to_owned(),
