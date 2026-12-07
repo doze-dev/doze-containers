@@ -72,6 +72,8 @@ struct Attached {
     /// The container's network namespace. Held open, so it must be let go of when the container ends, or the
     /// namespace and every interface in it would stay.
     netns: File,
+    /// Its first process, in whose `/proc` entry the namespace's counters are read.
+    pid: u32,
     /// Each interface by its name inside: the index of its host end, and its addresses.
     ports: BTreeMap<String, (u32, Vec<IpAddr>)>,
     dns: Option<dns::Server>,
@@ -234,6 +236,7 @@ impl Net {
         let netns = File::open(&path).map_err(|e| net_fault(format!("opening {path}"), &e))?;
         let mut attached = Attached {
             netns,
+            pid,
             ports: BTreeMap::new(),
             dns: None,
         };
@@ -304,6 +307,13 @@ impl Net {
             let _ = rtnl
                 .call(|seq| rtnl::set_neighbour(seq, bridge, address.address(), interface.mac.0));
         }
+    }
+
+    /// Bytes the container has received and sent on its own network (`netdev`), while it has one.
+    pub(crate) fn counters(&self, container: &str) -> Option<(u64, u64)> {
+        let pid = self.containers.get(container)?.pid;
+        let text = std::fs::read_to_string(format!("/proc/{pid}/net/dev")).ok()?;
+        crate::netdev::totals(&text)
     }
 
     /// The container's first process has ended: its DNS server stops and its namespace is let go of.

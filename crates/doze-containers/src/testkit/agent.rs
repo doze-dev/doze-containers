@@ -265,7 +265,8 @@ impl Agent for FakeAgent {
                     None => Err(Fault::new(ErrorCode::Host, "connection refused")),
                 }
             }
-            // Each running container: 7 MiB, and a millisecond of CPU more at each asking.
+            // Each running container: 7 MiB, a millisecond of CPU more at each asking, and 1500 bytes in and 900
+            // out.
             Op::Stats => {
                 state.stats_asked += 1;
                 let asked = state.stats_asked;
@@ -279,8 +280,8 @@ impl Agent for FakeAgent {
                             memory_bytes: 7 << 20,
                             cpu_usec: asked * 1000,
                             pids: 1,
-                            rx_bytes: None,
-                            tx_bytes: None,
+                            rx_bytes: Some(asked * 1500),
+                            tx_bytes: Some(asked * 900),
                         })
                         .collect(),
                 ))

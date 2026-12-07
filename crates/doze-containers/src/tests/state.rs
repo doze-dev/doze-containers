@@ -255,7 +255,7 @@ fn one_rule_keeps_what_the_engine_or_its_registry_refers_to_across_a_power_cut()
     );
     assert_eq!(
         engine
-            .adopt_image("localhost:5050/app:1", &digest)
+            .adopt_image("localhost:5050/app:1", &digest, "pushed")
             .unwrap()
             .layers
             .len(),

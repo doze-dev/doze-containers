@@ -64,6 +64,7 @@ pub mod limits;
 pub mod link;
 pub mod mountopts;
 pub mod mountpoints;
+pub mod netdev;
 pub mod netlink;
 pub mod nft;
 pub mod plan;
