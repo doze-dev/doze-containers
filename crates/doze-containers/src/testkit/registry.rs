@@ -31,21 +31,28 @@ pub struct Registry {
     pub requests: Mutex<Vec<String>>,
 }
 
+/// The one image: its manifest, its config and its layer.
+pub fn image(restart: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let layer = tar("hello.txt", b"hello from a layer\n");
+    let diff = Digest::of(&layer);
+    let config = format!(
+        r#"{{"architecture":"arm64","os":"linux","config":{{"Cmd":["/bin/true"],"Env":["PATH=/bin"],"Labels":{{"restart":"{restart}"}}}},"rootfs":{{"type":"layers","diff_ids":["{diff}"]}}}}"#
+    )
+    .into_bytes();
+    let manifest = format!(
+        r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"{}","size":{}}},"layers":[{{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"{diff}","size":{}}}]}}"#,
+        Digest::of(&config),
+        config.len(),
+        layer.len()
+    )
+    .into_bytes();
+    (manifest, config, layer)
+}
+
 impl Registry {
     pub fn new(restart: &str) -> Self {
-        let layer = tar("hello.txt", b"hello from a layer\n");
+        let (manifest, config, layer) = image(restart);
         let diff = Digest::of(&layer);
-        let config = format!(
-            r#"{{"architecture":"arm64","os":"linux","config":{{"Cmd":["/bin/true"],"Env":["PATH=/bin"],"Labels":{{"restart":"{restart}"}}}},"rootfs":{{"type":"layers","diff_ids":["{diff}"]}}}}"#
-        )
-        .into_bytes();
-        let manifest = format!(
-            r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"{}","size":{}}},"layers":[{{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"{diff}","size":{}}}]}}"#,
-            Digest::of(&config),
-            config.len(),
-            layer.len()
-        )
-        .into_bytes();
         let base = "https://registry.test/v2/app";
         let mut documents = BTreeMap::new();
         documents.insert(

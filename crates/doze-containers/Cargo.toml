@@ -65,6 +65,8 @@ doze-fs = { workspace = true, features = ["sim"] }
 # The agent's own stream-session relay, for the fake agent's framed streams (its pure half builds on macOS).
 doze-guest = { path = "../doze-guest" }
 proptest = "1"
+# The registry with its test guard on: what the engine's logins, pulls and pushes are checked against.
+doze-oci-registry = { path = "../doze-oci-registry", features = ["test-auth"] }
 
 [[bin]]
 name = "doze-containersd"

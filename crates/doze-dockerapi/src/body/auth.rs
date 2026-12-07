@@ -99,6 +99,26 @@ impl std::fmt::Debug for RegistryAuth {
     }
 }
 
+impl RegistryAuth {
+    /// The `Authorization` value of a user name and a password (`Basic`, RFC 7617); none for any other kind.
+    #[must_use]
+    pub fn basic_authorization(&self) -> Option<String> {
+        match self {
+            Self::Basic { username, password } => Some(format!(
+                "Basic {}",
+                base64::encode_standard(format!("{username}:{password}").as_bytes())
+            )),
+            _ => None,
+        }
+    }
+
+    /// Whether these are no credentials.
+    #[must_use]
+    pub fn is_anonymous(&self) -> bool {
+        matches!(self, Self::Anonymous)
+    }
+}
+
 impl AuthConfig {
     /// Which kind of credentials these are: an identity token wins, then a registry token, then a user name
     /// with a password, then the packed `auth` field.
@@ -140,9 +160,10 @@ fn decode_json<T: serde::de::DeserializeOwned + Default>(
         return Err(bad("too long"));
     }
     let json = base64::decode(header).ok_or_else(|| bad("not base64"))?;
+    // serde names the value it could not take, and here that value may be a password: the reason is ours
     serde_json::from_slice::<Option<T>>(&json)
         .map(Option::unwrap_or_default)
-        .map_err(|e| bad(&e.to_string()))
+        .map_err(|_| bad("not the JSON of a login"))
 }
 
 /// Reads `X-Registry-Auth`: base64 (URL-safe, as clients send it; the standard alphabet is accepted too) of a JSON
@@ -242,6 +263,23 @@ mod tests {
             assert_eq!(e.status(), 400, "{bad}");
             assert!(e.to_string().starts_with("invalid X-Registry-Auth header"));
         }
+    }
+
+    #[test]
+    fn basic_authorization_is_rfc_7617() {
+        let basic = RegistryAuth::Basic {
+            username: "Aladdin".into(),
+            password: "open sesame".into(),
+        };
+        assert_eq!(
+            basic.basic_authorization().as_deref(),
+            Some("Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==")
+        );
+        assert_eq!(
+            RegistryAuth::IdentityToken("t".into()).basic_authorization(),
+            None
+        );
+        assert!(RegistryAuth::Anonymous.is_anonymous());
     }
 
     #[test]

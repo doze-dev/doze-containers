@@ -161,6 +161,8 @@ fn progress_of(event: PullEvent) -> PullProgress {
         PullEvent::Resolved { layers, bytes } => PullProgress::Resolved {
             layers: u32::try_from(layers).unwrap_or(u32::MAX),
             bytes,
+            // Not said yet (sdk-v0.4.0 has the field): the image is named once it is ready.
+            reference: None,
         },
         PullEvent::Layer {
             digest,

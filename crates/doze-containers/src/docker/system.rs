@@ -56,10 +56,8 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
             );
             Ok(())
         }
-        _ => Err(not_yet(
-            "registry logins",
-            "pulls are anonymous, and a login that checked nothing would be a lie",
-        )),
+        Route::Auth => super::login::auth(x),
+        _ => Err(not_yet("this call", "nothing in the engine is behind it")),
     }
 }
 

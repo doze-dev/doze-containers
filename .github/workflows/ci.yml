@@ -138,7 +138,8 @@ jobs:
           shared-key: macos-release
           cache-directories: ~/.cargo/git/db
           save-if: ${{ github.event_name == 'schedule' }}
-      - run: cargo xtask containers-assets --only helper,daemon --out target/ci-mac
+      # Outside target/: the nightly run saves target/ in the cache, and a restored earlier set would refuse the build.
+      - run: cargo xtask containers-assets --only helper,daemon --out "$RUNNER_TEMP/ci-mac"
 
   containers-kernel:
     needs: plan

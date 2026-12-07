@@ -32,6 +32,7 @@ pub mod logs;
 pub mod readable;
 #[cfg(unix)]
 pub mod registry;
+pub mod remote;
 #[cfg(unix)]
 pub mod serve;
 pub mod state;

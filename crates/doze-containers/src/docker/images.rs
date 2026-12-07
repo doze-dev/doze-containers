@@ -53,6 +53,8 @@ fn pull<F: Fs>(
         .transpose()
         .map_err(|e: doze_oci::Error| ApiError::BadRequest(e.to_string()))?;
     let engine = x.engine;
+    // What the client holds for this registry, for this one pull. It is never kept, logged or told.
+    let login = super::login(&x.head)?;
     let had = engine.image(&reference.to_string()).ok().map(|i| i.digest);
     let familiar = reference.familiar();
     x.stream("application/json", |out, _| {
@@ -65,7 +67,7 @@ fn pull<F: Fs>(
         out.write_all(&first.to_line())?;
         out.flush()?;
         let mut failed = None;
-        let pulled = engine.pull(&reference.to_string(), platform, &mut |event| {
+        let pulled = engine.pull_as(&reference.to_string(), platform, &login, &mut |event| {
             if let (Some(message), None) = (line(&event), &failed) {
                 failed = out
                     .write_all(&message.to_line())
@@ -86,7 +88,7 @@ fn pull<F: Fs>(
                 };
                 ProgressMessage::status(&format!("Status: {word} {familiar}"))
             }
-            Err(fault) => ProgressMessage::error(&fault.message),
+            Err(fault) => ProgressMessage::error(&super::said(&fault)),
         };
         out.write_all(&last.to_line())
     });

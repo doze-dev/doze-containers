@@ -65,6 +65,8 @@ pub struct Account {
 pub struct Stats {
     /// Requests of the token endpoint.
     pub token_requests: u64,
+    /// Tokens issued: the last one is `doze-test-token-<issued>`.
+    pub issued: u64,
     /// Requests answered 401.
     pub challenges: u64,
     /// Requests answered 429.
