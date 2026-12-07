@@ -201,14 +201,39 @@ fn df<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         .filter(|(_, users)| users.is_empty())
         .filter_map(|(v, _)| sizes.get(&v.name))
         .sum();
+    let (build_cache, cache_bytes) = build_cache(x.engine);
     let usage = |active: usize, items: &[serde_json::Value], total: u64, reclaimable: u64| json!({ "ActiveCount": active, "TotalCount": items.len(), "TotalSize": total, "Reclaimable": reclaimable, "Items": items });
     x.json(200, &json!({
-        "LayersSize": disk.images_bytes, "Images": images, "Containers": containers, "Volumes": volumes, "BuildCache": [],
+        "LayersSize": disk.images_bytes, "Images": images, "Containers": containers, "Volumes": volumes, "BuildCache": build_cache,
         "ImageUsage": usage(active_images, &images, disk.images_bytes, disk.reclaimable_bytes),
         "ContainerUsage": usage(up, &containers, disk.containers_bytes, 0),
         "VolumeUsage": usage(active_volumes, &volumes, disk.volumes_bytes, idle_volumes),
-        "BuildCacheUsage": usage(0, &[], 0, 0),
+        "BuildCacheUsage": usage(0, &build_cache, cache_bytes, cache_bytes),
     }))
+}
+
+/// BuildKit's cache as Docker's `BuildCache`: one entry, its size as last measured (just before the builder last
+/// stopped), and when that was. Nothing is woken to say it.
+fn build_cache<F: Fs>(
+    engine: &std::sync::Arc<crate::engine::Engine<F>>,
+) -> (Vec<serde_json::Value>, u64) {
+    let Some(figure) = engine.builder_cache().filter(|c| c.bytes > 0) else {
+        return (Vec::new(), 0);
+    };
+    let at = crate::util::rfc3339_nanos(u128::from(figure.at_ms) * 1_000_000);
+    let entry = json!({
+        "ID": "doze-builder",
+        "Parents": [],
+        "Type": "regular",
+        "Description": format!("BuildKit's cache in the engine's builder, as measured at {at}"),
+        "InUse": false,
+        "Shared": false,
+        "Size": figure.bytes,
+        "CreatedAt": at,
+        "LastUsedAt": at,
+        "UsageCount": 0,
+    });
+    (vec![entry], figure.bytes)
 }
 
 /// A logged happening as Docker's event, when Docker has one for it.
