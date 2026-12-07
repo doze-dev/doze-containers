@@ -128,7 +128,8 @@ fn steps(jobs: u32) -> Vec<Step> {
                 false,
             )
         },
-        // No fuzz-check: no parser here is marked for a fuzz target yet (a follow-up; `cargo xtask fuzz-check` still runs).
+        // Every parser marked `// fuzz:parser` has its fuzz target (the targets themselves need nightly and are not run here).
+        step("fuzz-check", "cargo", &["xtask", "fuzz-check"], false),
         step(
             "test",
             "cargo",
@@ -153,7 +154,10 @@ mod tests {
     fn the_cheap_checks_come_before_the_tests() {
         let all = steps(4);
         let names: Vec<_> = all.iter().map(|s| s.name).collect();
-        assert_eq!(names, ["fmt", "clippy", "lint-size", "doc", "test"]);
+        assert_eq!(
+            names,
+            ["fmt", "clippy", "lint-size", "doc", "fuzz-check", "test"]
+        );
         assert!(all.iter().filter(|s| s.slow).all(|s| s.name == "test"));
     }
 

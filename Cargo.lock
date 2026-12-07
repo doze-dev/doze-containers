@@ -304,6 +304,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "doze-h2"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "doze-oci"
 version = "0.0.0"
 source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.4.0#7532fd6e95a5aa529876153851e5d3c51dce6c5a"
