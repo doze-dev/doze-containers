@@ -29,6 +29,7 @@ engine has a release of its own (below).
 | `crates/doze-dockerapi` | the Docker Engine API's wire contract, no server |
 | `crates/doze-oci-registry` | an OCI Distribution registry over the engine's blob store |
 | `crates/doze-ext4` | the ext4 formatter for data disks (`examples/mkdisk`) |
+| `crates/doze-h2` | HTTP/2 frames, HPACK and one connection's state, blocking and by hand, for the relay of BuildKit's gRPC (no other crate here uses it yet); `fuzz/` its fuzz targets |
 | `crates/doze-containers-policy` | the sleep and wake state machines |
 | `crates/doze-compose` | the Compose file reader (no other crate here uses it yet) |
 | `xtask` | `gates`, `lint-size`, `fuzz-check`, `weight`, `containers-assets` (kernel, initramfs, helper, daemon) and the size lines |
@@ -45,7 +46,7 @@ Each crate has a `NOTES.md`; the engine's design as built is `crates/doze-contai
 The toolchain is pinned in `rust-toolchain.toml` (rustup installs it); `.prototools` pins `just` and `bun`.
 
 ```sh
-cargo xtask gates              # fmt --check, clippy --workspace --all-targets -D warnings, lint-size, docs, tests
+cargo xtask gates              # fmt --check, clippy --workspace --all-targets -D warnings, lint-size, docs, fuzz-check, tests
 cargo xtask gates --quick      # the same without the tests (stamps nothing)
 just hooks                     # once per clone: the pre-commit and pre-push hooks (.githooks)
 bun test tools/ci-plan         # the CI planner's rules, and its assumptions about this tree
@@ -59,8 +60,9 @@ A full `gates` run that passes stamps the tree it checked in `<git-dir>/doze-gat
 `pre-commit` checks the format (it never rewrites a file) and `pre-push` refuses a commit whose tree has no stamp.
 `DOZE_SKIP_GATES=1 git push` bypasses it and says so: for a docs-only push; CI still runs.
 
-Not in gates and not in CI: `cargo xtask fuzz-check` (no parser here is marked `// fuzz:parser` yet and no crate has a
-fuzz target), `cargo deny` (`deny.toml` came with the split; no job runs it here), and the VM tests (the macOS engine
+Not in gates and not in CI: running the fuzz targets themselves (they need nightly and `cargo fuzz`:
+`cd crates/doze-h2/fuzz && cargo +nightly fuzz run fuzz_endpoint`; gates and CI check only that each marked parser has
+one), `cargo deny` (`deny.toml` came with the split; no job runs it here), and the VM tests (the macOS engine
 booting its VM needs a real Mac; GitHub's macOS runners have no nested virtualisation).
 
 ## Rules that will fail a review or CI
@@ -74,8 +76,8 @@ booting its VM needs a real Mac; GitHub's macOS runners have no nested virtualis
   lines, `unwrap`, `expect`, `panic!` and indexing outside tests, and `unsafe` is forbidden (`Cargo.toml`, `clippy.toml`).
 - Weight is a feature. The lines in `xtask/weight-limits.txt` and `xtask/containers-asset-limits.txt` move only with a
   dated, written reason in `docs/port/containers/WEIGHT.md`.
-- A parser marked `// fuzz:parser <target>` needs that fuzz target (`cargo xtask fuzz-check`). There are none today;
-  the first one must also put fuzz-check back into gates and `check.sh`.
+- A parser marked `// fuzz:parser <target>` needs that fuzz target (`cargo xtask fuzz-check`, in gates and in
+  `check.sh`). A new parser of bytes from outside is marked and gets one; `crates/doze-h2/fuzz` is the model.
 - No Python for new tooling: bun/TypeScript, or xtask. The exceptions are the record: the spike scripts in
   `spikes/e0-containers/*.py`, and one `python3` line in `guest-boot/test-linux.sh`.
 - The SDK is pinned by tag in `[workspace.dependencies]`, one spelling for every crate. A protocol change is made in

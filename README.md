@@ -12,6 +12,7 @@ bundles a pinned release of it.
 | `doze-dockerapi` | the Docker Engine API wire contract |
 | `doze-oci-registry` | an OCI Distribution registry over the engine's blob store |
 | `doze-ext4` | the ext4 formatter for volumes |
+| `doze-h2` | HTTP/2 and HPACK for the relay of BuildKit's gRPC (not used by the daemon yet) |
 | `doze-containers-policy` | the sleep and wake state machines |
 | `doze-compose` | the Compose file reader |
 

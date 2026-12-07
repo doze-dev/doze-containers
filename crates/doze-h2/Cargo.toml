@@ -1,0 +1,17 @@
+[package]
+name = "doze-h2"
+version = "0.0.0"
+description = "HTTP/2 frames, HPACK and one connection's state, blocking and hand-written: what a relay of gRPC between a local client and a builder needs, and no more"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"
