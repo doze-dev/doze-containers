@@ -45,9 +45,17 @@ pub(crate) fn pull<F: Fs>(
     }
     let engine = std::sync::Arc::clone(builder.engine);
     let had = engine.image(&reference.to_string()).ok().map(|i| i.digest);
-    let pulled = engine.pull(
+    // the login the client sent for this base image's registry, if it sent one
+    let login = builder
+        .request
+        .logins
+        .get(reference.endpoint_host())
+        .cloned()
+        .unwrap_or(doze_dockerapi::body::RegistryAuth::Anonymous);
+    let pulled = engine.pull_as(
         &reference.to_string(),
         Some(platform.clone()),
+        &login,
         &mut |event| {
             if let (Some(message), false) = (line(&event), quiet) {
                 builder.send(&message);
@@ -55,7 +63,7 @@ pub(crate) fn pull<F: Fs>(
         },
     );
     let image = pulled.map_err(|f| Failure {
-        message: f.message,
+        message: crate::docker::said(&f),
         code: None,
     })?;
     if !quiet {

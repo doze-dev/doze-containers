@@ -21,6 +21,7 @@ while building and stands until the owner says otherwise.
 | [0012](0012-linux-host-mode.md) | The Linux host mode: no VM, and its networks and ports | no VM: plan; the rest for the owner to confirm |
 | [0013](0013-two-files-per-container-record.md) | Crash safety: two files per container record | for the owner to confirm |
 | [0014](0014-no-retry-on-the-wake-path.md) | Nothing on a wake path retries by itself, with one exception | rule: plan and D20; exception for the owner to confirm |
+| [0015](0015-no-credentials-kept.md) | The engine keeps no registry credentials | decided with the owner's brief for E3 |
 
 Smaller choices taken while building have no record of their own; they are listed in STATUS.md ("Decisions taken
 while building") and in [notes/HISTORY.md](../../../../crates/doze-containers/notes/HISTORY.md), "Decisions the

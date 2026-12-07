@@ -16,8 +16,8 @@ app yet").
 
 | Crate | What it is | Checked by | Not checked |
 |---|---|---|---|
-| `doze-oci` | Digests, references, platforms, manifests, image configs; a content-addressed blob store on the `doze-fs` seam; a layer reader (our own tar reader, gzip, zstd); a layer-to-EROFS converter; a registry pull client over a caller-supplied HTTP transport | 108 tests. Power cut after every operation of a blob write. The 19 layers of `alpine:3.20`, `postgres:16`, `node:22-slim`: every diff id matches. EROFS: `fsck.erofs` clean and the overlay stack identical to Docker's unpacking, path by path and byte by byte, on Linux 6.8 (`spikes/e0-containers/erofs-oracle`). Pulls, live, from Docker Hub, quay.io, gcr.io, ghcr.io, public.ecr.aws, mcr.microsoft.com | zstd layers from a real registry; images with extended attributes or device nodes; `linux/amd64` conversion; resuming a half-fetched layer; parallel fetches; OAuth refresh-token logins; credential helpers; EROFS compression |
-| `doze-oci-registry` | The OCI Distribution API as request handling over the blob store: uploads (chunked, monolithic, mount), manifests, tags, catalog, referrers, deletion, garbage collection; all state crash-safe; an upload's file becomes the blob by rename | 64 tests on the simulated disk, power cuts included. **The OCI conformance suite v1.1.1: 75 run, 0 failed**, all four workflows. skopeo, crane, regctl and `doze-oci`'s own client against a real listener; a 2.5 GiB blob in 640 chunks; about 7,400 chunk requests of `postgres:16` | `docker push` itself (needs TLS); uploads over 2.5 GiB; see `NOTES.md` |
+| `doze-oci` | Digests, references, platforms, manifests, image configs; a content-addressed blob store on the `doze-fs` seam; a layer reader (our own tar reader, gzip, zstd); a layer-to-EROFS converter; a registry pull client over a caller-supplied HTTP transport | 108 tests. Power cut after every operation of a blob write. The 19 layers of `alpine:3.20`, `postgres:16`, `node:22-slim`: every diff id matches. EROFS: `fsck.erofs` clean and the overlay stack identical to Docker's unpacking, path by path and byte by byte, on Linux 6.8 (`spikes/e0-containers/erofs-oracle`). Pulls, live, from Docker Hub, quay.io, gcr.io, ghcr.io, public.ecr.aws, mcr.microsoft.com | zstd layers from a real registry; images with extended attributes or device nodes; `linux/amd64` conversion; resuming a half-fetched layer; parallel fetches; EROFS compression. Logins are the engine's (`remote::Session`, "Private registries" below), not this crate's |
+| `doze-oci-registry` | The OCI Distribution API as request handling over the blob store: uploads (chunked, monolithic, mount), manifests, tags, catalog, referrers, deletion, garbage collection; all state crash-safe; an upload's file becomes the blob by rename | 64 tests on the simulated disk, power cuts included. **The OCI conformance suite v1.1.1: 75 run, 0 failed**, all four workflows. skopeo, crane, regctl and `doze-oci`'s own client against a real listener; a 2.5 GiB blob in 640 chunks; about 7,400 chunk requests of `postgres:16` | uploads over 2.5 GiB; see `NOTES.md`. `docker push` itself is checked (over TLS, "Private registries" below) |
 | `doze-dockerapi` | The Docker Engine API's wire contract without a server: routing for the 54 endpoints real clients used, the stream codecs, request and response bodies, Docker's small parsers | 127 tests. **All 423 requests** captured from the docker CLI, Compose, buildx and Testcontainers in S2 route, and all 32 captured bodies parse | responses against a real client; API-version-specific bodies; `stats`, `cp` tar handling |
 | `doze-compose` | A reader for Compose files: merge, `include`, `extends`, interpolation, `.env`, every short syntax, a typed model, profiles, start order | 120 tests. **Compared with `docker compose` 5.4 on 1,032 cases and 4,819 fields**, with refusal reasons and warnings; 22 cases run on a real engine for the environment and command a container gets. Left by decision: unknown keys are a warning (owner, 2026-11-28), `ipam.config` merges by subnet | other Compose versions; `select` with targets |
 | `doze-runspec` | From an image config and a request to the whole plan the agent executes (`RunPlan`): argv, environment, user and groups, capabilities, device rules, cgroup v2 values, mounts, generated `/etc` files; restart and health state machines | 103 tests. **Compared with a real Docker engine (Moby 29.5.2, runc 1.3.5) on 256 recorded cases: 10,641 of 10,654 fields agree**; the 13 left are deliberate | Moby 27/28, runc 1.2, cgroup v1, the systemd cgroup driver |
@@ -180,6 +180,7 @@ Taken here, for the owner to confirm:
   Not said by the engine: disk nearly full, an image that runs translated (the storyboard's "worth doing" items
   are for the client to derive from `disk.usage` and `image.list`). Not checked: a holder owned by another user.
 
+<<<<<<< HEAD
 ## Bind mounts from the Mac, and on a Linux host (7 Dec)
 
 Folders of the host mounted into a container (`-v ./src:/app`, `--mount type=bind`, Compose). The design, the
@@ -286,6 +287,39 @@ one request at its start, and the agent finds each within a millisecond.
   are one file on a case-insensitive Mac volume.
 - The kernel `Image` of these runs was the one built on 1 Dec from the same configuration (the local kernel
   build could not run: the build VM's disk was full); CI builds its own.
+=======
+## Private registries (7 Dec)
+
+- **`docker login`, private pulls, `docker push`, a build `FROM` a private image, Compose pulls**: built, and
+  the engine keeps no credentials (decision 0015; ARCHITECTURE.md, "Registries that ask for a login"). The
+  client's login arrives with each request and lives as long as it; `POST /auth` checks it against the registry.
+  Basic; Bearer with a token per scope (a password by `GET`, an identity token by the OAuth form, a registry
+  token as it is), kept until it expires and renewed once on a 401; anonymous pulls as before.
+- **Refusals in words**, to the client and in the `pull-failed` notice (its `refusal` detail): wants a login,
+  wrong login, no access, rate-limited with the registry's `Retry-After`. Nothing is tried again.
+- **Push**: what the store holds, byte for byte. A pulled layer goes back as its registry's blob, same digest; a
+  built or committed layer as the uncompressed tar its manifest names (a larger upload than gzip; nothing is
+  compressed again). Mounted from another repository of the same registry where the image is named there;
+  otherwise one `PUT` per blob, or parts with `--push-chunk-mb`. One platform's manifest under the tag: never
+  an index.
+- **Checked** with `doze-oci-registry` behind a test guard (Basic, Bearer with a token endpoint, 429), in
+  process: `tests/login.rs`, `tests/pushes.rs`, `tests/build_login.rs`, and `tests/secrets.rs`, which walks
+  every kind of login and searches the daemon's log and everything a client can read for the planted password
+  and tokens. For real, with the stock docker CLI, a real daemon and TLS under a test CA, 48 of 48 steps on
+  macOS and on a Linux host, Docker Hub and ghcr.io among them for public images:
+  `spikes/e0-containers/registry-auth/`.
+- **Not checked**: a login to a real account at any registry (Docker Hub, ghcr.io, ECR, GCR, ACR, Harbor); a
+  real credential helper (the CLI's `credsStore` road is walked with a fake one; no `osxkeychain` helper was
+  called); a real 429; a registry that redirects an upload to another host.
+- **Slow on a network whose IPv6 goes nowhere**: a pull works there (the engine tries a host's address families
+  in turn), but each new connection waits about 10 s on a dead address first (38 s for `alpine:3.20` on such a
+  network, 7 Dec). Racing the families (RFC 8305) is built in doze's own download client; the engine will dial with
+  the same connector once it is in the SDK.
+- **Not built**: a login on the control protocol's `image.pull`; `certs.d` and insecure registries (a private
+  CA goes in the system's trust store or `SSL_CERT_FILE`; plain HTTP is for `localhost`, `127.0.0.1` and
+  `[::1]` only); client certificates; `docker search` (refused in words: it is Docker Hub's index, not a
+  registry's API); BuildKit's own road for logins (its session), which belongs to the BuildKit work.
+>>>>>>> c500eb7 (Private base images in a build, search refused in words, and the real check)
 
 ## Not built yet
 
@@ -344,7 +378,7 @@ Trades chosen (each within Doze's goals: light, instant, sleeps when idle):
   scoped.
 
 Open: pulls ~1.16x slower on both platforms (0.5-2 s on a 15 s pull), in the download itself (likely extra TLS
-handshakes to public.ecr.aws); and no handling of a registry's 429 / Retry-After.
+handshakes to public.ecr.aws). A registry's 429 is told with its `Retry-After` and never waited out ("Private registries").
 
 ## Linux host (1 Dec)
 

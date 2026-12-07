@@ -8,6 +8,7 @@
 )]
 
 mod binds;
+mod build_login;
 mod doze;
 mod dozing;
 mod enginesock;

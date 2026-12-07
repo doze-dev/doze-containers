@@ -81,6 +81,7 @@ fn request_of(params: &BuildParams) -> Result<builder::Request, ApiError> {
         target: params.target.clone(),
         platform,
         network_mode: params.network_mode.clone().filter(|n| !n.is_empty()),
+        logins: std::collections::BTreeMap::new(),
     })
 }
 
@@ -177,7 +178,8 @@ pub(crate) fn answer<F: Fs>(x: &mut Exchange<'_, F>, params: BuildParams) -> Res
                 .to_owned(),
         ));
     }
-    let request = request_of(&params)?;
+    let mut request = request_of(&params)?;
+    request.logins = crate::docker::build_logins(&x.head)?;
     let Some(mut conn) = x.conn.take() else {
         return Ok(());
     };

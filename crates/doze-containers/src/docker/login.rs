@@ -22,6 +22,33 @@ pub(crate) fn login(head: &Head) -> Result<doze_dockerapi::body::RegistryAuth, A
     Ok(doze_dockerapi::body::decode_registry_auth(header)?.credentials())
 }
 
+/// The logins a build carries for its base images (`X-Registry-Config`: registry to login), by registry host.
+pub(crate) fn build_logins(
+    head: &Head,
+) -> Result<std::collections::BTreeMap<String, doze_dockerapi::body::RegistryAuth>, ApiError> {
+    let header = head.header("x-registry-config").unwrap_or_default();
+    let sent = doze_dockerapi::body::decode_registry_config(header)?;
+    Ok(sent
+        .iter()
+        .map(|(registry, config)| (registry_of(registry), config.credentials()))
+        .filter(|(_, login)| !login.is_anonymous())
+        .collect())
+}
+
+/// `GET /images/search` (`docker search`): refused in words. It asks Docker Hub's search index, which is a
+/// service of Docker's and no part of a registry's API; the engine talks to registries only.
+pub(super) fn refuse_search(head: &Head) -> Result<(), ApiError> {
+    let path = head.target.split('?').next().unwrap_or_default();
+    if head.method != "GET" || !path.ends_with("/images/search") {
+        return Ok(());
+    }
+    Err(ApiError::NotImplemented(
+        "Doze Containers does not search for images: `docker search` asks Docker Hub's index, which is not \
+         part of a registry; search on the registry's own site, then `docker pull` the name"
+            .to_owned(),
+    ))
+}
+
 /// The registry a login names: `serveraddress` is a host, or a URL of one (Docker's own registry is named by
 /// the URL of its old index).
 fn registry_of(address: &str) -> String {
