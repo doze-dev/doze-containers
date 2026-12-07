@@ -522,7 +522,7 @@ sent as `EngineView.last_wake` and `ContainerView.last_wake` (`engine.status`, `
 | Other state | `images.json`, `volumes.json`, `net.json` (flushed), `net.run`, `garbage.json`, `diffids.json`; `volumes.run` (not flushed: when each volume was last used) |
 | The event log | Keeps a container event's id, not its state. Sequence numbers are promised to disk 4,096 at a time, so none repeats after a power cut |
 | Blobs and layers | A blob is staged in its final directory and renamed. A conversion is staged under a `.convert-` name that the engine clears at start |
-| Leftovers | A container removed while no agent runs is kept in `garbage.json` with its anonymous volumes and released at the next wake; `rm` of a container the agent does not hold still asks the agent to release it. A new agent on a host releases writable layers no record owns |
+| Leftovers | A container removed while no agent runs is kept in `garbage.json` with its anonymous volumes and released at the next wake; `rm` of a container the agent does not hold still asks the agent to release it. A new agent on a host releases writable layers no record owns, and removes the engine's bridges (`dzc0`, `dz-*`) that have no port: one a killed agent or a wiped data directory left would keep its route, and a new network could be given its subnet and have no way out (`doze-guest/src/bridges.rs`) |
 | A daemon that died | The next daemon finds the helper (or the host agent) by its lock and takes the VM and its containers over; requests wait until that has ended |
 
 Checked by power cuts on the simulated disk after every operation of the state and the blob store, a soak of
