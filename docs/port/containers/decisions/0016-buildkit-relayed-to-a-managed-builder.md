@@ -50,6 +50,11 @@ Two things stand in the way of a plain byte relay:
 - **Credentials.** The CLI serves its logins over the session and `buildkitd` pulls and pushes with them itself.
   The engine's registry session (decision 0015: the engine keeps no credential) is used only to fetch the
   builder's image and for the import, which needs none.
+- **amd64 on arm64.** In the VM, a RUN step for another platform runs through the VM's Rosetta, not BuildKit's QEMU.
+  BuildKit's own test for x86-64 runs a program in an empty chroot, where Rosetta finds no `/proc/self/exe`, so the
+  builder's start removes `buildkit-qemu-x86_64` when Rosetta is registered. BuildKit then runs those programs
+  as they are, and the kernel hands them to Rosetta. A Linux host keeps BuildKit's QEMU. An apk install and a
+  Python loop took 4-6 s under Rosetta against 12 s under QEMU.
 - **The classic `/build` stays** for CLIs without buildx. `Builder-Version` is `2`.
 
 ## Consequences
@@ -71,15 +76,14 @@ Two things stand in the way of a plain byte relay:
   port, which accepts writes only to builds' repositories and records nothing by itself. On a Linux host they get
   public DNS servers (BuildKit drops the engine's localhost resolver).
 - **Not matched:**
-  - A `--platform` build whose base is a local image of another platform.
+  - A `--platform` build FROM an image built here gets that image, whatever its platform (as the classic builder).
   - A build without `--pull` running at the same moment as a `--pull` one also resolves at the registry.
-  - amd64 builds on arm64: in the VM BuildKit does not take the VM's Rosetta, and its own QEMU fails.
   - TCP DNS questions at a wake are still not waited for, unlike UDP ones (#32).
 
 ## Evidence
 
 - `spikes/e0-containers/buildkit/real-check.sh`: the stock docker CLI, buildx and Compose against a real engine.
-  - On this Mac (the VM sleeping between builds): 18 of 18, with AMD64 off.
-  - On a Linux host (Lima, Ubuntu 24.04, the rootless builder): 17 of 17.
+  - On this Mac (the VM sleeping between builds): 21 of 21, amd64 included.
+  - On a Linux host (Lima, Ubuntu 24.04, the rootless builder): 19 of 19, amd64 included.
 - `spikes/e0-containers/buildkit/h2-peers.sh`: `doze-h2` against grpc-go's client and server, 16 of 16.
 - The research (the fallback measured with both CLIs) and the owner's conditions, 7 Dec 2026, in the PRs above.

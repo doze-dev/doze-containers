@@ -62,6 +62,15 @@ fn command(hosted: bool, rootless: bool) -> Vec<String> {
     } else {
         format!("tcp://0.0.0.0:{GRPC_PORT}")
     };
+    // In the VM, x86-64 programs run through Rosetta (the agent registers it with the kernel). BuildKit's own test
+    // for that runs a program in an empty chroot, where Rosetta finds no `/proc/self/exe` and fails, so BuildKit
+    // would run every amd64 RUN under its own QEMU. Without the QEMU for x86-64 on its PATH it runs them as they
+    // are, and the kernel hands them to Rosetta. Only when Rosetta is registered; a Linux host keeps QEMU.
+    let rosetta = if hosted {
+        ""
+    } else {
+        "mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc 2>/dev/null; if grep -qx enabled /proc/sys/fs/binfmt_misc/rosetta 2>/dev/null; then rm -f /usr/bin/buildkit-qemu-x86_64; fi; "
+    };
     let (dir, run) = if rootless {
         (
             "$HOME/.config/buildkit",
@@ -71,7 +80,7 @@ fn command(hosted: bool, rootless: bool) -> Vec<String> {
         ("/etc/buildkit", "buildkitd")
     };
     let script = format!(
-        "mkdir -p {dir} && printf '%s' \"$DOZE_BUILDKITD_TOML\" > {dir}/buildkitd.toml && exec {run} --addr {listen} --config {dir}/buildkitd.toml"
+        "{rosetta}mkdir -p {dir} && printf '%s' \"$DOZE_BUILDKITD_TOML\" > {dir}/buildkitd.toml && exec {run} --addr {listen} --config {dir}/buildkitd.toml"
     );
     vec!["sh".into(), "-c".into(), script]
 }
@@ -384,6 +393,8 @@ mod tests {
     fn buildkitd_listens_on_a_socket_on_a_host_and_on_its_port_in_the_vm() {
         assert!(command(true, false)[2].contains("--addr unix:///var/lib/buildkit/buildkitd.sock"));
         assert!(command(false, false)[2].contains("exec buildkitd --addr tcp://0.0.0.0:1234"));
+        assert!(command(false, false)[2].contains("rm -f /usr/bin/buildkit-qemu-x86_64"));
+        assert!(!command(true, true)[2].contains("buildkit-qemu"));
         let rootless = &command(true, true)[2];
         assert!(
             rootless.contains("exec rootlesskit buildkitd --oci-worker-no-process-sandbox"),

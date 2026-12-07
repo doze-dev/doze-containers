@@ -116,14 +116,17 @@ classic `POST /build` (`src/build/classic/`) stays for CLIs without buildx.
 | The import | When Solve ends, the pushed image is adopted (`adopt_image`) under the CLI's names on a thread of the relay's own, and the build's repository is taken away. A layer the engine has is not sent | `kit/import.rs` |
 | The builder | `moby/buildkit` pinned by digest (root in the VM, rootless with no privileges on a Linux host), fetched on the first build (said once in the progress), state in the volume `doze-builder-state`, on the network `doze-builder`, stopped 60 s after the last build (`--builder-idle-secs`). A builder an earlier daemon left is stopped the same way. Hidden from Docker's lists and prunes; removals refused | `kit/{builder,image}.rs` |
 | The builder's registry | The agent's `engine-ports`: `127.0.0.1:15000` in the builder's namespace, each connection handed to the engine. It writes only to builds' repositories, and nothing is adopted by itself (`registry::Served::Builder`) | `registry.rs`, agent `linux/hostports.rs` |
-| The mirror | `buildkitd.toml` makes that registry the mirror of docker.io and every host a local image names; it answers from the engine's images (their platform's manifest and blobs, from the store), 404 otherwise, and 404 for every manifest while a `--pull` build runs | `kit/mirror.rs` |
+| The mirror | `buildkitd.toml` makes that registry the mirror of docker.io and every host a local image names; it answers from the engine's images (by name what the registry named, a pulled image's index; manifests and blobs from the store), 404 otherwise, and 404 for every manifest while a `--pull` build runs | `kit/mirror.rs` |
 | The cache | BuildKit's own collection (10 GB, `--builder-cache-mb`). Its size is asked for (`Control/DiskUsage`) before each stop and kept (`state/builder-cache.json`) for `docker system df`, which wakes nothing. `/build/prune` wakes the builder and prunes only when that figure is above 0 | `kit/usage.rs` |
 | Progress | The fetch of the builder is a step of its own at the head of the build's progress; the build's own repository is shown as the image's name | `kit/progress.rs` |
 
 How it reaches the builder: on macOS by the agent's `dial` to its port 1234 on its own network; on a Linux host by a
-Unix socket in its volume (the host's own users could reach a port on its bridge). Not matched: an amd64 build on
-arm64 (BuildKit's QEMU fails in the VM, and it does not take the VM's Rosetta), a `--platform` build FROM a local
-image of another platform. Checked by `spikes/e0-containers/buildkit/real-check.sh`.
+Unix socket in its volume (the host's own users could reach a port on its bridge). An amd64 build on arm64 runs its
+RUN steps through the VM's Rosetta: the builder's start removes BuildKit's QEMU for x86-64 when Rosetta is
+registered, because BuildKit's own test runs in an empty chroot where Rosetta cannot work. A Linux host keeps
+BuildKit's QEMU. The import keeps an image of another platform, the only image of its index. A `--platform` build
+FROM an image built here gets that image, as the classic builder does. Checked by
+`spikes/e0-containers/buildkit/real-check.sh`.
 
 ## Protocols
 

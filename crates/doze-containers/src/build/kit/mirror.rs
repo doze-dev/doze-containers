@@ -12,8 +12,10 @@
 //! resolves at the registry. Not scoped per build: a build without `--pull` that runs at the same moment
 //! resolves at the registry too (it gets what the registry has now, never something wrong).
 //!
-//! Not matched: an image of another platform than the engine's (a `--platform` build whose base is a local image)
-//! resolves to the local one and fails to match its platform; `--pull` gets the registry's.
+//! **Other platforms.** By name the mirror answers what the registry named: a pulled image's index, whose other
+//! platforms' manifests are not here and are fetched from the registry, so `--platform linux/amd64` FROM a pulled
+//! image gets amd64. An image built here has one platform, and a build for another FROM it gets that one, as with
+//! the classic builder.
 
 use std::io::Read;
 
@@ -92,11 +94,14 @@ impl<F: Fs> Engine<F> {
                 let Some(image) = by_digest.or_else(by_name) else {
                     return Some(not_found());
                 };
-                // The platform's manifest whatever was asked by name: the index's other platforms are not here.
-                if wanted(&image.top) {
-                    image.top.clone()
-                } else {
+                // By name, what the registry named: the index when the image came from one, so that a build for
+                // another platform picks its own manifest from it. That manifest is not here, so the mirror says
+                // 404 for it and BuildKit fetches it from the registry. An image made here is its manifest.
+                let top_here = matches!(self.blobs().size(&image.top), Ok(Some(_)));
+                if wanted(&image.digest) || !top_here {
                     image.digest.clone()
+                } else {
+                    image.top.clone()
                 }
             }
             "blobs" => {
