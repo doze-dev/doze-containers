@@ -368,3 +368,27 @@ fn a_waiting_reader_ends_when_the_server_closes() {
         );
     }
 }
+
+/// A host's addresses are tried with the families taking turns, so that a family that goes nowhere cannot use
+/// up the whole connect time before the other is tried.
+#[test]
+fn a_hosts_addresses_are_tried_with_the_families_in_turn() {
+    let of = |text: &str| -> Vec<std::net::SocketAddr> {
+        text.split(' ').map(|a| a.parse().unwrap()).collect()
+    };
+    let turn = |text: &str| crate::transport::in_turn(&of(text));
+    assert_eq!(
+        turn("[2001:db8::1]:443 [2001:db8::2]:443 [2001:db8::3]:443 192.0.2.1:443 192.0.2.2:443"),
+        of("[2001:db8::1]:443 192.0.2.1:443 [2001:db8::2]:443 192.0.2.2:443 [2001:db8::3]:443")
+    );
+    // the system's first choice stays first, and one family alone is left as it is
+    assert_eq!(
+        turn("192.0.2.1:443 [2001:db8::1]:443 [2001:db8::2]:443"),
+        of("192.0.2.1:443 [2001:db8::1]:443 [2001:db8::2]:443")
+    );
+    assert_eq!(
+        turn("192.0.2.1:443 192.0.2.2:443"),
+        of("192.0.2.1:443 192.0.2.2:443")
+    );
+    assert!(crate::transport::in_turn(&[]).is_empty());
+}
