@@ -218,7 +218,6 @@ Taken here, for the owner to confirm:
   Not said by the engine: disk nearly full, an image that runs translated (the storyboard's "worth doing" items
   are for the client to derive from `disk.usage` and `image.list`). Not checked: a holder owned by another user.
 
-<<<<<<< HEAD
 ## Bind mounts from the Mac, and on a Linux host (7 Dec)
 
 Folders of the host mounted into a container (`-v ./src:/app`, `--mount type=bind`, Compose). The design, the
@@ -325,7 +324,6 @@ one request at its start, and the agent finds each within a millisecond.
   are one file on a case-insensitive Mac volume.
 - The kernel `Image` of these runs was the one built on 1 Dec from the same configuration (the local kernel
   build could not run: the build VM's disk was full); CI builds its own.
-=======
 ## Private registries (7 Dec)
 
 - **`docker login`, private pulls, `docker push`, a build `FROM` a private image, Compose pulls**: built, and
@@ -357,7 +355,6 @@ one request at its start, and the agent finds each within a millisecond.
   CA goes in the system's trust store or `SSL_CERT_FILE`; plain HTTP is for `localhost`, `127.0.0.1` and
   `[::1]` only); client certificates; `docker search` (refused in words: it is Docker Hub's index, not a
   registry's API); BuildKit's own road for logins (its session), which belongs to the BuildKit work.
->>>>>>> c500eb7 (Private base images in a build, search refused in words, and the real check)
 
 ## Not built yet
 
