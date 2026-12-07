@@ -160,13 +160,46 @@ fn network_create<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     x.json(201, &json!({ "Id": network.id, "Warning": "" }))
 }
 
-fn network_prune<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
+fn volume_prune<F: Fs>(
+    x: &mut Exchange<'_, F>,
+    filters: &doze_dockerapi::Filters,
+) -> Result<(), ApiError> {
+    let all = filters
+        .get("all")
+        .first()
+        .is_some_and(|a| a == "true" || a == "1");
+    let mut rest = doze_dockerapi::Filters::default();
+    for key in filters.keys().filter(|k| *k != "all") {
+        for value in filters.get(key) {
+            rest.add(key, value);
+        }
+    }
+    let filter = super::imagefilter::PruneFilter::read(&rest, &["label", "label!"])?;
+    let removed = x
+        .engine
+        .volume_prune(all, &|labels| filter.keeps(labels, 0))
+        .map_err(api_error)?;
+    x.json(
+        200,
+        &json!({ "VolumesDeleted": removed, "SpaceReclaimed": 0 }),
+    )
+}
+
+fn network_prune<F: Fs>(
+    x: &mut Exchange<'_, F>,
+    filters: &doze_dockerapi::Filters,
+) -> Result<(), ApiError> {
+    // Moby takes `until` too; a network here keeps no time of making, so it is refused, not passed over.
+    let filter = super::imagefilter::PruneFilter::read(filters, &["label", "label!"])?;
     let unused: Vec<String> = x
         .engine
         .network_list()
         .iter()
         .filter(|(n, _, on)| {
-            on.is_empty() && !n.is_default_bridge() && !crate::build::kit::is_managed(&n.labels)
+            on.is_empty()
+                && !n.is_default_bridge()
+                && !crate::build::kit::is_managed(&n.labels)
+                && filter.keeps(&n.labels, 0)
         })
         .map(|(n, _, _)| n.name.clone())
         .collect();
@@ -254,7 +287,7 @@ fn networks<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError
             x.empty(200);
             Ok(())
         }
-        Route::NetworkPrune(_) => network_prune(x),
+        Route::NetworkPrune(filters) => network_prune(x, &filters),
         _ => Err(not_yet("this call", "nothing in the engine is behind it")),
     }
 }
@@ -329,17 +362,7 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
             x.empty(204);
             Ok(())
         }
-        Route::VolumePrune(filters) => {
-            let all = filters
-                .get("all")
-                .first()
-                .is_some_and(|a| a == "true" || a == "1");
-            let removed = engine.volume_prune(all).map_err(api_error)?;
-            x.json(
-                200,
-                &json!({ "VolumesDeleted": removed, "SpaceReclaimed": 0 }),
-            )
-        }
+        Route::VolumePrune(filters) => volume_prune(x, &filters),
         other => networks(x, other),
     }
 }

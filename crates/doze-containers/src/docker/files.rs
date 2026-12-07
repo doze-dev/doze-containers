@@ -58,6 +58,28 @@ fn archive<F: Fs>(
     Ok(())
 }
 
+/// The archive of a `PUT`, plain: Docker takes it as a tar, or a tar compressed with gzip, zstd, bzip2 or xz
+/// (Testcontainers' `CopyToContainer` sends gzip). The first two are read here as they come; the other two are
+/// refused in words.
+fn plain<'a>(body: &'a mut dyn std::io::Read) -> Result<Box<dyn std::io::Read + 'a>, ApiError> {
+    let mut body = std::io::BufReader::with_capacity(64 * 1024, body);
+    let head =
+        std::io::BufRead::fill_buf(&mut body).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    Ok(match head {
+        [0x1f, 0x8b, ..] => Box::new(flate2::read::MultiGzDecoder::new(body)),
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => Box::new(
+            ruzstd::decoding::StreamingDecoder::new(body)
+                .map_err(|e| ApiError::BadRequest(format!("the archive is not zstd: {e}")))?,
+        ),
+        [b'B', b'Z', b'h', ..] | [0xfd, b'7', b'z', b'X', b'Z', 0, ..] => {
+            return Err(ApiError::BadRequest(
+                "Doze Containers takes an archive as a tar, plain or compressed with gzip or zstd; not bzip2 or xz".into(),
+            ));
+        }
+        _ => Box::new(body),
+    })
+}
+
 fn put<F: Fs>(x: &mut Exchange<'_, F>, id: &str, params: &ArchiveParams) -> Result<(), ApiError> {
     // The owner Docker gives with `copyUIDGID` is the container's user; root when it has none.
     let chown = params.copy_uid_gid.then(|| {
@@ -75,19 +97,23 @@ fn put<F: Fs>(x: &mut Exchange<'_, F>, id: &str, params: &ArchiveParams) -> Resu
         let mut body = conn
             .body(&x.head)
             .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-        let put = x.engine.archive_put(
-            id,
-            &params.path,
-            params.no_overwrite_dir_non_dir,
-            chown,
-            &mut body,
-        );
+        let put = plain(&mut body).and_then(|mut archive| {
+            x.engine
+                .archive_put(
+                    id,
+                    &params.path,
+                    params.no_overwrite_dir_non_dir,
+                    chown,
+                    &mut archive,
+                )
+                .map_err(api_error)
+        });
         (put, body.drain(1 << 20))
     };
     if whole {
         x.conn = Some(conn);
     }
-    put.map_err(api_error)?;
+    put?;
     x.empty(200);
     Ok(())
 }

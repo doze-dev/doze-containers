@@ -90,3 +90,27 @@ fn a_second_start_detached_is_a_conflict() {
     assert!(text.starts_with("HTTP/1.1 409 "), "{text}");
     assert!(text.contains("is already running"), "{text}");
 }
+
+/// A program that cannot be run, attached (not detached): 200, the reason as output, and the exit code on the
+/// exec's inspect, as Moby (Testcontainers runs `/bin/sh` in its Ryuk, which has none, and reads the code).
+#[test]
+fn a_program_that_cannot_run_is_told_on_the_stream_and_by_its_exit_code() {
+    let (world, engine, _) = started_exec();
+    world.state.lock().unwrap().exec_fails = Some(127);
+    let exec = engine
+        .exec_create(Exec {
+            container: "box".to_owned(),
+            argv: vec!["/bin/sh".into(), "-c".into(), "true".into()],
+            env: Vec::new(),
+            user: None,
+            working_dir: None,
+            tty: false,
+        })
+        .unwrap();
+    let got = ask(&engine, &start(&exec, false));
+    let text = String::from_utf8_lossy(&got);
+    assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text}");
+    let view = engine.exec_inspect(&exec).unwrap();
+    assert_eq!(view.exit_code, Some(127));
+    assert!(!view.running);
+}

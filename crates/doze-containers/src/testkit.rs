@@ -66,6 +66,8 @@ pub struct State {
     /// Every process ends as its start is answered: its exit is sent from another thread, 0 to 300 us after the
     /// answer leaves (as an `echo` does on a warm VM), so that it races the engine's recording of the start.
     pub ends_racing: bool,
+    /// Every exec's program cannot be run: the agent refuses it with this exit code, as for a missing `/bin/sh`.
+    pub exec_fails: Option<u8>,
     /// Streams are sessions as on the agent's dial port: frames both ways, carried on the guest's side by the
     /// agent's own relay; and the guest's end of the connection is never closed (as when the framework loses a
     /// half-close), so that only the end frames can end a stream.

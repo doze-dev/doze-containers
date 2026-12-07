@@ -2,7 +2,7 @@
 
 What is built, and how each piece was checked. The design is in [PLAN.md](PLAN.md); the experiments are in the other files of
 this folder; the design as it is now is in `crates/doze-containers/ARCHITECTURE.md`, the major choices in
-[decisions/](decisions/README.md). Last updated 2026-12-08 (`docker cp`, Compose `watch`, and the first container after a wake, below).
+[decisions/](decisions/README.md). Last updated 2026-12-08 (`docker cp`, Compose `watch`, the first container after a wake, and Testcontainers, below).
 
 ## Rule for this period
 
@@ -411,6 +411,47 @@ every watcher behaves that adds watches on `IN_CREATE` of a folder: Rust's `noti
 Python's watchfiles, so `uvicorn --reload`), Go's fsnotify wrappers, Python's watchdog. The gap stands: the
 guest can raise those events only by making, moving or removing the name itself, which would change the Mac's
 files under the person's own tools, so it needs the guest's kernel to raise them on the agent's word (to come).
+
+## Testcontainers with Ryuk, with a real client (8 Dec)
+
+Testcontainers for Go 0.45.0 (Go is the quickest client toolchain on this Mac, and none was needed on the Linux
+host: the test binary is cross-built) against the engine's socket, with Ryuk 0.14.0 on throughout:
+`spikes/e0-containers/parity/testcontainers/`. **7 of 7 tests pass on this Mac, on a Linux host and on Moby
+29.1.3 on that host; Ryuk reaps what a test leaves in 10.2 s on both** (Moby 10.4 s: its reconnection wait is 10 s).
+
+| Checked | Mac (warm VM) | Linux host | Moby, same host |
+|---|---|---|---|
+| What the library detects: the host `localhost`, the engine's version and OS; `TESTCONTAINERS_HOST_OVERRIDE` (127.0.0.1) followed for every endpoint; the engine found through `~/.testcontainers.properties`' `tc.host` with no `DOCKER_HOST` (a throwaway `HOME`) | yes | yes | yes |
+| A container's life: an HTTP wait, a GET through its port, exec with its exit code, a file put in and read back, logs, stop, start (its port asked again), terminate | nginx up in 1.1 s | 3.6 s with Ryuk's start | 0.4 s |
+| The log wait (a line after 2 s; the second of two lines), the port wait (redis, then PING), the health wait (healthy from 3 s) | 2.07 s, 0.06-0.2 s, 3.07 s | 2.02 s, 0.2-3.9 s, 3.16 s | 2.19 s, 6.4 s, 3.27 s |
+| The Postgres module, with its snapshot and restore (a template database made and dropped by exec) | 0.7 s | 0.8 s | 1.0 s |
+| A network made by the library and a container reached by its alias | yes | yes | yes |
+| Ryuk: a test process that exits leaving a container and a network; both gone, and Ryuk itself (`AutoRemove`) | 10.2 s | 10.2 s | 10.4 s |
+
+Fixed by these checks (each held by a test):
+- **Ryuk removed every image, stopped container, unused volume and network** the engine held when a session
+  ended, not only its own: the image list and the four prunes passed over their filters (`label`, `label!`,
+  `until`). Each prune now applies the filters Docker takes for it and refuses the others in Docker's words
+  (`invalid filter 'x'`): a filter passed over removes more than was asked (`docker/imagefilter.rs`).
+  `spikes/e0-containers/parity/prunes.sh` checks each prune with a label against an unlabelled twin (Moby the same).
+  Not taken: `before` and `since` on an image list, `until` on a network prune (no time of making is kept): refused.
+- **A port published as `HostPort: "0"`** (Moby 29's Go client writes it for every port published without one,
+  Testcontainers' `ExposedPorts` among them) was published on port 0 and inspect said 0: every Testcontainers
+  container failed in Ryuk's wait. "0" is any free port, as in Moby.
+- **An exec whose program cannot be run** (`/bin/sh` in Ryuk, which has none: the port wait's check inside the
+  container) answered the attach 404; Moby answers it on the stream and gives the exit code (126, 127) on the
+  exec's inspect, which the library reads to skip that check. Now as Moby.
+- **`docker cp` into a container of a gzip archive** (Testcontainers' `CopyToContainer`): refused as a broken tar.
+  A put archive is taken plain, gzip or zstd; bzip2 and xz (which Moby also takes) are refused in words.
+
+How the library finds the engine: `DOCKER_HOST`, then `tc.host` in `~/.testcontainers.properties`, then
+`/var/run/docker.sock`; it does not read the docker CLI's contexts (checked: a context alone is "rootless Docker
+not found"). With Doze the person sets `DOCKER_HOST` or `tc.host`; the engine makes no `/var/run/docker.sock`
+(that needs root on macOS). Ryuk binds the engine's own socket (`/var/run/docker.sock` inside), which the engine
+serves as any container's socket bind.
+
+Not checked: Testcontainers for Java and Node (each has its own Docker client), Ryuk in privileged mode, a test
+killed with `-9` mid-run (to Ryuk the same as an exit: its connection drops).
 
 ## Not built yet
 
