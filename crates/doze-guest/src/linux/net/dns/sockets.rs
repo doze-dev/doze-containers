@@ -4,6 +4,8 @@
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
 
+use doze_runspec::net::Cidr;
+
 use crate::nft::{Action, Chain, Family, Hook, Match, Rule, Ruleset};
 
 use super::ADDRESS;
@@ -28,9 +30,10 @@ fn dns_rule(to: Ipv4Addr, l4: u8, port: u16) -> Rule {
     }
 }
 
-/// The rules that bring the container's TCP connections to `mac` (the router in the VM) to `port` on 127.0.0.11,
-/// after the DNS rules: port 53 of the router first stays as it was (the VM's resolver, through the NAT).
-fn host_rules(mac: Ipv4Addr, port: u16) -> [Rule; 2] {
+/// The rules that bring the container's TCP connections to `mac` (the router in the VM) and to the doze zone's
+/// block on the Mac (`crate::zone`) to `port` on 127.0.0.11, after the DNS rules: port 53 of the router first
+/// stays as it was (the VM's resolver, through the NAT).
+fn host_rules(mac: Ipv4Addr, port: u16) -> Vec<Rule> {
     let to_mac = || {
         vec![
             Match::Family(Family::V4),
@@ -40,7 +43,15 @@ fn host_rules(mac: Ipv4Addr, port: u16) -> [Rule; 2] {
     };
     let mut resolver = to_mac();
     resolver.push(Match::Dport(53));
-    [
+    let zone = Cidr::new(crate::zone::NET.into(), crate::zone::PREFIX).map(|zone| Rule {
+        matches: vec![
+            Match::Family(Family::V4),
+            Match::L4(6),
+            Match::DaddrNet(zone),
+        ],
+        action: Action::Dnat(ADDRESS.into(), port),
+    });
+    let mut rules = vec![
         Rule {
             matches: resolver,
             action: Action::Accept,
@@ -49,7 +60,9 @@ fn host_rules(mac: Ipv4Addr, port: u16) -> [Rule; 2] {
             matches: to_mac(),
             action: Action::Dnat(ADDRESS.into(), port),
         },
-    ]
+    ];
+    rules.extend(zone);
+    rules
 }
 
 /// Opens the server's two sockets in the calling thread's namespace (a container's). As under Docker they
@@ -60,7 +73,7 @@ fn host_rules(mac: Ipv4Addr, port: u16) -> [Rule; 2] {
 /// the port, and there is no listener for `mac`.
 ///
 /// With `mac` (in the VM: the router), a third socket listens on 127.0.0.11 for the container's TCP connections
-/// to that address, which a rule after the DNS rules moves there (`hostloop`).
+/// to that address and to the doze zone's block, which rules after the DNS rules move there (`hostloop`).
 pub(in crate::linux::net) fn open_sockets(
     also: &[Ipv4Addr],
     mac: Option<Ipv4Addr>,

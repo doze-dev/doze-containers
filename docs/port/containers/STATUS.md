@@ -200,6 +200,21 @@ Decision 0018 has the measurements and the choice.
   the last (not seen with the kept Ethernet address), connections begun in the first ~0.2 s are cut when the lease
   replaces the hint; a new Ethernet address is never hinted.
 
+## `.doze` names from a container (9 Dec)
+
+A container could look up a `.doze` name but not connect to it: doze's network daemon drops a packet that does not
+come from the Mac itself, so the connect timed out (the owner's names end-to-end run, checks 5a to 5c). Now the agent
+carries a container's TCP to 198.19.0.0/17 to the helper, which connects from the Mac (decision 0024).
+
+| Checked | How |
+|---|---|
+| By name, from a container | `spikes/e0-containers/names/names-e2e-darwin.sh` with a set built from this change: `https://<name>.containers.doze` trusted (5a), `<name>.containers.doze:<port>` (5b), `postgres.market.doze:5432`, a stack's (5c). Engine 0.1.0 on the same Mac the same day: all three timed out |
+| Time to the first byte, from a container (300 requests, median) | nginx by `host.docker.internal` 0.54 ms, by its name 1.86 ms, `https://` by its name through the front door 48 ms (a new TLS handshake each). Load 3 to 4 |
+| The guest's half on a real kernel | `a_connection_to_the_doze_zone_is_moved_with_its_address_and_one_outside_it_is_not`, root, in the Lima VM |
+| The helper's parser | `fuzz_host_loopback`: 100,000,000 runs, every 3-byte request, the zone's edges, no failure |
+
+Not matched: UDP to a name (the network daemon carries TCP only); `--network host` and BuildKit's `RUN` steps.
+
 ## The Mac's loopback from a container (8 Dec)
 
 Inside a container, `host.docker.internal:<port>` reached only a server on the Mac's bridge address. A server on

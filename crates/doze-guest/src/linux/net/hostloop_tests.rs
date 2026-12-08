@@ -123,3 +123,36 @@ fn port_53_of_the_mac_and_other_addresses_are_not_moved() {
     tried.unwrap();
     assert!(moved.is_err(), "a connection was moved to the listener");
 }
+
+#[test]
+#[ignore = "needs root and `ip`: guest-boot/test-linux.sh"]
+fn a_connection_to_the_doze_zone_is_moved_with_its_address_and_one_outside_it_is_not() {
+    let netns = container();
+    let opened = inside(netns.as_fd(), || open_sockets(&[], Some(MAC))).unwrap();
+    let (listener, _) = opened.host.unwrap();
+    let zone = std::net::SocketAddrV4::new(Ipv4Addr::new(198, 19, 83, 116), 443);
+    let accepting = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let original = rustix::net::sockopt::ip_original_dst(&stream).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        (original, listener)
+    });
+    let tried = inside(netns.as_fd(), || {
+        // Moved: the listener accepts it (with no helper to ask here, the agent then closes it).
+        TcpStream::connect_timeout(&SocketAddr::V4(zone), Duration::from_secs(5))?;
+        Ok(())
+    });
+    let (original, listener) = accepting.join().unwrap();
+    // Outside the block (OrbStack's part of 198.19): not moved, so nothing answers it here.
+    let outside = inside(netns.as_fd(), || {
+        let to = SocketAddr::from(([198, 19, 248, 1], 443));
+        assert!(TcpStream::connect_timeout(&to, Duration::from_millis(300)).is_err());
+        Ok(())
+    });
+    let moved = listener.accept();
+    cleanup();
+    tried.unwrap();
+    outside.unwrap();
+    assert_eq!(original, zone);
+    assert!(moved.is_err(), "a connection outside the block was moved");
+}

@@ -118,3 +118,23 @@ fn a_container_that_asks_trusts_the_doze_root_and_one_that_does_not_is_unchanged
     labels.insert("dev.doze.ca".to_owned(), "1".to_owned());
     assert_eq!(bare.root_to_trust(&labels), None);
 }
+
+/// The agent carries a container's connection to the zone's block through the helper (`doze_guest::zone`, and
+/// `vmm/hostlooprequest.swift`'s `hostZoneNet`); the block must be the one doze gives `.doze` names on a Mac.
+#[test]
+fn the_agents_zone_block_is_doze_names_block_on_a_mac() {
+    use std::net::Ipv4Addr;
+    let mac = doze_names::pool::VIRTUAL;
+    for third in 0..=255u8 {
+        for fourth in [2u8, 100, 254] {
+            let ip = Ipv4Addr::new(198, 19, third, fourth);
+            assert_eq!(doze_guest::zone::contains(ip), mac.in_pool(ip), "{ip}");
+        }
+    }
+    for outside in [Ipv4Addr::new(198, 18, 0, 2), Ipv4Addr::new(198, 20, 0, 2)] {
+        assert!(
+            !doze_guest::zone::contains(outside) && !mac.in_pool(outside),
+            "{outside}"
+        );
+    }
+}

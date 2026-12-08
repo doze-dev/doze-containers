@@ -18,7 +18,13 @@
 //! port's frames (`doze_containers_proto::frames`: a 4-byte big-endian length and that many bytes, at most 1 MiB,
 //! and an empty frame for the end of a direction): Virtualization.framework does not pass a guest's half-close on
 //! to the Mac (here it never did: a client that half-closed and waited for the reply got nothing), so the end of
-//! each direction is a frame. The guest sends no address: the helper dials the Mac's loopback and nothing else.
+//! each direction is a frame. A loopback request names no address: the helper dials the Mac's loopback.
+//!
+//! A container's TCP connection to the doze zone's block on a Mac (198.19.0.0/17: [`crate::zone`]) comes here by
+//! a rule of its own and goes to the helper at once, with the address: request [`VERSION_ZONE`], the address and
+//! the port (7 bytes). The helper connects to that address from the Mac, where doze's network daemon answers it as
+//! it answers any program on the Mac, and to no address outside the block. The NAT is not tried for it: the network
+//! daemon drops a packet whose source is not the Mac's own, so a container waited for its connect to time out.
 //!
 //! So when one server listens on the bridge address (or every address) and another on loopback at the same port,
 //! the first answers. When both roads fail (or there is no helper to ask: an older one), the container's
@@ -39,6 +45,8 @@ use crate::linux::net::dial;
 pub(crate) const PORT: u32 = 10_244;
 /// The first byte of a request.
 pub(crate) const VERSION: u8 = 1;
+/// The first byte of a request for an address in the doze zone's block.
+pub(crate) const VERSION_ZONE: u8 = 2;
 /// The helper's answer when it connected.
 pub(crate) const CONNECTED: u8 = 0;
 /// The helper's answer when nothing listens on the Mac's loopback at that port.
@@ -66,6 +74,14 @@ pub(crate) fn request(port: u16) -> [u8; 3] {
     [VERSION, high, low]
 }
 
+/// What the agent sends the helper for `port` of `ip`, an address in the doze zone's block.
+#[must_use]
+pub(crate) fn request_zone(ip: Ipv4Addr, port: u16) -> [u8; 7] {
+    let [a, b, c, d] = ip.octets();
+    let [high, low] = port.to_be_bytes();
+    [VERSION_ZONE, a, b, c, d, high, low]
+}
+
 /// What the helper said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Said {
@@ -86,8 +102,9 @@ pub(crate) fn said(answer: u8) -> Said {
     }
 }
 
-/// The connection to `port` on the Mac's loopback, through the helper; `None` when it did not connect.
-fn through_helper(port: u16) -> Option<Conn> {
+/// The connection the helper made for `request` (to the Mac's loopback, or to a zone address); `None` when it did
+/// not connect.
+fn through_helper(request: &[u8]) -> Option<Conn> {
     let socket = rustix::net::socket_with(
         rustix::net::AddressFamily::VSOCK,
         rustix::net::SocketType::STREAM,
@@ -98,7 +115,7 @@ fn through_helper(port: u16) -> Option<Conn> {
     let _ = crate::sys::vsock_buffer(socket.as_fd(), VSOCK_BUFFER);
     crate::sys::vsock_connect_host(socket.as_fd(), PORT).ok()?;
     let conn = Conn::from_fd(socket);
-    conn.write_all(&request(port)).ok()?;
+    conn.write_all(request).ok()?;
     conn.read_within(Some(ANSWER_WAIT));
     let mut answer = [0u8; 1];
     let read = conn.read(&mut answer).ok()?;
@@ -107,7 +124,8 @@ fn through_helper(port: u16) -> Option<Conn> {
     (read == 1 && said(byte) == Said::Connected).then_some(conn)
 }
 
-/// Carries one accepted container connection, on a thread of its own: `router` is the only destination served.
+/// Carries one accepted container connection, on a thread of its own: `router` and the zone's block are the only
+/// destinations served.
 pub(crate) fn carry(stream: TcpStream, router: Ipv4Addr) {
     if LIVE.fetch_add(1, Ordering::SeqCst) >= MOST {
         LIVE.fetch_sub(1, Ordering::SeqCst);
@@ -130,16 +148,24 @@ fn serve(stream: TcpStream, router: Ipv4Addr) {
     let Ok(original) = rustix::net::sockopt::ip_original_dst(&stream) else {
         return;
     };
-    if *original.ip() != router || original.port() == 0 {
+    let (ip, port) = (*original.ip(), original.port());
+    if port == 0 {
         return;
     }
-    let port = original.port();
+    if ip != router {
+        if crate::zone::contains(ip)
+            && let Some(conn) = through_helper(&request_zone(ip, port))
+        {
+            framed(&conn, &stream);
+        }
+        return;
+    }
     let to = SocketAddr::from((router, port));
     if let Ok(out) = TcpStream::connect_timeout(&to, NAT_CONNECT) {
         let _ = out.set_nodelay(true);
         return dial::copy(&Conn::from_fd(OwnedFd::from(out)), stream);
     }
-    if let Some(conn) = through_helper(port) {
+    if let Some(conn) = through_helper(&request(port)) {
         framed(&conn, &stream);
     }
 }
@@ -216,6 +242,14 @@ mod tests {
     fn a_request_is_the_version_and_the_port_big_endian() {
         assert_eq!(request(8080), [1, 0x1f, 0x90]);
         assert_eq!(request(65_535), [1, 0xff, 0xff]);
+    }
+
+    #[test]
+    fn a_zone_request_is_the_version_the_address_and_the_port() {
+        assert_eq!(
+            request_zone(Ipv4Addr::new(198, 19, 83, 116), 443),
+            [2, 198, 19, 83, 116, 0x01, 0xbb]
+        );
     }
 
     #[test]

@@ -29,6 +29,7 @@ while building and stands until the owner says otherwise.
 | [0020](0020-memory-and-cpus-on-demand.md) | Memory and CPUs on demand: a high ceiling, memory added in blocks as containers need it, every core | built; the way memory grows for the owner to confirm |
 | [0021](0021-the-data-disk-grows.md) | The data disk grows while the VM runs, and says when it is nearly full | built |
 | [0022](0022-the-macs-loopback-from-a-container.md) | A container reaches the Mac's loopback through `host.docker.internal`, carried by the helper | coordinator, 8 Dec |
+| [0024](0024-the-doze-zone-from-a-container.md) | A container reaches `.doze` names (198.19.0.0/17) through the helper, from the Mac | N2, 9 Dec |
 
 Smaller choices taken while building have no record of their own; they are listed in STATUS.md ("Decisions taken
 while building") and in [notes/HISTORY.md](../../../../crates/doze-containers/notes/HISTORY.md), "Decisions the

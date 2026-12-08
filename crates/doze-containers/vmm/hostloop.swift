@@ -4,7 +4,11 @@
 // ::1 when 127.0.0.1 refuses, answers one byte, and then carries the bytes both ways as frames (each direction's
 // end an empty frame: the framework does not pass a guest's half-close on) until both directions end.
 //
-// The Mac's side dials loopback only: the guest sends no address. No socket listens on the Mac for this. Nothing
+// The agent also sends here a container's TCP connection to the doze zone's block (198.19.0.0/17, the `.doze`
+// names' addresses), with the address: doze's network daemon answers those only for connections made on the Mac,
+// so this connects to it from the Mac, and to no address outside the block (`hostlooprequest.swift`).
+//
+// The Mac's side dials loopback or the zone's block only. No socket listens on the Mac for this. Nothing
 // runs until a connection comes: the listener is the VM's socket device's, and each connection has two threads
 // while it lives, at most `hostLoopbackMost` connections at once (past that the answer is "failed" and the agent
 // goes through the VM's NAT instead, as it does on "refused").
@@ -17,11 +21,13 @@ let hostLoopbackMost = 256
 /// How long a connect to loopback may take (a listener whose queue is full answers nothing).
 let hostLoopbackConnectMs: Int32 = 2000
 
-/// A connected socket to `port` on the Mac's loopback, or why there is none: `refused` when every loopback
-/// address said nothing listens there.
-func dialLoopback(_ port: UInt16) -> (fd: Int32?, refused: Bool) {
+/// A connected socket for `request`, or why there is none: `refused` when every address tried said nothing
+/// listens there. The Mac's loopback is 127.0.0.1, then ::1; a zone address is that address alone.
+func dialHost(_ request: HostRequest) -> (fd: Int32?, refused: Bool) {
+    let port = request.port
+    let families = request.address == nil ? [AF_INET, AF_INET6] : [AF_INET]
     var refusals = 0
-    for family in [AF_INET, AF_INET6] {
+    for family in families {
         let fd = socket(family, SOCK_STREAM, 0)
         if fd < 0 { continue }
         var on: Int32 = 1
@@ -35,7 +41,7 @@ func dialLoopback(_ port: UInt16) -> (fd: Int32?, refused: Bool) {
             address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
             address.sin_family = sa_family_t(AF_INET)
             address.sin_port = port.bigEndian
-            address.sin_addr.s_addr = in_addr_t(0x7f00_0001).bigEndian
+            address.sin_addr.s_addr = in_addr_t(request.address ?? 0x7f00_0001).bigEndian
             started = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
             }
@@ -66,7 +72,7 @@ func dialLoopback(_ port: UInt16) -> (fd: Int32?, refused: Bool) {
         close(fd)
         if failure == ECONNREFUSED { refusals += 1 }
     }
-    return (nil, refusals == 2)
+    return (nil, refusals == families.count)
 }
 
 /// Writes all of `bytes`; false if the descriptor would take no more.
@@ -128,15 +134,16 @@ final class LoopbackCarry {
 
     init(_ connection: VZVirtioSocketConnection) { self.connection = connection }
 
+    /// The request's bytes: its version, then as many more as that version's request has.
     func readRequest() -> [UInt8]? {
-        var out = [UInt8](repeating: 0, count: hostLoopbackRequestLength)
-        var have = 0
-        while have < out.count {
-            let got = out.withUnsafeMutableBytes { read(connection.fileDescriptor, $0.baseAddress! + have, $0.count - have) }
-            if got <= 0 { return nil }
-            have += got
+        let fd = connection.fileDescriptor
+        var version = [UInt8](repeating: 0, count: 1)
+        guard version.withUnsafeMutableBytes({ readExactly(fd, $0, 1) }), let length = hostRequestLength(version[0]) else {
+            return nil
         }
-        return out
+        var rest = [UInt8](repeating: 0, count: length - 1)
+        guard rest.withUnsafeMutableBytes({ readExactly(fd, $0, length - 1) }) else { return nil }
+        return version + rest
     }
 
     func answer(_ byte: UInt8) -> Bool {
@@ -146,9 +153,9 @@ final class LoopbackCarry {
 
     func serve(admitted: Bool) {
         defer { DispatchQueue.main.async { self.connection.close(); hostLoopback.ended(self) } }
-        guard let request = readRequest(), let port = parseLoopbackRequest(request) else { return }
+        guard let bytes = readRequest(), let request = parseHostRequest(bytes) else { return }
         guard admitted else { _ = answer(hostLoopbackFailed); return }
-        let (dialled, refused) = dialLoopback(port)
+        let (dialled, refused) = dialHost(request)
         guard let mac = dialled else { _ = answer(refused ? hostLoopbackRefused : hostLoopbackFailed); return }
         defer { close(mac) }
         guard answer(hostLoopbackConnected) else { return }
