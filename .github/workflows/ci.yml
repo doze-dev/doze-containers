@@ -172,14 +172,13 @@ jobs:
 
   # doze-guest's ring (b) tests (the `#[ignore]` ones: root, cgroup v2, a rootfs, nftables, loop devices), in a
   # privileged container on the runner's Docker, as on the owner's Mac (spikes/e0-containers/guest-boot/test-linux.sh;
-  # its unit tests run unprivileged in `check`). Reported, not gating, and so not in `all-green`: it has not yet run on
-  # GitHub's kernel (6.8, Azure); once it has been green there it joins. VM tests (the macOS engine booting its VM) are
+  # its unit tests run unprivileged in `check`). Gating, in `all-green` (owner, 2026-12-08): while it only reported, a
+  # real leak merged (#54's trust test failed on every run; fixed by #57). VM tests (the macOS engine booting its VM) are
   # not run in CI: GitHub's macOS runners have no nested virtualization; they stay on the owner's Mac.
   containers-guest-root:
     needs: plan
     if: needs.plan.outputs.run_containers_guest_root == 'true'
     runs-on: ubuntu-24.04-arm
-    continue-on-error: true
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -215,7 +214,7 @@ jobs:
   # job the plan skipped: the plan says which is which.
   all-green:
     if: always()
-    needs: [gate, plan, check, macos-check, macos-assets, containers-kernel, weight-containers]
+    needs: [gate, plan, check, macos-check, macos-assets, containers-kernel, containers-guest-root, weight-containers]
     runs-on: ubuntu-24.04
     steps:
       - name: Every planned job passed
