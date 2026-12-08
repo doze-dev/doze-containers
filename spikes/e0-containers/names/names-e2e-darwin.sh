@@ -24,7 +24,8 @@
 #   8. names for every container (decision 0023): a container with no -p is named and reached by http and https
 #      (its web port found), `db.containers.doze:5432` with no -p, an https-only container, a label's name, a
 #      refused label name (shop.doze), `dev.doze.names=off`, the index at containers.doze (exact: a typo stays
-#      unknown) and its page. 8c, 8e, 8f and 8j need a doze whose front door has the index and TLS routes (doze#277) holding the front door: the app or a stack daemon of that build.
+#      unknown) and its page. 8c, 8e, 8f and 8j need a doze whose front door has the index and TLS routes
+#      (doze#277) holding the front door: the app or a stack daemon of that build.
 set -uo pipefail
 
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS only"; exit 2; }
