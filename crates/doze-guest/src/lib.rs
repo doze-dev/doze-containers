@@ -56,6 +56,7 @@ pub mod datagram;
 pub mod devfilter;
 pub mod dhcp;
 pub mod diskfull;
+pub mod diskgrow;
 pub mod ext4sb;
 pub mod failure;
 pub mod hostwatch;

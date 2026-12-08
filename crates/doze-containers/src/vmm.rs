@@ -16,8 +16,15 @@ use doze_containers_proto::{ErrorCode, Fault};
 use crate::agent::{Agent, AgentEvent, AgentLink, Road};
 use crate::config::Config;
 
-/// The data disk's size: sparse, so this is a ceiling and not a cost.
-const DATA_DISK_BYTES: u64 = 64 << 30;
+/// A new data disk's file system: sparse, so this is a ceiling and not a cost. It grows while the VM runs, within the
+/// device [`crate::disksize`] sets before each boot (decision 0021). `DOZE_CONTAINERS_NEW_DISK_MB` sets another, for
+/// the measurements (a small disk fills in seconds).
+fn new_disk_bytes() -> u64 {
+    std::env::var("DOZE_CONTAINERS_NEW_DISK_MB")
+        .ok()
+        .and_then(|mb| mb.parse::<u64>().ok())
+        .map_or(64 << 30, |mb| mb.max(256) << 20)
+}
 
 /// What the helper says about its VM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -169,7 +176,7 @@ impl Helper {
                 .unwrap_or(0);
         }
         let mut options =
-            doze_ext4::Options::new(DATA_DISK_BYTES, uuid, crate::util::now_ms() / 1000);
+            doze_ext4::Options::new(new_disk_bytes(), uuid, crate::util::now_ms() / 1000);
         options.label = b"doze-data".to_vec();
         options.journal_blocks = Some(16_384);
         doze_ext4::format(&file, &options)
@@ -199,6 +206,16 @@ impl Helper {
             let _ = std::fs::remove_file(self.path(name));
         }
         let data = self.data_disk()?;
+        // The device the file system may grow into in this boot: ahead of what is used, within the Mac's room.
+        match crate::disksize::grow_file(&data, self.config.disk_max_bytes) {
+            Ok(Some((from, to))) => eprintln!(
+                "the data disk's device: {} GiB, was {} GiB",
+                to >> 30,
+                from >> 30
+            ),
+            Ok(None) => {}
+            Err(e) => eprintln!("the data disk's device could not be made larger: {e}"),
+        }
         let log = File::create(self.path("vmm.log")).map_err(wake)?;
         let binary = self.config.assets.join("doze-vmm");
         let mut command = Command::new(&binary);

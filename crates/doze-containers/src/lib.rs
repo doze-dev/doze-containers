@@ -16,6 +16,8 @@ pub mod config;
 pub mod control;
 pub mod daemonlog;
 #[cfg(unix)]
+pub mod disksize;
+#[cfg(unix)]
 pub mod docker;
 #[cfg(unix)]
 pub mod engine;

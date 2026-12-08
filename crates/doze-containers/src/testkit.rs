@@ -277,13 +277,10 @@ impl World {
         Ok((stat, out.into_inner().unwrap()))
     }
 
-    /// The guest says it is short of memory.
-    pub fn pressure(&self) {
-        let state = self.state.lock().unwrap();
-        if let Some(events) = &state.events {
-            let _ = events.send(AgentEvent::Guest(Event::Pressure {
-                level: "some".into(),
-            }));
+    /// The guest says something unasked (`Event::Pressure`: it is short of memory; `Event::Disk`: its disk's level).
+    pub fn event(&self, event: Event) {
+        if let Some(events) = &self.state.lock().unwrap().events {
+            let _ = events.send(AgentEvent::Guest(event));
         }
     }
 

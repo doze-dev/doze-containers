@@ -1,0 +1,64 @@
+//! The `disk-full` and `disk-nearly-full` notices, from the agent's `disk` events (decision 0021).
+
+use doze_containers_proto::guest::Event;
+
+use super::life::{made, up};
+use crate::engine::needs::disk::low_under;
+use crate::engine::needs::{DISK_FULL, DISK_NEARLY_FULL};
+use crate::testkit::eventually;
+
+const GIB: u64 = 1 << 30;
+const MIB: u64 = 1 << 20;
+
+fn level(full: bool, disk_bytes: u64, disk_free_bytes: u64) -> Event {
+    Event::Disk {
+        full,
+        disk_bytes,
+        disk_free_bytes,
+    }
+}
+
+#[test]
+fn the_engines_mark_is_the_agents() {
+    for fs in [0, 2 * GIB, 64 * GIB, 96 * GIB, 1 << 40] {
+        assert_eq!(low_under(fs), doze_guest::diskgrow::low_under(fs), "{fs}");
+    }
+}
+
+#[test]
+fn nearly_full_then_full_then_room_each_said_once_and_taken_back() {
+    let (_, world, engine) = up();
+    // The VM is up: the fake agent has an engine to tell.
+    let _ = made(&engine, "db", doze_runspec::RestartPolicy::No);
+    engine.start("db").unwrap();
+    let kinds = || engine.needs().iter().map(|n| n.kind).collect::<Vec<_>>();
+    world.event(level(false, 96 * GIB, GIB));
+    eventually("nearly full", || kinds() == [DISK_NEARLY_FULL]);
+    let need = engine.needs().remove(0);
+    assert_eq!(
+        need.fault.message,
+        "The containers' disk is nearly full: 1 GiB free of 96 GiB, and it cannot grow until the engine wakes again"
+    );
+    assert!(
+        need.fault
+            .hint
+            .as_deref()
+            .unwrap()
+            .contains("docker system prune")
+    );
+    assert_eq!(need.details["free_bytes"], GIB.to_string());
+    assert_eq!(need.subject, "");
+    world.event(level(true, 96 * GIB, 10 * MIB));
+    eventually("full, and nearly full taken back", || {
+        kinds() == [DISK_FULL]
+    });
+    assert_eq!(
+        engine.needs()[0].fault.message,
+        "The containers' disk is full: 10 MiB free of 96 GiB"
+    );
+    // Room again, but under the nearly-full mark: nearly full again.
+    world.event(level(false, 96 * GIB, 100 * MIB));
+    eventually("nearly full again", || kinds() == [DISK_NEARLY_FULL]);
+    world.event(level(false, 96 * GIB, 20 * GIB));
+    eventually("room: nothing", || kinds().is_empty());
+}

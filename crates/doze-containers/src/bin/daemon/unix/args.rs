@@ -73,6 +73,27 @@ fn base_config(args: &[String], home: Option<&Dirs>) -> Result<Config, String> {
     })
 }
 
+/// The VM's size, as told (decisions 0020 and 0021): its memory ceiling and what its kernel starts with, its CPUs,
+/// the most its data disk grows to.
+fn vm_size(
+    config: &mut Config,
+    number: &dyn Fn(&str) -> Result<Option<u64>, String>,
+) -> Result<(), String> {
+    if let Some(mb) = number("--memory")? {
+        config.memory_mb = u32::try_from(mb).unwrap_or(config.memory_mb);
+    }
+    if let Some(mb) = number("--boot-memory")? {
+        config.boot_memory_mb = u32::try_from(mb).unwrap_or(config.boot_memory_mb);
+    }
+    if let Some(cpus) = number("--cpus")? {
+        config.cpus = u32::try_from(cpus).unwrap_or(config.cpus);
+    }
+    if let Some(gib) = number("--disk-max-gib")? {
+        config.disk_max_bytes = Some(gib.saturating_mul(1 << 30));
+    }
+    Ok(())
+}
+
 pub(super) fn config(args: &[String]) -> Result<Config, String> {
     let mut config = base_config(args, home_dirs(args).as_ref())?;
     let number = |flag: &str| {
@@ -83,15 +104,7 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
             })
             .transpose()
     };
-    if let Some(mb) = number("--memory")? {
-        config.memory_mb = u32::try_from(mb).unwrap_or(config.memory_mb);
-    }
-    if let Some(mb) = number("--boot-memory")? {
-        config.boot_memory_mb = u32::try_from(mb).unwrap_or(config.boot_memory_mb);
-    }
-    if let Some(cpus) = number("--cpus")? {
-        config.cpus = u32::try_from(cpus).unwrap_or(config.cpus);
-    }
+    vm_size(&mut config, &number)?;
     if args.iter().any(|a| a == "--balloon-continuous") {
         config.balloon_continuous = true;
         config.reclaim_idle_ms = None;
