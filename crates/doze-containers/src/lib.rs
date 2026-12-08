@@ -15,6 +15,7 @@ pub mod config;
 #[cfg(unix)]
 pub mod control;
 pub mod daemonlog;
+pub mod dataformat;
 #[cfg(unix)]
 pub mod disksize;
 #[cfg(unix)]

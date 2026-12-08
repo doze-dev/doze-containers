@@ -439,7 +439,7 @@ the engine.
 | `engine.status` (`EngineView.version`) | the engine's version | the Engine page, `status`, doctor |
 | The Docker API's `/version` | `29.0.0-doze.X.Y.Z` | `docker version` |
 | `manifest.json` beside the engine | `engine` (the version), `commit`, `dirty`, `guest_proto`, the kernel's inputs, each file's size and sha256 | an installer before it copies or replaces a set; the daemon at start (`assets.rs`) |
-| `doze-containersd --version` (new with this section) | `doze-containersd X.Y.Z`, then `control protocol N, guest protocol M`; starts nothing | an installer or a release check holding a program it has only unpacked |
+| `doze-containersd --version` (new with this section) | `doze-containersd X.Y.Z`, then `control protocol N, guest protocol M, data format F`; starts nothing | an installer or a release check holding a program it has only unpacked |
 
 All of them give the one version, `crates/doze-containers/Cargo.toml`'s. What none of the running engine's answers
 carries is the commit: the daemon is not told it at build time (no crate here has a build script, and the planner's
@@ -582,7 +582,9 @@ only puts the set down; the front door then, at install and at its first use aft
 3. keeps the copy in use and the one before it, and removes older ones that no daemon or helper holds (§4, point 5);
 4. if its own is the same or older, changes nothing.
 
-Going back one step is pointing the job at the copy before. On Linux the package manager replaces the files in
+Going back one step is pointing the job at the copy before. An engine never opens data a newer one wrote: each daemon keeps
+`DATA/FORMAT` (a number) and refuses, in words, a number above its own, so a step back cannot misread the data.
+The number moves only when a kept file changes meaning (`crates/doze-containers/src/dataformat.rs`). On Linux the package manager replaces the files in
 place and the engine changes programs when idle (§8, "Upgrades"); the step back is the package manager's
 (`apt install doze-containers=<v>`), and a script install keeps none.
 
