@@ -20,7 +20,7 @@ fn level(full: bool, disk_bytes: u64, disk_free_bytes: u64) -> Event {
 
 #[test]
 fn the_engines_mark_is_the_agents() {
-    for fs in [0, 2 * GIB, 64 * GIB, 96 * GIB, 1 << 40] {
+    for fs in [0, 87 * MIB, 2 * GIB, 64 * GIB, 96 * GIB, 1 << 40] {
         assert_eq!(low_under(fs), doze_guest::diskgrow::low_under(fs), "{fs}");
     }
 }

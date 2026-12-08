@@ -11,12 +11,13 @@
 //! **The marks.** It grows when under an eighth of the file system is free for containers (at least 512 MiB, at most
 //! 8 GiB): by half again, at least 8 GiB, up to the device. It is **nearly full** under a thirty-second (at least
 //! 256 MiB, at most 2 GiB) and no longer once twice that is free; under that the engine says so, and the agent has
-//! grown it already if it could.
+//! grown it already if it could. On a small disk (the 96 MiB of the agent's own tests) the grow mark is at most a
+//! quarter of it and the nearly-full mark an eighth: a disk that is mostly free is never nearly full.
 
 /// Free bytes for containers under which the file system is grown, for one of `fs_bytes`.
 #[must_use]
 pub fn grow_under(fs_bytes: u64) -> u64 {
-    (fs_bytes / 8).clamp(512 << 20, 8 << 30)
+    (fs_bytes / 8).clamp(512 << 20, 8 << 30).min(fs_bytes / 4)
 }
 
 /// The size to grow a file system of `fs_bytes` to on a device of `device_bytes`, in whole blocks of `block`;
@@ -34,7 +35,7 @@ pub fn grown(fs_bytes: u64, device_bytes: u64, block: u64) -> Option<u64> {
 /// Free bytes for containers under which the disk is nearly full (and the engine says so), for one of `fs_bytes`.
 #[must_use]
 pub fn low_under(fs_bytes: u64) -> u64 {
-    (fs_bytes / 32).clamp(256 << 20, 2 << 30)
+    (fs_bytes / 32).clamp(256 << 20, 2 << 30).min(fs_bytes / 8)
 }
 
 /// Whether the disk is nearly full, as the engine was last told: under [`low_under`], until twice that is free.
@@ -80,6 +81,12 @@ mod tests {
             low_under(64 * GIB) < grow_under(64 * GIB),
             "it grows before it is said to be low"
         );
+        // The agent's tests' 96 MiB disk (about 87 MiB of file system): mostly free is not nearly full, and both
+        // marks stay over the full mark.
+        let small = 87 * MIB;
+        assert_eq!(low_under(small), small / 8);
+        assert_eq!(grow_under(small), small / 4);
+        assert!(low_under(small) > crate::diskfull::marks(small).0);
     }
 
     #[test]
