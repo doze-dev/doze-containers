@@ -2,7 +2,7 @@
 name = "dzc"
 # The product's version: doze-containers', the engine's (crates/doze-containers/Cargo.toml). They move together, and
 # packaging/release/check-version.sh holds a release to all three.
-version = "0.1.0"
+version = "0.1.1"
 description = "dzc, the command of doze-containers on its own: a main over doze's doze-containers-cli (the same commands as `doze containers`) and its live view; no behaviour of its own"
 edition.workspace = true
 license.workspace = true
