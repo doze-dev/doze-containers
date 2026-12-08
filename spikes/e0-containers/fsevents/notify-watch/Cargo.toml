@@ -1,0 +1,12 @@
+# A watcher as Rust tools set one (watchexec, cargo-watch, watchfiles): the notify crate, recursive. Not a member of
+# the workspace; built for the VM by fsevents.sh.
+[package]
+name = "notify-watch"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+notify = "8.2"
+
+[workspace]

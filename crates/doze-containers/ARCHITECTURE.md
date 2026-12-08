@@ -269,7 +269,7 @@ systemd socket activation (`spikes/e0-containers/linux/`).
 | The data disk | An ext4 image formatted by `doze-ext4` on first use: 64 GiB sparse, 64 MiB journal, about 1.7 MB on the host when new. The agent trims (`syncfs`, then `FITRIM`) 2 s after a container's process ends or a container or volume is removed, when the disk was written since the last trim, and looks every 10 minutes |
 | Volumes | Directories on the data disk with Docker's copy-up. Anonymous volumes are named by the engine (64 hex digits). A `--rm` container's anonymous volumes are kept in memory only |
 | Logs | On the host, cut into records at line ends (16 KiB at most), two segments, 512 MiB per container by default |
-| File events | FSEvents on the bound directories, and small trees also polled; passed to the agent, which raises an inotify event by setting the file's time to what it is. The host reports that as a change too: a path is told only when its time, size or inode differs from what was last told (`engine/watch/echo.rs`) |
+| File events | FSEvents on the bound directories, and small trees also polled; passed to the agent, which has the guest's kernel look each name up again and raise the create, delete, move or modify a change made in the guest would have (`/dev/doze-fsnotify`, "File events on macOS"). Nothing is written to the Mac's files. A path is told only when its time, size or inode differs from what was last told (`engine/watch/echo.rs`) |
 
 ## Bind mounts from the host
 
@@ -370,15 +370,28 @@ a `docker start` from a stopped VM takes the same with 0, 1 or 10 folders bound,
 virtio-fs tells the guest nothing when a file changes on the Mac. The engine watches every shared directory
 (FSEvents, through `notify`; trees of at most 1,000 entries are also walked every second, a backstop from a day
 when FSEvents on the measuring Mac ran seconds late), gathers changed paths for 50 ms and sends them to the
-agent, which re-reads the path's directory and sets the file's time to what it is: the kernel reports that to
-watchers as `IN_MODIFY`. The Mac reports the agent's touch as a change too; a path is told only when its time,
-size or inode differs from what was last told (`engine/watch/echo.rs`).
+agent (at most 4,096 paths in a request), which writes them to the guest kernel's `/dev/doze-fsnotify`. That
+device is a small addition to the kernel (`assets/kernel/doze-fsnotify.patch`, `fs/fuse/doze_notify.c`,
+`CONFIG_DOZE_FUSE_NOTIFY`): for each name on a path, from the share's top, it notes what the guest had cached,
+looks the name up again (one request to the Mac's file server) and raises what a change made in the guest would
+have raised. **Nothing is written to the Mac's files** (until 2026-12-08 the agent set each file's time to what
+it was and made and removed a `.doze-file-event` file, which raced the person's own tools).
 
-- What a watcher gets: `IN_MODIFY` on the file for an edit, a save by rename and a new file; for a removed file
-  an event on its directory. **Never `IN_CREATE`, `IN_DELETE` or `IN_MOVED_*` for a change made on the Mac.**
-  Tools that rescan or rebuild on any event work (chokidar, so vite, webpack and nodemon; Node's `fs.watch`;
-  `inotifywait`); one that adds watches only on `IN_CREATE` of a new directory does not see inside a directory
-  made on the Mac after it started. Where a tool needs those, its polling mode works.
+- What a watcher gets: `IN_CREATE` for a new name (a folder with `IN_ISDIR`, and then each name in it the Mac
+  reported), `IN_DELETE` for one gone (a folder also gets `IN_DELETE_SELF`), `IN_MOVED_FROM` and `IN_MOVED_TO`
+  with one cookie when both names of a move come in one request (the same inode at the new name; otherwise a
+  delete and a create), and `IN_MODIFY` for a file still there. A save by rename is a delete and a create, or a
+  move when the temporary name was reported too. So watchers that add a watch on `IN_CREATE` of a new folder
+  (`inotifywait -r`, Rust's `notify`, Go's fsnotify, Python's watchdog) hear later edits inside it.
+- The kernel raises a create, delete or move only for a name whose state it finds changed, so a caller can make
+  it look again but not invent a name; a folder still there gets `IN_MODIFY` only if its time changed. The
+  device is mode 0600 and needs `CAP_SYS_ADMIN` to open; containers have their own `/dev` without it. The path
+  is walked through the kernel's own entries from a directory on a virtiofs mount, following no link and no
+  `..`.
+- Past 4,096 paths in one request, the folders that hold them are sent instead and a watcher hears only that the
+  folder changed (chokidar and Node's `fs.watch` read it again; inotify-based tools do not). 2,000 new files at
+  once were one request and heard by every watcher within about 300 ms (STATUS.md).
+- A move whose two names fall into different requests is a delete and a create.
 - A large tree (50,000 files) is watched like a small one: FSEvents is one stream for a tree. Its events were
   not late or lost in the measurements; only the backstop poll does not cover it.
 - A `:ro` bind has events (its share is writable). A change the container itself makes is told to it once more.

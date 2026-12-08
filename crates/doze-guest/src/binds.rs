@@ -16,12 +16,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::inside;
 
-/// The name of the file the agent makes and removes at once in the top directory of a share, to tell
-/// watchers in containers that something in that directory went away (a `file-events` path that is gone).
-/// Everywhere else it sets the directory's modification time to what it is, which the host does not allow on
-/// the directory it shares. The engine's own watcher must pass over paths that end in this name.
-pub const EVENT_FILE: &str = ".doze-file-event";
-
 /// Where a bind mount's host source is, for the child that makes the mount.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostBind {

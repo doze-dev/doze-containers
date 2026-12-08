@@ -1,9 +1,10 @@
-//! Changes that are only the agent's own raising of an event, heard back from the host's watcher.
+//! Changes the agent has been told of already, heard again from the host's watcher.
 //!
-//! To raise an inotify event the agent sets a file's modification time to what it already is. The host reports
-//! that as a change of the same path, and telling the agent again would raise it again: seen on a real VM, one
-//! edit was told to a watcher in the container about ten times a second for as long as the container ran. A
-//! path is told only when what the host says of it (modification time, size, inode) differs from what was last
+//! A write made in the guest comes back from FSEvents, and a change both FSEvents and the poller see is reported
+//! twice; telling the agent again would have the kernel raise a second modify event. (Until 2026-12-08 the agent
+//! raised an event by setting the file's modification time to what it was, which came back as a change and once
+//! told one edit to a watcher about ten times a second; it now writes nothing to the Mac's files.) A path is
+//! told only when what the host says of it (modification time, size, inode) differs from what was last
 //! told for it; a path that is gone is told once.
 
 use std::collections::BTreeMap;

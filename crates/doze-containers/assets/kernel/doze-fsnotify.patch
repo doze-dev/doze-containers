@@ -1,0 +1,457 @@
+--- a/fs/fuse/Kconfig
++++ b/fs/fuse/Kconfig
+@@ -76,3 +76,11 @@
+ 
+ 	  If you want to allow fuse server/client communication through io-uring,
+ 	  answer Y
++
++config DOZE_FUSE_NOTIFY
++	bool "doze: file events for changes made on the host of a virtio-fs share"
++	depends on VIRTIO_FS=y && FUSE_FS=y && FSNOTIFY
++	help
++	  A device, /dev/doze-fsnotify, through which the guest agent of doze
++	  asks the kernel to look names on a virtio-fs share up again and to
++	  raise the inotify and fanotify events for what changed on the host.
+--- a/fs/fuse/Makefile
++++ b/fs/fuse/Makefile
+@@ -17,5 +17,6 @@
+ fuse-$(CONFIG_FUSE_PASSTHROUGH) += passthrough.o backing.o
+ fuse-$(CONFIG_SYSCTL) += sysctl.o
+ fuse-$(CONFIG_FUSE_IO_URING) += dev_uring.o
++fuse-$(CONFIG_DOZE_FUSE_NOTIFY) += doze_notify.o
+ 
+ virtiofs-y := virtio_fs.o
+--- a/fs/fuse/doze_notify.c
++++ b/fs/fuse/doze_notify.c
+@@ -0,0 +1,431 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * doze: file events for changes made on the host side of a virtio-fs share.
++ *
++ * The guest is not told when the host changes a shared file, so inotify and fanotify watchers
++ * in the guest hear nothing of it. The host watches the shared folders itself and passes each
++ * changed path to the guest's agent, which writes it here. For each name on the path, from the
++ * top, this looks it up again (one FUSE LOOKUP), compares what the guest had cached for it with
++ * what the host has now, and raises the events a local change would have raised: a create, a
++ * delete, a move (a name that went and a name that came with the same inode, in one write), or
++ * a modify (for the last name of a path only). Nothing is written to the host's files, and no
++ * create, delete or move is raised unless a name's state changed: a caller can make the kernel
++ * look again, it cannot invent a name.
++ *
++ * The device is /dev/doze-fsnotify, mode 0600; opening it needs CAP_SYS_ADMIN. A write is a
++ * batch of records, each "<absolute directory>\0<path beneath it>\0". The directory is resolved
++ * without following any symbolic link and must be on a virtiofs mount; the path is walked name
++ * by name through the dentries themselves, never following a link or "..", and the walk stops at
++ * the first name that is not a folder. A read after a write returns what the write did: three
++ * little-endian u32s, the names that got an event about a name that is there (created, moved to,
++ * modified), the names that got an event about a name that is gone (deleted, moved from), and
++ * the paths whose last name raised nothing (refused, not reachable, or unchanged).
++ */
++
++#include <linux/capability.h>
++#include <linux/dcache.h>
++#include <linux/fs.h>
++#include <linux/fsnotify.h>
++#include <linux/iversion.h>
++#include <linux/miscdevice.h>
++#include <linux/mm.h>
++#include <linux/mount.h>
++#include <linux/mutex.h>
++#include <linux/namei.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/uaccess.h>
++
++#include "fuse_i.h"
++
++#define DOZE_NOTIFY_MOST_BYTES (1024 * 1024)
++#define DOZE_NOTIFY_MOST_STEPS 32768
++
++/* One name of a path, looked up again. */
++struct doze_step {
++	struct path dir;
++	struct qstr name;
++	/* What the guest had at the name before it looked again, and what is there now (held). */
++	struct inode *was;
++	struct timespec64 was_mtime;
++	struct dentry *now;
++	/* The file that was here is not here now; another (or this one, moved) is here now. */
++	bool went;
++	bool came;
++	/* The path's last name: only there is an unchanged file told as modified. */
++	bool last;
++	/* The step the file that went from here came to; whether one that went elsewhere came here. */
++	struct doze_step *moved_to;
++	bool moved_here;
++};
++
++struct doze_counts {
++	u32 present;
++	u32 gone;
++	u32 skipped;
++};
++
++struct doze_open {
++	struct mutex lock;
++	struct doze_counts last;
++};
++
++struct doze_batch {
++	struct doze_step *steps;
++	size_t count;
++	size_t most;
++};
++
++static bool doze_on_virtiofs(const struct path *path)
++{
++	const char *type = path->dentry->d_sb->s_type->name;
++
++	return type && strcmp(type, "virtiofs") == 0;
++}
++
++static bool doze_one_name(const char *name, size_t len)
++{
++	if (len == 0 || len > NAME_MAX)
++		return false;
++	return !(name[0] == '.' && (len == 1 || (len == 2 && name[1] == '.')));
++}
++
++/* Looks the step's name up again, noting what the guest had for it first. */
++static void doze_look_again(struct doze_step *s)
++{
++	struct dentry *base = s->dir.dentry;
++	struct inode *dir = d_inode(base);
++	struct dentry *cached;
++	struct dentry *found;
++
++	s->name.hash = full_name_hash(base, s->name.name, s->name.len);
++	cached = d_lookup(base, &s->name);
++	if (cached) {
++		if (d_really_is_positive(cached)) {
++			s->was = igrab(d_inode(cached));
++			if (s->was)
++				s->was_mtime = inode_get_mtime(s->was);
++		}
++		/* Expired, so the lookup below asks the host whatever the entry's timeout. */
++		fuse_invalidate_entry_cache(cached);
++		dput(cached);
++	}
++	/* The folder's attributes and its cached listing are stale too. */
++	fuse_invalidate_attr(dir);
++	inode_maybe_inc_iversion(dir, false);
++
++	found = lookup_noperm_unlocked(&s->name, base);
++	if (IS_ERR(found))
++		return;
++	s->now = found;
++	if (d_really_is_positive(found)) {
++		s->came = !s->was || d_inode(found) != s->was;
++		s->went = s->was && s->came;
++	} else {
++		s->went = s->was;
++	}
++}
++
++/* Walks one record's path from its directory, a step for each name, while each is a folder. */
++static void doze_walk(struct doze_batch *b, const struct path *top, char *path, size_t len)
++{
++	struct path base = *top;
++	char *at = path;
++	char *end = path + len;
++
++	path_get(&base);
++	while (at < end && b->count < b->most) {
++		char *slash = memchr(at, '/', end - at);
++		char *stop = slash ? slash : end;
++		struct doze_step *s;
++
++		*stop = '\0';
++		if (stop == at) {
++			at = stop + 1;
++			continue;
++		}
++		if (!doze_one_name(at, stop - at))
++			break;
++		s = &b->steps[b->count++];
++		s->dir = base;
++		path_get(&s->dir);
++		s->name = (struct qstr)QSTR_INIT(at, stop - at);
++		at = stop + 1;
++		s->last = at >= end;
++		doze_look_again(s);
++		if (!s->now || !d_really_is_positive(s->now) || !d_is_dir(s->now))
++			break;
++		path_put(&base);
++		base.dentry = dget(s->now);
++		mntget(base.mnt);
++	}
++	path_put(&base);
++}
++
++static bool doze_same_file(const struct inode *a, const struct inode *b)
++{
++	return a == b || (a->i_sb == b->i_sb && a->i_ino == b->i_ino &&
++			  (a->i_mode & S_IFMT) == (b->i_mode & S_IFMT));
++}
++
++/* Pairs each file that went with the name it came to in the same batch: those are moves. */
++static void doze_pair(struct doze_batch *b)
++{
++	size_t i;
++	size_t j;
++
++	for (i = 0; i < b->count; i++) {
++		struct doze_step *from = &b->steps[i];
++
++		if (!from->went)
++			continue;
++		for (j = 0; j < b->count; j++) {
++			struct doze_step *to = &b->steps[j];
++
++			if (to != from && to->came && !to->moved_here &&
++			    doze_same_file(from->was, d_inode(to->now))) {
++				from->moved_to = to;
++				to->moved_here = true;
++				break;
++			}
++		}
++	}
++}
++
++static void doze_raise_came(struct doze_step *s)
++{
++	struct inode *dir = d_inode(s->dir.dentry);
++
++	inode_lock_shared(dir);
++	if (d_is_dir(s->now))
++		fsnotify_mkdir(dir, s->now);
++	else
++		fsnotify_create(dir, s->now);
++	inode_unlock_shared(dir);
++}
++
++/* A file that went and came nowhere: deleted, as far as the guest can tell. */
++static void doze_raise_went(struct doze_step *s)
++{
++	u32 mask = FS_DELETE;
++
++	if (S_ISDIR(s->was->i_mode))
++		mask |= FS_ISDIR;
++	fsnotify_name(mask, s->was, FSNOTIFY_EVENT_INODE, d_inode(s->dir.dentry), &s->name, 0);
++	fsnotify_inoderemove(s->was);
++}
++
++static void doze_raise_moved(struct doze_step *from)
++{
++	struct doze_step *to = from->moved_to;
++	struct inode *new_dir = d_inode(to->dir.dentry);
++	/* The file the move replaced, unless it moved away itself. */
++	struct inode *target = (to->went && !to->moved_to) ? to->was : NULL;
++
++	inode_lock_shared(new_dir);
++	fsnotify_move(d_inode(from->dir.dentry), new_dir, &from->name, d_is_dir(to->now),
++		      target, to->now);
++	inode_unlock_shared(new_dir);
++	if (target)
++		fsnotify_inoderemove(target);
++}
++
++/* The same file is still at the name: a file was changed; a folder only if its time says so. */
++static bool doze_raise_same(struct doze_step *s)
++{
++	struct inode *inode = d_inode(s->now);
++	struct timespec64 after;
++
++	if (!S_ISDIR(inode->i_mode)) {
++		fsnotify_dentry(s->now, FS_MODIFY);
++		return true;
++	}
++	after = inode_get_mtime(inode);
++	if (timespec64_equal(&s->was_mtime, &after))
++		return false;
++	fsnotify_inode(inode, FS_MODIFY);
++	return true;
++}
++
++static void doze_raise_one(struct doze_step *s, struct doze_counts *counts)
++{
++	bool raised = false;
++
++	if (s->now && !s->went && !s->came) {
++		if (s->last && s->was && doze_raise_same(s))
++			counts->present++;
++		else if (s->last)
++			counts->skipped++;
++		return;
++	}
++	if (s->went && s->moved_to) {
++		doze_raise_moved(s);
++		counts->gone++;
++		raised = true;
++	} else if (s->went && !(s->moved_here && s->came)) {
++		/* A file replaced by one moved here is told by that move (its target). */
++		doze_raise_went(s);
++		counts->gone++;
++		raised = true;
++	}
++	if (s->moved_here) {
++		counts->present++;
++		raised = true;
++	} else if (s->came) {
++		doze_raise_came(s);
++		counts->present++;
++		raised = true;
++	}
++	if (!raised && s->last)
++		counts->skipped++;
++}
++
++/* Splits the batch into records and walks each one's path. */
++static int doze_walk_all(char *buf, size_t len, struct doze_batch *b, struct doze_counts *counts)
++{
++	size_t at = 0;
++
++	while (at < len) {
++		char *dir = buf + at;
++		size_t dir_len = strnlen(dir, len - at);
++		char *path;
++		size_t path_len;
++		struct path top;
++
++		if (dir[0] != '/' || at + dir_len + 1 >= len)
++			return -EINVAL;
++		path = dir + dir_len + 1;
++		path_len = strnlen(path, len - (path - buf));
++		at = (path - buf) + path_len + 1;
++		if (kern_path(dir, LOOKUP_DIRECTORY | LOOKUP_NO_SYMLINKS | LOOKUP_NO_MAGICLINKS,
++			      &top)) {
++			counts->skipped++;
++			continue;
++		}
++		if (doze_on_virtiofs(&top))
++			doze_walk(b, &top, path, path_len);
++		else
++			counts->skipped++;
++		path_put(&top);
++	}
++	return 0;
++}
++
++static void doze_release(struct doze_batch *b)
++{
++	size_t i;
++
++	for (i = 0; i < b->count; i++) {
++		struct doze_step *s = &b->steps[i];
++
++		if (s->now)
++			dput(s->now);
++		if (s->was)
++			iput(s->was);
++		path_put(&s->dir);
++	}
++}
++
++static int doze_batch(char *buf, size_t len, struct doze_counts *counts)
++{
++	struct doze_batch b = { .most = DOZE_NOTIFY_MOST_STEPS };
++	size_t i;
++	int err;
++
++	/* Every record ends in a NUL: the last byte must be one, which bounds every strnlen. */
++	if (buf[len - 1] != '\0')
++		return -EINVAL;
++	b.steps = kvcalloc(b.most, sizeof(*b.steps), GFP_KERNEL);
++	if (!b.steps)
++		return -ENOMEM;
++	err = doze_walk_all(buf, len, &b, counts);
++	if (!err) {
++		doze_pair(&b);
++		for (i = 0; i < b.count; i++)
++			doze_raise_one(&b.steps[i], counts);
++	}
++	doze_release(&b);
++	kvfree(b.steps);
++	return err;
++}
++
++static ssize_t doze_write(struct file *file, const char __user *ubuf, size_t len, loff_t *ppos)
++{
++	struct doze_open *open = file->private_data;
++	struct doze_counts counts = { 0 };
++	char *buf;
++	int err;
++
++	if (len == 0 || len > DOZE_NOTIFY_MOST_BYTES)
++		return -EINVAL;
++	buf = vmemdup_user(ubuf, len);
++	if (IS_ERR(buf))
++		return PTR_ERR(buf);
++	err = doze_batch(buf, len, &counts);
++	kvfree(buf);
++	if (err)
++		return err;
++	mutex_lock(&open->lock);
++	open->last = counts;
++	mutex_unlock(&open->lock);
++	return len;
++}
++
++static ssize_t doze_read(struct file *file, char __user *ubuf, size_t len, loff_t *ppos)
++{
++	struct doze_open *open = file->private_data;
++	__le32 out[3];
++
++	if (len < sizeof(out))
++		return -EINVAL;
++	mutex_lock(&open->lock);
++	out[0] = cpu_to_le32(open->last.present);
++	out[1] = cpu_to_le32(open->last.gone);
++	out[2] = cpu_to_le32(open->last.skipped);
++	mutex_unlock(&open->lock);
++	if (copy_to_user(ubuf, out, sizeof(out)))
++		return -EFAULT;
++	return sizeof(out);
++}
++
++static int doze_open(struct inode *inode, struct file *file)
++{
++	struct doze_open *open;
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	open = kzalloc(sizeof(*open), GFP_KERNEL);
++	if (!open)
++		return -ENOMEM;
++	mutex_init(&open->lock);
++	file->private_data = open;
++	return nonseekable_open(inode, file);
++}
++
++static int doze_close(struct inode *inode, struct file *file)
++{
++	kfree(file->private_data);
++	return 0;
++}
++
++static const struct file_operations doze_fops = {
++	.owner = THIS_MODULE,
++	.open = doze_open,
++	.release = doze_close,
++	.read = doze_read,
++	.write = doze_write,
++	.llseek = noop_llseek,
++};
++
++static struct miscdevice doze_device = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "doze-fsnotify",
++	.fops = &doze_fops,
++	.mode = 0600,
++};
++
++static int __init doze_notify_init(void)
++{
++	return misc_register(&doze_device);
++}
++device_initcall(doze_notify_init);

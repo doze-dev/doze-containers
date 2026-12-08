@@ -3,3 +3,8 @@ Copyright 2026 the doze authors
 
 This product includes software developed by the doze authors, licensed under
 the Apache License, Version 2.0.
+
+crates/doze-containers/assets/kernel/doze-fsnotify.patch is a change to the Linux
+kernel (it adds fs/fuse/doze_notify.c) and is licensed under the GNU General
+Public License, version 2 only (SPDX: GPL-2.0-only), as the kernel it is built
+into is. It ships only inside the engine VM's kernel image.

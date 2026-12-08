@@ -1,5 +1,6 @@
-//! The engine VM's kernel for `cargo xtask containers-assets`: Linux from kernel.org with the pinned fragments,
-//! built in a container on the local Docker engine, checked against its lock, and cached by its inputs.
+//! The engine VM's kernel for `cargo xtask containers-assets`: Linux from kernel.org with `doze-fsnotify.patch` and
+//! the pinned fragments, built in a container on the local Docker engine, checked against its lock, and cached by
+//! its inputs.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -26,6 +27,10 @@ const FRAGMENTS: [&str; 4] = [
     "engine.config",
 ];
 
+/// Applied to the source with `patch -p1` before the configuration is made: the device through which the agent has
+/// the kernel raise file events for changes made on the Mac (`fs/fuse/doze_notify.c`, `CONFIG_DOZE_FUSE_NOTIFY`).
+const PATCH: &str = "doze-fsnotify.patch";
+
 /// Appended to `arch/arm64/Kconfig` before the configuration is made: options upstream offers other architectures
 /// only (the memory `probe` file, decision 0020).
 const KCONFIG: &str = "arm64.Kconfig";
@@ -34,7 +39,7 @@ const KCONFIG: &str = "arm64.Kconfig";
 pub(crate) fn kernel() -> Result<(PathBuf, String), String> {
     let dir = repo().join("crates/doze-containers/assets/kernel");
     let mut inputs = format!("{KERNEL} {KERNEL_SHA256} {BUILDER} {KBUILD}\n").into_bytes();
-    for name in FRAGMENTS.iter().chain(&[KCONFIG, "config.lock"]) {
+    for name in FRAGMENTS.iter().chain(&[KCONFIG, PATCH, "config.lock"]) {
         inputs.extend(std::fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}"))?);
     }
     let key = sha256(&inputs)?;
@@ -53,6 +58,7 @@ mkdir -p /build && cd /build
 curl -fsSL --http1.1 --retry 8 --retry-all-errors -o linux.tar.xz https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-{KERNEL}.tar.xz
 echo "{KERNEL_SHA256}  linux.tar.xz" | sha256sum -c -
 tar xJf linux.tar.xz && cd linux-{KERNEL}
+patch -p1 --forward --no-backup-if-mismatch < /cfg/{PATCH}
 cat /cfg/{KCONFIG} >> arch/arm64/Kconfig
 cat {fragments} > /tmp/all.config
 make -s ARCH=arm64 allnoconfig KCONFIG_ALLCONFIG=/tmp/all.config

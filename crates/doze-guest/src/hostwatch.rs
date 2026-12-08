@@ -2,12 +2,11 @@
 //! reports are news.
 //!
 //! The guest's kernel is not told when a shared file changes on the host, so the engine watches the bound
-//! directories (FSEvents on macOS) and passes each changed path to the agent, which raises a modify event on
-//! it in the guest by setting its modification time to what it already is. That touch is itself a change of
-//! the file as the host's watcher sees it, and it comes back as another report of the same path. [`Changes`]
-//! is what stops the echo: a path is passed on only when what the host says of it (modification time, size,
-//! inode) differs from what it said when the path was last passed on. The agent's touch changes none of the
-//! three.
+//! directories (FSEvents on macOS) and passes each changed path to the agent, which has the guest's kernel look
+//! the path up again and raise the events for what changed (`/dev/doze-fsnotify`). A write made in the guest comes
+//! back as a report of the same path, and two watchers on the host may report one change twice. [`Changes`] is
+//! what keeps such a path from being passed on again: a path is passed on only when what the host says of it
+//! (modification time, size, inode) differs from what it said when the path was last passed on.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -82,7 +81,7 @@ mod tests {
     fn an_echo_is_not_news_and_a_change_is() {
         let mut changes = Changes::default();
         assert!(changes.changed("/a/f", seen(10, 5, 1)));
-        // The agent's touch: the same time, size and inode come back.
+        // The same report heard again (a write of the guest's, or two watchers): the same time, size and inode.
         assert!(!changes.changed("/a/f", seen(10, 5, 1)));
         assert!(!changes.changed("/a/f", seen(10, 5, 1)));
         // An edit in place, a save by rename with the same time and size, a removal, a return.
