@@ -73,10 +73,7 @@ impl Bridge {
                 size: meta.size(),
                 inode: meta.ino(),
             });
-            // The agent's own way of raising an event in a share's top directory.
-            if path.ends_with(doze_guest::binds::EVENT_FILE) {
-                self.echoes += 1;
-            } else if self.changes.changed(&path, now) {
+            if self.changes.changed(&path, now) {
                 paths.push(path);
             } else {
                 self.echoes += 1;
@@ -295,12 +292,12 @@ pub(crate) fn events(rig: &mut Rig, t: &mut Tally) {
         found.is_some_and(|(_, lines, _)| lines.iter().any(|line| line == wanted))
     };
     t.check(
-        "with the host's watcher: a modify event for the edit, the created file, the renamed file and the saved file, and one on the directory for the delete",
+        "with the host's watcher: the kernel's own events, as for a change made in the guest: modify for the edit, create, delete, a move (or a delete and a create) for the rename and for the save by rename",
         heard("edit in place", "c\t/w\tedited.txt")
-            && heard("create", "c\t/w\tcreated.txt")
-            && heard("rename", "c\t/w\trenamed.txt")
-            && heard("save by rename", "c\t/w\tsaved.txt")
-            && heard("delete", &format!("n\t/w\t{}", doze_guest::binds::EVENT_FILE)),
+            && heard("create", "n\t/w\tcreated.txt")
+            && heard("delete", "d\t/w\tdoomed.txt")
+            && (heard("rename", "y\t/w\trenamed.txt") || heard("rename", "n\t/w\trenamed.txt"))
+            && (heard("save by rename", "y\t/w\tsaved.txt") || heard("save by rename", "n\t/w\tsaved.txt")),
         &helped,
     );
     let slowest = helped.iter().filter_map(|(_, _, first)| *first).max();

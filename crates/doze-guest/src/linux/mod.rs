@@ -24,6 +24,7 @@ mod diskwatch;
 mod enter;
 mod greet;
 mod hosted;
+mod hostevents;
 mod hostports;
 mod hostsock;
 mod init;

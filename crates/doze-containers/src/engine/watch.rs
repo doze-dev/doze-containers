@@ -1,11 +1,12 @@
 //! Files changed on the Mac under a directory containers bind: the guest's kernel hears nothing of them (virtio-fs
-//! has no notifications), so each change is told to the agent (`file-events`), which raises the inotify event a
-//! program in the container waits for (a dev server that reloads, a test runner that watches).
+//! has no notifications), so each change is told to the agent (`file-events`), which has the guest's kernel look the
+//! names up again and raise the inotify events a change made in the guest would have raised: create, delete, move,
+//! modify (`/dev/doze-fsnotify`, `assets/kernel/doze-fsnotify.patch`). Nothing is written to the Mac's files.
 //!
 //! FSEvents (through `notify`) watches every shared directory; paths are gathered for [`GATHER`] and sent in one
 //! request. Nothing here wakes the VM: with no agent, the changes are dropped (a container that wakes reads the
-//! files as they are). A write the guest itself made comes back as an event too and is told once; the agent's
-//! own raising of an event comes back as well and is never told (`watch/echo.rs`).
+//! files as they are). A write the guest itself made comes back as an event too and is told once, and a change both
+//! FSEvents and the poller report is told once (`watch/echo.rs`).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -23,8 +24,10 @@ mod echo;
 
 /// How long changes are gathered before they are sent.
 const GATHER: Duration = Duration::from_millis(50);
-/// The most paths in one request; past it, the directories themselves are sent.
-const MOST: usize = 512;
+/// The most paths in one request; past it, the directories themselves are sent, and a watcher hears only that the
+/// directory changed. 2,000 new files in one folder were told in one request and heard by every watcher (STATUS.md,
+/// "File events").
+const MOST: usize = 4096;
 
 /// The watcher and what it watches.
 #[derive(Default)]
@@ -66,7 +69,7 @@ impl<F: Fs> Engine<F> {
                         EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
                     )
                 {
-                    for path in event.paths.into_iter().filter(|p| !is_marker(p)) {
+                    for path in event.paths {
                         let _ = tx.send(path);
                     }
                 }
@@ -110,12 +113,6 @@ impl<F: Fs> Engine<F> {
     }
 }
 
-/// The file the agent creates and removes in a shared directory to raise an event there: its own change must not
-/// be told back to it, or each raise would cause the next.
-fn is_marker(path: &std::path::Path) -> bool {
-    path.file_name().is_some_and(|n| n == ".doze-file-event")
-}
-
 /// How often a small bound tree is looked at by the poller.
 const POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// The most entries a tree may have for the poller to look at it; a larger one relies on FSEvents alone.
@@ -137,9 +134,6 @@ fn snapshot(dir: &std::path::Path) -> Option<Seen> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if is_marker(&path) {
-                continue;
-            }
             let Ok(meta) = entry.metadata() else { continue };
             if meta.is_dir() && !super::binds::asked_for(&path) {
                 todo.push(path.clone());

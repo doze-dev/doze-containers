@@ -318,9 +318,38 @@ edit in place, save by rename, new file, file removed):
 | 50,504 entries | median 69 to 72 (57 to 78) | median 67 to 71 (62 to 75) | 0 of 80 |
 
 About 70 ms, of which 50 ms is the engine gathering changes into one request. A big tree is watched like a small
-one (FSEvents is one stream for a tree); the 1 s poll of trees up to 1,000 entries is only a backstop. The
-limit that stays: a watcher gets `IN_MODIFY` for a change made on the Mac, never `IN_CREATE`, `IN_DELETE` or
-`IN_MOVED_*`; a tool that needs those must poll. On a Linux host events are the kernel's own.
+one (FSEvents is one stream for a tree); the 1 s poll of trees up to 1,000 entries is only a backstop. On a Linux
+host events are the kernel's own.
+
+**File events with the guest kernel's `/dev/doze-fsnotify`** (8 Dec; `spikes/e0-containers/fsevents/fsevents.sh`;
+a throwaway engine on this Mac, the kernel built with `doze-fsnotify.patch`; four watchers in containers on one
+bound folder at once; ms from the change on the Mac to the watcher's line back on the Mac, median (min to max), 10
+of each; a change counts as heard when the watcher printed what it means, a move both of its names):
+
+| Change | `inotifywait -m -r` | chokidar 4 (Node 22) | Rust `notify` 8 | Go fsnotify 1.9 |
+|---|---|---|---|---|
+| edit in place | 67 (64 to 114) | 67 (64 to 114) | 67 (64 to 114) | 67 (64 to 114) |
+| new file | 67 (64 to 71) | 69 (66 to 73) | 67 (64 to 71) | 67 (64 to 70) |
+| file removed | 64 (63 to 77) | 170 (167 to 183) | 65 (63 to 77) | 65 (63 to 77) |
+| move in a folder | 65 (63 to 118), 10 as moves | 170 (168 to 222) | 65 (63 to 118), 10 as moves | 65 (63 to 118) |
+| move across folders | 66 (64 to 73), 10 as moves | 171 (169 to 179) | 66 (64 to 73), 10 as moves | 66 (64 to 73) |
+| save by rename | 64 (58 to 68) | 65 (58 to 68) | 64 (58 to 68) | 64 (58 to 68) |
+| new folder with a file | 68 (66 to 70) | 68 (66 to 70) | 66 (65 to 69) | 66 (65 to 69) |
+| edit in that new folder, 1 s later | 64 (62 to 68) | 65 (62 to 68) | 64 (62 to 67) | 64 (62 to 68) |
+| folder removed | 65 (64 to 72) | 67 (65 to 74) | 65 (64 to 72) | 65 (64 to 72) |
+
+None missed (0 of 360 for each watcher). "As moves": `IN_MOVED_FROM` and `IN_MOVED_TO` with one cookie, as a
+local `mv` gives; chokidar tells no moves (a removal and an add) and waits 100 ms before it tells a removal (its
+`atomic` option), and fsnotify tells a move as a rename and a create, so they have no column for it. Before this,
+the edit inside a new folder was missed by every watcher but chokidar, and no watcher heard a create, delete or
+move. **The agent no longer writes to the Mac's files to raise an event** (it set each file's time to what it was,
+and made and removed `.doze-file-event` at a share's top, under the person's own tools).
+
+A batch of new files written into one folder at once on the Mac, all heard by all four watchers, in one request:
+2,000 files (written in 117 ms) last heard 312 to 318 ms after the first write (chokidar 411 ms); 4,000 files
+(197 ms) 530 to 540 ms (chokidar 762 ms). So a request may carry 4,096 paths (it was 512, past which the folders
+that hold them were sent instead, and inotify-based watchers heard none of 1,000 new files); past 4,096 that
+fallback stands. The cost in the guest is about 70 µs a name (a lookup at the Mac's file server).
 
 **Wake** (`docker start` from a VM that is shut down, the whole wait as the docker CLI sees it, 5 runs):
 
@@ -421,6 +450,8 @@ every watcher behaves that adds watches on `IN_CREATE` of a folder: Rust's `noti
 Python's watchfiles, so `uvicorn --reload`), Go's fsnotify wrappers, Python's watchdog. The gap stands: the
 guest can raise those events only by making, moving or removing the name itself, which would change the Mac's
 files under the person's own tools, so it needs the guest's kernel to raise them on the agent's word (to come).
+**Closed 8 Dec**: the guest's kernel now raises them on the agent's word (`/dev/doze-fsnotify`; the measurements
+are under "Bind mounts from the Mac", "File events with the guest kernel's `/dev/doze-fsnotify`").
 
 ## Testcontainers with Ryuk, with a real client (8 Dec)
 

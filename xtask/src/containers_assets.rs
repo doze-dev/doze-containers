@@ -5,7 +5,8 @@
 //!                               [-j N]
 //! ```
 //!
-//! - **kernel** (`Image`): Linux [`KERNEL`] from kernel.org (the tarball's sha256 is checked), `allnoconfig` plus the
+//! - **kernel** (`Image`): Linux [`KERNEL`] from kernel.org (the tarball's sha256 is checked) with
+//!   `doze-fsnotify.patch` (file events for the Mac's changes, ARCHITECTURE.md), `allnoconfig` plus the
 //!   fragments in `crates/doze-containers/assets/kernel/` (`mini`, `run`, `boundary`, `engine`), built for arm64 in a
 //!   Debian container (pinned by digest) on the local Docker engine (`docker`, whatever context is current: the
 //!   same runner the spike scripts used). The resulting `.config` must match `config.lock` there, option for
