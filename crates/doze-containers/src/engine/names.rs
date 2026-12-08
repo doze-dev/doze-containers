@@ -67,7 +67,8 @@ impl Names {
 
     /// Claims a container's name for its published ports, in place of any it held, and routes the front door to its
     /// web port. A name it cannot have (no label, another container's, another program's) is said in the daemon's
-    /// log and the container goes without: it is still reached on its ports.
+    /// log and the container goes without: it is still reached on its ports. A container a doze stack made
+    /// ([`STACK_LABEL`]) gets none here: its stack names it (`search.market.doze`) through doze's own front door.
     #[allow(clippy::print_stderr)] // WHY: a name not had is not the container's failure; the daemon's log says why
     pub(crate) fn claim(
         &mut self,
@@ -78,7 +79,7 @@ impl Names {
     ) -> Option<String> {
         self.release(id);
         let registry = self.registry.as_ref()?;
-        if published.is_empty() {
+        if published.is_empty() || labels.contains_key(STACK_LABEL) {
             return None;
         }
         let Some(host) = rule::host_for(name, labels) else {
@@ -149,6 +150,10 @@ fn publish(lease: &Lease, published: &[Published]) -> Result<(), doze_names::Err
     }
     Ok(())
 }
+
+/// The label a doze stack puts on the containers it makes (doze-daemon's `container::STACK_LABEL`): their names are
+/// the stack's, never `<name>.containers.doze`.
+pub(crate) const STACK_LABEL: &str = "dev.doze.stack";
 
 /// The label that has a container trust the doze root (`--label dev.doze.ca=true`): off for a plain `docker run`.
 pub(crate) const TRUST_LABEL: &str = "dev.doze.ca";
