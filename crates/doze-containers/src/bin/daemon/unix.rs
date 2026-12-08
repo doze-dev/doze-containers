@@ -127,6 +127,8 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     check_assets(&config)?;
     data_filesystem(&config)?;
+    // Before anything opens the data: a newer engine's data is refused, not misread (one step back is kept).
+    doze_containers::dataformat::check(&config.data)?;
     let vmm: Arc<dyn Vmm> = if HOSTED {
         let method = preflight(&config)?;
         Arc::new(doze_containers::hostagent::HostAgent::new(&config, method))
@@ -275,9 +277,10 @@ fn start_log(args: &[String]) {
 fn version() -> ExitCode {
     println!("doze-containersd {}", env!("CARGO_PKG_VERSION"));
     println!(
-        "control protocol {}, guest protocol {}",
+        "control protocol {}, guest protocol {}, data format {}",
         doze_containers_proto::CONTROL_PROTO,
-        doze_containers_proto::GUEST_PROTO
+        doze_containers_proto::GUEST_PROTO,
+        doze_containers::dataformat::DATA_FORMAT
     );
     ExitCode::SUCCESS
 }
