@@ -4,19 +4,38 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
+use doze_containers_proto::control::NameView;
 use doze_runspec::net::Published;
 
 /// The hello's client name that asks for an early wake; never sent here, as no name carries this engine's socket.
 pub(crate) const PREWAKE_CLIENT: &str = "dns";
 
+/// The label a doze stack puts on its containers (as on macOS).
+pub(crate) const STACK_LABEL: &str = "dev.doze.stack";
+
+/// Whether a container asked for no names: there are none to ask about here.
+pub(crate) fn names_off(_labels: &BTreeMap<String, String>) -> bool {
+    false
+}
+
 /// No names.
 #[derive(Debug, Default)]
 pub(crate) struct Names;
 
+/// Nothing to listen on.
+#[derive(Debug)]
+pub(crate) struct Plan;
+
 impl Names {
     pub(crate) fn new(_home: Option<&Path>, _wake: &Path) -> Self {
         Self
+    }
+
+    #[allow(clippy::unused_self)] // WHY: the same call as on macOS
+    pub(crate) fn on(&self) -> bool {
+        false
     }
 
     #[allow(clippy::unused_self)] // WHY: the same call as on macOS
@@ -25,13 +44,18 @@ impl Names {
     }
 
     #[allow(clippy::unused_self)] // WHY: the same call as on macOS
+    pub(crate) fn views_of(&self, _id: &str) -> Vec<NameView> {
+        Vec::new()
+    }
+
+    #[allow(clippy::unused_self)] // WHY: the same call as on macOS
     pub(crate) fn claim(
         &mut self,
         _id: &str,
         _name: &str,
         _labels: &BTreeMap<String, String>,
-        _published: &[Published],
-    ) -> Option<String> {
+        _ports: (&[Published], &[u16]),
+    ) -> Option<Plan> {
         None
     }
 
@@ -51,5 +75,19 @@ impl<F: doze_fs::fs::Fs> super::Engine<F> {
     #[allow(clippy::unused_self)] // WHY: the same call as on macOS
     pub(crate) fn root_to_trust(&self, _labels: &BTreeMap<String, String>) -> Option<String> {
         None
+    }
+
+    #[allow(clippy::unused_self)] // WHY: the same call as on macOS
+    pub(crate) fn exposed_tcp(&self, _id: &str) -> Vec<u16> {
+        Vec::new()
+    }
+
+    #[allow(clippy::unused_self)] // WHY: the same call as on macOS
+    pub(crate) fn name_listeners(
+        self: &Arc<Self>,
+        _id: &str,
+        _plan: &Plan,
+    ) -> Vec<super::listen::Bound> {
+        Vec::new()
     }
 }

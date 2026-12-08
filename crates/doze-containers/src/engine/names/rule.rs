@@ -1,18 +1,62 @@
-//! Which `.doze` name a container gets, and which of its ports the front door sends `http://<name>` to.
+//! Which `.doze` name a container gets, and what its labels say about its names.
 //!
 //! - A container on its own: `<name>.containers.doze`, its Docker name made a DNS label (`web_1` is `web-1`).
 //! - A Compose service: `<service>.<project>.containers.doze` for its first replica, so the name does not change with
 //!   Compose's numbering; replicas past the first keep their own (`blog-web-2.containers.doze`).
 //! - A name that is no DNS label (nothing left once mapped, or past 63 bytes) gets none: the container is still
 //!   reached on its ports.
+//! - `dev.doze.names=off`: no name at all (its ports are then reached only where it publishes them).
+//! - `dev.doze.http-port=8080` (or `8443:https`): the port `http://<name>` goes to, found by no probe (OrbStack's
+//!   `dev.orbstack.http-port`).
 
 use std::collections::BTreeMap;
 
-use doze_runspec::Protocol;
-use doze_runspec::net::Published;
-
 /// The zone's subdomain for the engine's containers.
-pub(crate) const ZONE: &str = "containers.doze";
+pub(crate) const ZONE: &str = doze_names::labels::CONTAINERS_ZONE;
+
+/// The label that has a container trust the doze root (`--label dev.doze.ca=true`): off for a plain `docker run`.
+pub(crate) const TRUST_LABEL: &str = "dev.doze.ca";
+
+/// The label that turns a container's names off.
+pub(crate) const NAMES_LABEL: &str = "dev.doze.names";
+
+/// The label that fixes the web port.
+pub(crate) const HTTP_PORT_LABEL: &str = "dev.doze.http-port";
+
+/// Whether a label's value says yes (`true`, `1`, `on`, `yes`, any case).
+pub(crate) fn truthy(value: Option<&String>) -> bool {
+    value.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "true" | "1" | "on" | "yes"
+        )
+    })
+}
+
+/// Whether the container asked for no names (`dev.doze.names=off`, `false`, `0`, `no`).
+pub(crate) fn names_off(labels: &BTreeMap<String, String>) -> bool {
+    labels.get(NAMES_LABEL).is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "off" | "false" | "0" | "no"
+        )
+    })
+}
+
+/// The web port its label fixes, and whether it speaks https: `8080`, `8443:https`. Anything else is no port.
+pub(crate) fn http_port(labels: &BTreeMap<String, String>) -> Option<(u16, bool)> {
+    let v = labels.get(HTTP_PORT_LABEL)?.trim().to_ascii_lowercase();
+    let (port, https) = match v.split_once(':') {
+        Some((p, "https")) => (p, true),
+        Some((p, "http")) => (p, false),
+        Some(_) => return None,
+        None => (v.as_str(), false),
+    };
+    port.parse::<u16>()
+        .ok()
+        .filter(|p| *p > 0)
+        .map(|p| (p, https))
+}
 
 const PROJECT: &str = "com.docker.compose.project";
 const SERVICE: &str = "com.docker.compose.service";
@@ -39,33 +83,10 @@ pub(crate) fn host_for(name: &str, labels: &BTreeMap<String, String>) -> Option<
     label(name).map(|l| format!("{l}.{ZONE}"))
 }
 
-/// The ports people serve web pages on, in the order one is picked when a container publishes more than one.
-const WEB: &[u16] = &[80, 8080, 3000, 8000, 5000, 4000, 5173, 8888, 4200, 9000];
-
-/// The published TCP port `http://<name>` goes to through the front door: the container's web port if it publishes
-/// one, else its only TCP port; `None` when it publishes several and none is a web port (the front door would send
-/// a browser to, say, postgres). Of the IPv4 and IPv6 bindings Docker makes for one port, the IPv4 one.
-pub(crate) fn front_port(published: &[Published]) -> Option<&Published> {
-    let mut tcp: Vec<&Published> = published
-        .iter()
-        .filter(|p| p.protocol == Protocol::Tcp)
-        .collect();
-    tcp.sort_by_key(|p| p.host_ip.is_ipv6());
-    tcp.dedup_by_key(|p| p.host_port);
-    let web = WEB
-        .iter()
-        .find_map(|w| tcp.iter().find(|p| p.container_port == *w));
-    match (web, tcp.as_slice()) {
-        (Some(p), _) | (None, [p]) => Some(*p),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use std::net::{IpAddr, Ipv4Addr};
 
     fn labels(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
@@ -114,35 +135,28 @@ mod tests {
         assert_eq!(host_for("x", &odd).unwrap(), "x.containers.doze");
     }
 
-    fn port(host: u16, inside: u16, protocol: Protocol) -> Published {
-        Published {
-            container: "c".into(),
-            host_ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            host_port: host,
-            protocol,
-            container_ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
-            container_port: inside,
-        }
-    }
-
     #[test]
-    fn the_front_door_goes_to_the_web_port_or_the_only_one() {
-        assert_eq!(front_port(&[]), None);
+    fn labels_turn_names_off_and_fix_the_web_port() {
+        assert!(names_off(&labels(&[(NAMES_LABEL, "off")])));
+        assert!(names_off(&labels(&[(NAMES_LABEL, " FALSE ")])));
+        assert!(!names_off(&labels(&[(NAMES_LABEL, "on")])));
+        assert!(!names_off(&BTreeMap::new()));
         assert_eq!(
-            front_port(&[port(8080, 80, Protocol::Tcp)]).map(|p| p.host_port),
-            Some(8080)
+            http_port(&labels(&[(HTTP_PORT_LABEL, "8080")])),
+            Some((8080, false))
         );
         assert_eq!(
-            front_port(&[port(15432, 5432, Protocol::Tcp)]).map(|p| p.host_port),
-            Some(15432)
+            http_port(&labels(&[(HTTP_PORT_LABEL, "8443:https")])),
+            Some((8443, true))
         );
-        let both = [
-            port(15432, 5432, Protocol::Tcp),
-            port(18080, 8080, Protocol::Tcp),
-        ];
-        assert_eq!(front_port(&both).map(|p| p.host_port), Some(18080));
-        let neither = [port(1, 5432, Protocol::Tcp), port(2, 6379, Protocol::Tcp)];
-        assert_eq!(front_port(&neither), None);
-        assert_eq!(front_port(&[port(53, 53, Protocol::Udp)]), None);
+        assert_eq!(
+            http_port(&labels(&[(HTTP_PORT_LABEL, "3000:HTTP")])),
+            Some((3000, false))
+        );
+        for bad in ["0", "x", "80:ftp", "70000", ""] {
+            assert_eq!(http_port(&labels(&[(HTTP_PORT_LABEL, bad)])), None, "{bad}");
+        }
+        assert!(truthy(Some(&"Yes".to_owned())));
+        assert!(!truthy(None));
     }
 }

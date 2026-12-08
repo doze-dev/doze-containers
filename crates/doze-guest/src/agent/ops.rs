@@ -17,6 +17,7 @@ pub(super) fn is_ours(op: &Op) -> bool {
     matches!(
         op,
         Op::Top { .. }
+            | Op::Listening { .. }
             | Op::SignalProcess { .. }
             | Op::Update { .. }
             | Op::ArchiveStat { .. }
@@ -32,6 +33,10 @@ impl<R: Runtime> Agent<R> {
     pub(super) fn container_op(&mut self, op: Op) -> Result<Answer, Fault> {
         match op {
             Op::Top { container } => self.top(&container),
+            Op::Listening { container } => {
+                let (pid, _) = self.running(&container)?;
+                self.runtime.ops(OpsCall::Listening { pid })
+            }
             Op::SignalProcess { stdio, signal } => self.signal_process(&stdio, signal),
             Op::Update { container, files } => {
                 self.running(&container)?;

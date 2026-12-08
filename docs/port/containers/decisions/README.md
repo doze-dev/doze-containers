@@ -1,3 +1,4 @@
+| [0023](0023-a-name-for-every-container.md) | Every container has a `.doze` name, its own ports reached through the engine; the web port found at the first connection; label names by the zone's rule; an exact index | coordinator, 8 Dec |
 # Doze Containers: decision records
 
 One record per major choice in the engine: the context, the decision, its consequences and the evidence. The
@@ -34,7 +35,7 @@ while building and stands until the owner says otherwise.
 Smaller choices taken while building have no record of their own; they are listed in STATUS.md ("Decisions taken
 while building") and in [notes/HISTORY.md](../../../../crates/doze-containers/notes/HISTORY.md), "Decisions the
 owner may want to change": the HTTP transport supplied by the engine and not in `doze-oci`;
-`host.docker.internal` as the VM's router (its loopback road is 0022); the daemon staying while a port is published; the engine naming
+`host.docker.internal` as the VM's router (its loopback road is 0022); the daemon staying while a container runs (each holds its listeners); the engine naming
 anonymous volumes; the data disk's 64 MiB journal; large folios and the early write-out of the data disk; logs cut
 into lines on the host with a 512 MiB bound; the image id as the config digest; per-container sleep only by label;
 restart policy `always` starting with the VM; the waking page; the wake beginning at `create`.

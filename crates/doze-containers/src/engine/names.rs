@@ -1,29 +1,36 @@
-//! `.doze` names for containers with published ports (docs/port/containers/INTEGRATION-PLAN.md W10, decision D1):
-//! `docker run -p 8080:80 --name web nginx` is `web.containers.doze`, and `http://web.containers.doze` (and https, with
-//! the Doze certificate) reaches it through doze's front door.
+//! `.doze` names for containers (docs/port/containers/INTEGRATION-PLAN.md W10, decision 0023): every container is
+//! `<name>.containers.doze` (a Compose service `svc.project.containers.doze`), published ports or not, and
+//! `http://web.containers.doze` (and https, with the Doze certificate) reaches it through doze's front door.
 //!
-//! The engine claims the names itself, in the registry every doze program shares (`<home>/names.json`): its daemon
-//! stays while any port is published, and a name stands only for a published port, so the daemon's life is the
-//! name's. The registry judges liveness by pid, so a `kill -9` of the daemon leaves nothing that is served: the next
-//! read prunes it. Nothing here needs an async runtime (doze-names' `claim` feature; decision 0002).
+//! The engine claims the names itself, in the registry every doze program shares (`<home>/names.json`). The daemon
+//! stays while any container runs (each holds its listeners), so the daemon's life is the names'. The registry
+//! judges liveness by pid, so a `kill -9` of the daemon leaves nothing that is served: the next read prunes it.
+//! Nothing here needs an async runtime (doze-names' `claim` feature; decision 0002).
 //!
-//! Where the doze network runs (macOS, set up by doze), a name has an address of its own (198.19.x.y) and the
-//! network daemon translates each published TCP port on it to the engine's own listener, which is already bound on
-//! the wildcard: `web.containers.doze:8080` is the same socket as `localhost:8080`, so a connection to a sleeping
-//! container wakes it as one to localhost does. Where it does not run, the name resolves to 127.0.0.1, and its
-//! ports are the same. Not done: UDP through the translated address (the network daemon carries TCP), ports bound to
-//! one address only (`-p 127.0.0.1:8080:80`: the name's own address is not that one; the front door still reaches
-//! it), and names on Linux (the registry is one person's; the Linux engine is a system service).
+//! Where the doze network runs (macOS, set up by doze), a name has an address of its own (198.19.x.y). Each of the
+//! container's own TCP ports (exposed by its image or `--expose`, or published) is a listener of the engine on the
+//! network's gateway address, which the network daemon translates `db.containers.doze:5432` to; each published port
+//! is also translated to the engine's listener for it, as before. The front door's route is one more listener,
+//! whose first connection finds the web port (`names/web.rs`). A connection to any of them wakes a sleeping
+//! container as one to a published port does. Where the network does not run, the name resolves to 127.0.0.1 and
+//! only its published ports and the front door's route reach it.
+//!
+//! Not done: UDP by name (the network daemon carries TCP), a port the container neither exposes nor was found
+//! listening on, and names on Linux (the registry is one person's; the Linux engine is a system service).
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
+use doze_containers_proto::control::NameView;
 use doze_names::{Lease, Name, Registry, Tier};
 use doze_runspec::Protocol;
 use doze_runspec::net::Published;
 
 mod rule;
+pub(crate) mod web;
+
+pub(crate) use rule::{TRUST_LABEL, http_port, names_off};
 
 /// The hello's client name that asks for an early wake (a lookup of one of the engine's names).
 pub(crate) const PREWAKE_CLIENT: &str = doze_names::prewake::CLIENT;
@@ -31,13 +38,47 @@ pub(crate) const PREWAKE_CLIENT: &str = doze_names::prewake::CLIENT;
 /// Who the registry says holds the engine's names.
 pub(crate) const OWNER: &str = "doze-containers";
 
-/// The names the engine holds, one per container at most.
+/// The label a doze stack puts on the containers it makes (doze-daemon's `container::STACK_LABEL`): their names are
+/// the stack's, never `<name>.containers.doze`.
+pub(crate) const STACK_LABEL: &str = "dev.doze.stack";
+
+/// One named container's names.
+#[derive(Debug)]
+struct Held {
+    lease: Lease,
+    /// Its label's names, held, each with the port its `http://` goes to when the label says.
+    extra: Vec<(Lease, Option<u16>)>,
+    /// Every name it has or asked for, as the views say them.
+    views: Vec<NameView>,
+    /// The web port and whether it speaks https: fixed by a label, or found at the first connection.
+    web: Option<(u16, bool)>,
+    /// Its own TCP ports, reached at the name: the first probed for the web port.
+    ports: Vec<u16>,
+    /// The translated ports' registrations: dropped (unregistered) with the names.
+    forwarding: Vec<doze_names::listen::Forwarding>,
+}
+
+/// What a claim leaves the engine to listen on (`names/web.rs`).
+#[derive(Debug)]
+pub(crate) struct Plan {
+    /// The container's own name.
+    pub(crate) own: Lease,
+    /// Its own TCP ports, each to be reached at the name (`db.containers.doze:5432`).
+    pub(crate) ports: Vec<u16>,
+    /// Each name and the container port its `http://` goes to; `None`: the web port.
+    pub(crate) routes: Vec<(Lease, Option<u16>)>,
+}
+
+/// The names the engine holds.
 #[derive(Debug, Default)]
 pub(crate) struct Names {
     /// The registry names go into; `None`: names are off.
     registry: Option<Registry>,
-    /// Each named container's lease, by id.
-    held: HashMap<String, Lease>,
+    /// Each named container's names, by id.
+    held: HashMap<String, Held>,
+    /// `containers.doze`, the index of what runs, held while any container is named: exact, so a name nobody holds
+    /// under it stays unknown.
+    index: Option<Lease>,
     /// The engine's control socket, which a lookup of a name pokes to start the VM early (doze-names `prewake`).
     wake: String,
 }
@@ -55,63 +96,267 @@ impl Names {
     pub(crate) fn with(registry: Option<Registry>) -> Self {
         Self {
             registry,
-            held: HashMap::new(),
-            wake: String::new(),
+            ..Self::default()
         }
+    }
+
+    /// Whether names are on: the engine then names its containers, and lets the agent's dial port reach them.
+    pub(crate) fn on(&self) -> bool {
+        self.registry.is_some()
     }
 
     /// The host a container holds, if it holds one.
     pub(crate) fn host_of(&self, id: &str) -> Option<String> {
-        self.held.get(id).map(|l| l.name.host.clone())
+        self.held.get(id).map(|h| h.lease.name.host.clone())
     }
 
-    /// Claims a container's name for its published ports, in place of any it held, and routes the front door to its
-    /// web port. A name it cannot have (no label, another container's, another program's) is said in the daemon's
-    /// log and the container goes without: it is still reached on its ports. A container a doze stack made
-    /// ([`STACK_LABEL`]) gets none here: its stack names it (`search.market.doze`) through doze's own front door.
+    /// Every name a container has or asked for, as the views say them.
+    pub(crate) fn views_of(&self, id: &str) -> Vec<NameView> {
+        self.held
+            .get(id)
+            .map(|h| h.views.clone())
+            .unwrap_or_default()
+    }
+
+    /// The web port of a container, once fixed or found.
+    pub(crate) fn web_of(&self, id: &str) -> Option<(u16, bool)> {
+        self.held.get(id).and_then(|h| h.web)
+    }
+
+    /// Records the web port found for a container, and says it in the views of the names that go to it.
+    pub(crate) fn found_web(&mut self, id: &str, port: u16, https: bool) {
+        if let Some(h) = self.held.get_mut(id) {
+            h.web = Some((port, https));
+            let fixed: Vec<String> = h
+                .extra
+                .iter()
+                .filter(|(_, p)| p.is_some())
+                .map(|(l, _)| l.name.host.clone())
+                .collect();
+            for v in h
+                .views
+                .iter_mut()
+                .filter(|v| v.refused.is_none() && !fixed.contains(&v.host))
+            {
+                v.port = Some(port);
+                v.https = https;
+            }
+        }
+    }
+
+    /// Its own TCP ports, reached at the name.
+    pub(crate) fn ports_of(&self, id: &str) -> Vec<u16> {
+        self.held
+            .get(id)
+            .map(|h| h.ports.clone())
+            .unwrap_or_default()
+    }
+
+    /// Moves the routes of a container's names that go to its web port to TLS: the port found speaks it.
+    #[allow(clippy::print_stderr)] // WHY: a route not moved is said in the daemon's log
+    pub(crate) fn tls_routes(&self, id: &str) {
+        let Some(h) = self.held.get(id) else { return };
+        let Some(registry) = &self.registry else {
+            return;
+        };
+        let snapshot = registry.snapshot();
+        let fixed = |l: &Lease| {
+            h.extra
+                .iter()
+                .any(|(e, p)| e.name.host == l.name.host && p.is_some())
+        };
+        for l in std::iter::once(&h.lease).chain(h.extra.iter().map(|(l, _)| l)) {
+            let Some(target) = snapshot.get(&l.name.host).map(|e| e.target.clone()) else {
+                continue;
+            };
+            if fixed(l) || target.is_empty() || target.starts_with(doze_names::front::TLS_UNCHECKED)
+            {
+                continue;
+            }
+            if let Err(e) = l.route(&format!("{}{target}", doze_names::front::TLS_UNCHECKED)) {
+                eprintln!("{}: {e}", l.name.host);
+            }
+        }
+    }
+
+    /// Keeps a translated port's registration with the container's names.
+    pub(crate) fn keep(&mut self, id: &str, forwarding: doze_names::listen::Forwarding) {
+        if let Some(h) = self.held.get_mut(id) {
+            h.forwarding.push(forwarding);
+        }
+    }
+
+    /// Claims a container's names, in place of any it held: its own, and those its `dev.doze.domains` label asks for
+    /// that the rule allows. A name it cannot have (no label, another container's, another program's) is said in
+    /// the daemon's log and the views, and the container goes without it: it is still reached on its ports. A
+    /// container a doze stack made ([`STACK_LABEL`]) gets none here: its stack names it (`search.market.doze`)
+    /// through doze's own front door; nor does one with `dev.doze.names=off`.
     #[allow(clippy::print_stderr)] // WHY: a name not had is not the container's failure; the daemon's log says why
     pub(crate) fn claim(
         &mut self,
         id: &str,
         name: &str,
         labels: &BTreeMap<String, String>,
-        published: &[Published],
-    ) -> Option<String> {
+        (published, exposed): (&[Published], &[u16]),
+    ) -> Option<Plan> {
         self.release(id);
-        let registry = self.registry.as_ref()?;
-        if published.is_empty() || labels.contains_key(STACK_LABEL) {
+        let registry = self.registry.clone()?;
+        if labels.contains_key(STACK_LABEL) || names_off(labels) {
             return None;
         }
         let Some(host) = rule::host_for(name, labels) else {
             eprintln!("container {name}: no .doze name (its name is not a DNS label)");
             return None;
         };
-        if let Some((other, _)) = self.held.iter().find(|(_, l)| l.name.host == host) {
-            let other = other.get(..12).unwrap_or(other);
-            eprintln!("container {name}: no .doze name ({host} is container {other}'s)");
+        if let Some(other) = self.under_another(&host, id) {
+            eprintln!("container {name}: no .doze name ({host} is under container {other}'s)");
             return None;
         }
-        let lease = match claim(registry, &host) {
+        let lease = match claim(&registry, &host) {
             Ok(lease) => lease,
             Err(e) => {
                 eprintln!("container {name}: no .doze name: {e}");
                 return None;
             }
         };
-        if let Err(e) = publish(&lease, published).and_then(|()| lease.wake_by(&self.wake)) {
+        if let Err(e) =
+            translate_published(&lease, published).and_then(|()| lease.wake_by(&self.wake))
+        {
             eprintln!("{host}: {e}");
         }
-        self.held.insert(id.to_owned(), lease);
-        Some(host)
+        let web = http_port(labels);
+        let mut views = vec![NameView {
+            host: host.clone(),
+            port: web.map(|(p, _)| p),
+            https: web.is_some_and(|(_, s)| s),
+            refused: None,
+        }];
+        let extra = self.extra(id, &lease, labels, &mut views);
+        let routes = std::iter::once((lease.clone(), web.map(|(p, _)| p)))
+            .chain(extra.iter().cloned())
+            .collect();
+        let ports = own_ports(published, exposed);
+        self.held.insert(
+            id.to_owned(),
+            Held {
+                lease: lease.clone(),
+                extra,
+                views,
+                web,
+                ports: ports.clone(),
+                forwarding: Vec::new(),
+            },
+        );
+        self.hold_index(&registry);
+        Some(Plan {
+            own: lease,
+            ports,
+            routes,
+        })
     }
 
-    /// Gives up a container's name: it was removed, or no longer publishes its ports.
+    /// The label's names a container may have, claimed at its own name's address; each one refused is said.
+    #[allow(clippy::print_stderr)] // WHY: a name not had is said in the daemon's log, and in the views
+    fn extra(
+        &self,
+        id: &str,
+        own: &Lease,
+        labels: &BTreeMap<String, String>,
+        views: &mut Vec<NameView>,
+    ) -> Vec<(Lease, Option<u16>)> {
+        let Some(value) = labels.get(doze_names::labels::DOMAINS_LABEL) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for asked in doze_names::labels::label_names(value, Some(&own.name.host)) {
+            let refused = asked.refused.clone().or_else(|| {
+                if asked.host == own.name.host {
+                    return None;
+                }
+                if let Some(other) = self.under_another(&asked.host, id) {
+                    return Some(format!(
+                        "{}: it is under container {other}'s name",
+                        asked.host
+                    ));
+                }
+                let name = Name {
+                    host: asked.host.clone(),
+                    tier: Tier::Qualified,
+                };
+                match own.twin(&name) {
+                    Ok(twin) => {
+                        out.push((twin, asked.port));
+                        None
+                    }
+                    Err(e) => Some(e.to_string()),
+                }
+            });
+            if asked.host == own.name.host && refused.is_none() {
+                // The own name with a port: its web port, as `dev.doze.http-port` would say.
+                if let Some(v) = views.first_mut() {
+                    v.port = asked.port.or(v.port);
+                }
+                continue;
+            }
+            if let Some(why) = &refused {
+                eprintln!("{why}");
+            }
+            views.push(NameView {
+                host: asked.host,
+                port: asked.port,
+                https: false,
+                refused,
+            });
+        }
+        out
+    }
+
+    /// The container (its short id) whose own name `host` is, or is under; never `id`'s own.
+    fn under_another(&self, host: &str, id: &str) -> Option<String> {
+        self.held
+            .iter()
+            .filter(|(other, _)| other.as_str() != id)
+            .find(|(_, h)| {
+                let own = &h.lease.name.host;
+                host == own || host.ends_with(&format!(".{own}"))
+            })
+            .map(|(other, _)| other.get(..12).unwrap_or(other).to_owned())
+    }
+
+    /// Holds `containers.doze` while any container is named.
+    #[allow(clippy::print_stderr)] // WHY: an index not had is said; the names work without it
+    fn hold_index(&mut self, registry: &Registry) {
+        if self.index.is_some() || self.held.is_empty() {
+            return;
+        }
+        let index = claim(registry, rule::ZONE).and_then(|l| l.exact().map(|()| l));
+        match index {
+            Ok(lease) => self.index = Some(lease),
+            Err(e) => eprintln!("{}: not held: {e}", rule::ZONE),
+        }
+    }
+
+    /// Gives up a container's names: it was removed, or stopped.
     #[allow(clippy::print_stderr)] // WHY: the registry prunes a name whose process is gone; the log says why it stayed
     pub(crate) fn release(&mut self, id: &str) {
-        if let Some(lease) = self.held.remove(id)
-            && let Err(e) = lease.release()
+        if let Some(held) = self.held.remove(id) {
+            let Held {
+                lease,
+                extra,
+                forwarding,
+                ..
+            } = held;
+            drop(forwarding);
+            for l in extra.iter().map(|(l, _)| l).chain(std::iter::once(&lease)) {
+                if let Err(e) = l.release() {
+                    eprintln!("{}: not let go: {e}", l.name.host);
+                }
+            }
+        }
+        if self.held.is_empty()
+            && let Some(index) = self.index.take()
         {
-            eprintln!("{}: not let go: {e}", lease.name.host);
+            let _ = index.release();
         }
     }
 }
@@ -131,45 +376,47 @@ fn claim(registry: &Registry, host: &str) -> Result<Lease, doze_names::Error> {
     }
 }
 
-/// Each published TCP port on the wildcard translated to the engine's listener (the same port: the listener is bound
-/// on every address), and the front door's route to the web port.
-fn publish(lease: &Lease, published: &[Published]) -> Result<(), doze_names::Error> {
+/// Each published TCP port on the wildcard translated to the engine's listener for it (the same port: the listener
+/// is bound on every address).
+fn translate_published(lease: &Lease, published: &[Published]) -> Result<(), doze_names::Error> {
     for p in published {
         if p.protocol == Protocol::Tcp && p.host_ip == IpAddr::V4(Ipv4Addr::UNSPECIFIED) {
             lease.forward(p.host_port, p.host_port)?;
         }
     }
-    if let Some(p) = rule::front_port(published) {
-        let target = match p.host_ip {
-            IpAddr::V4(ip) if !ip.is_unspecified() => format!("{ip}:{}", p.host_port),
-            IpAddr::V6(ip) if !ip.is_unspecified() => format!("[{ip}]:{}", p.host_port),
-            IpAddr::V6(_) => format!("[::1]:{}", p.host_port),
-            IpAddr::V4(_) => format!("127.0.0.1:{}", p.host_port),
-        };
-        lease.route(&target)?;
-    }
     Ok(())
 }
 
-/// The label a doze stack puts on the containers it makes (doze-daemon's `container::STACK_LABEL`): their names are
-/// the stack's, never `<name>.containers.doze`.
-pub(crate) const STACK_LABEL: &str = "dev.doze.stack";
-
-/// The label that has a container trust the doze root (`--label dev.doze.ca=true`): off for a plain `docker run`.
-pub(crate) const TRUST_LABEL: &str = "dev.doze.ca";
+/// The container's own TCP ports to reach at its name: those it exposes and those it publishes, each once, except
+/// one a published port of the same number already answers for.
+fn own_ports(published: &[Published], exposed: &[u16]) -> Vec<u16> {
+    let held_on_mac = |p: u16| {
+        published
+            .iter()
+            .any(|b| b.protocol == Protocol::Tcp && b.host_port == p && b.host_ip.is_unspecified())
+    };
+    let mut ports: Vec<u16> = exposed
+        .iter()
+        .copied()
+        .chain(
+            published
+                .iter()
+                .filter(|p| p.protocol == Protocol::Tcp)
+                .map(|p| p.container_port),
+        )
+        .filter(|p| !held_on_mac(*p))
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
 
 impl<F: doze_fs::fs::Fs> super::Engine<F> {
     /// The doze root (PEM) a container with these labels is to trust: when it asks ([`TRUST_LABEL`]) and Doze's home
     /// has made one. Read at each plan, so a rotated root reaches the container at its next start.
     #[allow(clippy::print_stderr)] // WHY: a container that asked and got nothing is told in the daemon's log
     pub(crate) fn root_to_trust(&self, labels: &BTreeMap<String, String>) -> Option<String> {
-        let asked = labels.get(TRUST_LABEL).is_some_and(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "true" | "1" | "on" | "yes"
-            )
-        });
-        if !asked {
+        if !rule::truthy(labels.get(TRUST_LABEL)) {
             return None;
         }
         let home = self.config.names_home.as_deref()?;

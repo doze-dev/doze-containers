@@ -191,7 +191,10 @@ impl<F: Fs> Engine<F> {
                     };
                 }
             }
-            let wanted = policy(&state, &own);
+            let mut wanted = policy(&state, &own);
+            if self.names_lock().on() {
+                wanted.named = named(&inner, &state);
+            }
             if inner.policy_sent.as_ref() == Some(&wanted) {
                 return Ok(());
             }
@@ -394,4 +397,31 @@ impl<F: Fs> Engine<F> {
             self.refresh_names(&agent, id);
         }
     }
+}
+
+/// The containers whose every TCP port the agent's dial port may reach: each one the engine may name (not a doze
+/// stack's, nor one with `dev.doze.names=off`), at its first IPv4 address. Names are reached through the engine
+/// alone, so no firewall rule comes of it.
+fn named<F: Fs>(
+    inner: &Inner<F>,
+    state: &doze_runspec::net::NetState,
+) -> Vec<doze_runspec::net::Named> {
+    let mut out: Vec<doze_runspec::net::Named> = Vec::new();
+    for e in &state.endpoints {
+        let Some(ip) = e.ipv4 else { continue };
+        let Some(record) = inner.store.containers.get(&e.container) else {
+            continue;
+        };
+        let labels = &record.request.labels;
+        let nameless =
+            labels.contains_key(super::names::STACK_LABEL) || super::names::names_off(labels);
+        if nameless || out.iter().any(|n| n.container == e.container) {
+            continue;
+        }
+        out.push(doze_runspec::net::Named {
+            container: e.container.clone(),
+            container_ip: ip,
+        });
+    }
+    out
 }

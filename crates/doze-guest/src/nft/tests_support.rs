@@ -88,6 +88,7 @@ pub(crate) fn big() -> Policy {
             published("203.0.113.9", 9004, Protocol::Tcp, "172.18.0.3", 4),
         ],
         host_addresses: uplink().addresses,
+        named: Vec::new(),
     }
 }
 
@@ -98,6 +99,7 @@ pub(crate) fn policies() -> Vec<Policy> {
         networks: vec![network("a", &["172.18.0.0/16"], &["172.18.0.1"])],
         published: Vec::new(),
         host_addresses: hosts.clone(),
+        named: Vec::new(),
     };
     let two = Policy {
         networks: vec![
@@ -106,11 +108,13 @@ pub(crate) fn policies() -> Vec<Policy> {
         ],
         published: vec![published("0.0.0.0", 8080, Protocol::Tcp, "172.18.0.2", 80)],
         host_addresses: hosts.clone(),
+        named: Vec::new(),
     };
     let none = Policy {
         networks: Vec::new(),
         published: Vec::new(),
         host_addresses: hosts,
+        named: Vec::new(),
     };
     vec![none, one, two, big()]
 }

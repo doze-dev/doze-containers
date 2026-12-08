@@ -63,6 +63,17 @@ instantiate, and the SDK's move from sdk-v0.6.0 to sdk-v0.7.0. What it buys: eve
 `<name>.containers.doze`, over https through doze's front door, and a lookup starts a sleeping VM. New line: the
 measured size plus 5%, plus 10,000 B.
 
+### 2026-12-08: names for every container (no line moves)
+
+Decision 0023: every container is named, its own ports are listeners at the name, and the front door's first
+connection finds the web port. Measured on darwin/arm64, a release build (unsigned): `doze-containersd`
+5,936,496 → 6,053,840 B (+117,344 B; `__text` 5,365,076 B), under its line of 6,243,300 B. What it adds: the probe
+(`doze_guest::webprobe`, a pure module of the agent's crate, now a macOS dependency of the daemon; the rest of that
+crate is not linked), the name listeners and their routes (`names/web.rs`), the label's names by doze-names' rule.
+Idle: one parked thread per name listener (128 KiB stack, no timer); the daemon already stayed while a container
+ran. The Linux daemon is unchanged (names are off there; doze-guest stays a dev-dependency). The agent gains the
+`listening` op and the dial port's `named` targets; `initramfs.cpio` is measured by the engine-release dry run.
+
 ### 2026-12-08: registry connections through `doze-dial` (no line moves)
 
 The engine's registry transport now opens its connections with the SDK's `doze-dial` (a race of a host's IPv6 and

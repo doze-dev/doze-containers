@@ -74,6 +74,9 @@ pub(crate) fn greeting(
     if layout.data.is_some() {
         capabilities.features.push("data-disk".to_owned());
     }
+    capabilities
+        .features
+        .push(doze_containers_proto::guest::LISTENING_FEATURE.to_owned());
     let kernel = grounded
         .and_then(|()| probe::check(&capabilities, block_layers))
         .err();

@@ -120,6 +120,7 @@ pub(super) fn policy() -> Policy {
             published("::", 8081, Protocol::Tcp, "fd00:19::2", 80),
         ],
         host_addresses: vec![ip(UPLINK)],
+        named: Vec::new(),
     }
 }
 

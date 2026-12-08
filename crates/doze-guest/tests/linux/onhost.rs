@@ -154,6 +154,7 @@ fn on_a_host_the_firewall_is_a_table_of_its_own_and_goes_with_the_agent() {
         }],
         published: Vec::new(),
         host_addresses: Vec::new(),
+        named: Vec::new(),
     };
     agent.call(Op::Firewall { policy }).unwrap();
     let tables = nft_tables();

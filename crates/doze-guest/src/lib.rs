@@ -83,6 +83,7 @@ pub mod steps;
 pub mod tar;
 pub mod translate;
 pub mod trims;
+pub mod webprobe;
 pub mod zone;
 
 #[cfg(target_os = "linux")]

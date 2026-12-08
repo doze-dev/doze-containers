@@ -70,7 +70,8 @@ const COPY_MOST: usize = 4 << 20;
 
 impl<F: Fs> Engine<F> {
     /// One accepted connection, on a thread of its own: the container is woken if it sleeps (and the VM with
-    /// it), the agent connects to the container's port, and bytes go both ways until both directions end.
+    /// it), the agent connects to the container's port, and bytes go both ways until both directions end. A
+    /// `host_port` of 0 is a connection to one of the container's names (`names/web.rs`), not a published port.
     #[allow(clippy::print_stderr)] // WHY: a connection that could not be carried is closed; the daemon's log says why
     pub(super) fn carry(self: &Arc<Self>, id: &str, port: u16, host_port: u16, client: TcpStream) {
         let (engine, id) = (Arc::clone(self), id.to_owned());
@@ -130,8 +131,10 @@ impl<F: Fs> Engine<F> {
             ));
         }
         // What a wake this connection causes says woke it: the port on this machine, which is the one a person
-        // connected to.
-        let by = super::Trigger::Connection { port: host_port };
+        // connected to (a name's connection, `host_port` 0, was to the container's own port).
+        let by = super::Trigger::Connection {
+            port: if host_port == 0 { port } else { host_port },
+        };
         if cold {
             self.because(format!("{} of {}", by.cause(), id.get(..12).unwrap_or(id)));
         }
@@ -159,7 +162,8 @@ impl<F: Fs> Engine<F> {
         if !woke {
             // Never by the VM's address when the configuration says not to (the tests' fake VM: its address is
             // no machine's, and a connection to it went out on the Mac's own network).
-            let via_vm = self.config.relay_via_vm;
+            // A name's connection (`host_port` 0) has no published port for the VM's DNAT to take.
+            let via_vm = self.config.relay_via_vm && host_port != 0;
             let nat_first = via_vm && nat_first(alone);
             if nat_first && let Some(server) = self.connect_vm(host_port) {
                 return Self::carry_tcp(client, server, &early);

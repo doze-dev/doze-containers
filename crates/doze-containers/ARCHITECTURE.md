@@ -505,6 +505,21 @@ a socket bound to the port (its namespace's `/proc/<pid>/net/udp`, at most 30 s;
 socket has a send buffer for the largest datagram (macOS sends nothing over 9,216 bytes by default). Each `::` binding is an IPv6-only socket of its own. Ports under 1024 are bound on the
 wildcard address (macOS allows that without root) and other addresses are refused.
 
+### Names for every container (decision 0023)
+
+Where names are on (macOS, a doze home), every container but a doze stack's and one labelled `dev.doze.names=off` is
+`<name>.containers.doze` (`engine/names.rs`, its rule in `names/rule.rs`; Compose: `svc.project.containers.doze`),
+claimed in doze's registry at each start of its ports (`open_ports`) and given up with them.
+
+| What | How | Where |
+|---|---|---|
+| Its own ports by name | Each exposed or published TCP port: a listener on the doze network's gateway address, which the network daemon translates `<name>:<port>` to; carried by the dial port (no NAT: nothing is published), waking it as a published port does. The policy's `named` lets the dial port reach the container on any port | `names/web.rs`, `ports.rs`, `net.rs` |
+| Published ports by name | Translated to the engine's listener for them, as before | `names.rs` |
+| `http://<name>` | The front door's route: one more listener; its first connection wakes the container and finds the web port (the agent's `listening`, then `doze_guest::webprobe`: a TLS hello, then a `GET`), kept until the container starts again. Only TLS found: the route becomes `https+insecure://…` and that first request is answered with a page that loads again. Nothing found: a 502 that says which ports listen and names the label | `names/web.rs` |
+| Label names | `dev.doze.domains` by doze-names' rule (under `containers.doze` or the container's own name), not under another container's; each at the own name's address, routed to the web port or its `@port`. Refusals in the log and in `names[].refused` | `names.rs` |
+| The index | `containers.doze`, exact, held while any container is named | `names.rs` |
+| Pre-wake | A lookup of the name pokes the engine's socket (`dns` hello) | `names.rs` |
+
 ### Published ports on a Linux host
 
 IPv4 ports are translated by the kernel in a table of our own (`ip doze_containers_ports`: DNAT by

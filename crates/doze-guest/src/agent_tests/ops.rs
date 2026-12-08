@@ -395,3 +395,23 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn listening_is_of_a_running_container_and_asks_by_its_first_process() {
+    let mut agent = Agent::new(Fake::default());
+    let listening = |c: &str| Op::Listening {
+        container: c.to_owned(),
+    };
+    assert_eq!(code(ask(&mut agent, listening("web"))), ErrorCode::NotFound);
+    ask(&mut agent, prepare("web")).unwrap();
+    assert_eq!(code(ask(&mut agent, listening("web"))), ErrorCode::Conflict);
+    let first = started(ask(&mut agent, start("web", "main")));
+    let Ok(Answer::Listening(ports)) = ask(&mut agent, listening("web")) else {
+        panic!("listening")
+    };
+    assert_eq!(ports, [80, 5432]);
+    assert_eq!(
+        calls(&mut agent, "ops_listening"),
+        [format!("ops_listening {first}")]
+    );
+}

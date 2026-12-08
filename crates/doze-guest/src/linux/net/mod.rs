@@ -332,7 +332,7 @@ impl Net {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         // The dial port follows the policy even if the kernel refused its rules: it does not go through them.
-        self.dials.publish(&policy.published);
+        self.dials.publish(policy);
         forward::apply(policy, &state)
     }
 
