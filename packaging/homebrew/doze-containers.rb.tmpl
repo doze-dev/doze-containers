@@ -23,10 +23,11 @@ class DozeContainers < Formula
 
   def caveats
     <<~EOS
-      Nothing starts the engine for you yet. Start it by hand, kept running while idle:
-        #{opt_libexec}/doze-containers/doze-containersd --home ~/.doze --idle-exit-secs never &
-      Then `eval "$(dzc shell-init)"` points your own docker at it, `dzc` lists your containers and
-      `dzc doctor` checks this Mac.
+      Run `dzc install` once: it puts a per-user launchd job in place (no password) that starts the
+      engine on the first docker command and lets it sleep when idle. Then `eval "$(dzc shell-init)"`
+      points your own docker at it, `dzc` lists your containers and `dzc doctor` checks this Mac.
+      After `brew upgrade`, `dzc install` again moves to the new engine (when no container runs).
+      Before `brew uninstall`, `dzc uninstall` removes the job (your images and volumes stay).
     EOS
   end
 

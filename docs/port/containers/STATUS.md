@@ -682,15 +682,17 @@ what is free then); the hint's words in the app (the client shows `fault.hint`).
 | The ECS, ECR, ELBv2 and Lambda container faces in doze-aws | after the engine is hooked in |
 | Fuzz targets in CI | CI changes are outside the rule above; property tests cover the parsers for now |
 
-## launchd socket activation: built, not run (7 Dec)
+## launchd socket activation: built and run on a Mac (8 Dec)
 
-- The daemon's `--launchd` (the socket launchd holds, by name), the job's plist (a pure function, held byte for
-  byte; `plutil -lint` accepts it), and install and removal as pure plans with a state table and idempotence over
-  every starting state (`crates/doze-containers/src/launchd.rs`; the contract is PACKAGING.md section 4). The
-  daemon's size line holds with `doze-os` linked on macOS.
-- **Nothing was loaded into launchd on any Mac.** The real test is `packaging/darwin/launchd-machine-test.sh`
-  (a throwaway label, one directory under `/tmp`), waiting for the owner's go-ahead. Carrying a plan out, and
-  observing the machine for it, are not built.
+- The daemon's `--launchd` (the socket launchd holds, by name) here; the job (its names and plist) in doze's SDK
+  (`doze_containers_client::launchd`), and installing it, adopting an engine already there, switching when idle and
+  one step back in the installer both front doors share (doze-containers-cli; PACKAGING.md sections 4, 10, 11).
+- Run on this Mac under a throwaway label with engine/v0.1.0's set (doze's
+  `tools/machine-test/containers-activation-e2e.sh`, 11 of 11): install, socket activation, idle exit and restart,
+  a newer set switched to, an older kept out, `--previous`, uninstall, nothing left. launchd's own behaviour found
+  there is in PACKAGING.md section 4.
+- Not run: the helper and a container outliving a killed daemon under launchd (`launchd-machine-test.sh
+  --with-vm`), across a logout, and with a notarised helper.
 
 ## Against Kiri, by factor (3 Dec)
 
