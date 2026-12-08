@@ -562,6 +562,26 @@ Same method as above (`proc_pid_rusage`, 180 s idle after one container; median 
 - **Found on the way**: the kernel puts a NUL over the last byte of a pressure trigger it is written, so the agent's
   memory-pressure trigger (`some 10000 1000000`) had been 10 ms in 100 ms; both triggers are now written with their NUL.
 - Not handled: a container pinned (`--cpuset-cpus`) to a CPU that is offline when it starts is refused by the kernel.
+## The daemon at idle (8 Dec)
+
+The daemon's main thread looked every 100 ms whether it was asked to stop or could exit idle: about 1,700 wakeups in
+three idle minutes on main, the daemon's whole idle cost. It now sleeps on a socket that SIGTERM and SIGINT (through
+`signal_hook`'s pipe) and `engine.stop` with `exit` ring, with a timeout only for the idle exit: what is left of
+`--idle-exit-secs` when nothing is in use, the whole of it while something is (`Engine::idle_exit_in`); with
+`--idle-exit-secs never` no timeout at all (`bin/daemon/unix.rs`, `until_the_end`).
+
+Same method as the VM's (`proc_pid_rusage` of the daemon, 180 s idle after one container, `--idle-exit-secs never`):
+Median of 5, range after:
+
+| daemon, 180 s idle | main | this |
+|---|---|---|
+| interrupt wakeups | 1,698 (1,692-1,701) | 9 (8-15) |
+| instructions retired | 34.9 M (33.7-35.9) | 4.6 M (4.0-6.0) |
+| CPU time | 21.5 ms (20.4-26.6) | 3.4 ms (1.8-4.3) |
+
+The wakeups left are the engine's 30 s load check and the requests it makes. Checked: an idle exit set to 5 s still
+exits after 5 s; SIGTERM exits in 62 ms; `engine.stop` with `exit` rings the main thread (`tests/enginesock.rs`). A
+daemon in use exits idle at most one idle time later than before (it looks again once per idle time, not every 100 ms).
 
 ## Resources on demand: the data disk (8 Dec)
 

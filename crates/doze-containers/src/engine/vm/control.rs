@@ -69,9 +69,18 @@ impl<F: Fs> Engine<F> {
         }
         let view = self.stop_engine()?;
         if exit {
-            self.lock().exit_asked = true;
+            let mut inner = self.lock();
+            inner.exit_asked = true;
+            if let Some(wake) = &inner.exit_waker {
+                wake();
+            }
         }
         Ok(view)
+    }
+
+    /// Called when `engine.stop` with `exit` is done: it wakes the daemon's main thread, which sleeps until then.
+    pub fn set_exit_waker(&self, wake: Box<dyn Fn() + Send>) {
+        self.lock().exit_waker = Some(wake);
     }
 
     /// Whether `engine.stop` with `exit` was done: the daemon then exits without waiting for its idle time.

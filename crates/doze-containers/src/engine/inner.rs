@@ -208,6 +208,9 @@ pub(crate) struct Inner<F: Fs> {
     pub slept_because: Option<String>,
     /// `engine.stop` with `exit` was done: the daemon exits now ([`Engine::exit_asked`]).
     pub exit_asked: bool,
+    /// Told (one byte) when `exit_asked` is set, so the daemon's main thread, which sleeps on it, wakes then
+    /// ([`Engine::set_exit_waker`]).
+    pub exit_waker: Option<Box<dyn Fn() + Send>>,
     /// How many containers ran when the engine's state was last told (an `Engine` event); `None`: never told.
     /// A container's start or end that changes it tells the engine's state too (`status -w` counts them).
     pub told_running: Option<usize>,
@@ -283,6 +286,7 @@ impl<F: Fs> Inner<F> {
             vm_since_ms: None,
             slept_because: None,
             exit_asked: false,
+            exit_waker: None,
             told_running: None,
             start_stages: Vec::new(),
         }

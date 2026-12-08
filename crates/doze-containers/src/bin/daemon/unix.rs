@@ -158,12 +158,21 @@ fn run(args: &[String]) -> Result<(), String> {
     resume_in_background(&engine)?;
     // SIGTERM and SIGINT: stop taking clients, leave a warm VM its deadline, exit cleanly.
     let asked_to_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // The main thread sleeps on `bell` until one of these rings it (a byte from the signal handler, or from
+    // `engine.stop` with `exit`) or the idle exit may be due: no polling while the daemon is idle.
+    let (bell, ringer) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
     for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
         signal_hook::flag::register(signal, Arc::clone(&asked_to_stop))
             .map_err(|e| e.to_string())?;
+        let ring = ringer.try_clone().map_err(|e| e.to_string())?;
+        signal_hook::low_level::pipe::register(signal, ring).map_err(|e| e.to_string())?;
     }
+    ringer.set_nonblocking(true).map_err(|e| e.to_string())?;
+    engine.set_exit_waker(Box::new(move || {
+        let _ = std::io::Write::write(&mut &ringer, b"x");
+    }));
     // Names a supervisor holds are the supervisor's to remove.
-    until_the_end(&engine, &config, held != Held::ByMe, &asked_to_stop);
+    until_the_end(&engine, &config, held != Held::ByMe, &asked_to_stop, &bell);
     Ok(())
 }
 
@@ -173,9 +182,14 @@ fn until_the_end(
     config: &Config,
     inherit: bool,
     asked_to_stop: &std::sync::atomic::AtomicBool,
+    bell: &std::os::unix::net::UnixStream,
 ) {
     loop {
-        std::thread::sleep(Duration::from_millis(100));
+        // Woken by a signal, by `engine.stop` with `exit`, or when the idle exit may be due (once per idle time
+        // while something is in use); with no idle exit only by the first two. It was a look every 100 ms: about
+        // ten wakeups a second of an idle daemon (decision record in STATUS.md, "The daemon at idle").
+        let _ = bell.set_read_timeout(engine.idle_exit_in());
+        let _ = std::io::Read::read(&mut &*bell, &mut [0u8; 64]);
         if asked_to_stop.load(std::sync::atomic::Ordering::Relaxed) {
             if !inherit {
                 let _ = std::fs::remove_file(config.control_socket());

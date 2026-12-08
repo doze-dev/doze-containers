@@ -282,6 +282,22 @@ impl<F: Fs> Engine<F> {
             && now_ms().saturating_sub(inner.last_use_ms) >= idle
     }
 
+    /// How long until [`Engine::may_exit`] could first be true, for the daemon's main thread to sleep that long:
+    /// what is left of the idle time if nothing is in use now, the whole of it if something is (it starts again
+    /// once that ends). `None` with no idle exit.
+    #[must_use]
+    pub fn idle_exit_in(&self) -> Option<std::time::Duration> {
+        let idle = self.config.idle_exit_ms?;
+        let inner = self.lock();
+        let quiet = inner.busy == 0 && inner.vm.holds() == 0 && inner.listeners.is_empty();
+        let left = if quiet {
+            idle.saturating_sub(now_ms().saturating_sub(inner.last_use_ms))
+        } else {
+            idle
+        };
+        Some(std::time::Duration::from_millis(left.max(100)))
+    }
+
     /// Whether a client is connected or something is in flight or running right now.
     #[must_use]
     pub fn in_use(&self) -> bool {
