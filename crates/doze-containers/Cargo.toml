@@ -15,8 +15,10 @@ workspace = true
 [features]
 default = ["tls"]
 # HTTPS to registries in the process: ureq over rustls with ring and this machine's trust store, the same stack and
-# versions as doze-fetch's `tls` feature. Off, a pull from anything but plain-HTTP registries is refused by name.
-tls = ["dep:ureq", "dep:rustls", "dep:rustls-native-certs"]
+# versions as doze-fetch's `tls` feature, each connection opened by doze-dial's race of a host's IPv6 and IPv4
+# addresses (RFC 8305). ureq comes from doze-dial (`doze_dial::ureq`), which pins its version for every SDK user.
+# Off, a pull from anything but plain-HTTP registries is refused by name.
+tls = ["dep:doze-dial", "dep:rustls", "dep:rustls-native-certs"]
 
 [dependencies]
 doze-oci = { workspace = true }
@@ -53,7 +55,7 @@ ruzstd = "0.9"
 notify = "8"
 # `docker commit` writes the new layer as a tar (in the lock already).
 tar = { version = "0.4", default-features = false }
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider"], optional = true }
+doze-dial = { workspace = true, features = ["ureq"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"], optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 

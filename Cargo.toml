@@ -47,6 +47,7 @@ doze-containers-client = { git = "https://github.com/doze-dev/doze", tag = "sdk-
 doze-os = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.7.0" }
 # The `.doze` registry, claims and translated ports only (`claim`): std, no async runtime (decision 0002).
 doze-names = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.7.0", default-features = false, features = ["claim"] }
+doze-dial = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.7.0" }
 
 [profile.release]
 lto = "fat"

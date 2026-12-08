@@ -1,7 +1,14 @@
 //! HTTP to registries. `doze-oci` asks for one thing, a GET that does not follow redirects, and gets it here from
 //! `ureq` over `rustls` (ring, this machine's trust store): the same stack and versions `doze-fetch` uses, so the
 //! workspace has one TLS stack and nothing new to audit.
+//!
+//! Each connection is opened by `doze-dial` (the SDK's), which races a host's IPv6 and IPv4 addresses as RFC 8305
+//! says, a quarter of a second apart: on a network whose IPv6 goes nowhere, a registry that lists IPv6 addresses
+//! first costs 250 ms a connection, not the 10 s or more ureq's own connector spent on a dead address before trying
+//! the next. ureq is doze-dial's (`doze_dial::ureq`), so its version is the SDK's pin and not written here.
 
+#[cfg(feature = "tls")]
+use doze_dial::ureq;
 use doze_oci::{Error, HttpRequest, HttpResponse, Transport};
 
 /// HTTPS and plain HTTP with `ureq`.
@@ -47,7 +54,7 @@ impl Https {
                 .http_status_as_error(false)
                 .max_redirects(0)
                 .max_redirects_will_error(false)
-                .timeout_connect(Some(std::time::Duration::from_secs(20)))
+                .timeout_connect(Some(CONNECT))
                 // A registry or CDN connection that stops sending must not hold a pull for ever (seen: a stalled
                 // IPv6 connection to a CDN, no bytes for minutes). ureq has no per-read timeout, so the bound is on
                 // the whole: the head within a minute, a body within half an hour (a 1 GiB layer at 0.6 MB/s).
@@ -56,59 +63,21 @@ impl Https {
                 .timeout_recv_body(Some(std::time::Duration::from_secs(1800)))
                 .user_agent(concat!("doze-containers/", env!("CARGO_PKG_VERSION")))
                 .build();
+            // The system's resolver and its order; the race (bounded by `timeout_connect` above) opens the
+            // connection.
             ureq::Agent::with_parts(
                 config,
-                ureq::unversioned::transport::DefaultConnector::default(),
-                FamiliesInTurn::default(),
+                doze_dial::connector(CONNECT),
+                ureq::unversioned::resolver::DefaultResolver::default(),
             )
         })
     }
 }
 
-/// The system's resolver, with its answers put in turn by family: IPv6, IPv4, IPv6, IPv4.
-///
-/// `ureq` tries a host's addresses one after another and gives each half the time of the one before. A registry
-/// with eight IPv6 addresses listed first, on a network whose IPv6 goes nowhere (seen on this project's own Mac:
-/// Docker Hub, 7 Dec 2026), then spends the whole 20 s on addresses that never answer and reaches no IPv4 one:
-/// every pull fails with "timeout: connect" while `curl` works. In turn, the second address tried is of the
-/// other family and has a quarter of the time (5 s).
+/// The longest a connection may take to open across all of a host's addresses: the race's ceiling, and the agent's
+/// `timeout_connect` (which bounds the race whenever ureq hands it on).
 #[cfg(feature = "tls")]
-#[derive(Debug, Default)]
-struct FamiliesInTurn(ureq::unversioned::resolver::DefaultResolver);
-
-/// `addrs` with the families taking turns, the first address's family first, each family in its own order.
-pub(crate) fn in_turn(addrs: &[std::net::SocketAddr]) -> Vec<std::net::SocketAddr> {
-    let first_is_v6 = addrs.first().is_some_and(std::net::SocketAddr::is_ipv6);
-    let (mut first, mut second): (Vec<_>, Vec<_>) = addrs
-        .iter()
-        .copied()
-        .partition(|a| a.is_ipv6() == first_is_v6);
-    first.reverse();
-    second.reverse();
-    let mut out = Vec::with_capacity(addrs.len());
-    while !(first.is_empty() && second.is_empty()) {
-        out.extend(first.pop());
-        out.extend(second.pop());
-    }
-    out
-}
-
-#[cfg(feature = "tls")]
-impl ureq::unversioned::resolver::Resolver for FamiliesInTurn {
-    fn resolve(
-        &self,
-        uri: &ureq::http::Uri,
-        config: &ureq::config::Config,
-        timeout: ureq::unversioned::transport::NextTimeout,
-    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
-        let found = self.0.resolve(uri, config, timeout)?;
-        let mut out = self.empty();
-        for addr in in_turn(&found) {
-            out.push(addr);
-        }
-        Ok(out)
-    }
-}
+const CONNECT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[cfg(feature = "tls")]
 impl Transport for Https {

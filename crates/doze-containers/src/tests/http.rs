@@ -371,26 +371,34 @@ fn a_waiting_reader_ends_when_the_server_closes() {
     }
 }
 
-/// A host's addresses are tried with the families taking turns, so that a family that goes nowhere cannot use
-/// up the whole connect time before the other is tried.
+/// The registry transport opens its connections through doze-dial's race: a name with addresses of both families
+/// (`localhost`) reaches a server that listens on IPv4 alone, and the answer comes back as the registry gave it.
+#[cfg(feature = "tls")]
 #[test]
-fn a_hosts_addresses_are_tried_with_the_families_in_turn() {
-    let of = |text: &str| -> Vec<std::net::SocketAddr> {
-        text.split(' ').map(|a| a.parse().unwrap()).collect()
+fn the_registry_transport_reaches_a_server_on_one_family_of_a_name_with_both() {
+    use doze_oci::Transport;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") && conn.read(&mut byte).unwrap() == 1 {
+            head.push(byte[0]);
+        }
+        conn.write_all(
+            b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        )
+        .unwrap();
+    });
+    let request = doze_oci::HttpRequest {
+        url: format!("http://localhost:{port}/v2/"),
+        headers: Vec::new(),
     };
-    let turn = |text: &str| crate::transport::in_turn(&of(text));
-    assert_eq!(
-        turn("[2001:db8::1]:443 [2001:db8::2]:443 [2001:db8::3]:443 192.0.2.1:443 192.0.2.2:443"),
-        of("[2001:db8::1]:443 192.0.2.1:443 [2001:db8::2]:443 192.0.2.2:443 [2001:db8::3]:443")
-    );
-    // the system's first choice stays first, and one family alone is left as it is
-    assert_eq!(
-        turn("192.0.2.1:443 [2001:db8::1]:443 [2001:db8::2]:443"),
-        of("192.0.2.1:443 [2001:db8::1]:443 [2001:db8::2]:443")
-    );
-    assert_eq!(
-        turn("192.0.2.1:443 192.0.2.2:443"),
-        of("192.0.2.1:443 192.0.2.2:443")
-    );
-    assert!(crate::transport::in_turn(&[]).is_empty());
+    let started = std::time::Instant::now();
+    let mut response = crate::transport::Https::new().send(&request).unwrap();
+    let mut body = String::new();
+    response.body.read_to_string(&mut body).unwrap();
+    assert_eq!((response.status, body.as_str()), (401, "{}"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
