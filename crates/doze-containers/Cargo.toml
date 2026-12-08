@@ -64,9 +64,12 @@ rustls-native-certs = { version = "0.8", optional = true }
 # is called, and the daemon's size line (xtask/containers-asset-limits.txt) holds that.
 [target.'cfg(target_os = "macos")'.dependencies]
 doze-os = { workspace = true }
-# `.doze` names for containers with published ports (engine/names.rs): macOS only, as names for containers are, and
+# `.doze` names for containers (engine/names.rs): macOS only, as names for containers are, and
 # because it brings doze-os (and with it tokio) into the tree.
 doze-names = { workspace = true }
+# The probe that finds a container's web port for its name (`doze_guest::webprobe`, pure): the agent lists the ports,
+# the engine sends the probe; the one copy of it is in the agent's crate, beside its fuzz target.
+doze-guest = { path = "../doze-guest" }
 
 [dev-dependencies]
 doze-fs = { workspace = true, features = ["sim"] }

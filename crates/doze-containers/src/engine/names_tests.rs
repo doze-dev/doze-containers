@@ -1,6 +1,6 @@
-//! The engine's names in a registry of a test's own: claimed with an address of its own and its ports translated
-//! where the zone's network runs, at 127.0.0.1 where it does not, routed to the web port, let go, and kept from a
-//! second container that maps to the same label.
+//! The engine's names in a registry of a test's own: every container named, with an address of its own and its ports
+//! translated where the zone's network runs, at 127.0.0.1 where it does not; a label's names by the zone's rule; the
+//! index held exact while any container is named; let go; kept from a second container that maps to the same label.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use super::*;
@@ -31,9 +31,16 @@ fn port(host_ip: IpAddr, host: u16, inside: u16, protocol: Protocol) -> Publishe
 const ANY4: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
 const ANY6: IpAddr = IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED);
 
-#[test]
-fn with_the_network_up_a_name_has_its_own_address_and_its_ports_translated() {
-    let home = home("up");
+fn none() -> BTreeMap<String, String> {
+    BTreeMap::new()
+}
+
+fn host(plan: Option<Plan>) -> Option<String> {
+    plan.map(|p| p.own.name.host.clone())
+}
+
+fn translated(tag: &str) -> (PathBuf, Registry) {
+    let home = home(tag);
     // The zone's network daemon, as `zone_usable` asks after it: this process stands in.
     std::fs::write(
         home.join(doze_names::listen::NETD_SERVING_FILE),
@@ -41,31 +48,56 @@ fn with_the_network_up_a_name_has_its_own_address_and_its_ports_translated() {
     )
     .unwrap();
     let registry = Registry::open(&home, OWNER).with_net(doze_names::pool::TRANSLATED_LOOPBACK);
+    (home, registry)
+}
+
+#[test]
+fn with_the_network_up_a_name_has_its_own_address_its_published_ports_translated_and_its_own_ports_to_listen_on()
+ {
+    let (_home, registry) = translated("up");
     let mut names = Names::with(Some(registry.clone()));
     let published = [
         port(ANY4, 18080, 80, Protocol::Tcp),
         port(ANY6, 18080, 80, Protocol::Tcp),
         port(ANY4, 15353, 53, Protocol::Udp),
+        port(ANY4, 9229, 9229, Protocol::Tcp),
     ];
-    let host = names
-        .claim("id1", "web", &BTreeMap::new(), &published)
+    let plan = names
+        .claim("id1", "web", &none(), (&published, &[80, 443]))
         .unwrap();
+    let host = plan.own.name.host.clone();
     assert_eq!(host, "web.containers.doze");
+    assert!(plan.own.translated());
+    // Its own ports: exposed and published, less one a published port of the same number answers for.
+    assert_eq!(plan.ports, vec![80, 443]);
+    assert_eq!(plan.routes.len(), 1);
+    assert_eq!(
+        plan.routes[0].1, None,
+        "the web port is found at the first connection"
+    );
     assert_eq!(names.host_of("id1").unwrap(), host);
     let entry = registry.lookup(&host).unwrap();
     assert_ne!(entry.ip, "127.0.0.1");
     assert_eq!(entry.owner, OWNER);
-    assert_eq!(entry.target, "127.0.0.1:18080");
-    // The TCP port translated to the same port of the engine's listener; UDP not.
+    // The published TCP ports translated to the engine's listeners for them; UDP not.
     assert_eq!(entry.ports.get("18080"), Some(&18080));
-    assert_eq!(entry.ports.len(), 1);
+    assert_eq!(entry.ports.get("9229"), Some(&9229));
+    assert_eq!(entry.ports.len(), 2);
     let file = doze_names::ports::read_ports(registry.path());
     assert_eq!(file[&host].ports.get("18080"), Some(&18080));
+    // The index is held, exact: a name nobody holds under it stays unknown.
+    assert!(registry.lookup("containers.doze").unwrap().exact);
+    assert!(registry.lookup("dbb.containers.doze").is_none());
+    assert!(registry.lookup("api.web.containers.doze").is_some());
 
     names.release("id1");
     assert!(registry.lookup(&host).is_none());
     assert!(names.host_of("id1").is_none());
     assert!(!doze_names::ports::read_ports(registry.path()).contains_key(&host));
+    assert!(
+        registry.lookup("containers.doze").is_none(),
+        "no container named, no index"
+    );
 }
 
 #[test]
@@ -74,29 +106,32 @@ fn without_the_network_a_name_is_on_127_0_0_1_and_a_second_container_of_the_same
     let registry = Registry::open(&home, OWNER);
     let mut names = Names::with(Some(registry.clone()));
     let pg = [port(ANY4, 15432, 5432, Protocol::Tcp)];
-    let host = names.claim("a", "my_db", &BTreeMap::new(), &pg).unwrap();
-    assert_eq!(host, "my-db.containers.doze");
-    let entry = registry.lookup(&host).unwrap();
-    assert_eq!(entry.ip, "127.0.0.1");
-    assert_eq!(entry.target, "127.0.0.1:15432");
+    let h = host(names.claim("a", "my_db", &none(), (&pg, &[]))).unwrap();
+    assert_eq!(h, "my-db.containers.doze");
+    assert_eq!(registry.lookup(&h).unwrap().ip, "127.0.0.1");
     // `my-db` maps to the same label: the first keeps it.
-    assert!(names.claim("b", "my-db", &BTreeMap::new(), &pg).is_none());
-    assert_eq!(names.host_of("a").unwrap(), host);
+    assert!(names.claim("b", "my-db", &none(), (&pg, &[])).is_none());
+    assert_eq!(names.host_of("a").unwrap(), h);
     // The same container claimed again (a restart) keeps it.
     assert_eq!(
-        names.claim("a", "my_db", &BTreeMap::new(), &pg).unwrap(),
-        host
+        host(names.claim("a", "my_db", &none(), (&pg, &[]))).unwrap(),
+        h
     );
 }
 
 #[test]
-fn nothing_published_or_names_off_is_no_name() {
+fn a_container_with_nothing_published_is_named_and_off_is_off() {
     let home = home("off");
     let mut names = Names::with(Some(Registry::open(&home, OWNER)));
-    assert!(names.claim("a", "web", &BTreeMap::new(), &[]).is_none());
+    assert_eq!(
+        host(names.claim("a", "worker", &none(), (&[], &[]))).unwrap(),
+        "worker.containers.doze"
+    );
+    let labels = BTreeMap::from([(rule::NAMES_LABEL.to_owned(), "off".to_owned())]);
+    assert!(names.claim("b", "quiet", &labels, (&[], &[80])).is_none());
     let mut off = Names::new(None, Path::new("/nowhere"));
-    let web = [port(ANY4, 18081, 80, Protocol::Tcp)];
-    assert!(off.claim("a", "web", &BTreeMap::new(), &web).is_none());
+    assert!(!off.on());
+    assert!(off.claim("a", "web", &none(), (&[], &[80])).is_none());
 }
 
 #[test]
@@ -106,14 +141,80 @@ fn a_stacks_container_is_named_by_its_stack_not_here() {
     let mut names = Names::with(Some(registry.clone()));
     let web = [port(ANY4, 18083, 7700, Protocol::Tcp)];
     let labels = BTreeMap::from([(STACK_LABEL.to_owned(), "market".to_owned())]);
-    assert!(names.claim("a", "market-search", &labels, &web).is_none());
+    assert!(
+        names
+            .claim("a", "market-search", &labels, (&web, &[]))
+            .is_none()
+    );
     assert!(registry.lookup("market-search.containers.doze").is_none());
     // The same container without the label is named as any other.
     assert_eq!(
-        names
-            .claim("a", "market-search", &BTreeMap::new(), &web)
-            .unwrap(),
+        host(names.claim("a", "market-search", &none(), (&web, &[]))).unwrap(),
         "market-search.containers.doze"
+    );
+}
+
+#[test]
+fn a_labels_names_are_had_by_the_rule_and_each_refusal_is_said() {
+    let home = home("label");
+    let registry = Registry::open(&home, OWNER);
+    let mut names = Names::with(Some(registry.clone()));
+    assert!(names.claim("db", "db", &none(), (&[], &[5432])).is_some());
+    let labels = BTreeMap::from([
+        (
+            doze_names::labels::DOMAINS_LABEL.to_owned(),
+            "api.containers.doze, docs.containers.doze@8080, x.db.containers.doze, shop.doze, web.containers.doze@3000"
+                .to_owned(),
+        ),
+        (rule::HTTP_PORT_LABEL.to_owned(), "8000".to_owned()),
+    ]);
+    let plan = names.claim("web", "web", &labels, (&[], &[])).unwrap();
+    let routes: Vec<(String, Option<u16>)> = plan
+        .routes
+        .iter()
+        .map(|(l, p)| (l.name.host.clone(), *p))
+        .collect();
+    assert_eq!(
+        routes,
+        vec![
+            ("web.containers.doze".into(), Some(8000)),
+            ("api.containers.doze".into(), None),
+            ("docs.containers.doze".into(), Some(8080)),
+        ]
+    );
+    let views = names.views_of("web");
+    let said = |h: &str| views.iter().find(|v| v.host == h).unwrap().clone();
+    assert_eq!(
+        said("web.containers.doze").port,
+        Some(3000),
+        "the own name's @port is its web port"
+    );
+    assert!(said("api.containers.doze").refused.is_none());
+    assert!(
+        said("x.db.containers.doze")
+            .refused
+            .unwrap()
+            .contains("under container db")
+    );
+    assert!(
+        said("shop.doze")
+            .refused
+            .unwrap()
+            .contains("only names under containers.doze")
+    );
+    assert_eq!(
+        registry.lookup("docs.containers.doze").unwrap().ip,
+        registry.lookup("web.containers.doze").unwrap().ip
+    );
+    assert!(registry.lookup("shop.doze").is_none());
+    names.release("web");
+    assert!(
+        registry.lookup("api.containers.doze").is_none(),
+        "a label's names go with the container"
+    );
+    assert!(
+        registry.lookup("containers.doze").is_some(),
+        "db is still named"
     );
 }
 
@@ -133,7 +234,7 @@ fn a_name_another_program_holds_is_not_taken() {
     let registry = Registry::open(&home, OWNER);
     let mut names = Names::with(Some(registry.clone()));
     let web = [port(ANY4, 18082, 80, Protocol::Tcp)];
-    assert!(names.claim("a", "web", &BTreeMap::new(), &web).is_none());
+    assert!(names.claim("a", "web", &none(), (&web, &[])).is_none());
     assert_eq!(
         registry.lookup("web.containers.doze").unwrap().owner,
         "doze"
@@ -141,5 +242,5 @@ fn a_name_another_program_holds_is_not_taken() {
     let _ = child.kill();
     let _ = child.wait();
     // Its holder gone, the name is the engine's at the next claim.
-    assert!(names.claim("a", "web", &BTreeMap::new(), &web).is_some());
+    assert!(names.claim("a", "web", &none(), (&web, &[])).is_some());
 }

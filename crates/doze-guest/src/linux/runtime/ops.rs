@@ -73,6 +73,7 @@ impl LinuxRuntime {
     /// Everything about a held container's processes, limits and files.
     pub(super) fn ops_call(&mut self, call: OpsCall<'_>) -> Result<Answer, Fault> {
         match call {
+            OpsCall::Listening { pid } => Ok(Answer::Listening(listening(pid))),
             OpsCall::Top { container } => Ok(Answer::Processes(procs::list(
                 &self.layout.cgroup(container),
             ))),
@@ -132,4 +133,17 @@ impl LinuxRuntime {
             }
         }
     }
+}
+
+/// The listening TCP ports in the network namespace of `pid`, IPv4 and IPv6 together, lowest first, each once.
+fn listening(pid: u32) -> Vec<u16> {
+    let mut ports: Vec<u16> = ["tcp", "tcp6"]
+        .iter()
+        .filter_map(|t| std::fs::read_to_string(format!("/proc/{pid}/net/{t}")).ok())
+        .flat_map(|text| crate::webprobe::listening(&text))
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    ports.truncate(doze_containers_proto::guest::LISTENING_MOST);
+    ports
 }

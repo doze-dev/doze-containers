@@ -21,6 +21,11 @@
 #   6. `docker rm -f web` -> the zone's resolver no longer answers the name, and this Mac's cache lets it go within
 #      the answer's 10 s TTL (`dscacheutil -flushcache` without root does not empty mDNSResponder's cache);
 #   7. a second run, then `kill -9` of the engine -> the same.
+#   8. names for every container (decision 0023): a container with no -p is named and reached by http and https
+#      (its web port found), `db.containers.doze:5432` with no -p, an https-only container, a label's name, a
+#      refused label name (shop.doze), `dev.doze.names=off`, the index at containers.doze (exact: a typo stays
+#      unknown) and its page. 8c, 8e, 8f and 8j need a doze whose front door has the index and TLS routes
+#      (doze#277) holding the front door: the app or a stack daemon of that build.
 set -uo pipefail
 
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS only"; exit 2; }
@@ -68,7 +73,7 @@ start_engine() {
 
 stop_engine() {
   if [[ -n "$ENGINE_PID" ]] && kill -0 "$ENGINE_PID" 2>/dev/null; then
-    d rm -f "$WEB" "$WEB2" >/dev/null 2>&1
+    d rm -f "$WEB" "$WEB2" plain db tls quiet >/dev/null 2>&1
     kill "$ENGINE_PID"
     for _ in $(seq 1 100); do kill -0 "$ENGINE_PID" 2>/dev/null || break; sleep 0.1; done
   fi
@@ -112,6 +117,35 @@ out=$(d run --rm alpine:3.20 sh -c "wget -qO- -T 10 http://$WEB.containers.doze:
 [[ "$out" == *nginx* ]] && pass "5b a container reached $WEB.containers.doze:$PORT" || fail "5b container to container: $out"
 out=$(d run --rm alpine:3.20 sh -c "nc -z -w 5 postgres.market.doze 5432 && echo open" 2>&1)
 [[ "$out" == *open* ]] && pass "5c a container reached postgres.market.doze:5432" || fail "5c container to a stack: $out"
+
+echo "==> names for every container (decision 0023)"
+d run -d --name plain nginx:alpine >/dev/null
+d run -d --name db -e POSTGRES_PASSWORD=x postgres:16-alpine >/dev/null
+d run -d --name tls --label dev.doze.domains=api.containers.doze,docs.containers.doze@80,shop.doze \
+  nginx:alpine sh -c 'apk add -q openssl >/dev/null && openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=tls \
+  -keyout /k -out /c -days 1 2>/dev/null && printf "server { listen 8443 ssl; ssl_certificate /c; ssl_certificate_key /k; \
+  location / { return 200 tls-ok; } }\n" > /etc/nginx/conf.d/default.conf && nginx -g "daemon off;"' >/dev/null
+d run -d --name quiet --label dev.doze.names=off nginx:alpine >/dev/null
+sleep 3
+dscacheutil -flushcache 2>/dev/null
+[[ "$(resolves plain.containers.doze)" == 198.19.* ]] && pass "8a plain (no -p) has a name" || fail "8a plain has no name"
+code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 http://plain.containers.doze/)
+[[ "$code" == 200 ]] && pass "8b http://plain.containers.doze 200 (web port found)" || fail "8b plain by name: $code"
+code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 https://plain.containers.doze/)
+[[ "$code" == 200 ]] && pass "8c https://plain.containers.doze 200, trusted" || fail "8c plain over https: $code"
+out=$(nc -z -w 5 db.containers.doze 5432 2>&1 && echo open)
+[[ "$out" == *open* ]] && pass "8d db.containers.doze:5432 open with no -p" || fail "8d db by name: $out"
+body=$(curl -sS --max-time 30 http://tls.containers.doze/; curl -sS --max-time 30 http://tls.containers.doze/)
+[[ "$body" == *tls-ok* ]] && pass "8e an https-only container answers through its name" || fail "8e https-only: $body"
+body=$(curl -sS --max-time 30 http://api.containers.doze/; curl -sS --max-time 30 http://api.containers.doze/)
+[[ "$body" == *tls-ok* ]] && pass "8f a label's name answers as its container" || fail "8f label name: $body"
+[[ -z "$(resolves shop.doze)" ]] && pass "8g a label may not take shop.doze" || fail "8g shop.doze was taken"
+[[ -z "$(resolves quiet.containers.doze)" ]] && pass "8h dev.doze.names=off has no name" || fail "8h quiet is named"
+[[ -n "$(resolves containers.doze)" && -z "$(resolves dbb.containers.doze)" ]] \
+  && pass "8i the index resolves; a typo under it does not" || fail "8i the index or a typo"
+page=$(curl -sS --max-time 10 -H 'Accept: text/html' http://containers.doze/)
+[[ "$page" == *plain.containers.doze* ]] && pass "8j the index lists plain" || fail "8j index: ${page:0:200}"
+d rm -f plain db tls quiet >/dev/null
 
 d rm -f "$WEB" >/dev/null
 gone 6 $WEB.containers.doze

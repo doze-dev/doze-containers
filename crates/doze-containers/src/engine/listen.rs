@@ -33,6 +33,23 @@ pub(crate) struct Bound {
 }
 
 impl Bound {
+    /// A TCP listener of a name (`names/web.rs`): `socket` is a copy of its descriptor, to wake its thread.
+    #[cfg(target_os = "macos")] // names are macOS's only
+    pub(crate) fn tcp(
+        address: SocketAddr,
+        closed: Arc<AtomicBool>,
+        released: Arc<AtomicBool>,
+        socket: Option<socket2::Socket>,
+    ) -> Self {
+        Self {
+            address,
+            udp: false,
+            closed,
+            released,
+            socket,
+        }
+    }
+
     /// Whether this is a listener on `port` of that protocol.
     pub(super) fn holds(&self, port: u16, udp: bool) -> bool {
         self.address.port() == port && self.udp == udp
@@ -206,7 +223,16 @@ impl<F: Fs> Engine<F> {
             .map(|r| r.request.labels.clone())
             .unwrap_or_default();
         drop(inner);
-        self.names_lock().claim(id, name, &labels, published);
+        let exposed = self.exposed_tcp(id);
+        let plan = self
+            .names_lock()
+            .claim(id, name, &labels, (published, &exposed));
+        if let Some(plan) = plan {
+            let named = self.name_listeners(id, &plan);
+            if let Some(listeners) = self.lock().listeners.get_mut(id) {
+                listeners.extend(named);
+            }
+        }
         Ok(())
     }
 

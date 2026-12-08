@@ -60,6 +60,8 @@ struct Inner {
     live: Vec<(String, Conn, Made)>,
     /// Where each published TCP port is reached, from the last firewall policy: what the dial port may connect to.
     targets: HashMap<(String, u16), std::net::IpAddr>,
+    /// Containers whose every TCP port the dial port may connect to (they have a `.doze` name), from the same policy.
+    named: HashMap<String, std::net::IpAddr>,
 }
 
 /// The dialled connections, waiting and live.
@@ -139,16 +141,25 @@ impl Dials {
         Ok(())
     }
 
-    /// The published ports of a new firewall policy: from now on the dial port connects to these and no others.
-    pub(crate) fn publish(&self, published: &[doze_runspec::net::Published]) {
-        self.lock().targets = crate::link::dial_targets(published);
+    /// The published ports and named containers of a new firewall policy: from now on the dial port connects to
+    /// these and no others.
+    pub(crate) fn publish(&self, policy: &doze_runspec::net::Policy) {
+        let mut inner = self.lock();
+        inner.targets = crate::link::dial_targets(&policy.published);
+        inner.named = policy
+            .named
+            .iter()
+            .map(|n| (n.container.clone(), n.container_ip))
+            .collect();
     }
 
-    /// Where a published port of a container is reached, if the policy publishes it.
+    /// Where a port of a container is reached, if the policy publishes it or names the container.
     pub(crate) fn target(&self, container: &str, port: u16) -> Option<std::net::IpAddr> {
-        self.lock()
+        let inner = self.lock();
+        inner
             .targets
             .get(&(container.to_owned(), port))
+            .or_else(|| inner.named.get(container))
             .copied()
     }
 

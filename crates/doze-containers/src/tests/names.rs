@@ -1,6 +1,6 @@
-//! `.doze` names for published ports, through the engine against the fake guest and a registry of the test's own: a
+//! `.doze` names for containers, through the engine against the fake guest and a registry of the test's own: a
 //! container that publishes a port is named on start, keeps its name while it sleeps (its port is still held), shows
-//! it in its view, and gives it up when it is removed; one that publishes nothing has none; a kill of the engine
+//! it in its view, and gives it up when it is removed; one that publishes nothing is named too; a kill of the engine
 //! leaves nothing that is served (pid liveness, shown with a child process standing in for a killed daemon).
 
 use doze_containers_proto::control::Sleep;
@@ -53,9 +53,17 @@ fn a_published_container_is_named_while_it_holds_its_port_and_not_after_rm() {
     let entry = registry.lookup("web.containers.doze").unwrap();
     assert_eq!(entry.owner, "doze-containers");
     assert_eq!(entry.pid, i64::from(std::process::id()));
-    assert_eq!(entry.target, format!("127.0.0.1:{port}"));
+    // The front door's route: a listener of the engine on 127.0.0.1 here (no zone network), not the published port.
+    assert!(entry.target.starts_with("127.0.0.1:"), "{}", entry.target);
+    assert_ne!(entry.target, format!("127.0.0.1:{port}"));
     let view = engine.view(&engine.inspect(&id).unwrap());
     assert_eq!(view.hostname.as_deref(), Some("web.containers.doze"));
+    // The front door's first connection finds the web port (no dial port to probe with in the fake guest: port 80
+    // by its number) and is carried there.
+    let front: u16 = entry.target.rsplit_once(':').unwrap().1.parse().unwrap();
+    assert_eq!(super::ports::ask(front).unwrap(), b"pong");
+    let view = engine.view(&engine.inspect(&id).unwrap());
+    assert_eq!(view.names[0].port, Some(80));
 
     // Asleep, it still holds its port, and so its name.
     eventually("it is put to sleep", || {
@@ -63,9 +71,20 @@ fn a_published_container_is_named_while_it_holds_its_port_and_not_after_rm() {
     });
     assert!(registry.lookup("web.containers.doze").is_some());
 
+    // One that publishes nothing is named too.
     let quiet = on(&engine, "quiet", NetworkMode::Bridge, "", Sleep::Default);
-    assert!(registry.lookup("quiet.containers.doze").is_none());
-    assert_eq!(engine.view(&engine.inspect(&quiet).unwrap()).hostname, None);
+    assert!(registry.lookup("quiet.containers.doze").is_some());
+    let view = engine.view(&engine.inspect(&quiet).unwrap());
+    assert_eq!(view.hostname.as_deref(), Some("quiet.containers.doze"));
+    assert_eq!(view.names.len(), 1);
+    // Nothing listens there: the front door is told so in words.
+    let target = registry.lookup("quiet.containers.doze").unwrap().target;
+    let front: u16 = target.rsplit_once(':').unwrap().1.parse().unwrap();
+    let said = String::from_utf8(super::ports::ask(front).unwrap()).unwrap();
+    assert!(
+        said.starts_with("HTTP/1.1 502") && said.contains("no port of this container answers http"),
+        "{said}"
+    );
 
     engine.remove(&id, true, false).unwrap();
     assert!(registry.lookup("web.containers.doze").is_none());

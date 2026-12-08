@@ -336,6 +336,12 @@ pub enum HostCall<'a> {
 /// container's first process when it runs: its files are then looked at as it sees them, mounts and all.
 #[derive(Debug)]
 pub enum OpsCall<'a> {
+    /// The listening TCP ports of the running container whose first process is `pid`, not those on its loopback
+    /// alone. Answers `listening`.
+    Listening {
+        /// Its first process, in the guest's numbering.
+        pid: u32,
+    },
     /// The processes of a running container. Answers `processes`, each without its `stdio`.
     Top {
         /// The container.

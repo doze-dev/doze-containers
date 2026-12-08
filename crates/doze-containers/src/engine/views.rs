@@ -66,6 +66,11 @@ impl<F: Fs> Engine<F> {
     /// A container as the control protocol shows it.
     #[must_use]
     pub fn view(&self, record: &ContainerRecord) -> ContainerView {
+        // One hold of the names' lock: two in one expression would wait on each other.
+        let (hostname, names) = {
+            let held = self.names_lock();
+            (held.host_of(&record.id), held.views_of(&record.id))
+        };
         let (waking_for, frozen, sampled, live) = {
             let inner = self.lock();
             let runtime = inner.runtime.get(&record.id);
@@ -97,7 +102,8 @@ impl<F: Fs> Engine<F> {
                 .health_of(&record.id)
                 .map(|h| h.status().as_str().to_owned()),
             stack: record.stack.clone(),
-            hostname: self.names_lock().host_of(&record.id),
+            hostname,
+            names,
             created_ms: record.created_ms,
             started_ms: record.started_ms,
             request: record.request.clone(),

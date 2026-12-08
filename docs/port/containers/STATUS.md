@@ -200,6 +200,17 @@ Decision 0018 has the measurements and the choice.
   the last (not seen with the kept Ethernet address), connections begun in the first ~0.2 s are cut when the lease
   replaces the hint; a new Ethernet address is never hinted.
 
+## Names for every container (9 Dec)
+
+Every container is named `<name>.containers.doze`, with or without `-p` (decision 0023): the engine listens for its
+exposed ports on doze's network, finds its web port by probing on the first browser connection (`webprobe`, fuzzed),
+reads `dev.doze.domains`, and holds `containers.doze` exact for the index.
+
+| Checked | How |
+|---|---|
+| Lookup to first byte after a sleep | `spikes/e0-containers/names/first-byte.sh` on this Mac, a throwaway engine and zone (doze-names' `zone` example), the container asleep and its VM stopped, five rounds each, load 4 to 5: a published port (as before) 215 to 317 ms, median 220; no `-p`, the first connection, which finds the web port, 316 ms; no `-p` afterwards 212 to 235 ms, median 216 |
+| Sizes | initramfs.cpio 1,567,744 B (line 1,568,180 B); doze-vmm 234,640 B; doze-containersd 6,018,736 B on this Mac |
+
 ## `.doze` names from a container (9 Dec)
 
 A container could look up a `.doze` name but not connect to it: doze's network daemon drops a packet that does not

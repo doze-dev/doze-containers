@@ -27,6 +27,10 @@ fn process(pid: u32, ppid: u32) -> ProcessInfo {
 pub(in crate::agent_tests) fn fake(fake: &mut Fake, call: &OpsCall<'_>) -> Result<Answer, Fault> {
     let alive = |fake: &Fake, container: &str| fake.running.values().any(|c| c == container);
     match call {
+        OpsCall::Listening { pid } => {
+            fake.call("ops_listening", pid.to_string())?;
+            Ok(Answer::Listening(vec![80, 5432]))
+        }
         OpsCall::Top { container } => {
             fake.call("ops_top", (*container).to_owned())?;
             assert!(
