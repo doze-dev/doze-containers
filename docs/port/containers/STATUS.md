@@ -322,21 +322,22 @@ one (FSEvents is one stream for a tree); the 1 s poll of trees up to 1,000 entri
 host events are the kernel's own.
 
 **File events with the guest kernel's `/dev/doze-fsnotify`** (8 Dec; `spikes/e0-containers/fsevents/fsevents.sh`;
-a throwaway engine on this Mac, the kernel built with `doze-fsnotify.patch`; four watchers in containers on one
-bound folder at once; ms from the change on the Mac to the watcher's line back on the Mac, median (min to max), 10
+a throwaway engine on this Mac with the kernel of CI's `containers-kernel` job for this change (its `Image` is
+9,766,920 B, the same size as main's: the 3.6 KB of code fit in the image's padding); four watchers in containers
+on one bound folder at once; ms from the change on the Mac to the watcher's line back on the Mac, median (min to max), 10
 of each; a change counts as heard when the watcher printed what it means, a move both of its names):
 
 | Change | `inotifywait -m -r` | chokidar 4 (Node 22) | Rust `notify` 8 | Go fsnotify 1.9 |
 |---|---|---|---|---|
-| edit in place | 67 (64 to 114) | 67 (64 to 114) | 67 (64 to 114) | 67 (64 to 114) |
-| new file | 67 (64 to 71) | 69 (66 to 73) | 67 (64 to 71) | 67 (64 to 70) |
-| file removed | 64 (63 to 77) | 170 (167 to 183) | 65 (63 to 77) | 65 (63 to 77) |
-| move in a folder | 65 (63 to 118), 10 as moves | 170 (168 to 222) | 65 (63 to 118), 10 as moves | 65 (63 to 118) |
-| move across folders | 66 (64 to 73), 10 as moves | 171 (169 to 179) | 66 (64 to 73), 10 as moves | 66 (64 to 73) |
-| save by rename | 64 (58 to 68) | 65 (58 to 68) | 64 (58 to 68) | 64 (58 to 68) |
-| new folder with a file | 68 (66 to 70) | 68 (66 to 70) | 66 (65 to 69) | 66 (65 to 69) |
-| edit in that new folder, 1 s later | 64 (62 to 68) | 65 (62 to 68) | 64 (62 to 67) | 64 (62 to 68) |
-| folder removed | 65 (64 to 72) | 67 (65 to 74) | 65 (64 to 72) | 65 (64 to 72) |
+| edit in place | 64 (52 to 66) | 64 (52 to 67) | 64 (52 to 66) | 64 (52 to 66) |
+| new file | 61 (54 to 103) | 62 (55 to 104) | 61 (54 to 103) | 61 (54 to 103) |
+| file removed | 61 (53 to 119) | 164 (154 to 225) | 61 (53 to 119) | 61 (54 to 119) |
+| move in a folder | 61 (57 to 67), 10 as moves | 163 (158 to 173) | 61 (57 to 67), 10 as moves | 61 (57 to 67) |
+| move across folders | 64 (58 to 67), 10 as moves | 169 (163 to 172) | 64 (58 to 67), 10 as moves | 64 (57 to 67) |
+| save by rename | 63 (52 to 95) | 64 (52 to 97) | 63 (52 to 95) | 63 (52 to 95) |
+| new folder with a file | 65 (53 to 97) | 65 (53 to 97) | 64 (52 to 96) | 64 (52 to 96) |
+| edit in that new folder, 1 s later | 62 (55 to 67) | 63 (55 to 67) | 62 (55 to 67) | 62 (55 to 67) |
+| folder removed | 64 (52 to 89) | 64 (53 to 91) | 64 (52 to 89) | 63 (52 to 89) |
 
 None missed (0 of 360 for each watcher). "As moves": `IN_MOVED_FROM` and `IN_MOVED_TO` with one cookie, as a
 local `mv` gives; chokidar tells no moves (a removal and an add) and waits 100 ms before it tells a removal (its
@@ -346,10 +347,10 @@ move. **The agent no longer writes to the Mac's files to raise an event** (it se
 and made and removed `.doze-file-event` at a share's top, under the person's own tools).
 
 A batch of new files written into one folder at once on the Mac, all heard by all four watchers, in one request:
-2,000 files (written in 117 ms) last heard 312 to 318 ms after the first write (chokidar 411 ms); 4,000 files
-(197 ms) 530 to 540 ms (chokidar 762 ms). So a request may carry 4,096 paths (it was 512, past which the folders
-that hold them were sent instead, and inotify-based watchers heard none of 1,000 new files); past 4,096 that
-fallback stands. The cost in the guest is about 70 µs a name (a lookup at the Mac's file server).
+2,000 files (written in 150 ms) last heard 301 to 311 ms after the first write (chokidar 408 ms); 4,000 files
+(197 ms; a kernel of the same patch built in the Lima VM) 530 to 540 ms (chokidar 762 ms). So a request may carry
+4,096 paths (it was 512, past which the folders that hold them were sent instead, and inotify-based watchers heard
+none of 1,000 new files); past 4,096 that fallback stands. The cost in the guest is about 70 µs a name (a lookup at the Mac's file server).
 
 **Wake** (`docker start` from a VM that is shut down, the whole wait as the docker CLI sees it, 5 runs):
 
