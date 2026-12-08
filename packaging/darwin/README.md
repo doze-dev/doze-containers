@@ -15,13 +15,18 @@ the first connection. This download is the engine and its command, `bin/dzc`.
 Keep the five files together: the daemon checks them against the manifest at each start and refuses a set that was
 changed. `libexec/doze-containers/doze-containersd --version` says what it is.
 
-Nothing starts the engine for you yet (starting it at login comes in a later release). Start it by hand, kept
-running while idle (by itself it exits after 30 s with nothing to do), then use `dzc` and your own `docker`:
+Install it once: `dzc install` copies the engine to `~/.doze/containers/engine/` and puts a per-user launchd job in
+place (no password) that starts it on the first docker command and lets it sleep when idle. Then use `dzc` and your
+own `docker`:
 
-    libexec/doze-containers/doze-containersd --home ~/.doze --idle-exit-secs never &
+    bin/dzc install
     eval "$(bin/dzc shell-init)"
     docker run --rm hello-world
     bin/dzc
+
+`dzc install` from a newer download moves to the newer engine (when no container runs) and keeps the one before
+(`dzc install --previous` goes back). `dzc uninstall` removes the job and the engine; your images and volumes stay
+unless you ask.
 
 The programs are signed ad hoc and are not notarised. A browser marks a download as quarantined, and macOS then
 refuses to run them; `curl` and Homebrew do not mark it.

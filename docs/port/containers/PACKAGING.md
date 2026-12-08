@@ -56,7 +56,11 @@ it is the one signed inside Doze.app (identifier `dev.doze.cli`, hardened runtim
 - **install.sh**: on macOS also installs the set to `<dir>/../libexec/doze-containers` (`~/.local/libexec/doze-containers`
   by default), whole or not at all (staged beside it, then renamed). A running engine is never touched: it runs from its
   copy (§4).
-- **Cask**: `uninstall launchctl:` adds `dev.doze.containers`; `zap` adds `~/.doze/containers` and the agent's plist.
+- **Cask** (Doze.app): `uninstall` leaves the engine's job (`dev.doze.containers`): the engine runs from its own copy
+  under `~/.doze`, not from the app, and it may be serving doze-containers (`dzc`) too, so removing Doze.app must not
+  stop it (owner, 2026-12-08). Only `zap` (the person's explicit "remove everything") boots it out and removes
+  `~/.doze/containers` and the agent's plist. `dzc uninstall` or `doze containers uninstall` removes the engine on
+  purpose.
   Running `doze containers uninstall` from the cask's `uninstall` waits for that command (W5).
 
 Linux tarballs and packages: §8.
@@ -134,62 +138,53 @@ install`); packaging fixes where it comes from and what it is:
 5. **One step back**: keep the copy in use and the one before; remove older ones not held by a running daemon or
    helper (`<run>/daemon.lock`, `vmm.lock`).
 
-### The launchd job: the contract (built 2026-12-07, not yet run on a Mac)
+### The launchd job (built 2026-12-08, run on a Mac)
 
-The engine side of W5's activation is in this repository, as code and tests only: `doze_containers::launchd`
-(pure: the names, the plist, the plans) and the daemon's `--launchd`. Nothing in it runs `launchctl` or writes a
-file; whoever installs (`doze containers install`, the standalone `dzc`) carries a plan out. What doze may rely on:
+The job is defined once, in doze's SDK: `doze_containers_client::launchd` (the names and the plist). The one
+installer both front doors share, doze-containers-cli (`dzc install`, `doze containers install`), carries it out:
+`cmd/launchd_plan.rs` (install and remove as plans), `cmd/mac.rs` (observing the machine, carrying a plan out, the
+engine copy and adoption, §10). This repository keeps the daemon's side: `--launchd` (`launchd::listeners`) and
+`--print-launchd-job`, both taking the names from the SDK. What both rely on:
 
 | What | Value |
 |---|---|
-| Label, default home (`~/.doze`) | `dev.doze.containers` (`launchd::LABEL`) |
-| Label, any other home | `dev.doze.containers.<16 hex>`: FNV-1a of the home's path, the hash that names its run directory under `$TMPDIR` (`launchd::label_for`) |
-| The job's file | `~/Library/LaunchAgents/<label>.plist` (`launchd::agent_file`) |
+| Label, default home (`~/.doze`) | `dev.doze.containers` (`LABEL`) |
+| Label, any other home | `dev.doze.containers.<16 hex>`: FNV-1a of the home's path, the hash that names its run directory under `$TMPDIR` (`label_for`) |
+| The job's file | `~/Library/LaunchAgents/<label>.plist` (`agent_file`) |
 | Domain | `gui/<uid>`: the logged-in user's, no password |
-| `Sockets` entry | `Listener` (`launchd::SOCKET_NAME`): one Unix stream socket at `<run>/engine.sock`, `SockPathMode` 384 (0600) |
+| `Sockets` entry | `Listener` (`SOCKET_NAME`): one Unix stream socket at `<run>/engine.sock`, `SockPathMode` 384 (0600) |
 | Docker's name | `<run>/docker.sock`, a symbolic link to `engine.sock` (relative), made by the install; one accept loop serves both |
 | Program | `<copy>/doze-containersd --launchd --home <home> --run <run> --assets <copy>` |
 | Keys | `ThrottleInterval` 1, `AbandonProcessGroup` true, `ProcessType` `Background`; no `RunAtLoad`, no `KeepAlive` |
 
 `--run` is passed outright, so the path launchd listens on and the one the daemon uses are one whatever `TMPDIR`
-launchd gives the job. `--launchd` takes the socket by name (`launch_activate_socket`, through `doze-os`, a
-macOS-only dependency) before the daemon makes or opens anything; a daemon launchd did not start says so and exits
-1. It never removes the socket's name: that is launchd's. `doze-containersd --print-launchd-job --home DIR
-[--label L] [-- FLAGS]` prints the plist and does nothing else (what `install --dry-run` shows).
+launchd gives the job. `--launchd` takes the socket by name (`launch_activate_socket`, through `doze-os`) before the
+daemon makes or opens anything; a daemon launchd did not start says so and exits 1. `doze-containersd
+--print-launchd-job --home DIR [--label L] [-- FLAGS]` prints the plist and does nothing else.
 
-**Install and remove are plans** (`launchd::install`, `launchd::remove`): from what the machine has (`Machine`:
-the file absent, the same or different; the job loaded or not; the run directory; the Docker link) to a list of
-steps (`mkdir -p`, write the file, `launchctl bootout gui/<uid>/<label>`, `launchctl bootstrap gui/<uid> <file>`,
-`ln -s`, `rm`), each printable as the line a person would type.
+**Install and remove are plans**, from what the machine has (the file absent, the same or different; the job loaded
+or not; the run directory; the Docker link; something at the socket's path) to steps a person could type (`mkdir
+-p`, write the file, `launchctl bootout`, `launchctl bootstrap`, `ln -s`, `rm`). A file that is written is loaded
+again, a loaded job is booted out before its file changes, a loaded job whose socket is gone is loaded again, and a
+leftover socket is removed before a bootstrap. The tests carry each plan out on a model that fails where launchd does
+from all 42 starting states.
 
-| File | Loaded | Install does | Remove does |
-|---|---|---|---|
-| absent | no | write, bootstrap | nothing |
-| absent | yes | bootout, write, bootstrap | bootout |
-| same | no | bootstrap | rm |
-| same | yes | nothing | bootout, rm |
-| different | no | write, bootstrap | rm |
-| different | yes | bootout, write, bootstrap | bootout, rm |
+**Run on this Mac (2026-12-08, the owner's go-ahead)** under a throwaway home and its hashed label, with
+engine/v0.1.0's released set, by doze's `tools/machine-test/containers-activation-e2e.sh`: install, a connection
+starting the daemon, the Docker link, idle exit with launchd keeping the socket, a start again on the next
+connection, a second install changing nothing, a newer set switched to with one step back kept, an older one kept
+out, `install --previous` and forward again, uninstall, and nothing left. What launchd does that was inferred before:
 
-A missing run directory is made and the Docker link put right (a name that is something else is removed first) in
-any row. A file that is written is always loaded again, and a loaded job is booted out before its file changes, so
-launchd never holds a definition other than the file's. Remove takes the Docker link only if it is ours, and
-leaves the run directory, the data and the engine copy. Booting out ends a running daemon (not the helper or the
-VM); when that is acceptable is the caller's to decide before it carries a plan out. The tests carry each plan
-out on a model that fails where the machine would (a bootstrap of a loaded job, a link onto a taken name) from
-every one of the 24 starting states: each ends settled, and the same plan is then empty.
+- `launchctl bootout` answers before launchd has let go: a `bootstrap` of the same label straight after fails (error
+  5). The installer waits until `launchctl print` no longer knows the job.
+- launchd **leaves the socket's file** at bootout, and a bootstrap onto a taken path fails: the plan removes it.
+- launchd makes the socket a moment after `bootstrap` answers: the installer waits for it.
+- On macOS 27 launchd **starts a socket job once at bootstrap**, `RunAtLoad` false or absent (seen with `/bin/sleep`
+  as the job too). The daemon then exits when idle; no VM is started.
 
-Not built here: observing the machine (`launchctl print`, reading the file) and carrying the steps out; the engine
-copy (above); `RunAtLoad` for `--wake-at-login`. **Not run:** nothing has been loaded into launchd. The real test
-is `packaging/darwin/launchd-machine-test.sh --assets DIR [--with-vm]`: a throwaway label and one directory under
-`/tmp`, both gone when it ends. It needs the owner's go-ahead. It also settles what is inferred above: whether
-`AbandonProcessGroup` is what keeps the helper (which already has a process group of its own) alive past the
-daemon, and whether launchd removes the socket's file at bootout.
-
-To check in W5 **(inferred risks)**: whether the clone of an app copied from a quarantined DMG carries
-`com.apple.quarantine` onto the copies, and whether Gatekeeper then assesses the bare helper when launchd starts it
-(notarised: its ticket is found online by cdhash; ad hoc: refused). If so, clear the attribute on the copies after
-their sha256 matched the manifest of the already-approved app.
+Still not run: whether `AbandonProcessGroup` keeps the helper alive past the daemon (`launchd-machine-test.sh
+--with-vm`), and a notarised helper. Clearing `com.apple.quarantine` on the copies is done by the installer after
+each file matched the manifest (a set from a downloaded disk image would otherwise carry the mark onto the copies).
 
 ## 5. Notarisation
 
@@ -551,8 +546,9 @@ of the other one adopt the engine that is there (§10).
 tarball's sha256 (`packaging/homebrew/render.sh`) and uploads the result as the asset `doze-containers.rb`. It is
 for macOS on Apple silicon only (on Linux the engine is a root system service: the deb or the rpm). It installs
 `libexec/doze-containers` whole into the keg's `libexec`, and `bin/dzc` into the keg's `bin`. Its test asks the keg's
-daemon and `dzc` for `--version` and reads the manifest; its caveats say nothing starts the engine yet and give the
-command that starts it by hand (as `dzc` does when no engine answers), until activation comes with the adoption track.
+daemon and `dzc` for `--version` and reads the manifest. Its caveats say to run `dzc install` once (the launchd
+job, no password; the formula itself installs no job), `dzc install` again after `brew upgrade`, and `dzc uninstall`
+before removing it.
 
 `smoke-macos` installs it for real on the runner (`packaging/homebrew/smoke.sh`), from the tarball by a `file://`
 url: once as released, checking afterwards that the keg's set is still its manifest's byte for byte and its
@@ -563,7 +559,7 @@ signatures valid (§5 had this as inferred: Homebrew rewrites only programs that
 doze's own `doze.rb`) with `Formula/doze-containers.rb`, as doze's release does for its formula; the owner merges it.
 It needs the secret `HOMEBREW_TAP_TOKEN` here (contents and pull-requests write on the tap), which does not exist yet
 (2026-12-08): without it the job says so in a warning and the run's summary and ends green, so the release is not
-held back, and the formula stays the release's asset for a person to use from a tap of their own. Nothing starts the engine after `brew install`: activation is `dzc`'s (or Doze's) to install, not the
+held back, and the formula stays the release's asset for a person to use from a tap of their own. Nothing starts the engine after `brew install` alone: activation is `dzc install`'s (or Doze's), not the
 formula's.
 
 The packages: `packaging/linux/doze-containers-pkg.sh` packages the tarball's `bin/dzc` as `/usr/bin/dzc`; the
