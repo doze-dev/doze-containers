@@ -62,6 +62,9 @@ pub struct ImageRecord {
     /// loaded or committed image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<Digest>,
+    /// How it came when not by a pull: `loaded`, `built`, `committed`, `pushed`. None for a pull.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 impl ImageRecord {

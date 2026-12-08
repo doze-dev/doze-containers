@@ -16,6 +16,8 @@ pub enum Ticket {
         follow: bool,
         /// Only this many records from the end.
         tail: Option<u64>,
+        /// Put each record's time in front of it.
+        timestamps: bool,
     },
     /// A container's first process.
     Attach {

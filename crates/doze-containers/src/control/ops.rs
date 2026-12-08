@@ -12,7 +12,7 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
 use super::{Out, done, event_of};
-use crate::engine::{CreateSpec, Engine, PullEvent, Ticket};
+use crate::engine::{CreateSpec, Engine, Ticket};
 
 /// Ops answered from stored state, in milliseconds, without waking anything: answered on the reading thread.
 pub(super) fn is_quick(op: &Op) -> bool {
@@ -64,13 +64,14 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
             container,
             follow,
             tail,
-            ..
+            timestamps,
         } => {
             let container = engine.resolve(&container)?;
             Answer::Stream(engine.issue(Ticket::Logs {
                 container,
                 follow,
                 tail,
+                timestamps,
             })?)
         }
         Op::ContainerAttach { container } => {
@@ -161,27 +162,6 @@ fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
             ));
         }
     })
-}
-
-fn progress_of(event: PullEvent) -> PullProgress {
-    match event {
-        PullEvent::Resolved { layers, bytes } => PullProgress::Resolved {
-            layers: u32::try_from(layers).unwrap_or(u32::MAX),
-            bytes,
-            // Not said yet (sdk-v0.4.0 has the field): the image is named once it is ready.
-            reference: None,
-        },
-        PullEvent::Layer {
-            digest,
-            state,
-            bytes,
-        } => PullProgress::Layer {
-            digest,
-            state: state.to_owned(),
-            done_bytes: bytes,
-            reference: None,
-        },
-    }
 }
 
 /// `stats`: a sample of every running container each `interval_ms` while the VM is awake; while it sleeps, nothing
@@ -288,7 +268,9 @@ pub(super) fn slow<F: Fs>(
                 let event = doze_containers_proto::control::Event {
                     seq,
                     at_ms: crate::util::now_ms(),
-                    kind: doze_containers_proto::control::EventKind::Pull(progress_of(step)),
+                    kind: doze_containers_proto::control::EventKind::Pull(
+                        step.progress(Some(reference.clone())),
+                    ),
                 };
                 out.frame(id, FrameBody::Event(event));
             });

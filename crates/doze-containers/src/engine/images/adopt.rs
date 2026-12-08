@@ -12,12 +12,17 @@ use crate::util::now_ms;
 impl<F: Fs> Engine<F> {
     /// An image whose documents and layers are all in the store already (it was pushed to the engine's registry,
     /// or loaded) is made runnable: its layers are converted and it is recorded under `reference`. Nothing is
-    /// fetched.
+    /// fetched. `origin` is how it came (`loaded`, `committed`, `pushed`), as `ImageView::origin` says it.
     ///
     /// # Errors
     /// `not-found` if something of it is not in the store; `registry` if it is not an image for this platform.
-    pub fn adopt_image(&self, reference: &str, top: &Digest) -> Result<ImageRecord, Fault> {
-        self.adopt_built(reference, top, None)
+    pub fn adopt_image(
+        &self,
+        reference: &str,
+        top: &Digest,
+        origin: &'static str,
+    ) -> Result<ImageRecord, Fault> {
+        self.adopt_came(reference, top, None, origin)
     }
 
     /// [`Engine::adopt_image`] for a step of a classic build: `parent` is the config digest of the image the step
@@ -30,6 +35,16 @@ impl<F: Fs> Engine<F> {
         reference: &str,
         top: &Digest,
         parent: Option<Digest>,
+    ) -> Result<ImageRecord, Fault> {
+        self.adopt_came(reference, top, parent, "built")
+    }
+
+    fn adopt_came(
+        &self,
+        reference: &str,
+        top: &Digest,
+        parent: Option<Digest>,
+        origin: &'static str,
     ) -> Result<ImageRecord, Fault> {
         use doze_oci::{ImageConfig, Manifest};
         let parsed: Reference = reference
@@ -92,7 +107,13 @@ impl<F: Fs> Engine<F> {
             manifest,
             config,
         };
-        self.pulled(reference, &parsed, pulled, converter.done, parent)
+        self.pulled(
+            reference,
+            &parsed,
+            pulled,
+            converter.done,
+            (parent, Some(origin)),
+        )
     }
 
     /// A manifest was pushed to the engine's registry: the image is made runnable under the name it was pushed
@@ -106,7 +127,7 @@ impl<F: Fs> Engine<F> {
         } else {
             format!("{host}/{name}:{reference}")
         };
-        let _ = self.adopt_image(&full, &top);
+        let _ = self.adopt_image(&full, &top, "pushed");
     }
 
     /// The registry is about to be asked whether a repository has a blob: if it is a blob of one of the engine's

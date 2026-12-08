@@ -356,11 +356,13 @@ fn byte_stream<F: Fs>(
             container,
             follow,
             tail,
+            timestamps,
         } => {
             let framed = engine.inspect(&container).is_ok_and(|c| !c.request.tty);
             let options = LogOptions {
                 follow,
                 tail,
+                timestamps,
                 framed,
                 ..LogOptions::default()
             };

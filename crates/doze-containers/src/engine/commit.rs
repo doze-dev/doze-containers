@@ -258,7 +258,7 @@ impl<F: Fs> Engine<F> {
             .reference
             .clone()
             .unwrap_or_else(|| format!("committed@{manifest_digest}"));
-        self.adopt_image(&name, &manifest_digest)?;
+        self.adopt_image(&name, &manifest_digest, "committed")?;
         Ok(config_digest)
     }
 

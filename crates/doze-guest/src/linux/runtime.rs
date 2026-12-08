@@ -277,7 +277,11 @@ impl Runtime for LinuxRuntime {
     }
 
     fn stats(&mut self, container: &str) -> Result<ContainerStats, Fault> {
-        cgroupfs::stats(&self.layout.cgroup(container), container)
+        let mut stats = cgroupfs::stats(&self.layout.cgroup(container), container)?;
+        if let Some((rx, tx)) = self.net.counters(container) {
+            (stats.rx_bytes, stats.tx_bytes) = (Some(rx), Some(tx));
+        }
+        Ok(stats)
     }
 
     fn stream(&mut self, stdio: &StreamTicket) -> (u64, u64) {

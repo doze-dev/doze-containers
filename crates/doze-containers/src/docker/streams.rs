@@ -253,6 +253,11 @@ fn stats<F: Fs>(x: &mut Exchange<'_, F>, id: &str, stream: bool) -> Result<(), A
     let sample = move || {
         let stats = engine.stats(&record.id);
         let now = rfc3339_nanos(now_nanos());
+        // The network's bytes as one interface (the agent sums them): `docker stats` adds every interface up.
+        let networks = match stats.as_ref().map(|s| (s.rx_bytes, s.tx_bytes)) {
+            Some((Some(rx), Some(tx))) => json!({ "eth0": { "rx_bytes": rx, "tx_bytes": tx } }),
+            _ => json!({}),
+        };
         let (memory, cpu, pids) = stats.map_or((0, 0, 0), |s| {
             (s.memory_bytes, s.cpu_usec.saturating_mul(1000), s.pids)
         });
@@ -264,7 +269,7 @@ fn stats<F: Fs>(x: &mut Exchange<'_, F>, id: &str, stream: bool) -> Result<(), A
             "system_cpu_usage": u64::try_from(now_nanos()).unwrap_or(0).saturating_mul(u64::from(engine.config.cpus)), "online_cpus": engine.config.cpus,
             "throttling_data": { "periods": 0, "throttled_periods": 0, "throttled_time": 0 } });
         json!({ "read": now, "preread": "0001-01-01T00:00:00Z", "name": format!("/{}", record.name), "id": record.id,
-            "pids_stats": { "current": pids }, "num_procs": 0, "storage_stats": {}, "blkio_stats": {}, "networks": {},
+            "pids_stats": { "current": pids }, "num_procs": 0, "storage_stats": {}, "blkio_stats": {}, "networks": networks,
             "cpu_stats": cpu_stats, "precpu_stats": { "cpu_usage": { "total_usage": 0 }, "system_cpu_usage": 0, "online_cpus": 0 },
             "memory_stats": { "usage": memory, "limit": limit, "stats": {} } })
     };

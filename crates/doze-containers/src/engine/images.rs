@@ -17,6 +17,7 @@ use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
 
 mod adopt;
+mod told;
 
 /// How long a tag resolved at its registry is taken as still resolved.
 const MANIFEST_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
@@ -100,7 +101,11 @@ impl<F: Fs> Engine<F> {
         login: &RegistryAuth,
         progress: &mut dyn FnMut(PullEvent),
     ) -> Result<ImageRecord, Fault> {
-        let pulled = self.pull_once(reference, platform, login, progress);
+        let mut told = told::Told::new(self, reference, progress);
+        let pulled = self.pull_once(reference, platform, login, &mut |step| told.step(step));
+        if let Ok(image) = &pulled {
+            told.ready(image);
+        }
         // A pull that failed is said to whoever watches, not only to the client that asked; one that worked takes
         // that back (`engine/needs.rs`).
         match &pulled {
@@ -195,7 +200,7 @@ impl<F: Fs> Engine<F> {
         if let Some(why) = converter.failed {
             return Err(why.into());
         }
-        Ok(self.pulled(reference, &parsed, pulled, converter.done, None)?)
+        Ok(self.pulled(reference, &parsed, pulled, converter.done, (None, None))?)
     }
 
     fn log_pull(&self, reference: &str, began: std::time::Instant, converter: &Converter<'_, F>) {
@@ -236,13 +241,14 @@ impl<F: Fs> Engine<F> {
     }
 
     /// A pull has everything: the layers converted are checked against the config, and the image is recorded.
+    /// `parent` is a build step's; `origin` how an image that was not pulled came (`loaded`, `built`, ...).
     pub(super) fn pulled(
         &self,
         reference: &str,
         parsed: &Reference,
         pulled: doze_oci::Pulled,
         layers: Vec<crate::state::LayerRecord>,
-        parent: Option<Digest>,
+        (parent, origin): (Option<Digest>, Option<&'static str>),
     ) -> Result<ImageRecord, Fault> {
         let converted: Vec<&Digest> = layers.iter().map(|l| &l.diff_id).collect();
         if converted != pulled.config.rootfs.diff_ids.iter().collect::<Vec<_>>() {
@@ -260,11 +266,18 @@ impl<F: Fs> Engine<F> {
             layers,
             pulled_ms: now_ms(),
             parent,
+            origin: origin.map(str::to_owned),
         };
         self.lock()
             .asked
             .insert(parsed.to_string(), std::time::Instant::now());
-        self.keep_image(record, &parsed.to_string(), "pull")
+        // Docker's event for an image a `docker load` brought is `load`, not `pull`.
+        let action = if origin == Some("loaded") {
+            "load"
+        } else {
+            "pull"
+        };
+        self.keep_image(record, &parsed.to_string(), action)
     }
 
     /// A pull that needs no registry: the reference pins a digest and that image is here (content cannot have
@@ -302,6 +315,9 @@ impl<F: Fs> Engine<F> {
         {
             Some(known) => {
                 known.references.push(name.to_owned());
+                // How it came is the latest way it came: a build whose result reached the engine's registry
+                // first is said to be built.
+                known.origin.clone_from(&record.origin);
                 known.clone()
             }
             None => {
@@ -386,7 +402,7 @@ impl<F: Fs> Engine<F> {
             unique_bytes,
             shared_bytes,
             pulled_ms: image.pulled_ms,
-            origin: None,
+            origin: image.origin.clone(),
         }
     }
 }

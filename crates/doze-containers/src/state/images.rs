@@ -271,6 +271,7 @@ mod tests {
             layers: Vec::new(),
             pulled_ms: 0,
             parent: None,
+            origin: None,
         }
     }
 

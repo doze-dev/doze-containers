@@ -77,7 +77,7 @@ impl<F: Fs> Engine<F> {
         let mut made = None;
         let mut full = Vec::new();
         for name in &names {
-            let record = self.adopt_image(name, &digest)?;
+            let record = self.adopt_image(name, &digest, "built")?;
             full.extend(
                 record
                     .references
