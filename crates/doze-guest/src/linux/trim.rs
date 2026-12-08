@@ -33,7 +33,9 @@ pub(crate) fn now(data: &Path) -> Result<u64, Fault> {
     let dir = File::open(data).map_err(|e| host(format!("opening {}", data.display()), e))?;
     rustix::fs::syncfs(dir.as_fd()).map_err(|e| host("committing the data disk", e))?;
     sys::fitrim(dir.as_fd()).map_err(|e| match e.raw_os_error() {
-        Some(95) => Fault::new(
+        // EOPNOTSUPP, or ENOTTY from a file system with no FITRIM at all (the overlayfs a test container's data
+        // directory is on, in CI): either way this disk takes no trims.
+        Some(95 | 25) => Fault::new(
             ErrorCode::Unsupported,
             "the data disk does not take trim requests",
         ),
@@ -88,6 +90,11 @@ pub(crate) fn start(data: &Result<Option<PathBuf>, Fault>) {
                             bytes >> 20
                         )),
                         Ok(_) => {}
+                        Err(fault) if fault.code == ErrorCode::Unsupported => {
+                            // Said once; it will not take one later either.
+                            log(&fault.message);
+                            return;
+                        }
                         Err(fault) => log(&fault.message),
                     }
                     trims = state.lock().unwrap_or_else(PoisonError::into_inner);

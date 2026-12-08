@@ -23,7 +23,7 @@ pub const DISK_NEARLY_FULL: &str = "disk-nearly-full";
 /// Free bytes under which a file system of `fs_bytes` is nearly full: the agent's mark.
 #[must_use]
 pub fn low_under(fs_bytes: u64) -> u64 {
-    (fs_bytes / 32).clamp(256 << 20, 2 << 30)
+    (fs_bytes / 32).clamp(256 << 20, 2 << 30).min(fs_bytes / 8)
 }
 
 /// The Mac's free space where the engine keeps its data, if it can be asked.

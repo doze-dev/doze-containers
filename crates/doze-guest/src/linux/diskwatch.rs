@@ -52,7 +52,8 @@ pub(crate) fn start(data: &Result<Option<PathBuf>, Fault>, channel: &Arc<Channel
                     .flatten();
                 continue;
             }
-            if let Some(full) = gauge.read(disk_bytes, disk_free_bytes) {
+            let full_said = gauge.read(disk_bytes, disk_free_bytes);
+            if let Some(full) = full_said {
                 crate::linux::log(&format!(
                     "the data disk {}: {} MiB free for containers",
                     if full { "is full" } else { "has room again" },
@@ -61,7 +62,11 @@ pub(crate) fn start(data: &Result<Option<PathBuf>, Fault>, channel: &Arc<Channel
                 tell(&channel, full, disk_bytes, disk_free_bytes);
             }
             // Nearly full: said with `full: false` and the level, which the engine reads against the same mark.
-            if let Some(now) = low.read(disk_bytes, disk_free_bytes)
+            // Read every look, but said only when the full event said nothing: room again after full carries the
+            // level already, and a second event with the same numbers would be one too many.
+            let low_said = low.read(disk_bytes, disk_free_bytes);
+            if let Some(now) = low_said
+                && full_said.is_none()
                 && !gauge.is_full()
             {
                 crate::linux::log(&format!(
