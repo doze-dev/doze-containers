@@ -63,7 +63,7 @@ instantiate, and the SDK's move from sdk-v0.6.0 to sdk-v0.7.0. What it buys: eve
 `<name>.containers.doze`, over https through doze's front door, and a lookup starts a sleeping VM. New line: the
 measured size plus 5%, plus 10,000 B.
 
-### 2026-12-08: names for every container (no line moves)
+### 2026-12-09: names for every container (the agent's line moves)
 
 Decision 0023: every container is named, its own ports are listeners at the name, and the front door's first
 connection finds the web port. Measured on darwin/arm64, a release build (unsigned): `doze-containersd`
@@ -71,8 +71,13 @@ connection finds the web port. Measured on darwin/arm64, a release build (unsign
 (`doze_guest::webprobe`, a pure module of the agent's crate, now a macOS dependency of the daemon; the rest of that
 crate is not linked), the name listeners and their routes (`names/web.rs`), the label's names by doze-names' rule.
 Idle: one parked thread per name listener (128 KiB stack, no timer); the daemon already stayed while a container
-ran. The Linux daemon is unchanged (names are off there; doze-guest stays a dev-dependency). The agent gains the
-`listening` op and the dial port's `named` targets; `initramfs.cpio` is measured by the engine-release dry run.
+ran. The Linux daemon is unchanged (names are off there; doze-guest stays a dev-dependency).
+
+The agent gains the `listening` op (its namespace's `/proc/net/tcp*`, read on asking) and the dial port's `named`
+targets: `initramfs.cpio` 1,568,256 B by CI (1,567,744 B on this Mac), 76 B over its line of 1,568,180 B. Decision
+0024 (doze-containers#65, the road to `.doze` names from a container) adds about 3,600 B to the same file and lands
+beside this. The line moves 1,568,180 → 1,576,000 B: both, measured, plus about 4,000 B. Idle cost: none (no thread,
+no timer; the op runs when the front door asks).
 
 ### 2026-12-08: registry connections through `doze-dial` (no line moves)
 
