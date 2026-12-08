@@ -7,4 +7,4 @@
 Image              10109039   # 9,627,656
 initramfs.cpio     1568180    # 1,493,504
 doze-vmm           246200     # 224,944 (2026-12-07: the VM's DNS answered by the Mac; see WEIGHT.md)
-doze-containersd   5847500    # 5,559,504 (2026-12-07: private registries; see WEIGHT.md)
+doze-containersd   6243300    # 5,936,496 (2026-12-08: .doze names for containers; see WEIGHT.md)

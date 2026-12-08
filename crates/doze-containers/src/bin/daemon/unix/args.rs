@@ -152,6 +152,7 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
         }
     }
     config.share_roots = share_roots(args)?;
+    config.names_home = names_home(args);
     config.builder = builder(args, config.builder.clone())?;
     // The log's folder is the engine's own, like its data and run directories: never bound into a container.
     config.own_dirs = log_file(args)
@@ -159,6 +160,25 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
         .into_iter()
         .collect();
     Ok(config)
+}
+
+/// Where the engine claims its containers' `.doze` names (`engine/names.rs`): the registry of `--names-home DIR`, else
+/// of Doze's home (`--home`, `$DOZE_HOME`). None on Linux (the registry is one person's; this engine is a system
+/// service), with `--no-names`, and with `DOZE_ZONE=off` (every doze program's switch).
+fn names_home(args: &[String]) -> Option<PathBuf> {
+    let off = std::env::var("DOZE_ZONE").is_ok_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "off" | "0" | "false" | "no"
+        )
+    });
+    if HOSTED || off || args.iter().any(|a| a == "--no-names") {
+        return None;
+    }
+    option(args, "--names-home")
+        .or_else(|| option(args, "--home"))
+        .or_else(|| std::env::var("DOZE_HOME").ok())
+        .map(PathBuf::from)
 }
 
 /// `--share-root DIR`, any number of times: folders whose contents containers may bind, beside the built-in

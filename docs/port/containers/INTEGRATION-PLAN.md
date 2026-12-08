@@ -371,6 +371,18 @@ as written.
   `docker rm -f web` → the name is gone; `kill -9` of the daemon → no stale entry served; a lookup of a sleeping
   container's name starts its wake (Wake event cause `dns`).
 - **Risk:** medium: names and the network helper are the most sensitive shared code, and #204 is still moving.
+- **Built (2026-12-08)**, `crates/doze-containers/src/engine/names.rs` and `names/rule.rs`, on doze-names' `claim`:
+  the claim at `open_ports`, the release at `close_ports` (so a sleeping container keeps its name), the address of
+  its own where the doze network runs (198.19.x.y, each published TCP port on the wildcard translated to the same
+  port of the engine's listener), else 127.0.0.1; the front door's route to the web port (80, 8080, 3000, … or the
+  only TCP port); naming: `<name>.containers.doze`, a Compose service's first replica `<svc>.<project>.containers.doze`,
+  a clash or a name that is no DNS label goes without (said in the log); pre-wake: each entry carries the control
+  socket, and a lookup's hello as client `dns` is `wake_early("dns")`; the doze root inside a container that asks
+  (`--label dev.doze.ca=true`; doze-runspec `RunPlan::trusting`, the agent writes the bundle). Daemon flags:
+  `--names-home DIR`, `--no-names`; `DOZE_ZONE=off` honoured. The owner's end-to-end run:
+  `spikes/e0-containers/names/names-e2e-darwin.sh`. Not done: UDP through the name's address, a port bound to one
+  address only (`-p 127.0.0.1:…`, reached through the front door only), `docker rename` (the name follows at the
+  next start), stack containers (S1).
 
 ### W11. CI and weight lines
 

@@ -98,7 +98,11 @@ impl<F: Fs> Engine<F> {
             resolv_conf: b"",
             passwd_group: None,
         };
-        RunPlan::new(&config, request, &host, facts).map_err(|e| refused(&e))
+        let plan = RunPlan::new(&config, request, &host, facts).map_err(|e| refused(&e))?;
+        Ok(match self.root_to_trust(&request.labels) {
+            Some(root) => plan.trusting(&root),
+            None => plan,
+        })
     }
 
     /// Anonymous volumes, as Docker has them: every volume mount without a name (`-v /path`) and every `VOLUME`

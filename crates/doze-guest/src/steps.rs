@@ -114,6 +114,8 @@ pub fn generated_name(file: GeneratedFile) -> &'static str {
         GeneratedFile::ResolvConf => "resolv.conf",
         GeneratedFile::Hostname => "hostname",
         GeneratedFile::Hosts => "hosts",
+        GeneratedFile::DozeCa => "doze-ca.crt",
+        GeneratedFile::CaBundle => "ca-bundle.crt",
     }
 }
 

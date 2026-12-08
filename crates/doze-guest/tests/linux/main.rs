@@ -32,6 +32,7 @@ mod netmatrix;
 mod onhost;
 mod streams;
 mod transport;
+mod trust;
 mod ttyexec;
 mod volumes;
 mod wrappers;

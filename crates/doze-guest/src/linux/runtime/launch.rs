@@ -138,6 +138,24 @@ impl LinuxRuntime {
             fs::write(&path, content)
                 .map_err(|e| host(format!("writing {}", path.display()), e))?;
         }
+        if !plan.files.ca.is_empty() {
+            let own = self
+                .layout
+                .root(container)
+                .join(doze_runspec::trust::BUNDLE_FILE.trim_start_matches('/'));
+            let files = [
+                ("doze-ca.crt", plan.files.ca.clone()),
+                (
+                    "ca-bundle.crt",
+                    bundle(fs::read_to_string(own).unwrap_or_default(), &plan.files.ca),
+                ),
+            ];
+            for (name, content) in files {
+                let path = etc.join(name);
+                fs::write(&path, content)
+                    .map_err(|e| host(format!("writing {}", path.display()), e))?;
+            }
+        }
         Ok(etc.display().to_string())
     }
 
@@ -299,5 +317,31 @@ impl LinuxRuntime {
         } else {
             own
         }
+    }
+}
+
+/// The system bundle a container that trusts the doze root sees: the image's own roots, then the root, each block
+/// on lines of its own. An image with no bundle gets the root alone.
+fn bundle(own: String, root: &str) -> String {
+    let mut out = own;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(root);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::bundle;
+
+    #[test]
+    fn the_root_follows_the_images_own_roots() {
+        assert_eq!(bundle(String::new(), "R"), "R\n");
+        assert_eq!(bundle("A".into(), "R\n"), "A\nR\n");
+        assert_eq!(bundle("A\n".into(), "R"), "A\nR\n");
     }
 }

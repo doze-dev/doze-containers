@@ -50,3 +50,15 @@ fields the engine now tells (who stopped a container, its idle clock and connect
 failed wake reached), the warm window kept as a setting, the client named on each wake, each control op written to
 the log, and the throttled events for a change of use. What clients could show only as a state word is now told;
 no package is added. New line: the measured size plus 5%.
+
+### 2026-12-08: `doze-containersd` 5,847,500 → 6,243,300 B
+
+Measured 5,936,496 B on sdk-v0.7.0 with `.doze` names for containers (INTEGRATION-PLAN W10), against 5,821,392 B
+for main just before (sdk-v0.6.0), both by `cargo xtask containers-assets` on this Mac: +115,104 B (+2.0%), over the
+line by 89 KB. Of it, doze-names with only its `claim` feature is 34.8 KiB of `.text` (`cargo bloat`: the registry,
+claims, routes, translated ports and the pre-wake constants; no async runtime, no TLS, no package beyond doze-names
+itself); the rest is the engine's own `engine/names.rs` and `names/rule.rs` (claim at publish, release at removal,
+the naming rules, the label that has a container trust the doze root) with the generic JSON and file-lock code they
+instantiate, and the SDK's move from sdk-v0.6.0 to sdk-v0.7.0. What it buys: every published container is
+`<name>.containers.doze`, over https through doze's front door, and a lookup starts a sleeping VM. New line: the
+measured size plus 5%, plus 10,000 B.

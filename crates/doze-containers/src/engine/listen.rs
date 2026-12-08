@@ -199,6 +199,14 @@ impl<F: Fs> Engine<F> {
         inner.runtime.entry(id.to_owned()).or_default().bound = published.to_vec();
         inner.listeners.insert(id.to_owned(), opened);
         self.need_over(&mut inner, super::needs::PORT_TAKEN, id);
+        let labels = inner
+            .store
+            .containers
+            .get(id)
+            .map(|r| r.request.labels.clone())
+            .unwrap_or_default();
+        drop(inner);
+        self.names_lock().claim(id, name, &labels, published);
         Ok(())
     }
 
@@ -290,6 +298,7 @@ impl<F: Fs> Engine<F> {
 
     /// Closes a container's listeners: it is no longer running to anyone.
     pub(crate) fn close_ports(&self, id: &str) {
+        self.names_lock().release(id);
         let listeners = {
             let mut inner = self.lock();
             inner.ports_closing.insert(id.to_owned());

@@ -1,0 +1,120 @@
+//! `.doze` names for published ports, through the engine against the fake guest and a registry of the test's own: a
+//! container that publishes a port is named on start, keeps its name while it sleeps (its port is still held), shows
+//! it in its view, and gives it up when it is removed; one that publishes nothing has none; a kill of the engine
+//! leaves nothing that is served (pid liveness, shown with a child process standing in for a killed daemon).
+
+use doze_containers_proto::control::Sleep;
+use doze_runspec::NetworkMode;
+
+use super::net::on;
+use super::ports::{PORTS, free_port};
+use doze_fs::sim::SimFs;
+
+use crate::testkit::{World, config, engine, eventually};
+
+fn zone() -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "dzc-names-engine-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn a_published_container_is_named_while_it_holds_its_port_and_not_after_rm() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = zone();
+    let (fs, world) = (SimFs::new(), std::sync::Arc::new(World::default()));
+    let engine = engine(
+        &fs,
+        &world,
+        crate::config::Config {
+            names_home: Some(home.clone()),
+            ..config()
+        },
+    );
+    engine
+        .pull(crate::testkit::IMAGE, None, &mut |_| {})
+        .unwrap();
+    let registry = doze_names::Registry::open(&home, "test");
+    let port = free_port();
+    let id = on(
+        &engine,
+        "web",
+        NetworkMode::Bridge,
+        &format!("{port}:80"),
+        Sleep::After(0),
+    );
+    let entry = registry.lookup("web.containers.doze").unwrap();
+    assert_eq!(entry.owner, "doze-containers");
+    assert_eq!(entry.pid, i64::from(std::process::id()));
+    assert_eq!(entry.target, format!("127.0.0.1:{port}"));
+    let view = engine.view(&engine.inspect(&id).unwrap());
+    assert_eq!(view.hostname.as_deref(), Some("web.containers.doze"));
+
+    // Asleep, it still holds its port, and so its name.
+    eventually("it is put to sleep", || {
+        engine.inspect(&id).unwrap().asleep && world.running().is_empty()
+    });
+    assert!(registry.lookup("web.containers.doze").is_some());
+
+    let quiet = on(&engine, "quiet", NetworkMode::Bridge, "", Sleep::Default);
+    assert!(registry.lookup("quiet.containers.doze").is_none());
+    assert_eq!(engine.view(&engine.inspect(&quiet).unwrap()).hostname, None);
+
+    engine.remove(&id, true, false).unwrap();
+    assert!(registry.lookup("web.containers.doze").is_none());
+}
+
+#[test]
+fn a_name_whose_holder_was_killed_is_not_served() {
+    let home = zone();
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let file = format!(
+        r#"{{"web.containers.doze": {{"ip": "127.0.0.1", "pid": {}, "owner": "doze-containers", "tier": "qualified", "target": "127.0.0.1:8080"}}}}"#,
+        child.id()
+    );
+    std::fs::write(home.join(doze_names::registry::FILE_NAME), file).unwrap();
+    let registry = doze_names::Registry::open(&home, "test");
+    assert!(registry.lookup("web.containers.doze").is_some());
+    // `kill -9`: the engine runs no shutdown hook, and the name goes with its pid.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(registry.lookup("web.containers.doze").is_none());
+    assert!(registry.front_target("web.containers.doze").is_none());
+}
+
+#[test]
+fn a_container_that_asks_trusts_the_doze_root_and_one_that_does_not_is_unchanged() {
+    let home = zone();
+    std::fs::create_dir_all(home.join("ca")).unwrap();
+    let root = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+    std::fs::write(doze_names::ca_root_file(&home), root).unwrap();
+    let (fs, world) = (SimFs::new(), std::sync::Arc::new(World::default()));
+    let engine = engine(
+        &fs,
+        &world,
+        crate::config::Config {
+            names_home: Some(home),
+            ..config()
+        },
+    );
+    let mut labels = std::collections::BTreeMap::new();
+    assert_eq!(engine.root_to_trust(&labels), None);
+    labels.insert("dev.doze.ca".to_owned(), "true".to_owned());
+    assert_eq!(engine.root_to_trust(&labels).as_deref(), Some(root));
+    labels.insert("dev.doze.ca".to_owned(), "false".to_owned());
+    assert_eq!(engine.root_to_trust(&labels), None);
+    // Without a home, nothing to trust.
+    let bare = crate::testkit::engine(&SimFs::new(), &world, config());
+    labels.insert("dev.doze.ca".to_owned(), "1".to_owned());
+    assert_eq!(bare.root_to_trust(&labels), None);
+}
