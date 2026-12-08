@@ -48,6 +48,13 @@ first, and it does not keep an idle VM light:
   its boot memory's (`reclaim::fresh_mb`).
 - **Every core**: `--cpus` defaults to the Mac's logical CPUs (18 here); the helper clamps to the framework's
   maximum. The kernel's `NR_CPUS` goes from 8 to 64 (it was 8, so a 10th core would not have come up).
+- **CPUs on demand** (added 8 Dec, after the idle measurement in STATUS.md): an online vCPU that idles still wakes
+  for the kernel's per-CPU work (18 of them cost an idle VM 22% more instructions and wakeups than 4). So the kernel
+  brings up 4 (`--boot-cpus`, the helper's `maxcpus=`; `HOTPLUG_CPU` in the kernel) and the agent puts every other
+  CPU online when the containers' tasks wait for one (a trigger on their cgroup's `cpu.pressure`, 150 ms in a second) and takes them offline
+  when the containers' cgroup empties (`cgroup.events`, `populated 0`). Both are change notices; nothing samples
+  (`doze-guest`'s `cpugrow`, `linux/cpuwatch.rs`). A container pinned with `--cpuset-cpus` to a CPU that is offline
+  at its start is refused by the kernel; that is not handled yet.
 
 ## Consequences
 

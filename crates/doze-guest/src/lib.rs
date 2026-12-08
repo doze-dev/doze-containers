@@ -52,6 +52,7 @@ pub mod changeset;
 #[cfg(unix)]
 pub mod client;
 pub mod cpath;
+pub mod cpugrow;
 pub mod datagram;
 pub mod devfilter;
 pub mod dhcp;

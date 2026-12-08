@@ -85,6 +85,9 @@ fn vm_size(
     if let Some(mb) = number("--boot-memory")? {
         config.boot_memory_mb = u32::try_from(mb).unwrap_or(config.boot_memory_mb);
     }
+    if let Some(cpus) = number("--boot-cpus")? {
+        config.boot_cpus = u32::try_from(cpus).unwrap_or(config.boot_cpus);
+    }
     if let Some(cpus) = number("--cpus")? {
         config.cpus = u32::try_from(cpus).unwrap_or(config.cpus);
     }

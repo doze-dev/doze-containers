@@ -235,7 +235,9 @@ impl Helper {
             .arg("--boot-memory")
             .arg(self.config.boot_memory_mb.to_string())
             .arg("--cpus")
-            .arg(self.config.cpus.to_string());
+            .arg(self.config.cpus.to_string())
+            .arg("--boot-cpus")
+            .arg(self.config.boot_cpus.to_string());
         if !self.config.net {
             command.arg("--no-net");
         } else if let Some(hint) = self.uplink_hint() {
