@@ -160,3 +160,38 @@ fn a_program_s_end_never_strands_its_connection_under_stress() {
         "connections not ended 2 s after the program's end, and their holds"
     );
 }
+
+/// The daemon's main thread sleeps until the idle exit may be due (`Engine::idle_exit_in`), and is rung awake by
+/// `engine.stop` with `exit`: no look every 100 ms.
+#[test]
+fn the_daemon_sleeps_until_its_idle_exit_and_engine_stop_rings_it() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let mut settings = config();
+    settings.idle_exit_ms = Some(30_000);
+    let engine = engine(&fs, &world, settings);
+    let left = engine.idle_exit_in().unwrap();
+    assert!(
+        left <= Duration::from_secs(30) && left >= Duration::from_millis(100),
+        "{left:?}"
+    );
+    let (bell, ringer) = UnixStream::pair().unwrap();
+    engine.set_exit_waker(Box::new(move || {
+        let _ = (&ringer).write_all(b"x");
+    }));
+    engine.engine_stop(false, true).unwrap();
+    bell.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut rung = [0u8; 1];
+    assert_eq!(
+        std::io::Read::read(&mut &bell, &mut rung).unwrap(),
+        1,
+        "engine.stop rang"
+    );
+    assert!(engine.exit_asked());
+
+    let mut never = config();
+    never.idle_exit_ms = None;
+    assert_eq!(
+        crate::testkit::engine(&fs, &world, never).idle_exit_in(),
+        None
+    );
+}
