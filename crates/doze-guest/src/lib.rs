@@ -62,6 +62,7 @@ pub mod hostwatch;
 pub mod ids;
 pub mod limits;
 pub mod link;
+pub mod memgrow;
 pub mod mountopts;
 pub mod mountpoints;
 pub mod netdev;

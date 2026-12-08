@@ -297,6 +297,8 @@ pub(crate) fn pid1() -> ExitCode {
     let channel = Arc::new(Channel::default());
     // The VM is the guest whose memory the engine may grow; on a Linux host the engine sees memory itself.
     crate::linux::pressure::start(&channel);
+    // Memory the kernel was not started with, added as containers need it (decision 0020).
+    crate::linux::memwatch::start();
     let layout = Layout {
         state: "/run/doze".into(),
         cgroups: "/sys/fs/cgroup/doze".into(),

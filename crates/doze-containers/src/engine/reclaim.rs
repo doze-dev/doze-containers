@@ -60,10 +60,11 @@ const KERNEL_MB: u64 = 128;
 /// A reclaim under load is worth it when the VM holds this much more than a fresh VM and its containers.
 const SLACK_MB: u64 = 128;
 
-/// What a fresh VM holds of the Mac's memory, in MiB: about 50 MB per GB of guest (99, 198, 288 MB at 2, 4, 8 GB).
-/// A reclaim cannot go below it.
+/// What a fresh VM holds of the Mac's memory, in MiB: about 50 MB per GB its kernel starts with (99, 198, 288 MB at 2,
+/// 4, 8 GB; most of it the kernel's `struct page` array, 16 MiB a GiB). Memory added later as containers need it is
+/// not counted (decision 0020). A reclaim cannot go below it.
 pub(crate) fn fresh_mb(config: &Config) -> u64 {
-    u64::from(config.memory_mb) / 20
+    u64::from(config.memory_mb.min(config.boot_memory_mb)) / 20
 }
 
 /// Whether an idle reclaim would give anything back: the VM holds more than a fresh one, and (when the helper says)

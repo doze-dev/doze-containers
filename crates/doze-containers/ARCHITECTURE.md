@@ -228,10 +228,12 @@ holding the agent, and these devices:
 | `doze-layers` | the converted-layers directory, a read-only virtio-fs share, mounted at `/layers` |
 | `doze-binds` | a second virtio-fs share holding the host directories containers bind; starts empty and its set is replaced at run time (`binds` admin op, then `share-add` to the agent). The helper keeps the framework's object for each directory that stays: a new object for the same path cuts every bind made from it. A daemon that takes a VM over asks the agent for its shares (`share-list`) before it changes the set |
 | Rosetta | a share at `/run/rosetta` with its binfmt_misc entry, for `linux/amd64` images |
-| network | Virtualization.framework's NAT; the agent runs DHCP. The VM keeps one Ethernet address (`DATA/vm/mac`), so the Mac gives it the same IP address each boot. The last lease is kept (`state/uplink.json`), used by the engine at once on later boots, and put on the VM's interface from its first moment (`doze-vmm --uplink`, the kernel's `doze.uplink=`, the agent's `uplink/hint.rs`): a container started before the Mac's DHCP answer has a way out (decision 0018) |
+| network | Virtualization.framework's NAT; the agent runs DHCP. The VM keeps one Ethernet address (`DATA/vm/mac`), so the Mac gives it the same IP address each boot. The last lease is kept (`state/uplink.json`), used by the engine at once on later boots, and put on the VM's interface from its first moment (`doze-vmm --uplink`, the kernel's `doze.uplink=`, the agent's `uplink/hint.rs`): a container started before the Mac's DHCP answer has a way out (decision 0020) |
 | vsock, balloon, entropy, console | |
 
-The guest is 2 GiB and 4 CPUs in the measurements (`--memory`, `--cpus`). The helper also starts a write-out of
+The VM gets every core and a memory ceiling of most of the Mac's; its kernel starts with 2 GiB and the agent adds the
+rest in 128 MiB blocks as containers need it (decision 0020; `--memory`, `--boot-memory`, `--cpus`). Measurements
+before 8 Dec were made with 2 GiB and 4 CPUs. The helper also starts a write-out of
 the data disk's image (`F_FLUSH_DATA`) at most every 20 ms while the guest writes, so the guest's own fsync finds
 little left to write. The guest's fsync is still the framework's fsync.
 
@@ -589,7 +591,7 @@ cargo xtask containers-assets [--out DIR] [--force] [--only kernel,agent,helper]
 
 | Asset | From | How |
 |---|---|---|
-| `Image` | Linux 6.18.58 from kernel.org, its sha256 checked | `allnoconfig` plus `assets/kernel/{mini,run,boundary,engine}.config`, arm64, in a Debian 12 container pinned by digest on the local Docker engine (whatever `docker` context is current). The resulting `.config` must equal `assets/kernel/config.lock` option for option (toolchain lines aside). Cached in `target/containers-assets/kernel-<key>`, keyed by every input: about 3 minutes on this Mac (4 CPUs of Colima's VM) the first time |
+| `Image` | Linux 6.18.58 from kernel.org, its sha256 checked | `allnoconfig` plus `assets/kernel/{mini,run,boundary,engine}.config`, arm64, with `assets/kernel/arm64.Kconfig` appended to `arch/arm64/Kconfig` first (the memory `probe` option, decision 0020), in a Debian 12 container pinned by digest on the local Docker engine (whatever `docker` context is current). The resulting `.config` must equal `assets/kernel/config.lock` option for option (toolchain lines aside). Cached in `target/containers-assets/kernel-<key>`, keyed by every input: about 3 minutes on this Mac (4 CPUs of Colima's VM) the first time |
 | `initramfs.cpio` | `doze-guest` for `aarch64-unknown-linux-musl` | static, `opt-level = "z"`, fat LTO, `panic = "abort"`, stripped, linked by `rust-lld`; a `newc` archive with it as `/init` and `/dev/console`, written by the xtask |
 | `doze-vmm` (macOS) | `vmm/vmm.swift` | `swiftc -O`, signed with `vmm/ent.plist` (`com.apple.security.virtualization`), ad hoc unless `DOZE_SIGN_ID` |
 | `doze-containers-linux-<arch>.tar.gz` (`--linux`) | `doze-containersd`, `dzc-test`, `doze-guest` for musl | static, `rust-lld`, ring's C by `clang` freestanding; with `assets/linux/` (install, uninstall, systemd units) and a manifest |

@@ -26,11 +26,15 @@ const FRAGMENTS: [&str; 4] = [
     "engine.config",
 ];
 
+/// Appended to `arch/arm64/Kconfig` before the configuration is made: options upstream offers other architectures
+/// only (the memory `probe` file, decision 0020).
+const KCONFIG: &str = "arm64.Kconfig";
+
 /// The kernel, from the cache when its inputs are the same: its `Image` and the key of its inputs.
 pub(crate) fn kernel() -> Result<(PathBuf, String), String> {
     let dir = repo().join("crates/doze-containers/assets/kernel");
     let mut inputs = format!("{KERNEL} {KERNEL_SHA256} {BUILDER} {KBUILD}\n").into_bytes();
-    for name in FRAGMENTS.iter().chain(&["config.lock"]) {
+    for name in FRAGMENTS.iter().chain(&[KCONFIG, "config.lock"]) {
         inputs.extend(std::fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}"))?);
     }
     let key = sha256(&inputs)?;
@@ -49,6 +53,7 @@ mkdir -p /build && cd /build
 curl -fsSL --http1.1 --retry 8 --retry-all-errors -o linux.tar.xz https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-{KERNEL}.tar.xz
 echo "{KERNEL_SHA256}  linux.tar.xz" | sha256sum -c -
 tar xJf linux.tar.xz && cd linux-{KERNEL}
+cat /cfg/{KCONFIG} >> arch/arm64/Kconfig
 cat {fragments} > /tmp/all.config
 make -s ARCH=arm64 allnoconfig KCONFIG_ALLCONFIG=/tmp/all.config
 for l in $(grep -E "^CONFIG_[A-Z0-9_]+=y" /tmp/all.config); do grep -qx "$l" .config || {{ echo "NOT APPLIED: $l"; exit 1; }}; done

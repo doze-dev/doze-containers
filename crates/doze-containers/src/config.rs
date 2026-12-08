@@ -11,9 +11,13 @@ pub struct Config {
     pub run: PathBuf,
     /// The VMM helper, the kernel, the agent's initramfs and the empty data disk to clone.
     pub assets: PathBuf,
-    /// The guest's memory in MiB.
+    /// The VM's memory ceiling in MiB: the most all containers together may use (decision 0020). The daemon sets it
+    /// from the Mac's memory ([`crate::vmsize::ceiling_mb`]) unless told.
     pub memory_mb: u32,
-    /// The guest's CPUs.
+    /// What of it the VM's kernel starts with, in MiB; the agent adds the rest as containers need it. All of it when
+    /// this is not under `memory_mb`.
+    pub boot_memory_mb: u32,
+    /// The guest's CPUs: the daemon gives it every core of the Mac unless told.
     pub cpus: u32,
     /// How long an idle VM stays up, in milliseconds (PLAN 4.2: 30 minutes).
     pub warm_ms: u64,
@@ -80,6 +84,7 @@ impl Config {
             run: run.to_owned(),
             assets: assets.to_owned(),
             memory_mb: 2048,
+            boot_memory_mb: crate::vmsize::BOOT_MB,
             cpus: 4,
             warm_ms: 30 * 60 * 1000,
             idle_exit_ms: Some(30_000),
