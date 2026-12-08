@@ -100,6 +100,24 @@ fn nothing_published_or_names_off_is_no_name() {
 }
 
 #[test]
+fn a_stacks_container_is_named_by_its_stack_not_here() {
+    let home = home("stack");
+    let registry = Registry::open(&home, OWNER);
+    let mut names = Names::with(Some(registry.clone()));
+    let web = [port(ANY4, 18083, 7700, Protocol::Tcp)];
+    let labels = BTreeMap::from([(STACK_LABEL.to_owned(), "market".to_owned())]);
+    assert!(names.claim("a", "market-search", &labels, &web).is_none());
+    assert!(registry.lookup("market-search.containers.doze").is_none());
+    // The same container without the label is named as any other.
+    assert_eq!(
+        names
+            .claim("a", "market-search", &BTreeMap::new(), &web)
+            .unwrap(),
+        "market-search.containers.doze"
+    );
+}
+
+#[test]
 fn a_name_another_program_holds_is_not_taken() {
     let home = home("held");
     // Another doze program's claim: the same registry under another owner, in a child process that stays alive.
