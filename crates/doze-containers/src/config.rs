@@ -19,6 +19,9 @@ pub struct Config {
     pub boot_memory_mb: u32,
     /// The guest's CPUs: the daemon gives it every core of the Mac unless told.
     pub cpus: u32,
+    /// What of them the VM's kernel brings up; the agent puts the rest online while containers wait for a CPU and
+    /// takes them offline when nothing runs (decision 0020). All of them when this is not under `cpus`.
+    pub boot_cpus: u32,
     /// The most the VM's data disk may grow to, in bytes (`--disk-max-gib`); `None`, as far as the Mac's free space
     /// allows (decision 0021). A disk already larger is not made smaller.
     pub disk_max_bytes: Option<u64>,
@@ -89,6 +92,7 @@ impl Config {
             memory_mb: 2048,
             boot_memory_mb: crate::vmsize::BOOT_MB,
             cpus: 4,
+            boot_cpus: crate::vmsize::BOOT_CPUS,
             disk_max_bytes: None,
             warm_ms: 30 * 60 * 1000,
             idle_exit_ms: Some(30_000),

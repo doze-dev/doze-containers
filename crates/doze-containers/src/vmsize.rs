@@ -7,6 +7,10 @@
 /// VM's footprint stays what it was then (93 MiB measured, 8 Dec).
 pub const BOOT_MB: u32 = 2048;
 
+/// The CPUs the VM's kernel brings up: what the VM had before every core came on demand (an online vCPU that idles
+/// still wakes for the kernel's per-CPU work; one that is offline does not run).
+pub const BOOT_CPUS: u32 = 4;
+
 /// What macOS and the person's own programs keep at the least, in MiB, whatever the Mac's size.
 const MAC_KEEPS_MB: u64 = 4096;
 

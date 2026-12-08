@@ -299,6 +299,8 @@ pub(crate) fn pid1() -> ExitCode {
     crate::linux::pressure::start(&channel);
     // Memory the kernel was not started with, added as containers need it (decision 0020).
     crate::linux::memwatch::start();
+    // The CPUs the kernel did not bring up, put online while containers wait for one (decision 0020).
+    crate::linux::cpuwatch::start();
     let layout = Layout {
         state: "/run/doze".into(),
         cgroups: "/sys/fs/cgroup/doze".into(),

@@ -32,7 +32,8 @@ fn watch(level: &'static str, channel: Arc<Channel>) {
             // No pressure-stall accounting in this kernel: there will be no pressure events.
             return;
         };
-        let trigger = format!("{level} {STALL_US} {WINDOW_US}");
+        // With its NUL: the kernel puts one over the last byte it is given, which cut the window to 100 ms before.
+        let trigger = format!("{level} {STALL_US} {WINDOW_US}\0");
         if let Err(e) = file.write_all(trigger.as_bytes()) {
             crate::linux::log(&format!("no {level} memory pressure events: {e}"));
             return;

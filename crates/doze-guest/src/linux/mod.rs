@@ -17,6 +17,7 @@ mod channel;
 mod child;
 mod conn;
 mod copytree;
+mod cpuwatch;
 mod creds;
 mod datadisk;
 mod diskwatch;

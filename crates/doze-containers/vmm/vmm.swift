@@ -1,7 +1,7 @@
 // doze-vmm: the process that owns one Virtualization.framework VM for the Doze Containers engine.
 //
 //   doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--boot-memory MB]
-//            [--cpus N] [--no-net]
+//            [--cpus N] [--boot-cpus N] [--no-net]
 //
 // One process per VM. The engine daemon starts it and may then exit: this process and the VM stay, and the next
 // daemon finds them by the sockets in DIR.
@@ -31,7 +31,8 @@
 //   DIR/console.log         the kernel's messages and the agent's log
 //
 // --memory is the VM's ceiling; with --boot-memory under it the kernel is started with that much (`mem=`) and the
-// agent adds the rest as containers need it (decision 0020). --cpus is clamped to what the framework allows.
+// agent adds the rest as containers need it (decision 0020). --cpus is clamped to what the framework allows; with
+// --boot-cpus under it the kernel brings up that many (`maxcpus=`) and the agent the rest while containers wait for one.
 //
 // The VM: our kernel and the agent as its initramfs; DISK read-write with the serial `doze-data`; the directory
 // --layers as a read-only virtio-fs share with the tag `doze-layers` (spikes/e0-containers/engine/LAYERS.md);
@@ -74,7 +75,7 @@ do {
 }
 guard let run = options["--run"], let kernel = options["--kernel"], let initrd = options["--initrd"],
       let data = options["--data"], let layers = options["--layers"] else {
-    FileHandle.standardError.write("usage: doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--boot-memory MB] [--cpus N] [--no-net] [--uplink ADDRESS/PREFIX,ROUTER]\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--boot-memory MB] [--cpus N] [--boot-cpus N] [--no-net] [--uplink ADDRESS/PREFIX,ROUTER]\n".data(using: .utf8)!)
     exit(64)
 }
 let sockets = ["vmm.sock", "vsock.sock"].map { run + "/" + $0 }
@@ -120,7 +121,9 @@ if !macIsNew, let h = options["--uplink"], h.count <= 40, h.allSatisfy({ "012345
     uplinkHint = " doze.uplink=" + h
 }
 let memLimit = bootMemory.map { " mem=\($0 >> 20)M" } ?? ""
-loader.commandLine = "console=hvc0 rdinit=/init quiet swiotlb=noforce" + uplinkHint + memLimit + cmdlineExtra
+// The CPUs the kernel brings up: all of them unless told fewer.
+let cpuLimit = Int(options["--boot-cpus"] ?? "").flatMap { $0 >= 1 && $0 < cfg.cpuCount ? " maxcpus=\($0)" : nil } ?? ""
+loader.commandLine = "console=hvc0 rdinit=/init quiet swiotlb=noforce" + uplinkHint + memLimit + cpuLimit + cmdlineExtra
 cfg.bootLoader = loader
 let consoleLog = open(run + "/console.log", O_CREAT | O_WRONLY | O_TRUNC, 0o600)
 let console = VZVirtioConsoleDeviceSerialPortConfiguration()

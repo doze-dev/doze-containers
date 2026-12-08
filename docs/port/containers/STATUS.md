@@ -520,9 +520,7 @@ instructions, about 1,700 wakeups in 180 s on main too).
 - **Where the 12 MiB more goes: also the vCPUs.** At 4 CPUs the same build is 93 MiB. In the guest, 18 CPUs against 4:
   per-CPU areas 1,512 against 336 KiB, kernel stacks 3,172 against 1,664 KiB, slab 12.0 against 9.9 MiB, 2.1 MiB more
   reserved at boot; the rest (about 5 MiB) is per-vCPU state on the Mac's side and the per-CPU free-page lists.
-- If those numbers are too much for the brag, the fix is vCPUs on demand: the kernel brings up 4 and the agent onlines
-  the rest on CPU pressure (`/proc/pressure/cpu` trigger) and offlines them when the last container exits; it needs
-  `HOTPLUG_CPU` in the kernel. Not built here.
+- Fixed since by vCPUs on demand (next section).
 
 For comparison, a 24 GiB ceiling with no memory on demand: 563 MiB fresh.
 
@@ -533,6 +531,35 @@ For comparison, a 24 GiB ceiling with no memory on demand: 563 MiB fresh.
   those pages (under its own memory pressure) and the 30 s balloon look returns them, or until the VM sleeps.
   Virtualization.framework frees no page the guest touched that macOS has not compressed (memory/REPORT.md).
 - Not checked: the Mac at memory pressure with this kernel; a ceiling past 27 GiB; an Intel Mac.
+
+## Resources on demand: vCPUs (8 Dec)
+
+Decision 0020, "CPUs on demand". The kernel brings up 4 of the VM's vCPUs (`--boot-cpus`, the helper's `maxcpus=`,
+`HOTPLUG_CPU`); the agent puts every other one online when the containers' tasks wait for a CPU (a trigger on their
+cgroup's `cpu.pressure`, 150 ms in a second) and takes them offline when the containers' cgroup empties
+(`cgroup.events`). Both are change notices: nothing samples.
+
+Same method as above (`proc_pid_rusage`, 180 s idle after one container; median of 5, of 3 after a load; range after):
+
+| VM process, 180 s idle | main (2 GiB, 4 CPUs) | on demand (4 of 18 online) | on demand, after a load put 18 online and took 14 off |
+|---|---|---|---|
+| instructions retired | 80.2 M (66.7-85.6) | 75.8 M (67.5-88.8) | 69.7 M (66.5-70.4) |
+| interrupt wakeups | 1,669 (1,382-1,854) | 1,591 (1,352-1,865) | 1,431 (1,379-1,444) |
+| footprint | 92-93 MiB | 98-100 MiB | 158-180 MiB (what the load touched; the heavy sleep is at fresh + 128 MiB) |
+
+- **Idle is back at main's level**, and a vCPU taken offline costs nothing afterwards: Virtualization.framework's
+  thread for it is parked (the after-load column is the quietest).
+- **6 MiB more than main at idle**: the kernel sizes its per-CPU areas by the CPUs that may come (18), online or not,
+  and the framework keeps its per-vCPU state.
+- **A CPU-heavy container gets every core**: 18 busy shell loops (`while [ $n -lt 1500000 ]`) took 8.2-8.6 s on main
+  (4 CPUs), 4.4-5.0 s with 18 always online, and 5.0-5.7 s on demand (the trigger and 14 CPUs coming up cost about half
+  a second); all 14 went offline when it ended.
+- **The trigger is the containers' cgroup's, not the system's**: with `/proc/pressure/cpu` an idle VM retired 193 M
+  instructions in 180 s, because a trigger makes the kernel's `psimon` look ten times a window while its group has
+  any stall, and the system always has some.
+- **Found on the way**: the kernel puts a NUL over the last byte of a pressure trigger it is written, so the agent's
+  memory-pressure trigger (`some 10000 1000000`) had been 10 ms in 100 ms; both triggers are now written with their NUL.
+- Not handled: a container pinned (`--cpuset-cpus`) to a CPU that is offline when it starts is refused by the kernel.
 
 ## Resources on demand: the data disk (8 Dec)
 
