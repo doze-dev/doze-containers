@@ -34,6 +34,8 @@ mod rm_volumes;
 mod secrets;
 mod state;
 mod stream;
+mod told;
+mod told_wire;
 mod vm;
 mod waking;
 mod warm;

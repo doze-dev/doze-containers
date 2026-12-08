@@ -99,6 +99,10 @@ pub(crate) struct Runtime {
     pub waking: Option<String>,
     /// Its memory in bytes as the agent last said it in a `stats` the engine asked for, and when: of this run.
     pub memory: Option<(u64, Instant)>,
+    /// When a change of its use (a connection, the idle clock) was last told ([`Engine::tell_use`]).
+    pub use_told: Option<Instant>,
+    /// A change of its use waits to be told once [`super::sleep::USE_TOLD`] is up.
+    pub use_pending: bool,
 }
 
 /// An exec: made, perhaps started, perhaps ended.
@@ -146,6 +150,8 @@ pub(crate) struct Inner<F: Fs> {
     pub asked: HashMap<String, Instant>,
     /// Why the next wake happens, said by whoever is about to ask for the VM.
     pub wake_cause: Option<String>,
+    /// The control client that said it ([`crate::asker`]), if one did.
+    pub wake_client: Option<String>,
     /// The daemon's own resident memory, as last measured.
     pub own: super::own::Own,
     /// The VM's last wake by this daemon, on the engine's clock: what a container's wake that waited for it
@@ -198,6 +204,8 @@ pub(crate) struct Inner<F: Fs> {
     pub listeners: HashMap<String, Vec<listen::Bound>>,
     /// When the VM last became awake or asleep, as this daemon saw it (milliseconds since the epoch).
     pub vm_since_ms: Option<u64>,
+    /// Why the VM last went to sleep before its warm window ran out; cleared when it wakes.
+    pub slept_because: Option<String>,
     /// `engine.stop` with `exit` was done: the daemon exits now ([`Engine::exit_asked`]).
     pub exit_asked: bool,
     /// How many containers ran when the engine's state was last told (an `Engine` event); `None`: never told.
@@ -248,6 +256,7 @@ impl<F: Fs> Inner<F> {
             volume_sizes: HashMap::new(),
             asked: HashMap::new(),
             wake_cause: None,
+            wake_client: None,
             own: super::own::Own::default(),
             vm_woke: None,
             calibration,
@@ -272,6 +281,7 @@ impl<F: Fs> Inner<F> {
             needs: Vec::new(),
             listeners: HashMap::new(),
             vm_since_ms: None,
+            slept_because: None,
             exit_asked: false,
             told_running: None,
             start_stages: Vec::new(),

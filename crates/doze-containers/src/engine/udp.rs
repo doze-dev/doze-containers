@@ -172,6 +172,7 @@ impl<F: Fs> Engine<F> {
         let last = Arc::new(Mutex::new(Instant::now()));
         let (engine, owner, seen) = (Arc::clone(self), id.to_owned(), Arc::clone(&last));
         self.carrying_udp(id, 1);
+        self.tell_use(id);
         let spawned = std::thread::Builder::new()
             .name("udp".into())
             .stack_size(128 * 1024)

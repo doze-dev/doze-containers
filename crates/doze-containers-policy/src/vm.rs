@@ -216,6 +216,12 @@ impl Vm {
         self.settle(now)
     }
 
+    /// The warm window as set (before memory pressure or the person at the keyboard change what is in force).
+    #[must_use]
+    pub fn warm(&self) -> WarmWindow {
+        self.warm
+    }
+
     /// How long an idle VM stays up as things stand, or `None` for ever.
     #[must_use]
     pub fn window(&self) -> Option<Millis> {

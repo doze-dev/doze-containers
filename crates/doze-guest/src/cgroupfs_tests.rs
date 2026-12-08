@@ -171,7 +171,9 @@ fn stats_oom_and_pids_read_back() {
             container: "c".into(),
             memory_bytes: 0,
             cpu_usec: 0,
-            pids: 0
+            pids: 0,
+            rx_bytes: None,
+            tx_bytes: None,
         }
     );
     fs::write(dir.join("memory.current"), "4096\n").unwrap();
@@ -183,7 +185,9 @@ fn stats_oom_and_pids_read_back() {
             container: "c".into(),
             memory_bytes: 4096,
             cpu_usec: 77,
-            pids: 2
+            pids: 2,
+            rx_bytes: None,
+            tx_bytes: None,
         }
     );
     assert!(stats(&dir.join("nope"), "c").is_err());

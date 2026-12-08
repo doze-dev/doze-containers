@@ -16,8 +16,10 @@ use crate::util::{now_ms, now_nanos};
 mod control;
 mod hold;
 mod sleep;
+mod warm;
 
 pub(crate) use hold::VmHold;
+pub(crate) use warm::initial;
 
 /// The exit code of a container whose VM went away under it, as Docker reports one its daemon lost.
 pub(crate) const LOST: i32 = 255;
@@ -82,6 +84,7 @@ impl<F: Fs> Engine<F> {
                 // Up, and whether it stays is the tick's to say (set below): with no warm window and nothing
                 // holding it the policy says `Stop` at once, which was dropped here and left it "stopping".
                 inner.vm.came_up(now_ms());
+                inner.slept_because = None;
                 inner.agent = Some(Arc::clone(agent));
                 inner.vm_since_ms = Some(now_ms());
                 self.woke(&mut inner, began);
@@ -97,7 +100,9 @@ impl<F: Fs> Engine<F> {
             Err(why) => {
                 inner.vm.start_failed();
                 inner.problem = Some(why.clone());
-                self.wake_failed(&mut inner, step, why);
+                self.wake_failed(&mut inner, step.clone(), why);
+                // Kept while the engine reads `failed`: the step it failed at is part of what went wrong.
+                inner.step = step;
             }
         }
         self.emit(&mut inner, What::Engine, None);
@@ -138,6 +143,7 @@ impl<F: Fs> Engine<F> {
             .wake_cause
             .take()
             .unwrap_or_else(|| "a request".to_owned());
+        let client = inner.wake_client.take();
         inner.vm_woke = Some(super::rouse::VmWoke {
             began,
             ready,
@@ -152,6 +158,7 @@ impl<F: Fs> Engine<F> {
             took_ms,
             stages,
             at_ms: now_ms(),
+            client,
         };
         inner.calibration.last_wake = Some(wake.clone());
         self.save_calibration(inner);
@@ -167,6 +174,13 @@ impl<F: Fs> Engine<F> {
                 engine.save_calibration(&inner);
             }
         });
+    }
+
+    /// A wake has reached `step` (`agent`, `mounts`): everyone listening is told, so "starting" always has a name.
+    fn at_step(&self, step: &str) {
+        let mut inner = self.lock();
+        inner.step = Some(step.to_owned());
+        self.emit(&mut inner, What::Engine, None);
     }
 
     pub(crate) fn save_calibration(&self, inner: &super::Inner<F>) {
@@ -187,7 +201,7 @@ impl<F: Fs> Engine<F> {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = vec![("begin", self.clock.now())];
         let existed = self.vmm.ensure()?;
         self.stage("helper started, sockets bound");
-        self.lock().step = Some("agent".into());
+        self.at_step("agent");
         let (tx, rx) = channel();
         let agent = self.vmm.connect(tx)?;
         let engine = Arc::clone(self);
@@ -213,7 +227,7 @@ impl<F: Fs> Engine<F> {
         if existed {
             self.vmm.set_deadline(None);
         }
-        self.lock().step = Some("mounts".into());
+        self.at_step("mounts");
         if existed {
             // Before the reconcile, which may end containers and so change names and rules.
             self.net_adopt_networks(&agent);

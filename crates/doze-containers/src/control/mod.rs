@@ -7,6 +7,7 @@
 //! the bytes the ticket stands for.
 
 mod ops;
+mod said;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -100,7 +101,7 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
                 .unwrap_or_else(PoisonError::into_inner)
                 .write_all(&l)
         });
-        byte_stream(engine, what, &out, reader);
+        crate::asker::as_client(&hello.client, || byte_stream(engine, what, &out, reader));
         return;
     }
     let _ = wire::encode(&our_hello()).map(|l| {
@@ -109,7 +110,7 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
             .unwrap_or_else(PoisonError::into_inner)
             .write_all(&l)
     });
-    requests(engine, &out, reader);
+    requests(engine, &out, reader, &hello.client);
 }
 
 /// The `stats` streams open on one connection. While any is, the connection does not keep the daemon (it gives back
@@ -165,7 +166,8 @@ impl<F: Fs> Meters<F> {
     }
 }
 
-fn requests<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, mut reader: impl BufRead) {
+fn requests<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, mut reader: impl BufRead, client: &str) {
+    let client: Arc<str> = Arc::from(if client.is_empty() { "control" } else { client });
     let cancels: Cancels = Arc::default();
     let meters = Meters::new(engine);
     let mut line = String::new();
@@ -196,7 +198,7 @@ fn requests<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, mut reader: impl BufRead)
             }
             continue;
         }
-        dispatch(engine, out, &cancels, &meters, request);
+        dispatch(engine, out, (&cancels, &meters), &client, request);
     }
     // The connection is gone: everything it had in flight is cancelled.
     meters.ended();
@@ -212,12 +214,13 @@ fn requests<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, mut reader: impl BufRead)
 fn dispatch<F: Fs>(
     engine: &Arc<Engine<F>>,
     out: &Out,
-    cancels: &Cancels,
-    meters: &Meters<F>,
+    (cancels, meters): (&Cancels, &Meters<F>),
+    client: &Arc<str>,
     request: Request,
 ) {
+    said::log_op(client, &request.op);
     if ops::is_quick(&request.op) {
-        let body = match ops::quick(engine, request.op) {
+        let body = match crate::asker::as_client(client, || ops::quick(engine, request.op)) {
             Ok(answer) => FrameBody::Ok(answer),
             Err(fault) => FrameBody::Err(fault),
         };
@@ -230,6 +233,7 @@ fn dispatch<F: Fs>(
         .unwrap_or_else(PoisonError::into_inner)
         .insert(request.id, Arc::clone(&cancelled));
     let (engine, out, cancels) = (Arc::clone(engine), out.clone(), Arc::clone(cancels));
+    let client = Arc::clone(client);
     if let Op::Stats { interval_ms } = request.op {
         meters.opened();
         let closing = meters.clone();
@@ -254,7 +258,9 @@ fn dispatch<F: Fs>(
         .stack_size(512 * 1024)
         .spawn(move || {
             engine.busy();
-            ops::slow(&engine, &out, request.id, request.op, &cancelled);
+            crate::asker::as_client(&client, || {
+                ops::slow(&engine, &out, request.id, request.op, &cancelled);
+            });
             engine.idle();
             cancels
                 .lock()
@@ -281,11 +287,13 @@ pub(crate) fn event_of<F: Fs>(engine: &Engine<F>, happening: &Happening) -> Opti
             took_ms,
             stages,
             container,
+            client,
         } => EventKind::Wake {
             cause: cause.clone(),
             took_ms: *took_ms,
             stages: stages.clone(),
             container: container.clone(),
+            client: client.clone(),
         },
         // A notice that ended is sent with the sentence it takes back. A line logged before that sentence was
         // kept (by an engine before this one) has none, and is not sent: as then.

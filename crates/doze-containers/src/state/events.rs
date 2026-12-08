@@ -53,6 +53,9 @@ pub enum What {
         /// The container that was woken from sleep; none for a wake of the VM.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         container: Option<String>,
+        /// The control client that asked, if one did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
     },
     /// Something needs the person, or no longer does.
     NeedsYou {

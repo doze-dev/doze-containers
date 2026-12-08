@@ -9,4 +9,4 @@
 # root only and this job does not; its idle memory (7.9 MB with the VM asleep, PLAN §4.2's line is 20 MB) is weighed on
 # macOS by doze's packaging/darwin/engine-smoke.sh (doze-dev/doze), on the bundled engine. The macOS programs, kernel and initramfs have their lines
 # in xtask/containers-asset-limits.txt.
-doze-containers 7755800 80 0
+doze-containers 8171300 80 0

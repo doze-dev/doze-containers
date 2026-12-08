@@ -237,6 +237,8 @@ pub fn stats(dir: &Path, container: &str) -> Result<ContainerStats, Fault> {
         pids: number("pids.current")
             .and_then(|n| u32::try_from(n).ok())
             .unwrap_or(0),
+        rx_bytes: None,
+        tx_bytes: None,
     })
 }
 

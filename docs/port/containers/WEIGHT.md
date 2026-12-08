@@ -39,3 +39,14 @@ first name, because the Mac's DNS proxy behind the VM's NAT answers nothing for 
 helper is the one place on the Mac that lives as long as the VM and can call the system's resolver (the daemon may
 exit while containers run, and the engine's Rust forbids the `unsafe` a C call needs). New line: the measured size
 plus 5%, plus 10,000 B.
+
+### 2026-12-08: `doze-containers` on x86_64 Linux 7,755,800 → 8,171,300 B
+
+Measured 7,782,192 B by CI's `weight-containers` with track E1c's first part (doze-containers#49), 26,392 B over;
+78 packages against a line of 80, unchanged. Main measured 7,721,320 B just before (the BuildKit relay, Rosetta
+builds, the Mac answering the VM's DNS, Testcontainers and UDP parity had taken it to within 34 KB of the line), so
+this part adds 60,872 B (+0.8%): the move to sdk-v0.6.0 (the protocol's new fields and op, with their serde code), the
+fields the engine now tells (who stopped a container, its idle clock and connections, why the VM slept, the step a
+failed wake reached), the warm window kept as a setting, the client named on each wake, each control op written to
+the log, and the throttled events for a change of use. What clients could show only as a state word is now told;
+no package is added. New line: the measured size plus 5%.

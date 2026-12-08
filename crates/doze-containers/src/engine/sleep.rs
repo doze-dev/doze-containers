@@ -14,6 +14,10 @@ use super::{Engine, host};
 use crate::state::{ContainerRecord, Phase};
 use crate::util::now_ms;
 
+/// At most one event per container this often for a change of its use alone (its connections, its idle clock):
+/// a web server taking requests one after another must not fill the event log. The last change waits and is told.
+pub(crate) const USE_TOLD: Duration = Duration::from_secs(5);
+
 impl<F: Fs> Engine<F> {
     /// A container started: if it has a sleep rule, its idle clock starts. One with the default rule never
     /// sleeps (an ad-hoc container is never taken away from under its user).
@@ -176,6 +180,36 @@ impl<F: Fs> Engine<F> {
         Ok(())
     }
 
+    /// A container's use changed (a connection came or went, its idle clock started again): everyone listening is
+    /// told with a `container` event, at most once per [`USE_TOLD`]; a change within that is told when it is up.
+    pub(crate) fn tell_use(self: &Arc<Self>, id: &str) {
+        let mut inner = self.lock();
+        let Some(runtime) = inner.runtime.get_mut(id) else {
+            return;
+        };
+        if let Some(wait) = runtime
+            .use_told
+            .and_then(|at| USE_TOLD.checked_sub(at.elapsed()))
+        {
+            if !std::mem::replace(&mut runtime.use_pending, true) {
+                let (engine, id) = (Arc::clone(self), id.to_owned());
+                self.timers.after(wait, move || {
+                    if let Some(r) = engine.lock().runtime.get_mut(&id) {
+                        (r.use_pending, r.use_told) = (false, None);
+                    }
+                    engine.tell_use(&id);
+                });
+            }
+            return;
+        }
+        runtime.use_told = Some(std::time::Instant::now());
+        self.emit(
+            &mut inner,
+            crate::state::What::Container { id: id.to_owned() },
+            None,
+        );
+    }
+
     /// A use of a running container has ended: its idle clock starts from now.
     pub(crate) fn touch_service(self: &Arc<Self>, id: &str) {
         if let Some(service) = self
@@ -186,6 +220,7 @@ impl<F: Fs> Engine<F> {
         {
             let _ = service.activity(now_ms());
         }
+        self.tell_use(id);
         self.schedule_service(id);
     }
 
@@ -207,8 +242,10 @@ impl<F: Fs> Engine<F> {
     pub(crate) fn stop_sleeper(
         &self,
         mut record: ContainerRecord,
+        by: Option<String>,
     ) -> Result<ContainerRecord, Fault> {
         self.close_ports(&record.id);
+        record.stopped_by = by;
         record.asleep = false;
         record.slept_ms = None;
         record.phase = Phase::Exited;

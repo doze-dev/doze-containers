@@ -279,6 +279,8 @@ impl Agent for FakeAgent {
                             memory_bytes: 7 << 20,
                             cpu_usec: asked * 1000,
                             pids: 1,
+                            rx_bytes: None,
+                            tx_bytes: None,
                         })
                         .collect(),
                 ))

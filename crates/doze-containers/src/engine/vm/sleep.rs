@@ -71,7 +71,7 @@ impl<F: Fs> Engine<F> {
         // wake is under way) does not wait for a boot.
         let due = self.lock().vm.deadline().is_some_and(|at| now_ms() >= at);
         if due {
-            let _ = self.settle_vm(|vm| vm.tick(now_ms()));
+            let _ = self.settle_vm(None, |vm| vm.tick(now_ms()));
         }
     }
 
@@ -85,10 +85,14 @@ impl<F: Fs> Engine<F> {
     /// the agent taken away later, and a start that ran across the warm window's end had its agent closed under
     /// it ("unexpected EOF: the guest powered off").
     ///
+    /// `why` is said as `slept_because` while it sleeps, when it stops before its window ran out (`None`: on
+    /// schedule).
+    ///
     /// # Errors
     /// A VM that would not stop.
     pub(crate) fn settle_vm(
         self: &Arc<Self>,
+        why: Option<String>,
         ask: impl FnOnce(&mut Vm) -> Option<VmAction>,
     ) -> Result<bool, Fault> {
         let _one = self
@@ -102,7 +106,7 @@ impl<F: Fs> Engine<F> {
             }
             inner.agent.take()
         };
-        self.stop_vm_locked(agent).map(|()| true)
+        self.stop_vm_locked(agent, why).map(|()| true)
     }
 
     /// Stops the VM now if nothing holds it, whatever is left of its warm window (`engine.stop`, a heavy idle
@@ -110,9 +114,9 @@ impl<F: Fs> Engine<F> {
     ///
     /// # Errors
     /// A VM that would not stop.
-    pub(crate) fn stop_idle_vm(self: &Arc<Self>) -> Result<bool, Fault> {
-        let warm = WarmWindow::For(self.config.warm_ms);
-        self.settle_vm(|vm| {
+    pub(crate) fn stop_idle_vm(self: &Arc<Self>, why: String) -> Result<bool, Fault> {
+        self.settle_vm(Some(why), |vm| {
+            let warm = vm.warm();
             let action = vm.set_warm(WarmWindow::Off, now_ms());
             let _ = vm.set_warm(warm, now_ms());
             action
@@ -122,20 +126,25 @@ impl<F: Fs> Engine<F> {
     /// Stops the VM whatever the policy says: for one whose agent this engine does not have (a VM that could not
     /// be taken over), and for a Linux host's agent when the daemon exits. A VM in use is stopped by
     /// [`Engine::settle_vm`] only.
-    pub(crate) fn stop_vm(self: &Arc<Self>) -> Result<(), Fault> {
+    pub(crate) fn stop_vm(self: &Arc<Self>, why: String) -> Result<(), Fault> {
         let _one = self
             .waking
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let agent = self.lock().agent.take();
-        self.stop_vm_locked(agent)
+        self.stop_vm_locked(agent, Some(why))
     }
 
     /// Carries out a `Stop`, with the wake's lock held and the agent already taken from the engine: the agent's
     /// connection is closed, the helper asks the agent to shut down and stops the VM, and the policy is told.
-    fn stop_vm_locked(self: &Arc<Self>, agent: Option<Arc<dyn Agent>>) -> Result<(), Fault> {
+    fn stop_vm_locked(
+        self: &Arc<Self>,
+        agent: Option<Arc<dyn Agent>>,
+        why: Option<String>,
+    ) -> Result<(), Fault> {
         {
             let mut inner = self.lock();
+            inner.slept_because = why;
             inner.held.clear();
             inner.clock_set = None;
             self.net_reset(&mut inner);
@@ -162,7 +171,7 @@ impl<F: Fs> Engine<F> {
     /// Lets go of a hold on the VM that ended without a process to carry it on (a start that failed), and stops
     /// the VM if its window is over with that.
     pub(crate) fn release_vm(self: &Arc<Self>) {
-        let _ = self.settle_vm(|vm| vm.release(now_ms()));
+        let _ = self.settle_vm(None, |vm| vm.release(now_ms()));
         self.schedule_vm_tick();
     }
 
@@ -189,7 +198,7 @@ impl<F: Fs> Engine<F> {
         // and the next daemon takes it over.
         if self.config.hosted {
             // Asked again under the wake's lock: a start that began since holds it.
-            let _ = self.settle_vm(|vm| (vm.holds() == 0).then_some(VmAction::Stop));
+            let _ = self.settle_vm(None, |vm| (vm.holds() == 0).then_some(VmAction::Stop));
             return;
         }
         let at = deadline.or_else(|| window.map(|w| now_ms().saturating_add(w)));

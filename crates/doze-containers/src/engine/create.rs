@@ -190,6 +190,7 @@ impl<F: Fs> Engine<F> {
             last_memory_bytes: None,
             wakes: 0,
             last_wake: None,
+            stopped_by: Default::default(),
         };
         // An acknowledged create survives a power cut, except a `--rm` one's (gone once it ran; its flush was 8 ms
         // of every `docker run --rm`).

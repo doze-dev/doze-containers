@@ -245,6 +245,7 @@ fn more(client: &mut Client, name: &str, f: &Flags) -> Result<u8, String> {
                 container: first(f)?,
                 follow: f.follow,
                 tail: f.tail,
+                timestamps: false,
             };
             match client.call(op).map_err(|f| said(&f))? {
                 Answer::Stream(ticket) => {

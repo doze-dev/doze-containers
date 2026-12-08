@@ -89,13 +89,18 @@ fn a_containers_memory_is_its_last_sample_while_it_runs_or_dozes_and_absent_othe
     let (_, world, engine) = up();
     let id = on(&engine, "pg", NetworkMode::Bridge, "", Sleep::After(3600));
     let asked = || world.state.lock().unwrap().stats_asked;
-    assert_eq!(view(&engine, &id).memory_bytes, None, "not sampled yet");
-    assert_eq!(asked(), 0, "and the list asks the agent nothing");
+    // A second after its start the engine takes one sample of its own, so the list need not wait for a meter.
+    eventually("the first sample after the start", || {
+        view(&engine, &id).memory_bytes == Some(7 << 20)
+    });
+    assert_eq!(asked(), 1, "one sample, the start's");
+    view(&engine, &id);
+    assert_eq!(asked(), 1, "and the list asks the agent nothing");
 
     // A sample the engine takes for something else (here what a `stats` stream asks) is what the list shows.
     engine.stats_all().unwrap();
     assert_eq!(view(&engine, &id).memory_bytes, Some(7 << 20));
-    assert_eq!(asked(), 1);
+    assert_eq!(asked(), 2);
 
     // Frozen, it still holds it.
     let agent = engine.lock().agent.clone().unwrap();
@@ -109,13 +114,15 @@ fn a_containers_memory_is_its_last_sample_while_it_runs_or_dozes_and_absent_othe
     engine.lock().runtime.get_mut(&id).unwrap().memory = Some((7 << 20, old));
     assert_eq!(view(&engine, &id).memory_bytes, None);
 
-    // Exited, it holds nothing; started again, the last run's sample is not this one's.
+    // Exited, it holds nothing; started again, the last run's sample is not this one's until its own first.
     engine.stats_all().unwrap();
     engine.stop(&id, Some(1)).unwrap();
     assert_eq!(view(&engine, &id).memory_bytes, None);
     engine.start(&id).unwrap();
     assert_eq!(view(&engine, &id).memory_bytes, None);
-    assert_eq!(asked(), 2, "two samples were asked, both by the test");
+    eventually("the new run's first sample", || {
+        view(&engine, &id).memory_bytes == Some(7 << 20)
+    });
 }
 
 #[test]

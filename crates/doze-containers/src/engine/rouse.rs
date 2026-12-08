@@ -243,6 +243,7 @@ impl<F: Fs> Engine<F> {
             took_ms,
             stages: whole.stages,
             at_ms: now_ms(),
+            client: crate::asker::client(),
         };
         if whole.from_asleep && matches!(by, Trigger::Connection { .. }) {
             // What a first connection waits with everything asleep, on this machine (`connect_wakes_in_ms`).

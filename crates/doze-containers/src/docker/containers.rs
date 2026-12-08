@@ -176,16 +176,26 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
                 engine.start(&id).map_err(api_error)?;
             }
         }
-        Route::ContainerStop { id, params } => {
-            drop(engine.stop(&id, secs(params.timeout)).map_err(api_error)?)
-        }
+        Route::ContainerStop { id, params } => drop(
+            engine
+                .stop_by(
+                    &id,
+                    secs(params.timeout),
+                    Some(docker_verb(&x.head, "stop")),
+                )
+                .map_err(api_error)?,
+        ),
         Route::ContainerRestart { id, params } => drop(
             engine
                 .restart(&id, secs(params.timeout))
                 .map_err(api_error)?,
         ),
         Route::ContainerKill { id, signal } => engine
-            .kill(&id, signal.as_deref().unwrap_or("SIGKILL"))
+            .kill_by(
+                &id,
+                signal.as_deref().unwrap_or("SIGKILL"),
+                Some(docker_verb(&x.head, "kill")),
+            )
             .map_err(api_error)?,
         Route::ContainerRemove { id, params } => {
             let record = engine.inspect(&id).map_err(api_error)?;
@@ -253,4 +263,13 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
         }
         other => moved(x, other),
     }
+}
+
+/// Who stopped a container through the Docker API, as `stopped_by` says it: `compose stop` when Compose sent the
+/// call (its user agent names it), `docker stop` otherwise.
+fn docker_verb(head: &crate::docker::http::Head, verb: &str) -> String {
+    let compose = head
+        .header("user-agent")
+        .is_some_and(|ua| ua.to_ascii_lowercase().contains("compose"));
+    format!("{} {verb}", if compose { "compose" } else { "docker" })
 }
