@@ -219,7 +219,7 @@ run (`gh workflow run release -f dry_run=true` with the secrets set) before W5 m
 | Job | Where | What |
 |---|---|---|
 | `containers-kernel` | ubuntu-24.04-arm | the kernel (cached by its inputs' key) and the agent; `.config` against `config.lock`; the asset size lines; uploads the kernel for `macos-app`. Planned whenever `macos-app` is, and when the agent, the engine or `xtask containers-assets` changed (`tools/ci-plan`). In `all-green` |
-| `containers-guest-root` | ubuntu-24.04-arm | doze-guest's ring (b) `#[ignore]` tests as root in a privileged container (`spikes/e0-containers/guest-boot/test-linux.sh`). `continue-on-error`, not in `all-green` until it has been green on GitHub's kernel |
+| `containers-guest-root` | ubuntu-24.04-arm | doze-guest's ring (b) `#[ignore]` tests as root in a privileged container (`spikes/e0-containers/guest-boot/test-linux.sh`). Gating, in `all-green` since 2026-12-08 |
 | `macos-app` | macos-latest | after the screens: the whole set signed as the app is, `app-bundle --containers`, `codesign --verify --deep --strict`, the helper's entitlement, `packaging/darwin/engine-smoke.sh` (the daemon started from the bundle: ping, version, its idle memory, idle exit; no VM) |
 | `weight-containers` | ubuntu-24.04 | the `doze-containers` line (`doze-containersd`), planned when the daemon's build changed. In `all-green` |
 | `check` | ubuntu-24.04 | also `tools/check-containers-trees.ts`: fails if doze, the app, the stack daemon or doze-aws links an engine crate |
