@@ -105,3 +105,14 @@ runs each:
 | CPU while idle | 10-20 ms in 60 s | 0-10 ms in 60 s | at most 3.4 ms per 10 s | 10 ms per 10 s |
 
 `ps` counts CPU in 10 ms steps, hence 60 s windows. Every line holds.
+
+### 2026-12-08: `doze-vmm` 246,200 → 292,700 B
+
+Measured 269,200 B by CI's `macos-assets` with containers reaching the Mac's loopback (decision 0022), against
+244,480 B for main on the same runner: +24,720 B, 23,000 B over the line. On this Mac (Swift 6.4.2) the same two
+builds are 227,104 and 234,960 B, and `__text` grows 85,524 → 92,816 B (+7,292 B); the rest is 16 KiB pages. What
+grew: a second vsock listener, the loopback dial (127.0.0.1, then `::1`), the frames both ways and their two small
+parsers (`hostloop.swift`, `hostlooprequest.swift`). It lets a container reach a server on the Mac's 127.0.0.1, as
+under Docker Desktop and OrbStack, and it has to live in the helper, the one process on the Mac that lives exactly as
+long as the VM. CI's Xcode builds the helper about 17 KB larger than this Mac's, so the line is now set from CI's
+measure. New line: 269,200 B plus 5%, plus 10,000 B.

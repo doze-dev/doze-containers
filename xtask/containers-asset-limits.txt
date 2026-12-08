@@ -6,5 +6,5 @@
 # name             max_bytes    measured
 Image              10109039   # 9,627,656
 initramfs.cpio     1568180    # 1,493,504
-doze-vmm           246200     # 224,944 (2026-12-07: the VM's DNS answered by the Mac; see WEIGHT.md)
+doze-vmm           292700     # 269,200 by CI (2026-12-08: containers reach the Mac's loopback; see WEIGHT.md)
 doze-containersd   6243300    # 5,936,496 (2026-12-08: .doze names for containers; see WEIGHT.md)

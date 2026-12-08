@@ -76,9 +76,9 @@ Servers bound to 127.0.0.1 include:
   - In the helper: one more listener on the VM's socket device.
   - Measured over 180 s: STATUS.md, "The Mac's loopback from a container".
 - **Weight:**
-  - `doze-vmm` 226,720 → 234,640 B, under its line of 246,200 B.
+  - `doze-vmm`: 244,480 → 269,200 B by CI (227,104 → 234,960 B on this Mac; `__text` +7,292 B). Its line moves
+    246,200 → 292,700 B (`WEIGHT.md`).
   - `initramfs.cpio` 1,552,384 B, under its line of 1,568,180 B.
-  - No line moves.
 
 ## Evidence
 
