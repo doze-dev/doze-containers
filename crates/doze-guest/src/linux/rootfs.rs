@@ -356,9 +356,15 @@ pub(crate) fn take_down(layout: &Layout, id: &str) -> Result<(), Fault> {
         }
     }
     remove_dir(&layers)?;
+    // The generated files (`write_etc`): every file there is the agent's, whichever the plan asked for (a
+    // container that trusts the doze root has two more), so each goes; a directory there still stops the release.
     let etc = base.join("etc");
-    for name in ["hosts", "hostname", "resolv.conf"] {
-        let _ = fs::remove_file(etc.join(name));
+    if let Ok(entries) = fs::read_dir(&etc) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| !kind.is_dir()) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
     }
     remove_dir(&etc)?;
     remove_dir(&base)
