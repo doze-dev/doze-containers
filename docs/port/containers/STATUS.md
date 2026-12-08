@@ -378,10 +378,12 @@ one request at its start, and the agent finds each within a millisecond.
 - **Not checked**: a login to a real account at any registry (Docker Hub, ghcr.io, ECR, GCR, ACR, Harbor); a
   real credential helper (the CLI's `credsStore` road is walked with a fake one; no `osxkeychain` helper was
   called); a real 429; a registry that redirects an upload to another host.
-- **Slow on a network whose IPv6 goes nowhere**: a pull works there (the engine tries a host's address families
-  in turn), but each new connection waits about 10 s on a dead address first (38 s for `alpine:3.20` on such a
-  network, 7 Dec). Racing the families (RFC 8305) is built in doze's own download client; the engine will dial with
-  the same connector once it is in the SDK.
+- **A network whose IPv6 goes nowhere** (8 Dec): the engine opens each registry connection with the SDK's
+  `doze-dial`, which races a host's IPv6 and IPv4 addresses (RFC 8305, 250 ms apart), as doze's own download client
+  does. On this project's Mac, whose IPv6 goes nowhere, three cold pulls each through a throwaway engine took
+  34-60 s before (busybox:1.37 59.6, 45.6, 34.5 s; alpine:3.20 34.8, 34.8, 52.2 s: each new connection waited about
+  10 s on a dead IPv6 address) and 3.4-3.9 s after (busybox 3.9, 3.7, 3.4 s; alpine 3.8, 3.9, 3.9 s). Not covered:
+  BuildKit's own fetches from a registry, which its Go code makes inside the VM, not through the daemon.
 - **Not built**: a login on the control protocol's `image.pull`; `certs.d` and insecure registries (a private
   CA goes in the system's trust store or `SSL_CERT_FILE`; plain HTTP is for `localhost`, `127.0.0.1` and
   `[::1]` only); client certificates; `docker search` (refused in words: it is Docker Hub's index, not a

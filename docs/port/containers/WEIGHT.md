@@ -62,3 +62,14 @@ the naming rules, the label that has a container trust the doze root) with the g
 instantiate, and the SDK's move from sdk-v0.6.0 to sdk-v0.7.0. What it buys: every published container is
 `<name>.containers.doze`, over https through doze's front door, and a lookup starts a sleeping VM. New line: the
 measured size plus 5%, plus 10,000 B.
+
+### 2026-12-08: registry connections through `doze-dial` (no line moves)
+
+The engine's registry transport now opens its connections with the SDK's `doze-dial` (a race of a host's IPv6 and
+IPv4 addresses), in place of ureq's own connector and the engine's resolver that put the families in turn. ureq was
+in the tree already, at the same version (3.5.2, now pinned by `doze-dial`), so the change is one package
+(`doze-dial`) and its connector. Measured on darwin/arm64, release builds signed ad hoc: `doze-containersd`
+5,804,864 → 5,821,296 B (+16,432 B, one 16 KiB page; `__text` +12,736 B), under its line of 5,847,500 B; idle,
+the VM asleep, 7,840 KB resident and 5 threads, before and after (nothing dials while idle). A race starts a thread
+for each address it tries; one that lost is left to end on its own, which on a network whose IPv6 goes nowhere
+is at the 20 s connect bound: a pull holds one such sleeping thread for each new connection it opened in the last 20 s.
