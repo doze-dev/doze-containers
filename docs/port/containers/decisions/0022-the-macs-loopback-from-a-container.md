@@ -42,7 +42,8 @@ Servers bound to 127.0.0.1 include:
   - The agent opens vsock port 10244 and sends 3 bytes: version 1, then the port.
   - The helper connects to 127.0.0.1 at that port, or to `::1` when that refuses, and answers one byte: connected,
     refused, or failed.
-  - The guest sends no address, and the helper dials loopback and nothing else.
+  - The guest sends no address, and the helper dials loopback and nothing else. (Since 9 Dec a second request,
+    version 2, names an address in the `.doze` block, and the helper dials that block too: decision 0024.)
   - The helper, not the daemon, does this, as for decision 0017: it lives exactly as long as the VM, and the daemon
     exits when idle while containers run.
 - **After "connected", the bytes go as the dial port's frames.**

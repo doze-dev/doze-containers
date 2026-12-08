@@ -138,7 +138,8 @@ with Doze: only `doze-fs`. `doze-compose` has no dependent yet (it is for E4c).
   reaper and wake ordering (X2) apply unchanged. Two sleep owners must not fight: either the stack daemon decides
   (container `sleep=Never` in the engine) or the engine does (`Sleep::After`) — owner decision (Q4).
 - X1: a container reaching `module.db` on the host needs an address that works in the VM (the VM's router is the Mac,
-  `host.docker.internal`; on macOS names live on `198.19.x.y` translated by netd) — unproven.
+  `host.docker.internal`; on macOS names live on `198.19.x.y` translated by netd). By name, carried by the helper
+  (decision 0024, 9 Dec): netd answers only the Mac's own connections.
 
 ### 3.3 Control API of the stack daemon (doze-control)
 - "control protocol 2": NDJSON over `doze.admin.sock`, hello `{"hello":{"proto":2,"client":"app"}}`, `Op` enum

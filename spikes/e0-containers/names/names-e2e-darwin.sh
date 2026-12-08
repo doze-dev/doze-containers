@@ -18,8 +18,9 @@
 #      connection through the name answers;
 #   5. a container with `--label dev.doze.ca=true` reaches https://web.containers.doze trusted, and connects to another
 #      container's name and to a stack's (postgres.market.doze:5432) by connection, not only lookup;
-#   6. `docker rm -f web` -> the name is gone;
-#   7. a second run, then `kill -9` of the engine -> the name is no longer served.
+#   6. `docker rm -f web` -> the zone's resolver no longer answers the name, and this Mac's cache lets it go within
+#      the answer's 10 s TTL (`dscacheutil -flushcache` without root does not empty mDNSResponder's cache);
+#   7. a second run, then `kill -9` of the engine -> the same.
 set -uo pipefail
 
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS only"; exit 2; }
@@ -31,11 +32,31 @@ T=$(mktemp -d /tmp/dzc-names.XXXXXX)
 SOCK="$T/run/docker.sock"
 ENGINE_PID=""
 fails=0
+# Fresh names each run: macOS keeps a "no such name" for about 75 s whatever the negative TTL (measured 9 Dec), so
+# a run within a minute or so of the last would find web.containers.doze still unknown.
+WEB=web-$$ WEB2=web2-$$
 
 pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; fails=$((fails + 1)); }
 d() { DOCKER_HOST="unix://$SOCK" docker "$@"; }
 resolves() { dscacheutil -q host -a name "$1" | awk '/^ip_address:/ { print $2; exit }'; }
+# The zone's own resolver, asked directly (where /etc/resolver/doze points), past this Mac's cache.
+ZONE_NS=$(awk '/^nameserver/ { print $2; exit }' /etc/resolver/doze 2>/dev/null)
+ZONE_PORT=$(awk '/^port/ { print $2; exit }' /etc/resolver/doze 2>/dev/null)
+served() { dig +short +time=2 +tries=1 @"${ZONE_NS:-127.0.0.1}" -p "${ZONE_PORT:-53}" "$1" A; }
+# Seconds until this Mac stops resolving $1, at most 30; the zone answers with a TTL of 10 s.
+forgotten() {
+  local t0=$SECONDS
+  while [[ -n "$(resolves "$1")" ]] && (( SECONDS - t0 < 30 )); do sleep 1; done
+  echo $((SECONDS - t0))
+}
+gone() { # check name
+  local ip s
+  ip=$(served "$2")
+  [[ -n "$ip" ]] && { fail "$1 the zone still serves $2 at $ip"; return; }
+  s=$(forgotten "$2")
+  (( s < 30 )) && pass "$1 $2 is gone (the zone at once, this Mac's cache after $s s)" || fail "$1 this Mac still resolves $2 after 30 s"
+}
 helper() { pgrep -f "doze-vmm --run $T/run" || true; }
 
 start_engine() {
@@ -47,7 +68,7 @@ start_engine() {
 
 stop_engine() {
   if [[ -n "$ENGINE_PID" ]] && kill -0 "$ENGINE_PID" 2>/dev/null; then
-    d rm -f web web2 >/dev/null 2>&1
+    d rm -f "$WEB" "$WEB2" >/dev/null 2>&1
     kill "$ENGINE_PID"
     for _ in $(seq 1 100); do kill -0 "$ENGINE_PID" 2>/dev/null || break; sleep 0.1; done
   fi
@@ -61,15 +82,15 @@ echo "==> a throwaway engine in $T, names in $NAMES_HOME"
 start_engine 5
 d version --format '{{.Server.Version}}' | grep -q -- '-doze' || { echo "not our engine at $SOCK"; exit 1; }
 
-d run -d -p "$PORT:80" --label dev.doze.sleep=3 --name web nginx:alpine >/dev/null || exit 1
-ip=$(resolves web.containers.doze)
-[[ "$ip" == 198.19.* ]] && pass "1 web.containers.doze is $ip" || fail "1 web.containers.doze resolves to '${ip:-nothing}'"
+d run -d -p "$PORT:80" --label dev.doze.sleep=3 --name "$WEB" nginx:alpine >/dev/null || exit 1
+ip=$(resolves $WEB.containers.doze)
+[[ "$ip" == 198.19.* ]] && pass "1 $WEB.containers.doze is $ip" || fail "1 $WEB.containers.doze resolves to '${ip:-nothing}'"
 
-code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://web.containers.doze/ 2>"$T/curl-https.err")
-[[ "$code" == 200 ]] && pass "2 https://web.containers.doze 200, trusted" || fail "2 https: $code $(cat "$T/curl-https.err")"
+code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://$WEB.containers.doze/ 2>"$T/curl-https.err")
+[[ "$code" == 200 ]] && pass "2 https://$WEB.containers.doze 200, trusted" || fail "2 https: $code $(cat "$T/curl-https.err")"
 
-code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "http://web.containers.doze:$PORT/")
-[[ "$code" == 200 ]] && pass "3 http://web.containers.doze:$PORT 200" || fail "3 the translated port: $code"
+code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "http://$WEB.containers.doze:$PORT/")
+[[ "$code" == 200 ]] && pass "3 http://$WEB.containers.doze:$PORT 200" || fail "3 the translated port: $code"
 
 echo "    4: waiting for web to sleep and its VM to stop (warm window 5 s)"
 for _ in $(seq 1 90); do [[ -z "$(helper)" ]] && break; sleep 1; done
@@ -77,33 +98,30 @@ if [[ -n "$(helper)" ]]; then
   fail "4 the VM never stopped"
 else
   dscacheutil -flushcache 2>/dev/null
-  resolves web.containers.doze >/dev/null
+  resolves $WEB.containers.doze >/dev/null
   sleep 1
   [[ -n "$(helper)" ]] && pass "4a a lookup of the name started the VM" || fail "4a no VM after the lookup"
-  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 60 "http://web.containers.doze:$PORT/")
+  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 60 "http://$WEB.containers.doze:$PORT/")
   [[ "$code" == 200 ]] && pass "4b a connection through the name woke web" || fail "4b waking through the name: $code"
 fi
 
 out=$(d run --rm --label dev.doze.ca=true alpine:3.20 sh -c \
-  "apk add -q curl >/dev/null 2>&1; curl -sS -o /dev/null -w '%{http_code}' https://web.containers.doze/" 2>&1)
-[[ "$out" == *200 ]] && pass "5a a container trusting the doze root reached https://web.containers.doze" || fail "5a: $out"
-out=$(d run --rm alpine:3.20 sh -c "wget -qO- -T 10 http://web.containers.doze:$PORT/ | head -c 200" 2>&1)
-[[ "$out" == *nginx* ]] && pass "5b a container reached web.containers.doze:$PORT" || fail "5b container to container: $out"
+  "apk add -q curl >/dev/null 2>&1; curl -sS -o /dev/null -w '%{http_code}' https://$WEB.containers.doze/" 2>&1)
+[[ "$out" == *200 ]] && pass "5a a container trusting the doze root reached https://$WEB.containers.doze" || fail "5a: $out"
+out=$(d run --rm alpine:3.20 sh -c "wget -qO- -T 10 http://$WEB.containers.doze:$PORT/ | head -c 200" 2>&1)
+[[ "$out" == *nginx* ]] && pass "5b a container reached $WEB.containers.doze:$PORT" || fail "5b container to container: $out"
 out=$(d run --rm alpine:3.20 sh -c "nc -z -w 5 postgres.market.doze 5432 && echo open" 2>&1)
 [[ "$out" == *open* ]] && pass "5c a container reached postgres.market.doze:5432" || fail "5c container to a stack: $out"
 
-d rm -f web >/dev/null
-dscacheutil -flushcache 2>/dev/null
-ip=$(resolves web.containers.doze)
-[[ -z "$ip" ]] && pass "6 gone after rm" || fail "6 still resolves to $ip after rm"
+d rm -f "$WEB" >/dev/null
+gone 6 $WEB.containers.doze
 
-d run -d -p "$PORT:80" --name web2 nginx:alpine >/dev/null
-[[ -n "$(resolves web2.containers.doze)" ]] || fail "7 web2 never resolved"
+d run -d -p "$PORT:80" --name "$WEB2" nginx:alpine >/dev/null
+for _ in $(seq 1 50); do [[ -n "$(served $WEB2.containers.doze)" ]] && break; sleep 0.1; done
+[[ -n "$(resolves $WEB2.containers.doze)" ]] || fail "7 $WEB2 never resolved"
 kill -9 "$ENGINE_PID"; ENGINE_PID=""
 sleep 1
-dscacheutil -flushcache 2>/dev/null
-ip=$(resolves web2.containers.doze)
-[[ -z "$ip" ]] && pass "7 nothing stale after kill -9" || fail "7 web2.containers.doze still resolves to $ip"
+gone 7 $WEB2.containers.doze
 
 echo "==> $fails failed"
 [[ $fails -eq 0 ]]

@@ -475,6 +475,15 @@ refused, it reaches a server on the Mac's 127.0.0.1 or `::1` instead, as under D
 - **Checked by:** the root tests `linux::net::hostloop_tests` and `spikes/e0-containers/engine/host-loopback.sh` on a
   Mac.
 
+### `.doze` names from a container (decision 0024)
+
+A `.doze` name's address on a Mac (198.19.0.0/17) is translated by doze's network daemon, which answers only
+connections made on the Mac. A container's TCP connection to the block is moved to the same listener as the router's
+(a third rule in the `dns` chain), and the agent sends it to the helper at once with its address (request version
+2: the address, then the port). The helper connects to it from the Mac, and to nothing outside the block. The block
+is `doze_guest::zone` and `hostZoneNet` in the helper, tested equal to doze's (`doze_names::pool::VIRTUAL`). Not
+covered: UDP, `--network host`, BuildKit's `RUN` steps.
+
 ### Published ports on macOS
 
 The daemon listens on the Mac for each binding. Each connection takes one of two roads (`engine/ports.rs`; the NAT
