@@ -47,6 +47,10 @@ fn running() -> (Arc<World>, Arc<Engine<SimFs>>) {
 /// Puts `body` and gives the answer's head line.
 fn put(engine: &Arc<Engine<SimFs>>, body: &[u8]) -> String {
     let (ours, theirs) = UnixStream::pair().unwrap();
+    // Before the request goes: macOS refuses socket options (EINVAL) once the server has closed its end, which it
+    // may do as soon as it has read the request (macos-check, 2026-12-08).
+    ours.set_read_timeout(Some(crate::testkit::PATIENCE))
+        .unwrap();
     let serving = Arc::clone(engine);
     let server = std::thread::spawn(move || crate::docker::serve(&serving, theirs, Vec::new()));
     let head = format!(
@@ -57,8 +61,6 @@ fn put(engine: &Arc<Engine<SimFs>>, body: &[u8]) -> String {
     (&ours).write_all(head.as_bytes()).unwrap();
     (&ours).write_all(body).unwrap();
     ours.shutdown(std::net::Shutdown::Write).unwrap();
-    ours.set_read_timeout(Some(crate::testkit::PATIENCE))
-        .unwrap();
     let mut got = Vec::new();
     let _ = (&ours).read_to_end(&mut got);
     server.join().unwrap();

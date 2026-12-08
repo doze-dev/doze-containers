@@ -41,12 +41,14 @@ fn started_exec() -> (Arc<World>, Arc<Engine<SimFs>>, String) {
 /// One request through the Docker API's server, and everything it answered until the connection closed.
 fn ask(engine: &Arc<Engine<SimFs>>, request: &str) -> Vec<u8> {
     let (ours, theirs) = UnixStream::pair().unwrap();
+    // Before the request goes: macOS refuses socket options (EINVAL) once the server has closed its end, which it
+    // may do as soon as it has read the request (macos-check, 2026-12-08).
+    ours.set_read_timeout(Some(crate::testkit::PATIENCE))
+        .unwrap();
     let serving = Arc::clone(engine);
     let server = std::thread::spawn(move || crate::docker::serve(&serving, theirs, Vec::new()));
     (&ours).write_all(request.as_bytes()).unwrap();
     ours.shutdown(std::net::Shutdown::Write).unwrap();
-    ours.set_read_timeout(Some(crate::testkit::PATIENCE))
-        .unwrap();
     let mut got = Vec::new();
     let _ = (&ours).read_to_end(&mut got);
     server.join().unwrap();
