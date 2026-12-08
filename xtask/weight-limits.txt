@@ -12,7 +12,7 @@
 doze-containers 8171300 80 0
 #
 # dzc (crates/dzc: doze-containers' command, a main over doze's doze-containers-cli with its live view), 2026-12-08:
-# 2,036,704 B on aarch64 Linux (Lima, release profile) and 107 packages; the line holds x86_64's few percent more
-# until CI's weight-containers gives its figure, then it is that plus 5% (docs/port/containers/WEIGHT.md). A command:
+# 2,327,360 B and 87 packages on x86_64 Linux (CI's weight-containers); the line is that plus 5%
+# (docs/port/containers/WEIGHT.md). A command:
 # no idle server here (its live view's memory and CPU are measured on macOS, WEIGHT.md).
-dzc 2250000 111 0
+dzc 2443800 92 0

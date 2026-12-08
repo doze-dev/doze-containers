@@ -86,7 +86,7 @@ Measured, release profile (fat LTO, stripped, `panic = "abort"`):
 |---|---:|---|
 | macOS arm64, signed ad hoc (`cargo xtask dzc`) | 1,819,088 | `__text` 1,561,472 B |
 | Linux aarch64 (Lima) | 2,036,704 | 107 packages |
-| Linux x86_64 (CI's `weight-containers`) | (CI fills) | the line in `xtask/weight-limits.txt` |
+| Linux x86_64 (CI's `weight-containers`) | 2,327,360 | 87 packages; the line is that plus 5%: 2,443,800 B, 92 packages |
 
 Where `__text` goes (`cargo bloat --crates`, macOS): std 436 KiB, doze-containers-cli 219 KiB, doze-containers-tui
 168 KiB, clap_builder 162 KiB, doze-containers-view 113 KiB, the protocol 102 KiB, serde and serde_json 170 KiB,
