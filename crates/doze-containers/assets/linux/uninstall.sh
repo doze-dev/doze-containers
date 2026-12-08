@@ -48,6 +48,8 @@ command -v nft >/dev/null && nft delete table ip doze_containers_ports 2>/dev/nu
 for i in $(ls /sys/class/net); do case "$i" in dzc0|dz-*) ip link delete "$i" 2>/dev/null || true;; esac; done
 # The link an install from before the rename put on the PATH, if it is still that link.
 if [ -L "$prefix/bin/dzc" ] && [ "$(readlink "$prefix/bin/dzc")" = "$lib/dzc" ]; then rm -f "$prefix/bin/dzc"; fi
+# The product's command's link, if it is still this install's.
+if [ -L "$prefix/bin/dzc" ] && [ "$(readlink "$prefix/bin/dzc")" = "$lib/bin/dzc" ]; then rm -f "$prefix/bin/dzc"; fi
 rm -rf "$lib" /run/doze-containers
 [ "$purge" = 1 ] && rm -rf /var/lib/doze-containers
 echo "removed"

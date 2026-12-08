@@ -20,7 +20,7 @@
 //!   with no entitlements. A set with it is the whole engine, what `cargo xtask app-bundle --containers` and the
 //!   CLI-only tarball carry (containers_parts.rs; docs/port/containers/PACKAGING.md).
 //! - **linux** (`doze-containers-linux-<arch>.tar.gz`): static musl builds of `doze-containersd`, `dzc-test` and
-//!   `doze-guest`, with `assets/linux/` (install, uninstall, the systemd units) and a manifest of their own. ring's C
+//!   `doze-guest`, and `bin/dzc` (doze-containers' command, not in the manifest), with `assets/linux/` (install, uninstall, the systemd units) and a manifest of their own. ring's C
 //!   is compiled by `clang` freestanding; an LLVM `ar` must be on the PATH (or `LLVM_AR`). `--only "" --linux ARCH`
 //!   builds the tarball alone (no kernel, no agent for the VM), as the release's `linux-packages` job does.
 //!
@@ -252,6 +252,10 @@ fn vm_agent(jobs: &str) -> Result<PathBuf, String> {
             "doze-guest",
             "--bin",
             "doze-guest",
+            "-p",
+            "dzc",
+            "--bin",
+            "dzc",
             "--target",
             triple,
             "-j",
@@ -304,6 +308,10 @@ fn linux_build(arch: &str, jobs: &str) -> Result<PathBuf, String> {
             "doze-guest",
             "--bin",
             "doze-guest",
+            "-p",
+            "dzc",
+            "--bin",
+            "dzc",
         ])
         .arg("--target-dir")
         .arg(&target))?;
@@ -321,6 +329,10 @@ fn linux(arch: &str, jobs: &str, out: &Path, manifest: &Manifest) -> Result<(), 
         copy(&release.join(bin), &stage.join(bin))?;
         manifest.file(bin, &stage.join(bin))?;
     }
+    // doze-containers' command, beside the engine and not in its manifest (PACKAGING.md §11): the packages make it
+    // /usr/bin/dzc.
+    std::fs::create_dir_all(stage.join("bin")).map_err(|e| e.to_string())?;
+    copy(&release.join("dzc"), &stage.join("bin/dzc"))?;
     let files = repo().join("crates/doze-containers/assets/linux");
     for f in [
         "install.sh",

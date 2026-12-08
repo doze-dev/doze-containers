@@ -9,6 +9,8 @@
 #   prints its greeting (an image pulled from a registry, unpacked, run and removed), and `docker ps` answers;
 # - the engine says what it is to both kinds of client: `docker version` (the Docker API) and `engine.status` (the
 #   control protocol, asked by the package's own client) both name VERSION;
+# - the product's command is /usr/bin/dzc and says VERSION; against the engine it gives the list (`dzc -a` names a
+#   container docker made), `status` and `status -o json`, each in its own name (no line names `doze containers`);
 # - remove takes the files, the units and the engine and keeps the group; purge takes the group and the data.
 # What it does not prove: the rpm (built from the same staged files, never installed here), an upgrade, published
 # ports, a second user in the group, and anything on macOS.
@@ -35,7 +37,9 @@ said=$("$lib/doze-containersd" --version | head -1)
 [ "$said" = "doze-containersd $version" ] || fail "--version says '$said', not 'doze-containersd $version'"
 "$lib/doze-containersd" --version
 if command -v dzc-test >/dev/null 2>&1; then fail "the engine's test client is on the PATH: $(command -v dzc-test)"; fi
-if [ -e /usr/bin/dzc ]; then echo "the package put dzc on the PATH: /usr/bin/dzc"; else echo "no /usr/bin/dzc in this package (the product's command is not built yet)"; fi
+[ -x /usr/bin/dzc ] || fail "the package did not put dzc on the PATH as /usr/bin/dzc"
+said=$(/usr/bin/dzc --version)
+[ "$said" = "dzc $version" ] || fail "dzc --version says '$said', not 'dzc $version'"
 
 step "activation"
 getent group doze-containers || fail "no group doze-containers"
@@ -61,9 +65,21 @@ status=$(DOZE_CONTAINERS_RUN=/run/doze-containers timeout 60 "$lib/dzc-test" eng
 echo "$status"
 echo "$status" | grep -q "\"version\": \"$version\"" || fail "engine.status does not say version $version"
 
+step "dzc, against the engine"
+timeout 120 docker -H "unix://$sock" run --name dzc-smoke hello-world > /dev/null || fail "docker run --name dzc-smoke failed"
+for args in "" "-a" "status" "status -o json"; do
+  # shellcheck disable=SC2086 # the words are separate arguments
+  out=$(timeout 60 /usr/bin/dzc $args 2>&1) || { echo "$out" >&2; fail "dzc $args failed"; }
+  echo "\$ dzc $args"; echo "$out"
+  if echo "$out" | grep -q 'doze containers'; then fail "dzc $args names \`doze containers\`"; fi
+  [ "$args" != "-a" ] || echo "$out" | grep -q dzc-smoke || fail "dzc -a does not list the container dzc-smoke"
+done
+echo "$out" | grep -q '"doze/v2"' || fail "dzc status -o json is not a doze/v2 document"
+timeout 60 docker -H "unix://$sock" rm dzc-smoke > /dev/null || fail "docker rm dzc-smoke failed"
+
 step "remove, then purge"
 apt-get remove -y doze-containers
-for f in "$lib" /usr/lib/systemd/system/doze-containers.socket /run/doze-containers; do
+for f in "$lib" /usr/bin/dzc /usr/lib/systemd/system/doze-containers.socket /run/doze-containers; do
   [ ! -e "$f" ] || fail "$f is left after remove"
 done
 if systemctl is-enabled doze-containers.socket 2> /dev/null; then fail "the socket is still enabled after remove"; fi
@@ -75,4 +91,4 @@ if getent group doze-containers; then fail "the group is left after purge"; fi
 state=$(dpkg-query -W -f='${db:Status-Abbrev}' doze-containers 2> /dev/null || true)
 case "$state" in "" | un* | pn*) ;; *) fail "dpkg still has doze-containers after purge ($state)" ;; esac
 echo
-echo "smoke: doze-containers $version installed, ran a container, said its version, and went away"
+echo "smoke: doze-containers $version installed, ran a container, said its version, dzc read it, and went away"

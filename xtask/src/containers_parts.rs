@@ -14,6 +14,8 @@ use crate::containers_assets::{cargo, copy, repo, sh, work};
 /// The helper's and the daemon's code-signing identifiers: fixed, so a signature names the program and not its hash.
 pub(crate) const HELPER_ID: &str = "dev.doze.containers.vmm";
 pub(crate) const DAEMON_ID: &str = "dev.doze.containers.daemon";
+/// doze-containers' command, `dzc` (`cargo xtask dzc`): not part of the engine set, signed the same way.
+pub(crate) const DZC_ID: &str = "dev.doze.containers.dzc";
 
 /// Signs one of the engine's programs: with the hardened runtime always (a dev set runs as the shipped one does),
 /// a secure timestamp when the identity is a real one (notarisation wants both), a fixed identifier, and the

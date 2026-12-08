@@ -7,13 +7,16 @@
 # - the tarball has PACKAGING.md §11's layout and nothing else;
 # - its engine set is its manifest's (version, commit, clean, every size and sha256) and within its size lines
 #   (packaging/release/verify-set.sh), after a trip through tar;
-# - both programs pass `codesign --verify --strict` with the hardened runtime, and only doze-vmm carries the
-#   virtualization entitlement;
+# - the three programs (doze-containersd, doze-vmm, bin/dzc) pass `codesign --verify --strict` with the hardened
+#   runtime, and only doze-vmm carries an entitlement (virtualization);
 # - `doze-containersd --version` runs and says VERSION;
 # - the daemon starts from the unpacked set under a home of its own (its start check accepts the set), and answers
-#   the Docker API's `_ping` and `/version` with VERSION. Neither wakes the VM.
-# What it does not prove: that the VM boots from these files, a pull, a run, sleep and wake, the idle exit. Those
-# are run on a real Mac (PACKAGING.md §6, "Stays manual").
+#   the Docker API's `_ping` and `/version` with VERSION. Neither wakes the VM;
+# - `bin/dzc` is signed as the engine's programs are (hardened runtime, no entitlement), says `dzc VERSION`, and
+#   against that daemon gives the list, `status` and `status -o json` (reads, which never wake the VM), in its own
+#   name: no line names `doze containers`.
+# What it does not prove: that the VM boots from these files, a pull, a run, sleep and wake, the idle exit, `dzc top`.
+# Those are run on a real Mac (PACKAGING.md §6, "Stays manual").
 set -eu
 [ $# -eq 3 ] || { echo "usage: $0 TARBALL VERSION COMMIT" >&2; exit 64; }
 tarball=$1 version=$2 commit=$3
@@ -39,27 +42,30 @@ libexec/doze-containers/Image
 libexec/doze-containers/doze-containersd
 libexec/doze-containers/doze-vmm
 libexec/doze-containers/initramfs.cpio
-libexec/doze-containers/manifest.json"
-has=$(cd "$top" && find . -type f | sed 's#^\./##' | grep -v '^bin/dzc$' | LC_ALL=C sort)
+libexec/doze-containers/manifest.json
+bin/dzc"
+has=$(cd "$top" && find . -type f | sed 's#^\./##' | LC_ALL=C sort)
 [ "$has" = "$(echo "$want" | LC_ALL=C sort)" ] || fail "the tarball's files are not the release set's:
 $has"
 [ "$(ls "$work")" = doze-containers ] || fail "the tarball has more than the one folder doze-containers"
-if [ -f "$top/bin/dzc" ]; then echo "bin/dzc is in this tarball"; else echo "no bin/dzc in this tarball (the product's command is not built yet)"; fi
+[ "$(stat -f %Lp "$top/bin/dzc")" = 755 ] || fail "bin/dzc is not 0755"
 
 step "the set and its manifest"
 sh "$repo/packaging/release/verify-set.sh" darwin "$engine" "$version" "$commit"
 
 step "the signatures"
-for p in doze-containersd doze-vmm; do
-  codesign --verify --strict "$engine/$p" || fail "$p does not pass codesign --verify --strict"
-  codesign -dv "$engine/$p" 2>&1 | grep -q 'flags=.*runtime' || fail "$p is not signed with the hardened runtime"
-  codesign -dv "$engine/$p" 2>&1 | grep -E '^(Identifier|CodeDirectory|Signature|TeamIdentifier)'
+for p in libexec/doze-containers/doze-containersd libexec/doze-containers/doze-vmm bin/dzc; do
+  codesign --verify --strict "$top/$p" || fail "$p does not pass codesign --verify --strict"
+  codesign -dv "$top/$p" 2>&1 | grep -q 'flags=.*runtime' || fail "$p is not signed with the hardened runtime"
+  codesign -dv "$top/$p" 2>&1 | grep -E '^(Identifier|CodeDirectory|Signature|TeamIdentifier)'
 done
 codesign -d --entitlements - --xml "$engine/doze-vmm" 2> /dev/null | grep -q 'com.apple.security.virtualization' ||
   fail "doze-vmm does not carry the virtualization entitlement"
-if codesign -d --entitlements - --xml "$engine/doze-containersd" 2> /dev/null | grep -q '<key>'; then
-  fail "doze-containersd carries an entitlement; only doze-vmm may"
-fi
+for p in libexec/doze-containers/doze-containersd bin/dzc; do
+  if codesign -d --entitlements - --xml "$top/$p" 2> /dev/null | grep -q '<key>'; then
+    fail "$p carries an entitlement; only doze-vmm may"
+  fi
+done
 
 step "--version"
 said=$("$engine/doze-containersd" --version | head -1)
@@ -83,10 +89,24 @@ ping=$(curl -fsS --max-time 20 --unix-socket "$sock" http://localhost/_ping) || 
 answer=$(curl -fsS --max-time 20 --unix-socket "$sock" http://localhost/version) || { cat "$work/daemon.log" >&2; fail "/version failed"; }
 echo "$answer"
 echo "$answer" | grep -q "\"Version\": *\"29.0.0-doze.$version\"" || fail "the Docker API does not say version 29.0.0-doze.$version"
+
+step "dzc, against that daemon (reads: none wakes the VM)"
+dzc=$top/bin/dzc
+said=$("$dzc" --version)
+[ "$said" = "dzc $version" ] || fail "dzc --version says '$said', not 'dzc $version'"
+# `dzc` alone is the list; `status` the engine; `-o json` the doze/v2 document a program reads. Each in dzc's own
+# words: a line naming `doze containers` is the other front door's, said in the wrong place.
+for args in "" "status" "-a" "status -o json"; do
+  # shellcheck disable=SC2086 # the words are separate arguments
+  DOZE_HOME=$home "$dzc" $args > "$work/dzc.out" 2>&1 || { cat "$work/dzc.out" >&2; fail "dzc $args failed"; }
+  echo "\$ dzc $args"; cat "$work/dzc.out"
+  if grep -q 'doze containers' "$work/dzc.out"; then fail "dzc $args names \`doze containers\`"; fi
+done
+grep -q '"doze/v2"' "$work/dzc.out" || fail "dzc status -o json is not a doze/v2 document"
 kill "$pid"
 wait "$pid" 2> /dev/null || true
 pid=
 cat "$work/daemon.log"
 rm -rf "$home"
 echo
-echo "smoke: doze-containers $version for macOS is whole, signed, and says what it is. No container ran here: this runner cannot boot the VM."
+echo "smoke: doze-containers $version for macOS is whole, signed, says what it is, and dzc reads its engine. No container ran here: this runner cannot boot the VM."
