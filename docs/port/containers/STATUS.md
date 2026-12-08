@@ -200,6 +200,41 @@ Decision 0018 has the measurements and the choice.
   the last (not seen with the kept Ethernet address), connections begun in the first ~0.2 s are cut when the lease
   replaces the hint; a new Ethernet address is never hinted.
 
+## The Mac's loopback from a container (8 Dec)
+
+Inside a container, `host.docker.internal:<port>` reached only a server on the Mac's bridge address. A server on
+the Mac's 127.0.0.1, such as many dev servers and doze's front door with names off, was not reached. Now it is, as
+under Docker Desktop and OrbStack (decision 0022). The agent catches TCP to the Mac and connects through the NAT as
+before. Only when that is refused does the helper dial the Mac's loopback, so servers on 0.0.0.0 keep the fast road.
+`gateway.docker.internal` (Docker Desktop's) and `host.containers.internal` (Podman's) name the Mac too.
+
+**Any container of this engine can reach any port on the Mac's loopback, the doze front door included, as under
+Docker Desktop and OrbStack.** Nothing listens on the Mac for this.
+
+| Checked | How |
+|---|---|
+| Reached | `spikes/e0-containers/engine/host-loopback.sh` on this Mac, from the default bridge and a user network: a server on 127.0.0.1, on every address (0.0.0.0), on the bridge address only, and on `::1`, each by `host.docker.internal`, and the first by the other two names. DNS still answers. A port nothing listens on resets. 100 connections at once, to a loopback-only server and to one on every address: all 200 |
+| The first container of a boot | Started at 0.11 s of the VM's uptime, 4 of 4 reached 127.0.0.1. Before `uplink::router` read the last boot's lease, 4 of 4 had no rule |
+| A body and a half-close | 64 MiB posted arrive whole. A client that sends 1,000,000 bytes, half-closes and waits gets its answer at once. Before the frames it waited its 10 s and got nothing |
+| Requests, median time to the first byte (300 in a row, two runs) | Direct NAT road (`--network host` to the bridge address, as every container went before) 0.25 and 0.21 ms; a server on every address 0.36 and 0.31 ms; bridge-only 0.35 and 0.31 ms; loopback-only (a refused NAT connect, then the helper) 0.69 and 0.60 ms. The refused connect alone: 0.11 and 0.09 ms |
+| One large transfer (three each, two runs) | 1 GiB down: direct NAT 5.3 to 11.1 GB/s; every address 3.1 to 8.0 GB/s; bridge only 4.5 to 6.0 GB/s; loopback only 411 to 704 MB/s. 100 MiB up: direct NAT 3.5 to 5.7 GB/s; every address 3.5 to 5.8 GB/s; loopback only 479 to 823 MB/s. Load 5 to 10, other sessions building |
+| The first order, loopback first | Measured before the coordinator asked for NAT first: a server on every address took the helper's road, 0.54 and 0.58 ms to the first byte and 0.4 to 0.8 GB/s |
+| Nothing new listens on the Mac | `lsof` of the helper and the daemon: no TCP listener, no UDP socket. Only the test's own servers listen |
+| Idle cost unchanged | One idle container on a user network, the helper sampled over 180 s, alternating, after the reorder: main's helper 61, 57 and 53 context switches, 0 idle wakeups, CPU time +0.01 s; this helper 80, 54 and 53, 0, 0 and 1 idle wakeups, +0.00 to +0.01 s. The first pair before the reorder: 57 and 53 against 58 and 53. The agent adds no thread at idle |
+| The guest's half on a real kernel | `linux::net::hostloop_tests` (root, `guest-boot/test-linux.sh`), run in the Lima VM: the rule, the original destination, the NAT road with its half-close, and port 53 and other addresses left alone |
+| The helper's parsers of guest bytes | `fuzz_host_loopback`: 100,000,000 runs, every 3-byte request, every frame length up to 1 MiB, no failure |
+
+Not matched:
+- **UDP** goes through the NAT to the bridge address, as before.
+- **`--network host` containers** reach only the bridge address.
+- **BuildKit's `RUN` steps** reach only the bridge address.
+- **Every connection to the Mac now passes through the agent's copy:** about 0.1 ms more to the first byte, bulk 3
+  to 8 GB/s where a direct NAT connection measured 5 to 11 GB/s, and at most 1,024 at once.
+- **The bridge first:** when one server listens on loopback and another on the bridge address (or every address) at
+  the same port, the bridge one answers. Docker Desktop would pick the loopback one.
+- **A port nothing answers on either road resets;** it is not refused.
+- **A Linux host is unchanged.** As under Docker on Linux, a server on the host's 127.0.0.1 is not reached.
+
 ## Decisions taken while building (say if any should change)
 
 Owner's decisions: **never below Kiri** on any measured row, equal is acceptable; a head-to-head against Kiri, Colima and Podman on an idle machine decides it (2026-11-29, harness in `spikes/e0-containers/h2h/`); own ext4 formatter (2026-11-29); unknown Compose keys stay a warning (2026-11-28); the cold wake is

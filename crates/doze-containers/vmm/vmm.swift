@@ -30,6 +30,10 @@
 //                           come this way
 //   DIR/console.log         the kernel's messages and the agent's log
 //
+// Two vsock ports the guest connects to, and this process serves itself: 10243, the VM's names asked of the Mac's
+// resolver (dns.swift, decision 0017), and 10244, containers' connections to the Mac's loopback (hostloop.swift,
+// decision 0022). Neither is a socket on the Mac.
+//
 // --memory is the VM's ceiling; with --boot-memory under it the kernel is started with that much (`mem=`) and the
 // agent adds the rest as containers need it (decision 0020). --cpus is clamped to what the framework allows; with
 // --boot-cpus under it the kernel brings up that many (`maxcpus=`) and the agent the rest while containers wait for one.
@@ -618,6 +622,8 @@ for s in [SIGTERM, SIGINT] {
 // The VM's names, resolved by the Mac (dns.swift): listening before the VM starts, so that the agent's first
 // question, at the first moment of the boot, finds the port open (one that is refused makes the agent use the NAT).
 serveHostDNS(vm)
+// Containers' connections to the Mac's loopback (hostloop.swift), from the same moment.
+serveHostLoopback(vm)
 vm.start { result in
     switch result {
     case .failure(let error): fail("start failed: \(error)", 1)

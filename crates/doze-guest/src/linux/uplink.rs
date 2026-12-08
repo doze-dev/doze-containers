@@ -54,6 +54,45 @@ pub(crate) struct State {
 /// The uplink's state, shared with whoever asks.
 pub(crate) type Shared = Arc<Mutex<State>>;
 
+/// The router (the Mac, in the VM) for whoever needs it at a container's start: the lease's, else the last
+/// boot's from the kernel's command line (put on the interface in the boot's first moments, which a container
+/// started at once can come before), else, in the first second of the DHCP client, the lease when it comes (the
+/// very first boot: 130 to 260 ms). `None` for a VM with no network, or none answering.
+pub(crate) fn router(shared: &Shared) -> Option<Ipv4Addr> {
+    let hinted = || {
+        let line = std::fs::read_to_string("/proc/cmdline").ok()?;
+        hint::from_cmdline(&line)?.router
+    };
+    let mut hint_read = false;
+    let asked = Instant::now();
+    loop {
+        let (router, waiting) = {
+            let state = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let router = state.lease.as_ref().and_then(|l| l.router);
+            let early = state
+                .began
+                .is_none_or(|b| b.elapsed() < Duration::from_secs(1));
+            let waiting = early
+                && asked.elapsed() < Duration::from_secs(1)
+                && state.lease.is_none()
+                && state.failed.is_none();
+            (router, waiting)
+        };
+        if router.is_some() {
+            return router;
+        }
+        if !std::mem::replace(&mut hint_read, true)
+            && let Some(router) = hinted()
+        {
+            return Some(router);
+        }
+        if !waiting {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn random_u32() -> u32 {
     let mut bytes = [0u8; 4];
     // The kernel's generator; before it is seeded this still gives numbers nobody else on the link has.

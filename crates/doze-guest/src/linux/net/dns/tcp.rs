@@ -2,7 +2,7 @@
 //! and a question the view does not answer asked of the resolvers over TCP too.
 
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -81,17 +81,37 @@ fn tcp_client(mut stream: TcpStream, shared: &Shared) {
     }
 }
 
-pub(super) fn serve_tcp(listener: &TcpListener, shared: &Arc<Shared>, stop: &OwnedFd) {
+/// Serves the DNS listener, and the listener of connections to the Mac (`hostloop`) when there is one: one
+/// thread for both, which waits in `poll` while nothing comes.
+pub(super) fn serve_tcp(
+    listener: &TcpListener,
+    host: Option<&(TcpListener, Ipv4Addr)>,
+    shared: &Arc<Shared>,
+    stop: &OwnedFd,
+) {
     loop {
-        let mut fds = [
+        let mut fds = vec![
             PollFd::new(stop, PollFlags::IN),
             PollFd::new(listener, PollFlags::IN),
         ];
+        if let Some((host, _)) = host {
+            fds.push(PollFd::new(host, PollFlags::IN));
+        }
         if poll(&mut fds, None).is_err() {
             continue;
         }
-        if fds.first().is_some_and(|fd| !fd.revents().is_empty()) {
+        let ready: Vec<bool> = fds.iter().map(|fd| !fd.revents().is_empty()).collect();
+        if ready.first() == Some(&true) {
             return;
+        }
+        if let Some((host, mac)) = host
+            && ready.get(2) == Some(&true)
+            && let Ok((stream, _)) = host.accept()
+        {
+            super::super::hostloop::carry(stream, *mac);
+        }
+        if ready.get(1) != Some(&true) {
+            continue;
         }
         let Ok((stream, _)) = listener.accept() else {
             continue;

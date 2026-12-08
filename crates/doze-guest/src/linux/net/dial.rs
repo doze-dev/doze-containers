@@ -206,7 +206,7 @@ impl Dials {
 /// Copies a TCP connection and the engine's stream connection into each other until both directions end. The
 /// two directions share the two descriptors (no duplicates: the agent's descriptors bound how many connections
 /// it can carry at once).
-fn copy(conn: &Conn, stream: TcpStream) {
+pub(super) fn copy(conn: &Conn, stream: TcpStream) {
     let container = &stream;
     std::thread::scope(|scope| {
         let upward = std::thread::Builder::new()

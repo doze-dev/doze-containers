@@ -244,3 +244,53 @@ fn on_a_linux_host_networks_layers_and_the_host_gateway_are_the_hosts_own() {
     );
     assert!(!start.contains("docker0"));
 }
+
+/// In the VM the Mac is the VM's router, under Docker Desktop's two names and Podman's, in every container's hosts
+/// file; a name the container gives itself (`--add-host`) is its own, and `--network none` gets none of them.
+#[test]
+fn in_the_vm_the_three_names_of_the_mac_are_the_router_unless_given() {
+    let (_, world, engine) = up();
+    let last_start = || {
+        let state = world.state.lock().unwrap();
+        state.last_start.as_ref().unwrap().to_string()
+    };
+    on(&engine, "plain", NetworkMode::Bridge, "", Sleep::Default);
+    let start = last_start();
+    for name in [
+        "host.docker.internal",
+        "gateway.docker.internal",
+        "host.containers.internal",
+    ] {
+        assert!(
+            start.contains(&format!("192.168.64.1\\t{name}")),
+            "{name}: {start}"
+        );
+    }
+    let request = ContainerRequest {
+        extra_hosts: vec!["gateway.docker.internal:10.1.2.3".into()],
+        ..ContainerRequest::default()
+    };
+    let spec = CreateSpec {
+        name: Some("given".into()),
+        image: IMAGE.into(),
+        request,
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    engine.start(&id).unwrap();
+    let start = last_start();
+    assert!(
+        start.contains("10.1.2.3\\tgateway.docker.internal"),
+        "{start}"
+    );
+    assert!(
+        !start.contains("192.168.64.1\\tgateway.docker.internal"),
+        "{start}"
+    );
+    assert!(
+        start.contains("192.168.64.1\\thost.docker.internal"),
+        "{start}"
+    );
+    on(&engine, "none", NetworkMode::None, "", Sleep::Default);
+    assert!(!last_start().contains("docker.internal"));
+}
