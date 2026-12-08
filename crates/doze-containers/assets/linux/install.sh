@@ -1,8 +1,9 @@
 #!/bin/sh
 # install.sh [--prefix DIR] [--no-systemd] [--group NAME]: installs the engine from this directory.
 #   binaries to PREFIX/lib/doze-containers: doze-containersd, doze-guest, and dzc-test, the engine's own test
-#   client, which uninstall.sh stops the engine with. Nothing is put on the PATH: `dzc` is the product's command,
-#   and this tarball does not carry it;
+#   client, which uninstall.sh stops the engine with (never on the PATH);
+#   the product's command, `dzc`, to PREFIX/lib/doze-containers/bin/dzc, linked as PREFIX/bin/dzc unless something
+#   else already has that name (it is then left alone, and said);
 #   a group (doze-containers by default) whose members may use the sockets;
 #   with systemd: doze-containers.socket (listens on /run/doze-containers/docker.sock, which speaks both the Docker
 #   API and the engine's protocol) and doze-containers.service (started by the first connection; exits when idle,
@@ -38,6 +39,15 @@ install -m 0755 "$here/dzc-test" "$lib/"
 # somebody else's and stays).
 rm -f "$lib/dzc"
 if [ -L "$prefix/bin/dzc" ] && [ "$(readlink "$prefix/bin/dzc")" = "$lib/dzc" ]; then rm -f "$prefix/bin/dzc"; fi
+if [ -f "$here/bin/dzc" ]; then
+  mkdir -p "$lib/bin" "$prefix/bin"
+  install -m 0755 "$here/bin/dzc" "$lib/bin/dzc"
+  if [ ! -e "$prefix/bin/dzc" ] && [ ! -L "$prefix/bin/dzc" ]; then
+    ln -s "$lib/bin/dzc" "$prefix/bin/dzc"
+  elif [ "$(readlink "$prefix/bin/dzc" 2>/dev/null)" != "$lib/bin/dzc" ]; then
+    echo "install.sh: $prefix/bin/dzc is not this install's and was left alone; the command is $lib/bin/dzc" >&2
+  fi
+fi
 # SELinux (Fedora, RHEL): a file under .../lib is lib_t, and systemd starts a lib_t program in its own domain
 # (init_t), which may not connect to a registry (Fedora 44, 3 Dec: `avc: denied { name_connect } ... init_t ...
 # http_port_t`, every pull "Permission denied"). Labelled as programs (bin_t, as anything in /usr/local/bin), the
@@ -48,7 +58,7 @@ if command -v selinuxenabled >/dev/null && selinuxenabled; then
     semanage fcontext -a -t bin_t "$lib(/.*)?" 2>/dev/null || semanage fcontext -m -t bin_t "$lib(/.*)?"
     restorecon -R "$lib"
   else
-    chcon -t bin_t "$lib"/*
+    chcon -R -t bin_t "$lib"
   fi
 fi
 getent group "$group" >/dev/null 2>&1 || groupadd --system "$group" 2>/dev/null || addgroup -S "$group"

@@ -10,3 +10,9 @@
 # macOS by doze's packaging/darwin/engine-smoke.sh (doze-dev/doze), on the bundled engine. The macOS programs, kernel and initramfs have their lines
 # in xtask/containers-asset-limits.txt.
 doze-containers 8171300 80 0
+#
+# dzc (crates/dzc: doze-containers' command, a main over doze's doze-containers-cli with its live view), 2026-12-08:
+# 2,036,704 B on aarch64 Linux (Lima, release profile) and 107 packages; the line holds x86_64's few percent more
+# until CI's weight-containers gives its figure, then it is that plus 5% (docs/port/containers/WEIGHT.md). A command:
+# no idle server here (its live view's memory and CPU are measured on macOS, WEIGHT.md).
+dzc 2250000 111 0

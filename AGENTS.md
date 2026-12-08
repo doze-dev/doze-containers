@@ -6,10 +6,11 @@
 
 The container engine behind doze: a Docker-compatible daemon (`doze-containersd`) that runs images in a small VM on
 macOS (as root, without a VM, on Linux), sleeps when nothing uses it and wakes on the first connection. It has two
-front doors: inside doze (the app and the CLI) it is simply "Containers", and on its own it is to ship as
+front doors: inside doze (the app and the CLI) it is simply "Containers", and on its own it ships as
 doze-containers, a small download with a CLI and a terminal UI and no window. One engine per machine serves both; a
-doze install adopts an engine that is already there. The standalone CLI (`dzc`) is not built yet: promise no date. The
-engine has a release of its own (below).
+doze install adopts an engine that is already there. The standalone command is `dzc` (`crates/dzc`): a main of a few
+lines over doze's `doze-containers-cli`, the same library as `doze containers`, so it has no behaviour of its own. The
+engine has a release of its own (below), and `dzc` is in every file of it.
 
 - **doze-dev/doze** is the platform. It holds the SDK, the crates other repositories use by git tag `sdk-vX.Y.Z`; this
   engine takes `doze-oci`, `doze-runspec`, `doze-containers-proto`, `doze-containers-client` and `doze-fs` from it. The
@@ -24,7 +25,8 @@ engine has a release of its own (below).
 
 | Path | What lives there |
 |---|---|
-| `crates/doze-containers` | the daemon and its test client `dzc-test` (`dzc` is the product's command, and nothing here may take that name or put the test client on a PATH); `vmm/` the macOS VM helper (Swift); `assets/kernel/` the guest kernel's configuration and its lock; `assets/linux/` the Linux tarball's install files |
+| `crates/doze-containers` | the daemon and its test client `dzc-test` (never put on a PATH; `dzc` is the product's command, `crates/dzc`); `vmm/` the macOS VM helper (Swift); `assets/kernel/` the guest kernel's configuration and its lock; `assets/linux/` the Linux tarball's install files |
+| `crates/dzc` | `dzc`, the product's command: `doze_containers_cli::process` with `Invocation::dzc()` and this release's version. Something it lacks is a change to doze-containers-cli in doze-dev/doze and a new SDK tag, never code here |
 | `crates/doze-guest` | the agent: PID 1 in the VM and the container runtime (`seccomp/` the default profile) |
 | `crates/doze-dockerapi` | the Docker Engine API's wire contract, no server |
 | `crates/doze-oci-registry` | an OCI Distribution registry over the engine's blob store |
@@ -32,7 +34,7 @@ engine has a release of its own (below).
 | `crates/doze-h2` | HTTP/2 frames, HPACK and one connection's state, blocking and by hand, for the engine's relay of BuildKit's gRPC (`doze-containers/src/build/kit`), with the relay itself and gRPC messages read field by field; `fuzz/` its fuzz targets |
 | `crates/doze-containers-policy` | the sleep and wake state machines |
 | `crates/doze-compose` | the Compose file reader (no other crate here uses it yet) |
-| `xtask` | `gates`, `lint-size`, `fuzz-check`, `weight`, `containers-assets` (kernel, initramfs, helper, daemon) and the size lines |
+| `xtask` | `gates`, `lint-size`, `fuzz-check`, `weight`, `containers-assets` (kernel, initramfs, helper, daemon), `dzc` (the command, signed on macOS) and the size lines |
 | `tools/ci-plan` | what CI runs for a change (bun/TypeScript) |
 | `.githooks` | the opt-in hooks and their test |
 | `spikes/e0-containers` | the measurements behind the design; `guest-boot/test-linux.sh` runs doze-guest's root tests |
@@ -51,8 +53,9 @@ cargo xtask gates --quick      # the same without the tests (stamps nothing)
 just hooks                     # once per clone: the pre-commit and pre-push hooks (.githooks)
 bun test tools/ci-plan         # the CI planner's rules, and its assumptions about this tree
 bun tools/ci-plan/plan.ts      # what CI will run for this branch
-cargo xtask weight doze-containers                      # the daemon against xtask/weight-limits.txt (Linux)
+cargo xtask weight doze-containers dzc                  # the daemon and dzc against xtask/weight-limits.txt (Linux)
 cargo xtask containers-assets --only helper,daemon      # macOS; `--only kernel,agent` needs Docker
+cargo xtask dzc                                         # dzc as a release carries it (signed on macOS)
 sh spikes/e0-containers/guest-boot/test-linux.sh        # doze-guest's root tests, in a privileged container
 ```
 
@@ -101,18 +104,19 @@ which runs everything, as does the nightly run. `all-green` is the one required 
 
 A tag `engine/vX.Y.Z` on a commit of main releases the engine, which is also the standalone product doze-containers
 (`.github/workflows/engine-release.yml`): the macOS arm64 tarball, the Linux x86_64 and arm64 tarballs, debs and rpms,
-and `SHA256SUMS`, on a GitHub release. **Pushing that tag is the owner's or the coordinator's call, never a pull
-request's or an agent's.**
+the Homebrew formula and `SHA256SUMS`, on a GitHub release, each with `dzc`. After a real release the workflow proposes
+the formula to doze-dev/homebrew-tap with the secret `HOMEBREW_TAP_TOKEN`, and says so and skips without it.
+**Pushing that tag is the owner's or the coordinator's call, never a pull request's or an agent's.**
 
-- The version is the tag's and must be the tree's (`crates/doze-containers/Cargo.toml` and `crates/doze-guest/Cargo.toml`):
-  bump both in a pull request first. The workflow refuses a mismatch and names the fix, refuses a commit that is not
-  on main, and refuses a set built from a tree with uncommitted changes.
+- The version is the tag's and must be the tree's (`crates/doze-containers/Cargo.toml`, `crates/doze-guest/Cargo.toml`
+  and `crates/dzc/Cargo.toml`): bump all three in a pull request first. The workflow refuses a mismatch and names the
+  fix, refuses a commit that is not on main, and refuses a set built from a tree with uncommitted changes.
 - A dry run publishes nothing: the label `engine-release-dry-run` on a pull request (after a new push, take it off and
   put it back), or `gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true`. A change to the
   workflow or to `packaging/` needs one: ci.yml runs none of it. ci.yml answers any label but `ci` with a red
   `all-green` (it must: that check is required), so put `ci` back after the dry-run label, not before.
-- Nothing is published unless the smoke jobs pass: on Linux the deb is installed and a container runs through the
-  engine's socket; on macOS the tarball is checked and its daemon answers, but **no VM boots there** (GitHub's runners
+- Nothing is published unless the smoke jobs pass: on Linux the deb is installed, a container runs through the
+  engine's socket and `dzc` reads it; on macOS the tarball is checked and its daemon answers `dzc`, but **no VM boots there** (GitHub's runners
   cannot), so a container on macOS is checked on a real Mac.
 - The programs are signed ad hoc; there is no Developer ID or notarisation yet.
 

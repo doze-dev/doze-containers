@@ -193,7 +193,7 @@ jobs:
           save-if: ${{ github.event_name == 'schedule' }}
       - run: sh spikes/e0-containers/guest-boot/test-linux.sh
 
-  # doze-containersd's line (xtask/weight-limits.txt).
+  # doze-containersd's line and dzc's (xtask/weight-limits.txt).
   weight-containers:
     needs: plan
     if: needs.plan.outputs.run_weight_containers == 'true'
@@ -208,7 +208,7 @@ jobs:
           shared-key: linux-release
           cache-directories: ~/.cargo/git/db
           save-if: ${{ github.event_name == 'schedule' }}
-      - run: cargo xtask weight doze-containers
+      - run: cargo xtask weight doze-containers dzc
 
   # The one check main's protection requires: every gating job the plan asked for passed, and every job it did not ask
   # for was skipped (containers-guest-root reports only). A job skipped because something it needs failed is not a

@@ -73,3 +73,35 @@ in the tree already, at the same version (3.5.2, now pinned by `doze-dial`), so 
 the VM asleep, 7,840 KB resident and 5 threads, before and after (nothing dials while idle). A race starts a thread
 for each address it tries; one that lost is left to end on its own, which on a network whose IPv6 goes nowhere
 is at the 20 s connect bound: a pull holds one such sleeping thread for each new connection it opened in the last 20 s.
+
+### 2026-12-08: `dzc`, a line of its own
+
+`dzc` (`crates/dzc`) is doze-containers' command: a main of three lines over doze's `doze-containers-cli`, which
+brings the commands (clap), the words (`doze-containers-view`), the control protocol's client and the live view
+(`doze-containers-tui`: ratatui-core and crossterm). It links nothing of the engine.
+
+Measured, release profile (fat LTO, stripped, `panic = "abort"`):
+
+| | Bytes | Notes |
+|---|---:|---|
+| macOS arm64, signed ad hoc (`cargo xtask dzc`) | 1,819,088 | `__text` 1,561,472 B |
+| Linux aarch64 (Lima) | 2,036,704 | 107 packages |
+| Linux x86_64 (CI's `weight-containers`) | (CI fills) | the line in `xtask/weight-limits.txt` |
+
+Where `__text` goes (`cargo bloat --crates`, macOS): std 436 KiB, doze-containers-cli 219 KiB, doze-containers-tui
+168 KiB, clap_builder 162 KiB, doze-containers-view 113 KiB, the protocol 102 KiB, serde and serde_json 170 KiB,
+crossterm 27 KiB, ratatui-core 10 KiB.
+
+The live view inside `dzc`, against the lines of the containers build brief (the view adds at most 500 KB file,
+1 MB resident and 10 ms to the first frame over the same binary's `status -w`, and uses at most 10 ms CPU per 10 s
+idle). Measured on this Mac (macOS 27, arm64) against a real engine with two containers, a 120x36 pty (expect), five
+runs each:
+
+| | `dzc top` | `dzc status -w` | The view adds | Line |
+|---|---:|---:|---:|---:|
+| File (`__text`, cargo bloat: the TUI crate, crossterm, ratatui-core, parking_lot, signal-hook) | | | about 215 KiB | 500 KB |
+| Resident after 2 s | 4,224-4,320 KiB | 3,376-3,424 KiB | about 880 KiB | 1 MB |
+| First frame (spawn to the first engine word drawn) | 9-18 ms, median 12 | 10-21 ms, median 12 | 0 ms | 10 ms |
+| CPU while idle | 10-20 ms in 60 s | 0-10 ms in 60 s | at most 3.4 ms per 10 s | 10 ms per 10 s |
+
+`ps` counts CPU in 10 ms steps, hence 60 s windows. Every line holds.

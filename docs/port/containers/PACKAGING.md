@@ -509,7 +509,7 @@ One folder, `doze-containers/`:
 | `libexec/doze-containers/Image` | the guest kernel | 0644 |
 | `libexec/doze-containers/initramfs.cpio` | the agent | 0644 |
 | `libexec/doze-containers/manifest.json` | `engine`, `commit`, `dirty` (false in a release), `guest_proto`, the kernel's inputs, each file's size and sha256 | 0644 |
-| `bin/dzc` | **the product's command. Not in a release yet** (its code arrives with an SDK tag); this is its place | 0755 |
+| `bin/dzc` | the product's command (`crates/dzc`, built and signed by `cargo xtask dzc`: hardened runtime, no entitlement, identifier `dev.doze.containers.dzc`) | 0755 |
 | `LICENSE`, `NOTICE`, `README.md` | | 0644 |
 
 `libexec/doze-containers` is one whole engine set (§1): the directory the daemon's `--assets` takes, the one
@@ -527,8 +527,8 @@ As §8 describes, unchanged, under their release names: one folder `doze-contain
 `doze-guest`, `dzc-test`, `manifest.json`, `VERSION`, `install.sh`, `uninstall.sh`, `doze-containers.service` and
 `doze-containers.socket`. `dzc-test` at the folder's top is **the engine's test client**, which the packages'
 scripts and `uninstall.sh` stop the engine with (`dzc-test ps`, `dzc-test engine stop --exit`); it is not the
-product's command and no installer puts it on a PATH. The product's command will be `doze-containers/bin/dzc`,
-as in the macOS tarball. The test client was called `dzc` and `install.sh` linked it as `<prefix>/bin/dzc`
+product's command and no installer puts it on a PATH. The product's command is `doze-containers/bin/dzc`, as in
+the macOS tarball (a static musl build, beside the engine and not in its manifest). The test client was called `dzc` and `install.sh` linked it as `<prefix>/bin/dzc`
 until the name was given up: `install.sh` and `uninstall.sh` now remove that link when it is still that link,
 and the old program beside the daemon.
 
@@ -538,7 +538,7 @@ and the old program beside the daemon.
 |---|---|---|---|---|
 | The engine set as shipped | `<prefix>/libexec/doze-containers/` | `Contents/Helpers` and `Contents/Resources/containers` (§1) | `/usr/libexec/doze-containers/` | `/usr/local/lib/doze-containers/` |
 | The engine that runs | a copy: `~/.doze/containers/engine/<engine>-<commit, 12 hex>/` (§4) | the same copy | the package's files | the installed files |
-| `bin/dzc`, when there is one | `<prefix>/bin/dzc` (Homebrew: the keg's `bin`, linked) | not bundled: Doze has `doze containers` | `/usr/bin/dzc` | `<prefix>/bin/dzc` (`install.sh` does not do this yet; it puts nothing there) |
+| `bin/dzc` | `<prefix>/bin/dzc` (Homebrew: the keg's `bin`, linked) | not bundled: Doze has `doze containers` | `/usr/bin/dzc` | `<prefix>/lib/doze-containers/bin/dzc`, linked as `<prefix>/bin/dzc` unless that name is someone else's (`install.sh` then leaves it and says so) |
 | Data, run, logs | `~/.doze/containers/{data,run,logs}` | the same | `/var/lib/doze-containers`, `/run/doze-containers`, the journal | the same |
 | Activation | a per-user launchd job holding the socket (track E1) | the same job | `doze-containers.socket` (systemd) | the same unit, in `/etc/systemd/system` |
 
@@ -550,25 +550,25 @@ of the other one adopt the engine that is there (§10).
 `packaging/homebrew/doze-containers.rb.tmpl` is the formula; the release fills in the version and the macOS
 tarball's sha256 (`packaging/homebrew/render.sh`) and uploads the result as the asset `doze-containers.rb`. It is
 for macOS on Apple silicon only (on Linux the engine is a root system service: the deb or the rpm). It installs
-`libexec/doze-containers` whole into the keg's `libexec`, and `bin/dzc` into the keg's `bin` **when the tarball
-has one**: the formula works today with no `dzc`, says so in its caveats, and needs no change the day a tarball
-carries the command. Its test asks the keg's daemon for `--version` and reads the manifest.
+`libexec/doze-containers` whole into the keg's `libexec`, and `bin/dzc` into the keg's `bin`. Its test asks the keg's
+daemon and `dzc` for `--version` and reads the manifest; its caveats say nothing starts the engine yet and give the
+command that starts it by hand (as `dzc` does when no engine answers), until activation comes with the adoption track.
 
 `smoke-macos` installs it for real on the runner (`packaging/homebrew/smoke.sh`), from the tarball by a `file://`
 url: once as released, checking afterwards that the keg's set is still its manifest's byte for byte and its
-signatures valid (§5 had this as inferred: Homebrew rewrites only programs that link its own libraries), and once
-from a copy with a stand-in `bin/dzc`, checking that `dzc` lands on the PATH.
+signatures valid (§5 had this as inferred: Homebrew rewrites only programs that link its own libraries), and that
+`dzc` is linked onto Homebrew's PATH, still signed, and says the release's version.
 
-**It is in no tap, and the workflow pushes it nowhere.** For `brew install doze-dev/tap/doze-containers` to exist,
-the owner has to decide and provide: a tap repository (`doze-dev/homebrew-tap`; doze's own formula and cask will want
-the same one), a token with write access to it as a secret here, and a last step in `publish` that commits
-`Formula/doze-containers.rb` there. Until then a person can `brew install` only from a tap of their own that holds
-the asset. Nothing starts the engine after `brew install`: activation is `dzc`'s (or Doze's) to install, not the
+**The tap.** After a real release the workflow's `tap` job opens a pull request on `doze-dev/homebrew-tap` (it holds
+doze's own `doze.rb`) with `Formula/doze-containers.rb`, as doze's release does for its formula; the owner merges it.
+It needs the secret `HOMEBREW_TAP_TOKEN` here (contents and pull-requests write on the tap), which does not exist yet
+(2026-12-08): without it the job says so in a warning and the run's summary and ends green, so the release is not
+held back, and the formula stays the release's asset for a person to use from a tap of their own. Nothing starts the engine after `brew install`: activation is `dzc`'s (or Doze's) to install, not the
 formula's.
 
-The same holds for the packages: `packaging/linux/doze-containers-pkg.sh` packages a tarball's `bin/dzc` as
-`/usr/bin/dzc` when there is one and makes the same package as before when there is not; the `linux` job runs it
-both ways (the second with the test client standing in) and looks into the deb.
+The packages: `packaging/linux/doze-containers-pkg.sh` packages the tarball's `bin/dzc` as `/usr/bin/dzc`; the
+`linux` job looks into the deb (and the rpm where the runner has `rpm`) for it, and `smoke-linux` runs it against the
+engine the deb installed.
 
 ### A newer install replaces the engine and keeps one step back (owner, D5)
 
@@ -615,9 +615,11 @@ and `publish` only after it:
 - `smoke-linux` (x86_64 and arm64; `packaging/linux/smoke.sh`): installs the deb, checks the socket unit is enabled
   and listening with no engine running, then with the runner's own `docker` pointed at
   `/run/doze-containers/docker.sock` runs `docker run --rm hello-world` and `docker ps`, asks the engine its version
-  both ways (§10), removes and purges. Not proved there: the rpm (same staged files, never installed), an upgrade,
-  published ports.
+  both ways (§10), runs `/usr/bin/dzc` against it (`--version`, the list with a container docker made, `status`,
+  `status -o json`, none naming `doze containers`), removes and purges.
+  Not proved there: the rpm (same staged files, never installed), an upgrade, published ports, `dzc top`.
 - `smoke-macos` (`packaging/darwin/smoke.sh`): the tarball's layout, the set against its manifest and size lines,
   the signatures and the entitlement, `doze-containersd --version`, and the daemon started from the unpacked set
-  answering `_ping` and `/version`. **No VM boots and no container runs**: GitHub's macOS runners have no nested
+  answering `_ping` and `/version`, then `dzc` (`--version`, the list, `status`, `status -o json`) reading it in its own
+  name. **No VM boots and no container runs**: GitHub's macOS runners have no nested
   virtualisation. A container on macOS from a release's files is checked on a real Mac, by hand (§6).

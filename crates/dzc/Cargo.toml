@@ -1,0 +1,23 @@
+[package]
+name = "dzc"
+# The product's version: doze-containers', the engine's (crates/doze-containers/Cargo.toml). They move together, and
+# packaging/release/check-version.sh holds a release to all three.
+version = "0.1.0"
+description = "dzc, the command of doze-containers on its own: a main over doze's doze-containers-cli (the same commands as `doze containers`) and its live view; no behaviour of its own"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "dzc"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+# Every command, every word and the live view (`dzc top`): doze's SDK. Nothing of the engine is linked.
+doze-containers-cli = { workspace = true }

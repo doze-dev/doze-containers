@@ -14,14 +14,18 @@
 #
 # What is released, per target:
 #   macOS arm64    doze-containers-<v>-darwin-arm64.tar.gz: doze-containersd, doze-vmm, Image, initramfs.cpio,
-#                  manifest.json (the programs signed ad hoc, doze-vmm with its virtualization entitlement)
+#                  manifest.json, and bin/dzc (the programs signed ad hoc, doze-vmm with its virtualization entitlement)
 #   Linux x86_64   doze-containers-<v>-linux-x86_64.tar.gz, doze-containers_<v>_amd64.deb, doze-containers-<v>-1.x86_64.rpm
 #   Linux arm64    doze-containers-<v>-linux-arm64.tar.gz, doze-containers_<v>_arm64.deb, doze-containers-<v>-1.aarch64.rpm
-#   and doze-containers.rb, the Homebrew formula for the macOS tarball (a release asset; pushed to no tap), and
-#   SHA256SUMS over all of them.
+#   and doze-containers.rb, the Homebrew formula for the macOS tarball, and SHA256SUMS over all of them.
 #
-# The product's command, `dzc`, is not built here yet: its code arrives with an SDK tag. The places that will take it
-# are marked `dzc:` below; the formula, the deb and the rpm already install it when a tarball carries `bin/dzc`.
+# Every one carries the product's command, `dzc` (crates/dzc, a main over doze's doze-containers-cli): the tarballs as
+# bin/dzc, the deb and the rpm as /usr/bin/dzc, the formula on Homebrew's PATH. The smoke jobs run it against the
+# engine they start.
+#
+# Homebrew: after a real release, the `tap` job opens a pull request on doze-dev/homebrew-tap with the formula, with
+# the secret HOMEBREW_TAP_TOKEN (contents and pull-requests write there). Without that secret it says so and skips:
+# the release is not held back by it, and the formula is still the release's asset.
 #
 # Signing: ad hoc. A Developer ID signature and notarisation need the owner's certificate as secrets and a keychain
 # step before `containers-assets` (which signs with `DOZE_SIGN_ID` when it is set); none of that is here.
@@ -153,10 +157,13 @@ jobs:
         run: cargo xtask containers-assets --only kernel,agent,helper,daemon --out "$RUNNER_TEMP/set"
       - name: The set is its manifest's, and within its size lines
         run: sh packaging/release/verify-set.sh darwin "$RUNNER_TEMP/set" "$VERSION" "$GITHUB_SHA"
-      # dzc: build the product's command here (`cargo build --release -p <its crate> --bin dzc`), sign it as
-      # containers_parts.rs signs the daemon, and pass its path as darwin-tarball.sh's fourth argument.
+      # The product's command, signed as the daemon is (xtask/src/dzc.rs); not part of the set or its manifest.
+      - name: dzc, built and signed
+        run: |
+          cargo xtask dzc --out "$RUNNER_TEMP/dzc"
+          "$RUNNER_TEMP/dzc" --version
       - name: doze-containers-<version>-darwin-arm64.tar.gz
-        run: sh packaging/release/darwin-tarball.sh "$RUNNER_TEMP/set" "$VERSION" dist
+        run: sh packaging/release/darwin-tarball.sh "$RUNNER_TEMP/set" "$VERSION" dist "$RUNNER_TEMP/dzc"
       - uses: actions/upload-artifact@v4
         with:
           name: release-darwin-arm64
@@ -201,9 +208,8 @@ jobs:
           (cd "$RUNNER_TEMP/nfpm" && sha256sum -c --ignore-missing checksums.txt)
           tar -xzf "$RUNNER_TEMP/nfpm/nfpm_${NFPM}_Linux_${{ matrix.nfpm }}.tar.gz" -C "$RUNNER_TEMP/nfpm" nfpm
           echo "$RUNNER_TEMP/nfpm" >> "$GITHUB_PATH"
-      # ring's C is compiled by clang, freestanding; llvm-ar archives it.
-      # dzc: `cargo xtask containers-assets --linux` is where the product's command joins the tarball, as `bin/dzc`
-      # beside the engine's files; doze-containers-pkg.sh then packages it as /usr/bin/dzc with no change here.
+      # ring's C is compiled by clang, freestanding; llvm-ar archives it. The tarball carries the product's command as
+      # bin/dzc, beside the engine's files (`containers-assets --linux`); doze-containers-pkg.sh packages it as /usr/bin/dzc.
       - name: doze-containers-<version>-linux-${{ matrix.name }}.tar.gz
         run: |
           if ! command -v clang > /dev/null || ! command -v llvm-ar > /dev/null; then
@@ -223,23 +229,13 @@ jobs:
         run: |
           sh packaging/linux/doze-containers-pkg.sh "dist/doze-containers-$VERSION-linux-${{ matrix.name }}.tar.gz" "$VERSION" "${{ matrix.deb }}" dist
           ls -l dist
-          if dpkg-deb --contents "dist/doze-containers_${VERSION}_${{ matrix.deb }}.deb" | grep -q " \./usr/bin/dzc$"; then
-            echo "::error::the package has /usr/bin/dzc, and the tarball carries no bin/dzc"; exit 1
+          "$RUNNER_TEMP/unpacked/doze-containers/bin/dzc" --version
+          dpkg-deb --contents "dist/doze-containers_${VERSION}_${{ matrix.deb }}.deb" | tee "$RUNNER_TEMP/deb.list"
+          grep -q "^-rwxr-xr-x .* \./usr/bin/dzc$" "$RUNNER_TEMP/deb.list" || { echo "::error::the deb does not carry /usr/bin/dzc (0755)"; exit 1; }
+          grep -q " \./usr/libexec/doze-containers/dzc-test$" "$RUNNER_TEMP/deb.list" || { echo "::error::the test client left /usr/libexec/doze-containers"; exit 1; }
+          if command -v rpm > /dev/null; then
+            rpm -qlp "dist/doze-containers-$VERSION-1.${{ matrix.machine }}.rpm" | grep -qx /usr/bin/dzc || { echo "::error::the rpm does not carry /usr/bin/dzc"; exit 1; }
           fi
-      # The same script on a copy of the tarball with a stand-in bin/dzc (the engine's test client, so that it is a
-      # program of this machine): the packages must then carry /usr/bin/dzc. These packages are thrown away.
-      - name: With a bin/dzc in the tarball, the package carries /usr/bin/dzc (the deb is looked into)
-        run: |
-          with="$RUNNER_TEMP/with"
-          mkdir -p "$with/unpacked" "$with/pkg"
-          tar -xzf "dist/doze-containers-$VERSION-linux-${{ matrix.name }}.tar.gz" -C "$with/unpacked"
-          mkdir -p "$with/unpacked/doze-containers/bin"
-          cp "$with/unpacked/doze-containers/dzc-test" "$with/unpacked/doze-containers/bin/dzc"
-          tar -C "$with/unpacked" -czf "$with/engine.tar.gz" doze-containers
-          sh packaging/linux/doze-containers-pkg.sh "$with/engine.tar.gz" "$VERSION" "${{ matrix.deb }}" "$with/pkg"
-          dpkg-deb --contents "$with/pkg/doze-containers_${VERSION}_${{ matrix.deb }}.deb" | tee "$with/deb.list"
-          grep -q "^-rwxr-xr-x .* \./usr/bin/dzc$" "$with/deb.list" || { echo "::error::the deb does not carry /usr/bin/dzc (0755)"; exit 1; }
-          grep -q " \./usr/libexec/doze-containers/dzc-test$" "$with/deb.list" || { echo "::error::the test client left /usr/libexec/doze-containers"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-${{ matrix.name }}
@@ -293,9 +289,9 @@ jobs:
           path: dist
       - name: The tarball's layout and manifest, the signatures, --version, and the daemon answering (no VM)
         run: sh packaging/darwin/smoke.sh "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" "$VERSION" "$GITHUB_SHA"
-      # The formula the release will carry, installed by this runner's Homebrew from that tarball: without dzc as it is
-      # today, and with a stand-in bin/dzc to see the same formula take it up (packaging/homebrew/smoke.sh).
-      - name: The Homebrew formula installs, with and without bin/dzc
+      # The formula the release will carry, installed by this runner's Homebrew from that tarball, dzc linked onto the
+      # PATH (packaging/homebrew/smoke.sh).
+      - name: The Homebrew formula installs, and dzc is on the PATH
         run: sh packaging/homebrew/smoke.sh "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" "$VERSION" "$GITHUB_SHA"
 
   # Everything in one place, once every target is built and proved: the files and SHA256SUMS over them.
@@ -311,8 +307,8 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: dist
-      # The Homebrew formula for this release (the url of the tag's release, the tarball's sha256), as a release asset.
-      # It is pushed to no tap: none exists yet (PACKAGING.md §11, "Homebrew").
+      # The Homebrew formula for this release (the url of the tag's release, the tarball's sha256), as a release asset;
+      # after a real release the `tap` job proposes it to doze-dev/homebrew-tap (PACKAGING.md §11, "Homebrew").
       - name: doze-containers.rb
         run: |
           sh packaging/homebrew/render.sh "$VERSION" "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" dist/doze-containers.rb
@@ -372,3 +368,45 @@ jobs:
             sleep 15
           done
           echo "::notice::doze-containers $VERSION: https://github.com/$REPO/releases/tag/$tag"
+
+  # The formula, as a pull request on doze-dev/homebrew-tap (merged by the owner, never pushed to its main here), as
+  # doze's own release does for doze.rb. Real runs only, after the release exists (the formula's url is the release's).
+  # The token is HOMEBREW_TAP_TOKEN (contents and pull-requests write on doze-dev/homebrew-tap). Without it this job
+  # says so and ends green: the release stands, and the formula is its asset for a person to use by hand.
+  tap:
+    needs: [plan, publish]
+    if: needs.plan.outputs.dry_run != 'true'
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      HAS_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+    steps:
+      - name: Without HOMEBREW_TAP_TOKEN, say so and skip
+        if: env.HAS_TAP_TOKEN != 'true'
+        run: |
+          echo "::warning::HOMEBREW_TAP_TOKEN is not set on this repository, so the formula was not proposed to doze-dev/homebrew-tap. It is the release's asset doze-containers.rb: add the secret (contents and pull-requests write on doze-dev/homebrew-tap) and re-run this job, or open the pull request by hand."
+          echo "Homebrew tap: skipped, HOMEBREW_TAP_TOKEN is not set (the formula is the release asset doze-containers.rb)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        if: env.HAS_TAP_TOKEN == 'true'
+        with:
+          name: doze-containers-${{ env.VERSION }}
+          path: dist
+      - name: Open the pull request
+        if: env.HAS_TAP_TOKEN == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          branch="doze-containers-$VERSION"
+          gh repo clone doze-dev/homebrew-tap tap -- --depth 1
+          cd tap
+          git config user.name "doze-release-bot"
+          git config user.email "hello@doze-dev.com"
+          git switch -c "$branch"
+          mkdir -p Formula
+          cp ../dist/doze-containers.rb Formula/doze-containers.rb
+          git add Formula/doze-containers.rb
+          git commit -m "doze-containers $VERSION"
+          gh auth setup-git
+          git push origin "$branch"
+          gh pr create -R doze-dev/homebrew-tap --base main --head "$branch" --title "doze-containers $VERSION" \
+            --body "The formula for doze-containers $VERSION (the engine and dzc), rendered by doze-containers' release workflow (${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."

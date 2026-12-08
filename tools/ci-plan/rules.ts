@@ -48,6 +48,7 @@ export const TEST_ONLY = /^(tests|examples|benches|proptest-regressions)\//;
 /** The programs the jobs build, by the crate each is built from (with its normal and build dependencies). */
 export const BUILDS: { job: Job; crate: string; what: string }[] = [
   { job: "weight-containers", crate: "doze-containers", what: "doze-containersd" },
+  { job: "weight-containers", crate: "dzc", what: "dzc" },
   { job: "macos-assets", crate: "doze-containers", what: "doze-containersd" },
   { job: "containers-kernel", crate: "doze-guest", what: "the agent in the initramfs" },
 ];
