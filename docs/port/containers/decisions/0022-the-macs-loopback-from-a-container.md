@@ -1,6 +1,7 @@
 # 0022. A container reaches the Mac's loopback, through the helper
 
-Status: coordinator, 8 Dec 2026 (the design note was sent before the build; no objection).
+Status: coordinator, 8 Dec 2026. The design note went first, with no objection. After the first measurements the
+coordinator asked for the NAT road to come first, so that servers on every address keep their speed.
 
 ## Context
 
@@ -29,7 +30,15 @@ Servers bound to 127.0.0.1 include:
     router there. TCP to the router's port 53 is accepted first, as it was.
   - The DNS server's TCP thread polls that listener too. Each accepted connection gets a thread.
   - The kernel says where the connection was going (`SO_ORIGINAL_DST`). Anything not addressed to the router is closed.
-- **The helper dials the Mac's loopback.**
+  - At most 1,024 connections at once. Past that a connection is closed at once.
+- **The NAT road first, as before.**
+  - The agent connects to the router's port itself, through the VM's NAT, and copies.
+  - A server on the bridge address or on every address (most dev servers, which bind 0.0.0.0) answers that way.
+    That is the fast road: 3 to 8 GB/s for one transfer through the agent, against well under 1 GB/s by vsock.
+  - A closed port answers that connect with a reset in about 0.1 ms. A Mac whose firewall drops instead is waited
+    for 500 ms.
+- **Then the helper dials the Mac's loopback.**
+  - This happens only when the NAT connect failed.
   - The agent opens vsock port 10244 and sends 3 bytes: version 1, then the port.
   - The helper connects to 127.0.0.1 at that port, or to `::1` when that refuses, and answers one byte: connected,
     refused, or failed.
@@ -42,12 +51,9 @@ Servers bound to 127.0.0.1 include:
   - Virtualization.framework does not pass a guest's half-close on to the Mac (decision 0011). Here it never did: a
     client that half-closed and waited for the reply got nothing for 10 s.
   - The helper's parsers of these bytes (the request, a frame's header) are fuzzed (`fuzz_host_loopback`).
-- **The fallback is the NAT road, as before.**
-  - It is taken when loopback refuses on both addresses, when the helper is busy (256 connections at once), or when
-    there is no helper port (an older helper).
-  - The agent then connects to the router's port itself and copies.
-  - So a server bound only to the bridge address, or to every address, is reached as it was.
-  - The vsock connection's buffer is 2 MiB (`SO_VM_SOCKETS_BUFFER_SIZE`; the kernel's default is 256 KiB).
+- The vsock connection's buffer is 2 MiB (`SO_VM_SOCKETS_BUFFER_SIZE`; the kernel's default is 256 KiB).
+- **When both fail** (loopback refuses on both addresses, the helper is busy at 256 connections, or there is no
+  helper port in an older helper), the container's connection is closed.
 - **The router at a container's start:** the lease's, else the last boot's (the kernel's command line), else the
   first lease, waited for up to 1 s. A container started in a boot's first 100 ms came before the lease, and had no
   rule.
@@ -59,15 +65,21 @@ Servers bound to 127.0.0.1 include:
   - Nothing else reaches it this way.
   - No socket listens on the Mac for it, so the LAN reaches nothing new.
   - The Mac's side dials loopback only.
-- **Loopback first.** If one server listens on 127.0.0.1:P and a different one on the bridge address at P, the
-  loopback one answers.
-- **Speed:** a server on every address is now reached by loopback, through the helper. That road is slower for bulk
-  than the NAT it used before (numbers below). Requests are 0.3 to 0.4 ms slower.
+- **The bridge first.** Say one server listens on 127.0.0.1:P and a different one on the bridge address (or on every
+  address) at P. The bridge one answers, though Docker Desktop would pick the loopback one.
+- **Speed:**
+  - A server on every address or on the bridge address keeps the NAT road. Every connection now passes through the
+    agent's copy, though. That costs about 0.1 ms to the first byte, and bulk goes 3 to 8 GB/s. A direct NAT
+    connection measured 5 to 11 GB/s in the same runs.
+  - A loopback-only server pays one refused connect (about 0.1 ms) and then the helper's road: about 0.7 ms to the
+    first byte, and 0.4 to 0.8 GB/s.
 - **Not covered:**
   - UDP: it goes through the NAT to the bridge address, as before. DNS is decision 0017's.
   - `--network host` containers: they are in the VM's own namespace, with no DNS server there.
   - BuildKit's `RUN` steps.
   - A connection that neither road answers: it was accepted already, so the container sees a reset, not a refusal.
+  - Past 1,024 connections to the Mac at once, the rest are closed. Before this, connections to the router did not
+    pass through the agent.
 - **A Linux host is unchanged.** `host.docker.internal` is the default bridge's gateway, as under Docker Engine with
   `--add-host host.docker.internal:host-gateway`. A server on the host's 127.0.0.1 is not reached, as under Docker
   on Linux.
@@ -82,18 +94,26 @@ Servers bound to 127.0.0.1 include:
 
 ## Evidence
 
-- On this Mac with a throwaway engine: `spikes/e0-containers/engine/host-loopback.sh`. Measured at load 7 to 12,
-  with other sessions building.
+- On this Mac with a throwaway engine: `spikes/e0-containers/engine/host-loopback.sh`, with the NAT road first.
+  Measured at load 5 to 10, with other sessions building.
   - 127.0.0.1, every address, the bridge address only and `::1` were all reached from the default bridge and from a
     user network, by all three names.
   - DNS still answers. A port nothing listens on resets.
-  - 100 connections at once all got 200.
-  - Requests, median time to the first byte (two runs): NAT road 0.24 and 0.27 ms; loopback 0.52 and 0.67 ms; a
-    server on every address 0.54 and 0.58 ms; the bridge-only fallback 0.74 and 0.78 ms.
-  - One large transfer:
-    - 1 GiB down: NAT 6.1 to 8.9 GB/s; loopback 436 to 772 MB/s.
-    - 100 MiB up: NAT 2.7 to 5.0 GB/s; loopback 539 to 818 MB/s.
+  - A 64 MiB body arrives whole, and a half-close is passed on both roads.
+  - Requests, median time to the first byte (300 in a row, two runs):
+    - the direct NAT road (a `--network host` container, as every container went before): 0.25 and 0.21 ms;
+    - a server on every address: 0.36 and 0.31 ms;
+    - a server on the bridge address only: 0.35 and 0.31 ms;
+    - a server on loopback only (a refused NAT connect, then the helper): 0.69 and 0.60 ms;
+    - the refused NAT connect alone: 0.11 and 0.09 ms.
+  - One large transfer, three times each, two runs:
+    - 1 GiB down: direct NAT 5.3 to 11.1 GB/s; a server on every address 3.1 to 8.0 GB/s; bridge only 4.5 to 6.0
+      GB/s; loopback only 411 to 704 MB/s.
+    - 100 MiB up: direct NAT 3.5 to 5.7 GB/s; a server on every address 3.5 to 5.8 GB/s; loopback only 479 to 823
+      MB/s.
     - The vsock device carries about 1.2 GB/s in all (decision 0010's measurements).
   - Nothing of the helper or daemon listens on the Mac, on TCP or UDP.
+  - The first order (loopback first, then NAT) measured a server on every address at 0.54 and 0.58 ms to the first
+    byte and 0.4 to 0.8 GB/s. Hence the change.
 - The root tests `linux::net::hostloop_tests`: run in the Lima VM as root, and gating CI through `guest-boot`.
 - `fuzz_host_loopback`: 100,000,000 runs, every 3-byte request, and every frame length up to 1 MiB, with no failure.

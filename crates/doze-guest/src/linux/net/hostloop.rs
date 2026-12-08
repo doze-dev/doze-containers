@@ -1,12 +1,16 @@
 //! Connections from containers to the Mac's own loopback, as Docker Desktop and OrbStack give them: a container's
 //! TCP connection to the Mac's address in the VM (the router: what `host.docker.internal` and `host-gateway` are)
-//! reaches a server on the Mac's 127.0.0.1 (or `::1`), and failing that one on the Mac's bridge address.
+//! reaches a server on the Mac's bridge address or on every address through the VM's NAT, as it always did, and
+//! when nothing there accepts it, a server on the Mac's 127.0.0.1 (or `::1`).
 //!
 //! How: the container's DNS server has a third socket in the container's namespace, a TCP listener on
 //! 127.0.0.11, and a rule in the same namespace moves the container's TCP connections to the router there (port
 //! 53 excepted: that stays the VM's resolver's). Its TCP thread accepts them (`dns/tcp.rs`); each is carried by a
 //! thread of its own: the connection's original destination is read from the kernel (`SO_ORIGINAL_DST`), and the
-//! helper (`doze-vmm`) is asked over vsock port [`PORT`] to connect to that port on the Mac's loopback.
+//! agent connects to that port of the router itself, through the NAT. NAT first because it is the fast road (3 to
+//! 8 GB/s for one transfer through the agent, against well under 1 GB/s by vsock) and most servers listen on every
+//! address. Only when that connect fails (refused, or nothing answers within [`NAT_CONNECT`]: a firewall that
+//! drops) is the helper (`doze-vmm`) asked over vsock port [`PORT`] to connect to that port on the Mac's loopback.
 //!
 //! The wire, on a connection of its own per carried connection: the agent sends 3 bytes, [`VERSION`] and the
 //! port (big-endian); the helper answers 1 byte, [`CONNECTED`], [`REFUSED`] (nothing listens on loopback) or
@@ -16,10 +20,9 @@
 //! to the Mac (here it never did: a client that half-closed and waited for the reply got nothing), so the end of
 //! each direction is a frame. The guest sends no address: the helper dials the Mac's loopback and nothing else.
 //!
-//! When the helper refused, or there is no helper to ask (an older one), the agent connects to the router's port
-//! itself, through the VM's NAT, as before this existed: a server bound only to the Mac's bridge address is
-//! reached as it was. When that fails too, the container's connection is closed: it was accepted already, so the
-//! container sees it end rather than be refused.
+//! So when one server listens on the bridge address (or every address) and another on loopback at the same port,
+//! the first answers. When both roads fail (or there is no helper to ask: an older one), the container's
+//! connection is closed: it was accepted already, so the container sees it end rather than be refused.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
@@ -42,14 +45,17 @@ pub(crate) const CONNECTED: u8 = 0;
 pub(crate) const REFUSED: u8 = 1;
 /// How long the helper's answer is waited for (a connect to loopback is answered at once).
 const ANSWER_WAIT: Duration = Duration::from_secs(2);
-/// How long a connect to the router through the NAT may take.
-const FALLBACK_CONNECT: Duration = Duration::from_secs(5);
+/// How long a connect to the router through the NAT may take before the loopback road is tried. A closed port
+/// answers at once (a reset, in about a millisecond); this bounds only a Mac whose firewall drops instead.
+const NAT_CONNECT: Duration = Duration::from_millis(500);
 /// What one connection to the helper may have on its way (the kernel gives 256 KiB).
 const VSOCK_BUFFER: u64 = 2 << 20;
 /// The most read at once from the container, and so the longest frame sent (under `frames::MAX_FRAME`).
 const CHUNK: usize = 256 * 1024;
-/// The most connections carried at once, for the whole agent: each is two threads.
-const MOST: usize = 256;
+/// The most connections carried at once, for the whole agent: each is two threads and two 256 KiB buffers. Every
+/// connection to the Mac now passes through the agent (the NAT road too), so this is a ceiling on them all; past
+/// it a connection is closed at once.
+const MOST: usize = 1024;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
@@ -128,13 +134,13 @@ fn serve(stream: TcpStream, router: Ipv4Addr) {
         return;
     }
     let port = original.port();
-    if let Some(conn) = through_helper(port) {
-        return framed(&conn, &stream);
-    }
     let to = SocketAddr::from((router, port));
-    if let Ok(out) = TcpStream::connect_timeout(&to, FALLBACK_CONNECT) {
+    if let Ok(out) = TcpStream::connect_timeout(&to, NAT_CONNECT) {
         let _ = out.set_nodelay(true);
-        dial::copy(&Conn::from_fd(OwnedFd::from(out)), stream);
+        return dial::copy(&Conn::from_fd(OwnedFd::from(out)), stream);
+    }
+    if let Some(conn) = through_helper(port) {
+        framed(&conn, &stream);
     }
 }
 

@@ -1742,11 +1742,14 @@ reaches the Mac's 127.0.0.1. Now it does here too.
 - **`linux/net/dns/tcp.rs`:** the DNS server's TCP thread polls that listener too. No new thread while idle.
 - **`linux/net/hostloop.rs`:** each accepted connection gets a thread, and only `SO_ORIGINAL_DST` = the router is
   served (rustix's `ip_original_dst`).
-  - The helper is asked over vsock 10244: 3 bytes (version, port), one answer byte, then the dial port's frames.
+  - The agent connects to the router through the NAT first, as every container did before, and copies
+    (`dial::copy`). The coordinator asked for this order after the first measurements: with loopback first, a server
+    on every address took the vsock road at 0.4 to 0.8 GB/s. A refused connect costs about 0.1 ms. A connect is
+    given 500 ms before a firewall that drops is taken for a refusal.
+  - When the NAT connect fails, the helper is asked over vsock 10244: 3 bytes (version, port), one answer byte, then
+    the dial port's frames.
     The framework never passed the guest's half-close on here: a client that half-closed and waited got nothing.
-  - On a refusal, or with no helper, the agent connects to the router itself (through the NAT) and copies plainly
-    (`dial::copy`).
-  - At most 256 connections at once.
+  - At most 1,024 connections at once: every connection to the Mac now passes through the agent.
 - **`linux/uplink.rs`, `router`:** the router at a container's start is the lease's, else the last boot's from the
   command line, else the first lease, waited for up to 1 s. The lease alone was not there yet for a container
   started in the first 100 ms of a boot: 4 of 4 such containers had no rule.

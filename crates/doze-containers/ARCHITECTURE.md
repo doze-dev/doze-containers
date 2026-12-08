@@ -421,21 +421,24 @@ each boot. So in the VM, a question for the VM's resolvers goes to the helper in
 
 ### The Mac's loopback from a container (decision 0022)
 
-In the VM, a container's TCP connection to the Mac (the router, what `host.docker.internal` names) reaches a server
-on the Mac's 127.0.0.1 or `::1`, as under Docker Desktop and OrbStack; failing that, it goes through the VM's NAT as
-before, to a server on the Mac's bridge address or on every address.
+In the VM, a container's TCP connection to the Mac (the router, what `host.docker.internal` names) goes through the
+VM's NAT first, as it always did, to a server on the Mac's bridge address or on every address. When that connect is
+refused, it reaches a server on the Mac's 127.0.0.1 or `::1` instead, as under Docker Desktop and OrbStack.
 
 - **In the container's namespace:** the container's DNS server has a third socket, a TCP listener on 127.0.0.11, and a
   rule after the DNS rules in the same `dns` chain moves TCP to the router there (port 53 excepted: that stays the
   VM's resolver's). The DNS server's TCP thread accepts both, so this adds no thread while nothing comes.
-- **In the agent** (`linux/net/hostloop.rs`): each connection gets a thread. The kernel says where it was going
-  (`SO_ORIGINAL_DST`; anything but the router is closed), and the agent opens vsock port 10244 to the helper and
-  sends the port, nothing else.
+- **In the agent** (`linux/net/hostloop.rs`): each connection gets a thread, at most 1,024 at once. The kernel says
+  where it was going (`SO_ORIGINAL_DST`; anything but the router is closed).
+  - The agent connects to the router's port through the NAT and copies. This is the fast road: 3 to 8 GB/s for one
+    transfer.
+  - When that connect is refused, or nothing answers within 500 ms (a firewall that drops), it opens vsock port 10244
+    to the helper and sends the port, nothing else.
 - **In the helper** (`vmm/hostloop.swift`): it connects to 127.0.0.1 at that port, or to `::1` when that refuses,
   answers one byte, and carries the bytes as the dial port's frames: the framework does not pass a guest's
   half-close on. It dials loopback only. Nothing listens on the Mac for it.
-- **The fallback:** when loopback refuses on both addresses, the helper is busy (256 connections), or there is no
-  helper port (an older helper), the agent connects to the router's port itself, through the NAT.
+- **Which answers:** a server on the bridge address or on every address answers before one on loopback at the same
+  port. A loopback-only server pays one refused connect first (about 0.1 ms).
 - **The router at a container's start:** the lease's, else the last boot's from the kernel's command line, else
   the first lease, waited for up to 1 s (`uplink::router`). A container started in a boot's first 100 ms had no
   rule before this was added.
@@ -451,6 +454,8 @@ before, to a server on the Mac's bridge address or on every address.
     Docker on Linux.
   - A connection nothing answers on either road: it was accepted already, so the container sees it reset, not
     refused.
+  - Past 1,024 connections to the Mac at once, a connection is closed at once. Before this, connections to the
+    router did not pass through the agent.
 - **Code:** agent `linux/net/hostloop.rs`, `dns/sockets.rs`, `dns/tcp.rs`; helper `vmm/hostloop.swift`,
   `vmm/hostlooprequest.swift` (its parsers, fuzzed by `fuzz/fuzz_targets/fuzz_host_loopback.swift`).
 - **Checked by:** the root tests `linux::net::hostloop_tests` and `spikes/e0-containers/engine/host-loopback.sh` on a

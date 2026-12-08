@@ -5,8 +5,8 @@
 //! 10.99.0.1, which stands for the Mac (the router). The test's own namespace stands for the VM's: 10.99.0.1 is an
 //! address of its loopback there, and a server on it stands for one on the Mac's bridge address. With no vsock
 //! transport there is no helper to ask, so what is checked is the guest's half: the rule in the container's
-//! namespace, the listener, the original destination, and the road through the VM's NAT that a refusal (or no
-//! helper) takes, half-close included. The helper's half was checked on a real Mac (STATUS.md).
+//! namespace, the listener, the original destination, and the first road, through the VM's NAT, half-close
+//! included. The helper's half was checked on a real Mac (STATUS.md).
 
 use std::fs::File;
 use std::io::{Read, Write};
