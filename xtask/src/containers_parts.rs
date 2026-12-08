@@ -58,7 +58,8 @@ fn macos_only(what: &str) -> Result<(), String> {
     }
 }
 
-/// `doze-vmm`: `vmm/vmm.swift` (the program) with `vmm/dns.swift` and `vmm/dnsquestion.swift` and the C header
+/// `doze-vmm`: `vmm/vmm.swift` (the program) with `vmm/dns.swift`, `vmm/dnsquestion.swift`, `vmm/hostloop.swift`,
+/// `vmm/hostlooprequest.swift` and the C header
 /// `vmm/dns.h`, by `swiftc -O`, signed with `vmm/ent.plist` (the virtualization entitlement, and only it). Swift
 /// runs top-level code only from a file called `main.swift`, so `vmm.swift` is compiled under that name.
 pub(crate) fn helper(out: &Path) -> Result<(), String> {
@@ -73,6 +74,8 @@ pub(crate) fn helper(out: &Path) -> Result<(), String> {
         .arg(&main)
         .arg(vmm.join("dns.swift"))
         .arg(vmm.join("dnsquestion.swift"))
+        .arg(vmm.join("hostloop.swift"))
+        .arg(vmm.join("hostlooprequest.swift"))
         .arg("-import-objc-header")
         .arg(vmm.join("dns.h"))
         .arg("-lresolv")

@@ -48,6 +48,11 @@ impl Conn {
         Self(OwnedFd::from(stream))
     }
 
+    /// A connected socket of any kind (vsock, TCP), as a connection.
+    pub(crate) fn from_fd(socket: OwnedFd) -> Self {
+        Self(socket)
+    }
+
     pub(crate) fn try_clone(&self) -> io::Result<Self> {
         Ok(Self(rustix::io::fcntl_dupfd_cloexec(&self.0, 3)?))
     }

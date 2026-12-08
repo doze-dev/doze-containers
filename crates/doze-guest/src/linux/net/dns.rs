@@ -44,7 +44,7 @@ use rustix::time::Timespec;
 use super::inside;
 use crate::linux::uplink;
 
-mod sockets;
+pub(super) mod sockets;
 mod tcp;
 
 use sockets::open_sockets;
@@ -143,7 +143,10 @@ impl Server {
         uplink: uplink::Shared,
         also: &[Ipv4Addr],
     ) -> io::Result<Self> {
-        let (udp, tcp) = inside(netns, || open_sockets(also))?;
+        // In the VM, the container's TCP connections to the Mac (the router) come to this server too (`hostloop`).
+        let mac = hostdns::host().and_then(|_| uplink::router(&uplink));
+        let opened = inside(netns, || open_sockets(also, mac))?;
+        let (udp, tcp, host) = (opened.udp, opened.tcp, opened.host);
         let (stop_read, stop_write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
         let shared = Arc::new(Shared {
             view: RwLock::new(Arc::new(view)),
@@ -162,7 +165,7 @@ impl Server {
             }
             .serve(&stop_read)
         })?;
-        name("tcp").spawn(move || serve_tcp(&tcp, &for_tcp, &stop_tcp))?;
+        name("tcp").spawn(move || serve_tcp(&tcp, host.as_ref(), &for_tcp, &stop_tcp))?;
         Ok(Self {
             shared,
             _stop: stop_write,

@@ -1729,3 +1729,33 @@ own table with masquerade by bridge, no DNAT, policies accept, gone with the age
 two containers, kept for a third, never in the host's mount table, let go when removed; a bridge a killed agent left
 made again. Pure: `nft/tests_host.rs` (7), `seccomp` (1). `tests/linux` gained `doze-fs` as a dev-dependency (the
 EROFS writer writes through it).
+
+## The Mac's loopback from a container (8 Dec)
+
+Decision 0022 (`docs/port/containers/decisions/`). In the VM a container's TCP connection to the router (what
+`host.docker.internal` names) reached only a server on the Mac's bridge address; under Docker Desktop and OrbStack it
+reaches the Mac's 127.0.0.1. Now it does here too.
+
+- **`linux/net/dns/sockets.rs`:** with the router known, a third socket (TCP, 127.0.0.11, a port the kernel picks) and
+  two rules after the DNS rules in the container's `dns` chain: TCP to the router's port 53 accepted as it is (the
+  VM's resolver), any other TCP to the router moved to that socket.
+- **`linux/net/dns/tcp.rs`:** the DNS server's TCP thread polls that listener too. No new thread while idle.
+- **`linux/net/hostloop.rs`:** each accepted connection gets a thread, and only `SO_ORIGINAL_DST` = the router is
+  served (rustix's `ip_original_dst`).
+  - The helper is asked over vsock 10244: 3 bytes (version, port), one answer byte, then the dial port's frames.
+    The framework never passed the guest's half-close on here: a client that half-closed and waited got nothing.
+  - On a refusal, or with no helper, the agent connects to the router itself (through the NAT) and copies plainly
+    (`dial::copy`).
+  - At most 256 connections at once.
+- **`linux/uplink.rs`, `router`:** the router at a container's start is the lease's, else the last boot's from the
+  command line, else the first lease, waited for up to 1 s. The lease alone was not there yet for a container
+  started in the first 100 ms of a boot: 4 of 4 such containers had no rule.
+- **New `unsafe`** (`src/sys/vsock.rs`, with its SAFETY line): `setsockopt(AF_VSOCK, SO_VM_SOCKETS_BUFFER_MAX_SIZE /
+  SO_VM_SOCKETS_BUFFER_SIZE)` = 2 MiB on the connection to the helper. One download measured about 300 to 430 MB/s
+  with 256 KiB and 430 to 460 MB/s with 2 MiB, unframed, under load 9 to 12. With the frames it is 436 to 772 MB/s over two runs.
+- **Tests:**
+  - `hostloop` (2, pure): the request's bytes and the answers.
+  - `hostloop_tests` (2, root, run by `guest-boot/test-linux.sh`): in a namespace standing for a container, a
+    connection to the router's port arrives with its original destination and reaches a server through the NAT
+    road, with its half-close. The router's port 53 and other addresses are not moved.
+  - Run in the Lima VM (`doze-ubuntu`, Ubuntu 24.04 arm64) as root: 4 passed. The unit suite on Linux: 241 passed.

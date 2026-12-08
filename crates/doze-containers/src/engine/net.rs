@@ -26,8 +26,15 @@ use crate::state::ContainerRecord;
 mod adopt;
 mod uplink;
 
-/// The name containers know the Mac by, as Docker Desktop and Lima have it.
-pub const HOST_NAME: &str = "host.docker.internal";
+/// The names containers know the Mac by: Docker Desktop's two (`host.docker.internal`, also Lima's and
+/// OrbStack's; `gateway.docker.internal`, "the gateway IP of the Docker VM", which here is the same address) and
+/// Podman's. Each is the Mac's address in the VM (the router) unless the container names it itself (`--add-host`).
+/// In the VM a TCP connection to that address reaches the Mac's loopback first (the agent's `hostloop`).
+pub const HOST_NAMES: [&str; 3] = [
+    "host.docker.internal",
+    "gateway.docker.internal",
+    "host.containers.internal",
+];
 
 pub(crate) fn invalid(e: impl std::fmt::Display) -> Fault {
     let text = e.to_string();
@@ -102,11 +109,15 @@ pub(crate) fn plan_of<F: Fs>(
         uplink.router.into_iter().collect()
     };
     let mut extra_hosts = request.extra_hosts.clone();
-    let named = extra_hosts
-        .iter()
-        .any(|h| h.starts_with(&format!("{HOST_NAME}:")));
-    if !mac.is_empty() && !named && !matches!(request.network_mode, NetworkMode::None) {
-        extra_hosts.push(format!("{HOST_NAME}:host-gateway"));
+    if !mac.is_empty() && !matches!(request.network_mode, NetworkMode::None) {
+        for name in HOST_NAMES {
+            let named = extra_hosts
+                .iter()
+                .any(|h| h.starts_with(&format!("{name}:")));
+            if !named {
+                extra_hosts.push(format!("{name}:host-gateway"));
+            }
+        }
     }
     net_plan(NetInputs {
         state: &inner.store.net.state,

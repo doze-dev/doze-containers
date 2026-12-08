@@ -398,9 +398,10 @@ The agent makes the networks: bridges and veths by netlink, an embedded DNS serv
 hand. The engine keeps the network state (`doze_runspec::net::NetState`; networks in `net.json`, flushed,
 endpoints in `net.run`, not flushed), sends `network-create` when a container first needs a network, `firewall`
 only when the policy changed (one send at a time), and `dns-replace` to running containers when names change. The
-default bridge, user networks, `host`, `none` and `container:<id>` are built. `host.docker.internal` and
-`host-gateway` are the VM's router (the Mac) on macOS and the default bridge's gateway on a Linux host. Linux host
-networks are `dzc0` and `dz-<id>` on 10.208.0.0/12 and 10.224.0.0/12, off Docker's and Podman's ranges.
+default bridge, user networks, `host`, `none` and `container:<id>` are built. `host.docker.internal`,
+`gateway.docker.internal`, `host.containers.internal` and `host-gateway` are the VM's router (the Mac) on macOS and
+the default bridge's gateway on a Linux host. Linux host networks are `dzc0` and `dz-<id>` on 10.208.0.0/12 and
+10.224.0.0/12, off Docker's and Podman's ranges.
 
 ### Names in the VM: answered by the Mac (decision 0017)
 
@@ -417,6 +418,43 @@ each boot. So in the VM, a question for the VM's resolvers goes to the helper in
 - Code: agent `linux/net/hostdns.rs`, helper `vmm/dns.swift` and `vmm/dnsquestion.swift` (its parser, fuzzed by
   `fuzz/fuzz_targets/fuzz_host_dns.swift`).
 - Checked by `spikes/e0-containers/engine/dns-wake.sh`.
+
+### The Mac's loopback from a container (decision 0022)
+
+In the VM, a container's TCP connection to the Mac (the router, what `host.docker.internal` names) reaches a server
+on the Mac's 127.0.0.1 or `::1`, as under Docker Desktop and OrbStack; failing that, it goes through the VM's NAT as
+before, to a server on the Mac's bridge address or on every address.
+
+- **In the container's namespace:** the container's DNS server has a third socket, a TCP listener on 127.0.0.11, and a
+  rule after the DNS rules in the same `dns` chain moves TCP to the router there (port 53 excepted: that stays the
+  VM's resolver's). The DNS server's TCP thread accepts both, so this adds no thread while nothing comes.
+- **In the agent** (`linux/net/hostloop.rs`): each connection gets a thread. The kernel says where it was going
+  (`SO_ORIGINAL_DST`; anything but the router is closed), and the agent opens vsock port 10244 to the helper and
+  sends the port, nothing else.
+- **In the helper** (`vmm/hostloop.swift`): it connects to 127.0.0.1 at that port, or to `::1` when that refuses,
+  answers one byte, and carries the bytes as the dial port's frames: the framework does not pass a guest's
+  half-close on. It dials loopback only. Nothing listens on the Mac for it.
+- **The fallback:** when loopback refuses on both addresses, the helper is busy (256 connections), or there is no
+  helper port (an older helper), the agent connects to the router's port itself, through the NAT.
+- **The router at a container's start:** the lease's, else the last boot's from the kernel's command line, else
+  the first lease, waited for up to 1 s (`uplink::router`). A container started in a boot's first 100 ms had no
+  rule before this was added.
+- **Any container can reach any port on the Mac's loopback**, the doze front door and the owner's own servers
+  included, as under Docker Desktop and OrbStack. Nothing outside this engine's containers reaches it this way, and
+  the LAN reaches nothing new.
+- **Not covered:**
+  - UDP: it goes through the NAT to the Mac's bridge address, as before. DNS is decision 0017's.
+  - Containers on `--network host`: they are in the VM's own namespace and have no DNS server there.
+  - BuildKit's `RUN` steps.
+  - A Linux host: there `host.docker.internal` is the default bridge's gateway, as under Docker Engine with
+    `--add-host host.docker.internal:host-gateway`, and a server on the host's 127.0.0.1 is not reached, as under
+    Docker on Linux.
+  - A connection nothing answers on either road: it was accepted already, so the container sees it reset, not
+    refused.
+- **Code:** agent `linux/net/hostloop.rs`, `dns/sockets.rs`, `dns/tcp.rs`; helper `vmm/hostloop.swift`,
+  `vmm/hostlooprequest.swift` (its parsers, fuzzed by `fuzz/fuzz_targets/fuzz_host_loopback.swift`).
+- **Checked by:** the root tests `linux::net::hostloop_tests` and `spikes/e0-containers/engine/host-loopback.sh` on a
+  Mac.
 
 ### Published ports on macOS
 

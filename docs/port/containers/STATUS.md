@@ -200,6 +200,37 @@ Decision 0018 has the measurements and the choice.
   the last (not seen with the kept Ethernet address), connections begun in the first ~0.2 s are cut when the lease
   replaces the hint; a new Ethernet address is never hinted.
 
+## The Mac's loopback from a container (8 Dec)
+
+Inside a container, `host.docker.internal:<port>` reached only a server on the Mac's bridge address. A server on
+the Mac's 127.0.0.1, such as most dev servers and doze's front door with names off, was not reached. Now it is, as
+under Docker Desktop and OrbStack: the agent catches TCP to the Mac, and the helper dials the Mac's loopback (decision
+0022). `gateway.docker.internal` (Docker Desktop's) and `host.containers.internal` (Podman's) name the Mac too.
+
+**Any container of this engine can reach any port on the Mac's loopback, the doze front door included, as under
+Docker Desktop and OrbStack.** Nothing listens on the Mac for this.
+
+| Checked | How |
+|---|---|
+| Reached | `spikes/e0-containers/engine/host-loopback.sh` on this Mac, from the default bridge and a user network: a server on 127.0.0.1, on every address (0.0.0.0), on the bridge address only, and on `::1`, each by `host.docker.internal`, and the first by the other two names. DNS still answers. A port nothing listens on resets. 100 connections at once all got 200 |
+| The first container of a boot | Started at 0.11 s of the VM's uptime, 4 of 4 reached 127.0.0.1. Before `uplink::router` read the last boot's lease, 4 of 4 had no rule |
+| A body and a half-close | 64 MiB posted arrive whole. A client that sends 1,000,000 bytes, half-closes and waits gets its answer at once. Before the frames it waited its 10 s and got nothing |
+| Requests, median time to the first byte (300 in a row, two runs) | NAT road (`--network host` to the bridge address, as every container went before) 0.24 and 0.27 ms; loopback 0.52 and 0.67 ms; a server on every address 0.54 and 0.58 ms; bridge-only, after loopback refused, 0.74 and 0.78 ms |
+| One large transfer (three each, two runs) | 1 GiB down: NAT 6.1 to 8.9 GB/s; loopback 436 to 772 MB/s. 100 MiB up: NAT 2.7 to 5.0 GB/s; loopback 539 to 818 MB/s. Load 7 to 12, other sessions building |
+| Nothing new listens on the Mac | `lsof` of the helper and the daemon: no TCP listener, no UDP socket. Only the test's own servers listen |
+| Idle cost unchanged | One idle container on a user network, the helper sampled over 180 s, twice each, alternating: main's helper 57 and 53 context switches, 0 idle wakeups, CPU time +0.00 s; this helper 58 and 53, 0 idle wakeups, +0.00 to +0.01 s. The agent adds no thread at idle |
+| The guest's half on a real kernel | `linux::net::hostloop_tests` (root, `guest-boot/test-linux.sh`), run in the Lima VM: the rule, the original destination, the NAT road with its half-close, and port 53 and other addresses left alone |
+| The helper's parsers of guest bytes | `fuzz_host_loopback`: 100,000,000 runs, every 3-byte request, every frame length up to 1 MiB, no failure |
+
+Not matched:
+- **UDP** goes through the NAT to the bridge address, as before.
+- **`--network host` containers** reach only the bridge address.
+- **BuildKit's `RUN` steps** reach only the bridge address.
+- **Bulk to a server on every address is slower than before:** it now goes by loopback, about 0.75 GB/s, where the
+  NAT road carried 6 to 9 GB/s.
+- **A port nothing answers on either road resets;** it is not refused.
+- **A Linux host is unchanged.** As under Docker on Linux, a server on the host's 127.0.0.1 is not reached.
+
 ## Decisions taken while building (say if any should change)
 
 Owner's decisions: **never below Kiri** on any measured row, equal is acceptable; a head-to-head against Kiri, Colima and Podman on an idle machine decides it (2026-11-29, harness in `spikes/e0-containers/h2h/`); own ext4 formatter (2026-11-29); unknown Compose keys stay a warning (2026-11-28); the cold wake is

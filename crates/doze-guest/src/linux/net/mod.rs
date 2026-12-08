@@ -24,6 +24,9 @@ mod dialwait;
 mod dns;
 mod forward;
 mod hostdns;
+mod hostloop;
+#[cfg(test)]
+mod hostloop_tests;
 mod links;
 
 use std::collections::BTreeMap;
