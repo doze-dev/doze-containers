@@ -27,6 +27,12 @@ mod inner;
 mod kill;
 pub mod life;
 mod listen;
+#[cfg(target_os = "macos")]
+pub(crate) mod names;
+// No `.doze` names for containers on Linux (the registry is one person's; that engine is a system service).
+#[cfg(not(target_os = "macos"))]
+#[path = "names_off.rs"]
+pub(crate) mod names;
 pub mod needs;
 pub mod net;
 mod net_ops;
@@ -130,6 +136,8 @@ pub struct Engine<F: Fs> {
     pub(crate) watch: Mutex<watch::Watch>,
     /// The builder BuildKit builds are relayed to (`build/kit`).
     pub(crate) kit: crate::build::kit::Kit,
+    /// The `.doze` names of containers with published ports (`names.rs`). Taken after `inner`, never before it.
+    pub(crate) names: Mutex<names::Names>,
 }
 
 impl<F: Fs> std::fmt::Debug for Engine<F> {
@@ -218,6 +226,10 @@ impl<F: Fs> Engine<F> {
             clock: clock::Clock::default(),
             watch: Mutex::new(watch::Watch::default()),
             kit: crate::build::kit::Kit::default(),
+            names: Mutex::new(names::Names::new(
+                config.names_home.as_deref(),
+                &config.control_socket(),
+            )),
             pulling: Mutex::new(()),
             config,
         });

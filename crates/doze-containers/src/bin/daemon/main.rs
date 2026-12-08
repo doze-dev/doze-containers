@@ -6,7 +6,8 @@
 //!                  [--stream-min-mb N] [--push-chunk-mb N]
 //!                  [--heartbeat-ms N]
 //!                  [--balloon-continuous] [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net]
-//!                  [--registry-port N] [--share-root DIR]... [--inherit | --launchd] [--socket-group NAME]
+//!                  [--registry-port N] [--share-root DIR]... [--names-home DIR | --no-names]
+//!                  [--inherit | --launchd] [--socket-group NAME]
 //! doze-containersd --doctor --json [the directory flags]
 //! doze-containersd --print-launchd-job --home DIR [--label LABEL] [-- FLAGS]
 //! doze-containersd --version
@@ -19,6 +20,9 @@
 //! flag (or `DOZE_CONTAINERS_DATA`, `_RUN`, `_ASSETS`) overrides its default. `--log FILE` keeps the daemon's own
 //! standard error in FILE and FILE.1, at most `--log-bytes` (8 MiB) together; `--log -` leaves it on standard
 //! error. The engine's own registry is off unless `--registry-port N` (5050 is pgAdmin's default port).
+//!
+//! A container with published ports gets a `.doze` name (`web.containers.doze`) in the registry of Doze's home, or
+//! of `--names-home DIR`; `--no-names` (or `DOZE_ZONE=off`) gives none. Not on Linux.
 //!
 //! `--doctor --json` prints the host's checks as one JSON document and exits 0 when every required one passes.
 //! `--version` prints `doze-containersd X.Y.Z`, then `control protocol N, guest protocol M`, and starts nothing.

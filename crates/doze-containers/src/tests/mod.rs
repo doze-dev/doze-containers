@@ -25,6 +25,8 @@ mod life;
 mod login;
 mod logs;
 mod memory;
+#[cfg(target_os = "macos")]
+mod names;
 mod needs;
 mod net;
 mod oom;

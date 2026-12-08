@@ -76,6 +76,9 @@ pub struct Config {
     pub own_dirs: Vec<PathBuf>,
     /// The builder BuildKit builds run in: its image, how long it runs after a build, what it keeps of its cache.
     pub builder: crate::build::kit::Settings,
+    /// Doze's home, whose `.doze` registry the engine claims its containers' names in (`<name>.containers.doze`,
+    /// `engine/names.rs`); `None`: no names (Linux, a test, `--no-names`).
+    pub names_home: Option<PathBuf>,
 }
 
 impl Config {
@@ -111,6 +114,7 @@ impl Config {
             share_roots: Vec::new(),
             own_dirs: Vec::new(),
             builder: crate::build::kit::Settings::default(),
+            names_home: None,
         }
     }
 

@@ -62,6 +62,9 @@ rustls-native-certs = { version = "0.8", optional = true }
 # is called, and the daemon's size line (xtask/containers-asset-limits.txt) holds that.
 [target.'cfg(target_os = "macos")'.dependencies]
 doze-os = { workspace = true }
+# `.doze` names for containers with published ports (engine/names.rs): macOS only, as names for containers are, and
+# because it brings doze-os (and with it tokio) into the tree.
+doze-names = { workspace = true }
 
 [dev-dependencies]
 doze-fs = { workspace = true, features = ["sim"] }

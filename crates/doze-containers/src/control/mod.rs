@@ -84,6 +84,18 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
             return;
         }
     };
+    // A lookup of one of the engine's `.doze` names (doze-names `prewake`): start the VM now, answer the hello, and
+    // nothing more; the connection that follows wakes the container.
+    if hello.client == crate::engine::names::PREWAKE_CLIENT && hello.stream.is_none() {
+        engine.wake_early("dns");
+        let _ = wire::encode(&our_hello()).map(|l| {
+            out.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .write_all(&l)
+        });
+        return;
+    }
     if let Some(ticket) = hello.stream {
         let Some(what) = engine.redeem(&ticket) else {
             out.frame(

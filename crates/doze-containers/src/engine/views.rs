@@ -97,7 +97,7 @@ impl<F: Fs> Engine<F> {
                 .health_of(&record.id)
                 .map(|h| h.status().as_str().to_owned()),
             stack: record.stack.clone(),
-            hostname: None,
+            hostname: self.names_lock().host_of(&record.id),
             created_ms: record.created_ms,
             started_ms: record.started_ms,
             request: record.request.clone(),
