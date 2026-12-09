@@ -1,6 +1,6 @@
 [package]
 name = "doze-guest"
-version = "0.1.1"
+version = "0.1.2"
 description = "The Doze Containers guest agent: PID 1 in the VM (or a child of the engine on Linux) and the container runtime. Mounts what it is told, starts what it is told with clone3 into namespaces and a cgroup, reports exits."
 edition.workspace = true
 license.workspace = true
