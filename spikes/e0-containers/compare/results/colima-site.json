@@ -1,0 +1,33 @@
+{
+  "source": "doze-containers docs/compare/colima.md (branch compare-colima); raw: colima-vs-doze.json",
+  "measured": "2026-12-09",
+  "machine": "Mac17,7, Apple M5 Max, 18 cores, 36 GiB, macOS 27.0 (26A428), mains power, load average 5-12",
+  "versions": {"colima": "0.10.3", "lima": "2.2.0", "colima_vm": "vz, 2 CPU, 2 GiB, 100 GiB (defaults), Docker 29.5.2, Ubuntu 24.04", "doze_containers": "0.1.2 (743e53ed)"},
+  "passes": {"D": "doze at its defaults (ceiling 18 CPU / 27 GiB, boots 4 CPU / 2 GiB)", "M": "doze at --cpus 2 --memory 2048"},
+  "units": {"memory": "MB phys_footprint", "cpu": "% of one core", "wakeups": "interrupt wakeups/s", "energy": "mW, kernel ri_energy_nj"},
+  "rows": [
+    {"scenario": "engine started, nothing asked", "colima": {"memory": [1644, 988], "cpu": [0.23, 0.31], "wakeups": [43, 41], "energy": [5.5, 2.5]}, "doze": {"memory": [8, 23], "cpu": [0, 0], "wakeups": [0, 0], "energy": [0, 0]}},
+    {"scenario": "VM up, no containers, 5 min", "colima": {"memory": [1644, 997], "cpu": [0.21, 0.29], "wakeups": [43, 41], "energy": [5.4, 3.4]}, "doze": {"memory": [114, 110], "cpu": [0.03, 0.04], "wakeups": [8.9, 8.9], "energy": [0.49, 0.33]}},
+    {"scenario": "postgres+redis+nginx idle, min 0-5, both awake", "colima": {"memory": [1677, 1177], "cpu": [0.80, 0.63], "wakeups": [56, 59], "energy": [8.4, 12.2]}, "doze_awake": {"memory": [289, 244], "cpu": [0.60, 0.39], "wakeups": [57, 34], "energy": [5.8, 7.8]}},
+    {"scenario": "same, min 10-15", "colima": {"memory": [1685, 1185], "cpu": [0.66, 0.57], "wakeups": [55, 55], "energy": [8.7, 12.7]}, "doze_sleep_label": {"memory": [145, 14], "cpu": [0.03, 0], "wakeups": [6.1, 0], "energy": [0.22, 0]}, "doze_awake": {"memory": [293, 245], "cpu": [0.48, 0.31], "wakeups": [58, 31], "energy": [6.3, 8.0]}},
+    {"scenario": "cold start to hello-world, s (median of 5)", "colima": [10.2, 12.3], "colima_range": [8.8, 39.9], "doze": [0.31, 0.35], "doze_range": [0.30, 0.36]},
+    {"scenario": "first request to nginx after idle, ms", "colima": [1.2, 1.7], "doze_awake": [1.0, 1.3], "doze_container_asleep_vm_up": [28, 23], "doze_container_and_vm_asleep": 224, "doze_container_and_vm_asleep_range": [220, 253]},
+    {"scenario": "disk, MB", "colima": [1798, 2200], "colima_extra_cache": 317, "doze": [608, 619]},
+    {"scenario": "everything stopped", "colima": "no processes of the profile (shared usernet 40-45 MB stays while any profile runs)", "doze": "no processes"}
+  ],
+  "claims_supported": [
+    "Idle engine with its VM up: ~110 MB vs 1.0-1.6 GB, 0.03% vs 0.2-0.3% CPU, ~9 vs ~42 wakeups/s, ~0.3-0.5 vs 3.4-5.4 mW",
+    "Before anything asks for a container doze runs no VM (8-23 MB daemon, no measurable CPU)",
+    "Same three dev containers, both awake: 4-6x less memory (244-293 MB vs 1.18-1.69 GB)",
+    "Idle services slept by doze after 10 min: 14-145 MB and ~0% CPU vs 1.2-1.7 GB and 0.6% CPU",
+    "Cold start to a container: 0.31-0.35 s vs 10-12 s (~30x)",
+    "Disk for the same images: ~610 MB vs 1.8-2.2 GB (+317 MB cache); mostly Colima's Ubuntu root disk"
+  ],
+  "claims_not_supported": [
+    "Instant wake: a slept container answers in 22-49 ms (VM warm) or 220-253 ms (VM asleep); Colima 1-2 ms",
+    "Tenfold CPU/energy savings with containers awake: only ~25-45% less CPU and ~30-37% less energy; wakeups equal at doze defaults",
+    "Anything about throughput, build speed, bind mounts, Docker API coverage or features (Kubernetes, x86 emulation)",
+    "Battery drain: energy is the kernel's estimate on mains power",
+    "Intel Macs or other macOS versions"
+  ]
+}

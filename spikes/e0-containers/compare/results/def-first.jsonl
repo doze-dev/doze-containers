@@ -1,0 +1,15 @@
+{"engine":"colima","t":"14:49:37","state":"running","vm":"up","first_request_ms":1.9}
+{"engine":"def-sleep","t":"14:49:37","state":"sleeping","vm":"up","first_request_ms":48.6}
+{"engine":"def-awake","t":"14:49:37","state":"running","vm":"up","first_request_ms":1.8}
+{"engine":"colima","t":"14:52:07","state":"running","vm":"up","first_request_ms":1.4}
+{"engine":"def-sleep","t":"14:52:07","state":"sleeping","vm":"up","first_request_ms":28.4}
+{"engine":"def-awake","t":"14:52:08","state":"running","vm":"up","first_request_ms":1.2}
+{"engine":"colima","t":"14:54:38","state":"running","vm":"up","first_request_ms":1.1}
+{"engine":"def-sleep","t":"14:54:38","state":"sleeping","vm":"up","first_request_ms":29.6}
+{"engine":"def-awake","t":"14:54:38","state":"running","vm":"up","first_request_ms":1.0}
+{"engine":"colima","t":"14:57:09","state":"running","vm":"up","first_request_ms":1.2}
+{"engine":"def-sleep","t":"14:57:09","state":"sleeping","vm":"up","first_request_ms":23.7}
+{"engine":"def-awake","t":"14:57:09","state":"running","vm":"up","first_request_ms":1.0}
+{"engine":"colima","t":"14:59:40","state":"running","vm":"up","first_request_ms":1.0}
+{"engine":"def-sleep","t":"14:59:40","state":"sleeping","vm":"up","first_request_ms":21.7}
+{"engine":"def-awake","t":"14:59:40","state":"running","vm":"up","first_request_ms":0.9}

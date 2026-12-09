@@ -1,0 +1,10 @@
+{"engine":"colima","run":1,"cold_start_ms":16862}
+{"engine":"colima","run":2,"cold_start_ms":10583}
+{"engine":"colima","run":3,"cold_start_ms":11600}
+{"engine":"colima","run":4,"cold_start_ms":15892}
+{"engine":"colima","run":5,"cold_start_ms":12299}
+{"engine":"doze-m2-sleep","run":1,"cold_start_ms":333}
+{"engine":"doze-m2-sleep","run":2,"cold_start_ms":327}
+{"engine":"doze-m2-sleep","run":3,"cold_start_ms":353}
+{"engine":"doze-m2-sleep","run":4,"cold_start_ms":345}
+{"engine":"doze-m2-sleep","run":5,"cold_start_ms":359}

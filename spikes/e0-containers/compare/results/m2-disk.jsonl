@@ -1,0 +1,6 @@
+{"engine":"colima","disk_mb":2200,"when":"workload"}
+{"engine":"m2-sleep","disk_mb":608,"when":"workload"}
+{"engine":"m2-awake","disk_mb":619,"when":"workload"}
+{"engine":"colima","disk_mb":2201,"when":"stopped"}
+{"engine":"m2-sleep","disk_mb":608,"when":"stopped"}
+{"engine":"m2-awake","disk_mb":619,"when":"stopped"}
