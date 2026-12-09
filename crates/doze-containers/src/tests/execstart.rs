@@ -116,3 +116,54 @@ fn a_program_that_cannot_run_is_told_on_the_stream_and_by_its_exit_code() {
     assert_eq!(view.exit_code, Some(127));
     assert!(!view.running);
 }
+
+/// Audit 2026-12-09: a live view that died with its shell open left `sh` waiting for input, and the container,
+/// held awake by a running exec, never slept again (10 minutes past a 15 s sleep label). The end of a terminal's
+/// client hangs up on its process, as a closed terminal does; an exec with no terminal is not signalled (its
+/// stdin ends instead), and a detach (no end of input) hangs up on nothing.
+#[test]
+fn a_terminals_client_that_goes_hangs_up_on_its_process() {
+    use std::io::Read as _;
+    let (world, engine, _) = started_exec();
+    let made = |tty: bool| {
+        engine
+            .exec_create(Exec {
+                container: "box".to_owned(),
+                argv: vec!["sh".into()],
+                env: Vec::new(),
+                user: None,
+                working_dir: None,
+                tty,
+            })
+            .unwrap()
+    };
+    let signals = || {
+        world
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| *c == "signal-process")
+            .count()
+    };
+    let shell = made(true);
+    drop(engine.exec_start(&shell).unwrap());
+    let (client, theirs) = UnixStream::pair().unwrap();
+    let (on_end, id) = (Arc::clone(&engine), shell.clone());
+    let mut input = crate::engine::HangsUp::new(theirs, Box::new(move || on_end.exec_hang_up(&id)));
+    (&client).write_all(b"ls\n").unwrap();
+    let mut buf = [0u8; 8];
+    assert_eq!(input.read(&mut buf).unwrap(), 3);
+    assert_eq!(signals(), 0, "input that goes on hangs up on nothing");
+    drop(client);
+    assert_eq!(input.read(&mut buf).unwrap(), 0);
+    assert_eq!(signals(), 1, "the client went: hung up on");
+    assert_eq!(input.read(&mut buf).unwrap(), 0);
+    assert_eq!(signals(), 1, "once");
+    // No terminal: its input's end is its stdin's end, and nothing is signalled.
+    let command = made(false);
+    drop(engine.exec_start(&command).unwrap());
+    engine.exec_hang_up(&command);
+    assert_eq!(signals(), 1);
+}

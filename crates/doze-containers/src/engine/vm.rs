@@ -71,6 +71,8 @@ impl<F: Fs> Engine<F> {
         {
             let mut inner = self.lock();
             let _ = inner.vm.touch(now_ms());
+            // Waking since now: the time it slept is not part of the wake (`waking 11s` was the sleep's clock).
+            inner.vm_since_ms = Some(now_ms());
             inner.step = Some("boot".into());
             inner.problem = None;
             self.emit(&mut inner, What::Engine, None);

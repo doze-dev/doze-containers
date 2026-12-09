@@ -34,6 +34,33 @@ struct Manifest {
 #[derive(Debug, Deserialize)]
 struct File {
     bytes: u64,
+    #[serde(default)]
+    sha256: String,
+}
+
+/// Whether every file the manifest in `dir` names hashes to its `sha256`: the doctor's question, which may take
+/// the time a start cannot (12 MB read and hashed). Run after [`check`] passed.
+///
+/// # Errors
+/// The manifest cannot be read, or a file is missing or differs, said with its name.
+pub fn matches(dir: &Path) -> Result<(), String> {
+    let path = dir.join("manifest.json");
+    let text = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let manifest: Manifest =
+        serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    for (name, listed) in manifest.files.iter().filter(|(_, f)| !f.sha256.is_empty()) {
+        let file = dir.join(name);
+        let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        if doze_oci::Digest::of(&bytes).hex() != listed.sha256 {
+            return Err(format!(
+                "{} does not match the manifest: it was changed after the set was built (commit {}); \
+                 install the engine again",
+                file.display(),
+                manifest.commit
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Checks the assets in `dir` against their manifest. `Ok` with a warning to print, if any; `Err` with the reason
@@ -121,6 +148,33 @@ mod tests {
                "files": {{"Image": {{"bytes": {image_bytes}, "sha256": "x"}},
                           "initramfs.cpio": {{"bytes": 2, "sha256": "y"}}, "doze-vmm": {{"bytes": 1, "sha256": "z"}}}}}}"#
         )
+    }
+
+    /// The doctor's row (board cli-10): every file the manifest names hashes to its sha256; a file changed since is
+    /// named.
+    #[test]
+    fn the_doctor_hashes_every_file_against_the_manifest() {
+        let dir = set("hashes", None);
+        let hex = |file: &str| {
+            doze_oci::Digest::of(&std::fs::read(dir.join(file)).unwrap())
+                .hex()
+                .to_owned()
+        };
+        let manifest = format!(
+            r#"{{"engine": "1.0.0", "commit": "c0ffee", "guest_proto": 2, "files": {{
+                 "Image": {{"bytes": 3, "sha256": "{}"}}, "doze-vmm": {{"bytes": 1, "sha256": "{}"}}}}}}"#,
+            hex("Image"),
+            hex("doze-vmm")
+        );
+        std::fs::write(dir.join("manifest.json"), manifest).unwrap();
+        assert_eq!(matches(&dir), Ok(()));
+        std::fs::write(dir.join("doze-vmm"), [7u8]).unwrap();
+        let changed = matches(&dir).unwrap_err();
+        assert!(
+            changed.contains("doze-vmm does not match the manifest"),
+            "{changed}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

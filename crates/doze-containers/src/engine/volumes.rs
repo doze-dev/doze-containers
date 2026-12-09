@@ -294,11 +294,18 @@ impl<F: Fs> Engine<F> {
         Ok(())
     }
 
-    /// What the guest's data disk holds, when the VM is awake to say: kept for `disk.usage`, which never asks.
+    /// What the guest's data disk holds, when the VM is awake to say (asleep, the last sizes are kept): asked by
+    /// `disk.usage`, `volume.list` and a clean-up while it is awake, and once more before it sleeps. It was
+    /// measured only for `docker system df`, and `dzc clean` asked to remove "1 volume, 0 B" that held 20 MB.
     pub fn refresh_disk(&self) {
         let Some(agent) = self.lock().agent.clone() else {
             return;
         };
+        self.measure_volumes(agent.as_ref());
+    }
+
+    /// Asks `agent` what each volume holds, and keeps it.
+    pub(crate) fn measure_volumes(&self, agent: &dyn crate::agent::Agent) {
         if let Ok(Answer::Volumes { volumes, .. }) = agent.call(Op::VolumeList { sizes: true }) {
             let mut inner = self.lock();
             inner.volumes_bytes = volumes.iter().filter_map(|v| v.bytes).sum();

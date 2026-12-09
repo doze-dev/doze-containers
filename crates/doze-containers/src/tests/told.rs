@@ -216,3 +216,42 @@ fn a_wake_tells_each_step_and_a_failed_one_keeps_the_step_it_failed_at() {
     engine.wake().unwrap();
     assert_eq!(engine.engine_view().step, None, "awake: no step");
 }
+
+/// Audit 2026-12-09 (cli-04, cli-06): a `docker run` wakes the VM at its create and pulls while it boots. What
+/// asks while the wake is under way waits on it and did not cause it: the wake was said as "docker (POST
+/// /images/create)". And the engine reads `waking` from when the wake began, not from when it fell asleep
+/// (`waking 11s` for a wake of 200 ms).
+#[test]
+fn a_wake_keeps_the_cause_it_began_with_and_its_clock_starts_at_the_wake() {
+    let (fs, world) = (
+        doze_fs::sim::SimFs::new(),
+        std::sync::Arc::new(crate::testkit::World::default()),
+    );
+    let engine = crate::testkit::engine(&fs, &world, crate::testkit::config());
+    engine.stop_engine().unwrap();
+    let before = crate::util::now_ms();
+    engine.lock().vm_since_ms = Some(before - 11_000);
+    let (asks, seen) = (
+        std::sync::Arc::clone(&engine),
+        std::sync::Arc::new(std::sync::Mutex::new(None)),
+    );
+    let saw = std::sync::Arc::clone(&seen);
+    world.state.lock().unwrap().at_call = Some((
+        "list",
+        Box::new(move || {
+            asks.because("docker: POST /images/create");
+            *saw.lock().unwrap() = asks.lock().vm_since_ms;
+        }),
+    ));
+    engine.because("early, for docker: POST /containers/create");
+    engine.agent().unwrap();
+    assert_eq!(
+        engine.last_wake().unwrap().cause,
+        "early, for docker: POST /containers/create"
+    );
+    let since = seen.lock().unwrap().expect("asked mid-wake");
+    assert!(
+        since >= before,
+        "waking since the wake began, not since it fell asleep"
+    );
+}

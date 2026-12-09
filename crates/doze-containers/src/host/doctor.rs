@@ -105,14 +105,25 @@ pub fn report(config: &Config) -> Value {
         mac_checks(config)
     };
     let version = env!("CARGO_PKG_VERSION");
+    // The program and its set: the board's row (cli-10), `doze-containersd 0.1.2, files match the manifest`, for
+    // which every file is hashed (the start checks sizes only).
     checks.push(
-        match crate::assets::check(&config.assets, config.hosted, version) {
-            Ok(None) => check("assets", Found::Yes, config.assets.display().to_string()),
+        match crate::assets::check(&config.assets, config.hosted, version).and_then(|warned| {
+            match warned {
+                None => crate::assets::matches(&config.assets).map(|()| None),
+                some => Ok(some),
+            }
+        }) {
+            Ok(None) => check(
+                "program",
+                Found::Yes,
+                format!("doze-containersd {version}, files match the manifest"),
+            ),
             Ok(Some(warning)) => Check {
                 required: false,
-                ..check("assets", Found::Unknown, warning)
+                ..check("program", Found::Unknown, warning)
             },
-            Err(why) => check("assets", Found::No, why),
+            Err(why) => check("program", Found::No, why),
         },
     );
     let socket = config.control_socket();
@@ -176,7 +187,7 @@ mod tests {
             .map(|c| c["name"].as_str().unwrap())
             .collect();
         assert!(
-            names.contains(&"assets") && names.contains(&"socket path"),
+            names.contains(&"program") && names.contains(&"socket path"),
             "{names:?}"
         );
         // A missing asset set has no manifest: a warning, not a failure; the socket path fits.
@@ -184,7 +195,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|c| c["name"] == "assets")
+            .find(|c| c["name"] == "program")
             .unwrap();
         assert_eq!(assets["required"], false);
         assert!(report["ok"].is_boolean());

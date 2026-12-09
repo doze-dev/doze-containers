@@ -354,6 +354,7 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
 
 fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     login::refuse_search(&x.head)?;
+    login::refuse_unserved(&x.head)?;
     let routed = route(&x.head.method, &x.head.target).map_err(ApiError::from)?;
     x.version = VERSIONS.negotiate(routed.version)?;
     let path = x.head.target.split('?').next().unwrap_or_default();

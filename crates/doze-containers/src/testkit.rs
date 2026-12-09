@@ -104,6 +104,8 @@ pub struct State {
     pub firewall: Option<doze_runspec::net::Policy>,
     pub firewall_ms: u64,
     pub volumes: Vec<String>,
+    /// What a volume holds, as the agent measures it when sizes are asked for (unset: not measured).
+    pub volume_bytes: HashMap<String, u64>,
     /// The bridges the agent was told to make.
     pub networks: Vec<String>,
     /// The layer paths of every `prepare`, in order.
