@@ -15,6 +15,7 @@ mod convert;
 mod create;
 #[cfg(test)]
 pub(crate) use convert::STREAMED;
+pub(crate) use volumes::stacks_own;
 mod exec;
 mod exits;
 mod files;

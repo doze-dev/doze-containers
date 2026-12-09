@@ -87,6 +87,7 @@ impl<F: Fs> Engine<F> {
                     .volumes
                     .values()
                     .filter(|v| volumes::users(&inner, &v.name).is_empty())
+                    .filter(|v| !volumes::stacks_own(&v.labels))
                     .map(|v| VolumeGone {
                         name: v.name.clone(),
                         bytes: inner.volume_sizes.get(&v.name).copied().unwrap_or(0),

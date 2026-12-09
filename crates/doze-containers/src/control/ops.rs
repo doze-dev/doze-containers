@@ -128,6 +128,9 @@ fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
                 engine.view(&engine.stop_by(&container, grace_secs, by)?),
             ))
         }
+        Op::ContainerSleep { container } => {
+            Answer::Container(Box::new(engine.view(&engine.sleep_now(&container)?)))
+        }
         Op::ContainerSignal { container, signal } => engine
             .kill_by(&container, &signal, crate::asker::client())
             .map(|()| done())?,

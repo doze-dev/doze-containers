@@ -249,6 +249,7 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
                 .filter(|c| matches!(inspect::state_word(c), "exited" | "created"))
                 .filter(|c| filter.keeps(&labels(c), c.created_ms))
                 .filter(|c| !crate::build::kit::is_managed(&c.request.labels))
+                .filter(|c| !crate::engine::stacks_own(&c.request.labels))
                 .collect();
             for container in &stopped {
                 engine

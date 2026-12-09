@@ -228,6 +228,45 @@ fn a_sleeping_container_is_running_to_its_clients_and_wakes_on_use() {
     assert_eq!(after.phase, Phase::Running, "woken, not exited");
 }
 
+/// `container.sleep` (doze's stack daemon): a container whose rule is never to sleep is put to sleep when its client
+/// says, by phase: running sleeps; asleep is `unchanged` (asked twice, nothing more happens); made or exited is a
+/// `conflict`. Asleep it is running to Docker, its next start wakes it, and a stop then leaves it exited.
+#[test]
+fn a_container_is_put_to_sleep_when_its_client_says_and_wakes_on_its_next_start() {
+    let (_, world, engine) = up();
+    let spec = CreateSpec {
+        name: Some("post-mail".into()),
+        image: IMAGE.into(),
+        sleep: doze_containers_proto::control::Sleep::Never,
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    let refused = |_case: &str| engine.sleep_now(&id).map(|_| ()).unwrap_err().code;
+    assert_eq!(refused("made"), ErrorCode::Conflict, "made, never started");
+    engine.start(&id).unwrap();
+    let slept = engine.sleep_now("post-mail").unwrap();
+    assert!(
+        slept.asleep && world.running().is_empty(),
+        "its process ended"
+    );
+    assert_eq!(crate::docker::state_word_for_tests(&slept), "running");
+    assert_eq!(refused("asleep"), ErrorCode::Unchanged, "asked twice");
+    assert!(engine.inspect(&id).unwrap().asleep, "and still asleep");
+    let before = slept.wakes;
+    engine.rouse(&id, crate::engine::Trigger::Start).unwrap();
+    let woken = engine.inspect(&id).unwrap();
+    assert!(!woken.asleep && woken.phase == Phase::Running);
+    assert_eq!(woken.wakes, before + 1, "a wake, counted");
+    engine.sleep_now(&id).unwrap();
+    engine.stop(&id, None).unwrap();
+    let stopped = engine.inspect(&id).unwrap();
+    assert!(
+        !stopped.asleep && stopped.phase == Phase::Exited,
+        "a stop of a sleeper"
+    );
+    assert_eq!(refused("exited"), ErrorCode::Conflict);
+}
+
 /// The hang reproduced once in 200 cold runs (01:32): a process that ended before its start was recorded had its
 /// exit dropped, and the container stayed "running" for ever. Its exit is now kept and taken by the start.
 #[test]

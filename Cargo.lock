@@ -426,7 +426,7 @@ dependencies = [
 [[package]]
 name = "doze-containers-cli"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "clap",
  "doze-containers-client",
@@ -443,7 +443,7 @@ dependencies = [
 [[package]]
 name = "doze-containers-client"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "doze-containers-proto",
  "rustix",
@@ -460,7 +460,7 @@ dependencies = [
 [[package]]
 name = "doze-containers-proto"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "doze-oci",
  "doze-runspec",
@@ -472,7 +472,7 @@ dependencies = [
 [[package]]
 name = "doze-containers-tui"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "doze-containers-client",
  "doze-containers-view",
@@ -485,7 +485,7 @@ dependencies = [
 [[package]]
 name = "doze-containers-view"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "doze-containers-proto",
  "doze-display",
@@ -495,7 +495,7 @@ dependencies = [
 [[package]]
 name = "doze-dial"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "ureq",
 ]
@@ -503,7 +503,7 @@ dependencies = [
 [[package]]
 name = "doze-display"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 
 [[package]]
 name = "doze-dockerapi"
@@ -528,7 +528,7 @@ dependencies = [
 [[package]]
 name = "doze-fs"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "rustix",
 ]
@@ -559,7 +559,7 @@ dependencies = [
 [[package]]
 name = "doze-names"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "doze-os",
  "serde",
@@ -569,7 +569,7 @@ dependencies = [
 [[package]]
 name = "doze-oci"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "doze-fs",
  "flate2",
@@ -597,7 +597,7 @@ dependencies = [
 [[package]]
 name = "doze-os"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "libc",
  "rustix",
@@ -608,7 +608,7 @@ dependencies = [
 [[package]]
 name = "doze-runspec"
 version = "0.0.0"
-source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.9.0#92df801e6f26451abc404f886e9e9926146f9a00"
+source = "git+https://github.com/doze-dev/doze?tag=sdk-v0.10.0#6b66ab0d8d41528e4e467f5f43c5eae8a1d158d1"
 dependencies = [
  "doze-oci",
  "serde",
