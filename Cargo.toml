@@ -39,17 +39,17 @@ too_many_arguments = "deny"
 
 # doze's SDK, by git: one spelling for every crate (two spellings of one source would be two copies of each crate).
 [workspace.dependencies]
-doze-fs = { git = "https://github.com/doze-dev/doze", rev = "edc0c397653378d7c89dc737e69ba41c11017813" }
-doze-oci = { git = "https://github.com/doze-dev/doze", rev = "edc0c397653378d7c89dc737e69ba41c11017813" }
-doze-runspec = { git = "https://github.com/doze-dev/doze", rev = "edc0c397653378d7c89dc737e69ba41c11017813" }
-doze-containers-proto = { git = "https://github.com/doze-dev/doze", rev = "edc0c397653378d7c89dc737e69ba41c11017813" }
-doze-containers-client = { git = "https://github.com/doze-dev/doze", rev = "edc0c397653378d7c89dc737e69ba41c11017813" }
-doze-os = { git = "https://github.com/doze-dev/doze", rev = "edc0c397653378d7c89dc737e69ba41c11017813" }
+doze-fs = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.10.0" }
+doze-oci = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.10.0" }
+doze-runspec = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.10.0" }
+doze-containers-proto = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.10.0" }
+doze-containers-client = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.10.0" }
+doze-os = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.10.0" }
 # The `.doze` registry, claims and translated ports only (`claim`): std, no async runtime (decision 0002).
-doze-names = { git = "https://github.com/doze-dev/doze", rev = "edc0c397653378d7c89dc737e69ba41c11017813", default-features = false, features = ["claim"] }
-doze-dial = { git = "https://github.com/doze-dev/doze", rev = "edc0c397653378d7c89dc737e69ba41c11017813" }
+doze-names = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.10.0", default-features = false, features = ["claim"] }
+doze-dial = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.10.0" }
 # The commands of doze-containers, its words and its live view: all of `dzc` (crates/dzc).
-doze-containers-cli = { git = "https://github.com/doze-dev/doze", rev = "edc0c397653378d7c89dc737e69ba41c11017813" }
+doze-containers-cli = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.10.0" }
 
 [profile.release]
 lto = "fat"
