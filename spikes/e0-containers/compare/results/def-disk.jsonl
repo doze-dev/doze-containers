@@ -1,0 +1,6 @@
+{"engine":"colima","disk_mb":1798,"when":"workload"}
+{"engine":"def-sleep","disk_mb":608,"when":"workload"}
+{"engine":"def-awake","disk_mb":608,"when":"workload"}
+{"engine":"colima","disk_mb":1799,"when":"stopped"}
+{"engine":"def-sleep","disk_mb":608,"when":"stopped"}
+{"engine":"def-awake","disk_mb":608,"when":"stopped"}

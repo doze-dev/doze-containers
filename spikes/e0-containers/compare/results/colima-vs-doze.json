@@ -1,0 +1,2692 @@
+{
+ "measured": "2026-12-09",
+ "env": {
+  "macos": "27.0 (26A428)",
+  "model": "Mac17,7",
+  "chip": "Apple M5 Max",
+  "cpus": 18,
+  "memory_gib": 36,
+  "colima": "colima version 0.10.3",
+  "lima": "limactl version 2.2.0",
+  "docker_client": "29.7.1",
+  "colima_vm": "dozebench: vz, virtiofs, docker runtime, 2 CPUs, 2 GiB, 100 GiB disk (defaults); guest: 6.8.0-117-generic Ubuntu 24.04.4 LTS docker 29.5.2 cpus 2 mem 2054766592",
+  "doze_engine": "doze-containers 0.1.2 (commit 743e53ed), kernel 6.18.58, the set in Doze Preview.app"
+ },
+ "passes": {
+  "def": {
+   "uptime": [
+    "14:26  up 84 days,  4:50, 9 users, load averages: 5.54 6.56 6.29",
+    "15:02  up 84 days,  5:25, 9 users, load averages: 7.03 4.99 5.15"
+   ],
+   "windows": [
+    {
+     "label": "s0-daemon-only",
+     "engine": "colima:dozebench",
+     "seconds": 120,
+     "ticks": 13,
+     "footprint_mb": {
+      "median": 1644.04,
+      "min": 1644.04,
+      "max": 1644.08,
+      "n": 13
+     },
+     "resident_mb": {
+      "median": 734.39,
+      "min": 733.75,
+      "max": 734.52,
+      "n": 13
+     },
+     "cpu_pct": {
+      "median": 0.23,
+      "min": 0.21,
+      "max": 0.29,
+      "n": 12
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "intr_wakeups_s": {
+      "median": 43.41,
+      "min": 35.78,
+      "max": 89.8,
+      "n": 12
+     },
+     "energy_mw": {
+      "median": 5.45,
+      "min": 5,
+      "max": 7.87,
+      "n": 12
+     },
+     "mean": {
+      "cpu_pct": 0.24,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 46.59,
+      "energy_mw": 5.82
+     },
+     "top_power": {
+      "median": 0.2,
+      "min": 0.2,
+      "max": 0.2,
+      "n": 12
+     },
+     "roles": {
+      "hostagent": 1,
+      "ssh": 1,
+      "vm": 1
+     },
+     "shared_mb": {
+      "median": 40.83,
+      "min": 40.83,
+      "max": 40.83,
+      "n": 13
+     }
+    },
+    {
+     "label": "s0-daemon-only",
+     "engine": "doze:/tmp/dzb-def-sleep",
+     "seconds": 120,
+     "ticks": 13,
+     "footprint_mb": {
+      "median": 8.39,
+      "min": 7.64,
+      "max": 8.81,
+      "n": 13
+     },
+     "resident_mb": {
+      "median": 18.89,
+      "min": 18.89,
+      "max": 18.94,
+      "n": 13
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.41,
+      "n": 12
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0.05,
+      "n": 12
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0.03,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "roles": {
+      "doze-containersd": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s0-daemon-only",
+     "engine": "doze:/tmp/dzb-def-awake",
+     "seconds": 120,
+     "ticks": 13,
+     "footprint_mb": {
+      "median": 8.69,
+      "min": 8.63,
+      "max": 8.94,
+      "n": 13
+     },
+     "resident_mb": {
+      "median": 18.97,
+      "min": 18.97,
+      "max": 19.06,
+      "n": 13
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.3,
+      "n": 12
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0.04,
+      "n": 12
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0.03,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "roles": {
+      "doze-containersd": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s6-stopped",
+     "engine": "colima:dozebench",
+     "seconds": 60,
+     "ticks": 7,
+     "footprint_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "resident_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "roles": {},
+     "shared_mb": {
+      "median": 40.8,
+      "min": 40.27,
+      "max": 40.8,
+      "n": 7
+     }
+    },
+    {
+     "label": "s6-stopped",
+     "engine": "doze:/tmp/dzb-def-sleep",
+     "seconds": 60,
+     "ticks": 7,
+     "footprint_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "resident_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "roles": {},
+     "shared_mb": null
+    },
+    {
+     "label": "s6-stopped",
+     "engine": "doze:/tmp/dzb-def-awake",
+     "seconds": 60,
+     "ticks": 7,
+     "footprint_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "resident_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "roles": {},
+     "shared_mb": null
+    },
+    {
+     "label": "s3-idle-3-min10",
+     "engine": "colima:dozebench",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 1684.79,
+      "min": 1682.39,
+      "max": 1685.27,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 298,
+      "min": 213.09,
+      "max": 316.53,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.66,
+      "min": 0.43,
+      "max": 0.84,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 54.63,
+      "min": 42.9,
+      "max": 89.64,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 8.7,
+      "min": 5.21,
+      "max": 17.1,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.64,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 56.34,
+      "energy_mw": 9.67
+     },
+     "top_power": {
+      "median": 0.6,
+      "min": 0.4,
+      "max": 0.8,
+      "n": 30
+     },
+     "roles": {
+      "hostagent": 1,
+      "ssh": 1,
+      "vm": 1
+     },
+     "shared_mb": {
+      "median": 40.42,
+      "min": 40.24,
+      "max": 40.45,
+      "n": 31
+     }
+    },
+    {
+     "label": "s3-idle-3-min10",
+     "engine": "doze:/tmp/dzb-def-sleep",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 144.52,
+      "min": 143.94,
+      "max": 144.61,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 39.88,
+      "min": 38.11,
+      "max": 42.81,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.03,
+      "min": 0.02,
+      "max": 0.04,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 6.1,
+      "min": 5,
+      "max": 7.8,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 0.22,
+      "min": 0.08,
+      "max": 0.58,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.03,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 6.19,
+      "energy_mw": 0.26
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s3-idle-3-min10",
+     "engine": "doze:/tmp/dzb-def-awake",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 292.86,
+      "min": 292.08,
+      "max": 293.14,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 86.53,
+      "min": 82.95,
+      "max": 89.33,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.48,
+      "min": 0.33,
+      "max": 0.56,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 57.76,
+      "min": 54.53,
+      "max": 61.16,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 6.26,
+      "min": 3.92,
+      "max": 11.07,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.46,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 57.75,
+      "energy_mw": 7.02
+     },
+     "top_power": {
+      "median": 0.4,
+      "min": 0.3,
+      "max": 0.5,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s2-idle-3",
+     "engine": "colima:dozebench",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 1677.27,
+      "min": 1675.08,
+      "max": 1677.3,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 467.89,
+      "min": 395.97,
+      "max": 650.83,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.8,
+      "min": 0.53,
+      "max": 1.32,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.4,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 55.53,
+      "min": 43.8,
+      "max": 108.71,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 8.43,
+      "min": 4.3,
+      "max": 18.74,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.84,
+      "idle_wakeups_s": 0.04,
+      "intr_wakeups_s": 59.22,
+      "energy_mw": 9.49
+     },
+     "top_power": {
+      "median": 0.7,
+      "min": 0.4,
+      "max": 1.3,
+      "n": 30
+     },
+     "roles": {
+      "hostagent": 1,
+      "ssh": 1,
+      "vm": 1
+     },
+     "shared_mb": {
+      "median": 40.49,
+      "min": 40.27,
+      "max": 40.77,
+      "n": 31
+     }
+    },
+    {
+     "label": "s2-idle-3",
+     "engine": "doze:/tmp/dzb-def-sleep",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 282.75,
+      "min": 165.28,
+      "max": 284.82,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 156.56,
+      "min": 132.73,
+      "max": 338.3,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.32,
+      "min": 0.03,
+      "max": 2.53,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.2,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 19.59,
+      "min": 6.1,
+      "max": 85.73,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 1.61,
+      "min": 0.13,
+      "max": 100.68,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.47,
+      "idle_wakeups_s": 0.03,
+      "intr_wakeups_s": 37.69,
+      "energy_mw": 9.35
+     },
+     "top_power": {
+      "median": 0.25,
+      "min": 0,
+      "max": 2.3,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s2-idle-3",
+     "engine": "doze:/tmp/dzb-def-awake",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 289.39,
+      "min": 289.32,
+      "max": 289.67,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 284.48,
+      "min": 262.69,
+      "max": 352.47,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.6,
+      "min": 0.41,
+      "max": 0.88,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.7,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 56.68,
+      "min": 51.06,
+      "max": 90.71,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 5.82,
+      "min": 3.22,
+      "max": 11.71,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.61,
+      "idle_wakeups_s": 0.08,
+      "intr_wakeups_s": 62.15,
+      "energy_mw": 6.73
+     },
+     "top_power": {
+      "median": 0.5,
+      "min": 0.3,
+      "max": 0.8,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s1-idle-empty",
+     "engine": "colima:dozebench",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 1644.05,
+      "min": 1636.05,
+      "max": 1644.13,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 734.89,
+      "min": 349.48,
+      "max": 735.48,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.21,
+      "min": 0.17,
+      "max": 0.4,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.1,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 43.28,
+      "min": 34.29,
+      "max": 308.77,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 5.36,
+      "min": 3.26,
+      "max": 11.85,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.24,
+      "idle_wakeups_s": 0.01,
+      "intr_wakeups_s": 52.42,
+      "energy_mw": 5.76
+     },
+     "top_power": {
+      "median": 0.1,
+      "min": 0.1,
+      "max": 0.2,
+      "n": 30
+     },
+     "roles": {
+      "hostagent": 1,
+      "ssh": 1,
+      "vm": 1
+     },
+     "shared_mb": {
+      "median": 40.75,
+      "min": 40.28,
+      "max": 40.83,
+      "n": 31
+     }
+    },
+    {
+     "label": "s1-idle-empty",
+     "engine": "doze:/tmp/dzb-def-sleep",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 113.86,
+      "min": 109.19,
+      "max": 114.8,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 151.67,
+      "min": 57,
+      "max": 151.83,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.03,
+      "min": 0.02,
+      "max": 0.39,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 8.85,
+      "min": 5.15,
+      "max": 28.03,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 0.49,
+      "min": 0.15,
+      "max": 11.68,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.04,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 8.94,
+      "energy_mw": 0.85
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0.3,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s1-idle-empty",
+     "engine": "doze:/tmp/dzb-def-awake",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 113.36,
+      "min": 108.71,
+      "max": 114.3,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 150.92,
+      "min": 66.22,
+      "max": 151.08,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.03,
+      "min": 0.01,
+      "max": 0.4,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 8.85,
+      "min": 5.1,
+      "max": 26.18,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 0.53,
+      "min": 0.23,
+      "max": 11.97,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.04,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 8.98,
+      "energy_mw": 0.87
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0.3,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s2b-idle-3-min5",
+     "engine": "colima:dozebench",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 1685.27,
+      "min": 1675.08,
+      "max": 1685.32,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 279.36,
+      "min": 179.97,
+      "max": 462.38,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.62,
+      "min": 0.46,
+      "max": 0.98,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.1,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 52.53,
+      "min": 44.01,
+      "max": 79.39,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 13.12,
+      "min": 6.32,
+      "max": 18.83,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.65,
+      "idle_wakeups_s": 0.01,
+      "intr_wakeups_s": 54.17,
+      "energy_mw": 12.98
+     },
+     "top_power": {
+      "median": 0.5,
+      "min": 0.4,
+      "max": 0.9,
+      "n": 30
+     },
+     "roles": {
+      "hostagent": 1,
+      "ssh": 1,
+      "vm": 1
+     },
+     "shared_mb": {
+      "median": 40.78,
+      "min": 39.94,
+      "max": 40.8,
+      "n": 31
+     }
+    },
+    {
+     "label": "s2b-idle-3-min5",
+     "engine": "doze:/tmp/dzb-def-sleep",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 143.96,
+      "min": 142.83,
+      "max": 165.63,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 54.98,
+      "min": 38.11,
+      "max": 155.98,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.03,
+      "min": 0.01,
+      "max": 1.38,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 6.74,
+      "min": 4.29,
+      "max": 14.42,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 0.42,
+      "min": 0.14,
+      "max": 40.83,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.12,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 7.75,
+      "energy_mw": 2.95
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 1.3,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s2b-idle-3-min5",
+     "engine": "doze:/tmp/dzb-def-awake",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 291.08,
+      "min": 289.67,
+      "max": 292.13,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 88.09,
+      "min": 80.47,
+      "max": 264.52,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.45,
+      "min": 0.35,
+      "max": 0.66,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.1,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 57.53,
+      "min": 53.62,
+      "max": 74.78,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 9.73,
+      "min": 4.8,
+      "max": 12.03,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.45,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 57.86,
+      "energy_mw": 9.12
+     },
+     "top_power": {
+      "median": 0.4,
+      "min": 0.3,
+      "max": 0.6,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    }
+   ],
+   "first_request_ms": {
+    "colima": {
+     "median": 1.2,
+     "min": 1,
+     "max": 1.9,
+     "n": 5,
+     "runs": [
+      1.9,
+      1.4,
+      1.1,
+      1.2,
+      1
+     ],
+     "seen": [
+      {
+       "engine": "colima",
+       "t": "14:49:37",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.9
+      },
+      {
+       "engine": "colima",
+       "t": "14:52:07",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.4
+      },
+      {
+       "engine": "colima",
+       "t": "14:54:38",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.1
+      },
+      {
+       "engine": "colima",
+       "t": "14:57:09",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.2
+      },
+      {
+       "engine": "colima",
+       "t": "14:59:40",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1
+      }
+     ]
+    },
+    "def-sleep": {
+     "median": 28.4,
+     "min": 21.7,
+     "max": 48.6,
+     "n": 5,
+     "runs": [
+      48.6,
+      28.4,
+      29.6,
+      23.7,
+      21.7
+     ],
+     "seen": [
+      {
+       "engine": "def-sleep",
+       "t": "14:49:37",
+       "state": "sleeping",
+       "vm": "up",
+       "first_request_ms": 48.6
+      },
+      {
+       "engine": "def-sleep",
+       "t": "14:52:07",
+       "state": "sleeping",
+       "vm": "up",
+       "first_request_ms": 28.4
+      },
+      {
+       "engine": "def-sleep",
+       "t": "14:54:38",
+       "state": "sleeping",
+       "vm": "up",
+       "first_request_ms": 29.6
+      },
+      {
+       "engine": "def-sleep",
+       "t": "14:57:09",
+       "state": "sleeping",
+       "vm": "up",
+       "first_request_ms": 23.7
+      },
+      {
+       "engine": "def-sleep",
+       "t": "14:59:40",
+       "state": "sleeping",
+       "vm": "up",
+       "first_request_ms": 21.7
+      }
+     ]
+    },
+    "def-awake": {
+     "median": 1,
+     "min": 0.9,
+     "max": 1.8,
+     "n": 5,
+     "runs": [
+      1.8,
+      1.2,
+      1,
+      1,
+      0.9
+     ],
+     "seen": [
+      {
+       "engine": "def-awake",
+       "t": "14:49:37",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.8
+      },
+      {
+       "engine": "def-awake",
+       "t": "14:52:08",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.2
+      },
+      {
+       "engine": "def-awake",
+       "t": "14:54:38",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1
+      },
+      {
+       "engine": "def-awake",
+       "t": "14:57:09",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1
+      },
+      {
+       "engine": "def-awake",
+       "t": "14:59:40",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 0.9
+      }
+     ]
+    }
+   },
+   "cold_start_ms": {
+    "colima": {
+     "median": 10199,
+     "min": 8762,
+     "max": 39935,
+     "n": 5,
+     "runs": [
+      39935,
+      9361,
+      8762,
+      10268,
+      10199
+     ]
+    },
+    "doze-def-sleep": {
+     "median": 310,
+     "min": 303,
+     "max": 317,
+     "n": 5,
+     "runs": [
+      317,
+      312,
+      303,
+      310,
+      309
+     ]
+    }
+   },
+   "disk_mb": [
+    {
+     "engine": "colima",
+     "disk_mb": 1798,
+     "when": "workload"
+    },
+    {
+     "engine": "def-sleep",
+     "disk_mb": 608,
+     "when": "workload"
+    },
+    {
+     "engine": "def-awake",
+     "disk_mb": 608,
+     "when": "workload"
+    },
+    {
+     "engine": "colima",
+     "disk_mb": 1799,
+     "when": "stopped"
+    },
+    {
+     "engine": "def-sleep",
+     "disk_mb": 608,
+     "when": "stopped"
+    },
+    {
+     "engine": "def-awake",
+     "disk_mb": 608,
+     "when": "stopped"
+    }
+   ]
+  },
+  "m2": {
+   "uptime": [
+    "15:02  up 84 days,  5:25, 9 users, load averages: 7.43 5.11 5.19",
+    "15:38  up 84 days,  6:01, 9 users, load averages: 11.91 9.64 7.61"
+   ],
+   "windows": [
+    {
+     "label": "s6-stopped",
+     "engine": "colima:dozebench",
+     "seconds": 60,
+     "ticks": 7,
+     "footprint_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "resident_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "roles": {},
+     "shared_mb": {
+      "median": 40.77,
+      "min": 40.77,
+      "max": 40.77,
+      "n": 7
+     }
+    },
+    {
+     "label": "s6-stopped",
+     "engine": "doze:/tmp/dzb-m2-sleep",
+     "seconds": 60,
+     "ticks": 7,
+     "footprint_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "resident_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "roles": {},
+     "shared_mb": null
+    },
+    {
+     "label": "s6-stopped",
+     "engine": "doze:/tmp/dzb-m2-awake",
+     "seconds": 60,
+     "ticks": 7,
+     "footprint_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "resident_mb": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 7
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 6
+     },
+     "roles": {},
+     "shared_mb": null
+    },
+    {
+     "label": "s3-idle-3-min10",
+     "engine": "colima:dozebench",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 1184.93,
+      "min": 1169,
+      "max": 1185.05,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 472.45,
+      "min": 438.3,
+      "max": 546.63,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.57,
+      "min": 0.39,
+      "max": 0.87,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 54.57,
+      "min": 44.5,
+      "max": 121.48,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 12.72,
+      "min": 5.71,
+      "max": 16.61,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.56,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 59.31,
+      "energy_mw": 12.75
+     },
+     "top_power": {
+      "median": 0.5,
+      "min": 0.3,
+      "max": 0.8,
+      "n": 30
+     },
+     "roles": {
+      "hostagent": 1,
+      "ssh": 1,
+      "vm": 1
+     },
+     "shared_mb": {
+      "median": 40.74,
+      "min": 40.69,
+      "max": 40.78,
+      "n": 31
+     }
+    },
+    {
+     "label": "s3-idle-3-min10",
+     "engine": "doze:/tmp/dzb-m2-sleep",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 14.13,
+      "min": 14.11,
+      "max": 14.48,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 12.58,
+      "min": 11.8,
+      "max": 14.81,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.1,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0.06,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s3-idle-3-min10",
+     "engine": "doze:/tmp/dzb-m2-awake",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 245.44,
+      "min": 245.11,
+      "max": 246.41,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 108.48,
+      "min": 106.95,
+      "max": 111.52,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.31,
+      "min": 0.24,
+      "max": 0.41,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 31.25,
+      "min": 28.29,
+      "max": 34.87,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 7.99,
+      "min": 4.04,
+      "max": 10.03,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.31,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 31.42,
+      "energy_mw": 7.78
+     },
+     "top_power": {
+      "median": 0.2,
+      "min": 0.2,
+      "max": 0.3,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s2b-idle-3-min5",
+     "engine": "colima:dozebench",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 1184.83,
+      "min": 1172.61,
+      "max": 1184.89,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 711.63,
+      "min": 494.48,
+      "max": 726.33,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.6,
+      "min": 0.43,
+      "max": 1.07,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 54.19,
+      "min": 45.2,
+      "max": 65.16,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 10.32,
+      "min": 5.65,
+      "max": 16.57,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.63,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 54.49,
+      "energy_mw": 10.57
+     },
+     "top_power": {
+      "median": 0.5,
+      "min": 0.4,
+      "max": 1,
+      "n": 30
+     },
+     "roles": {
+      "hostagent": 1,
+      "ssh": 1,
+      "vm": 1
+     },
+     "shared_mb": {
+      "median": 40.78,
+      "min": 40.75,
+      "max": 40.84,
+      "n": 31
+     }
+    },
+    {
+     "label": "s2b-idle-3-min5",
+     "engine": "doze:/tmp/dzb-m2-sleep",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 14.48,
+      "min": 14.48,
+      "max": 14.48,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 15.08,
+      "min": 14.81,
+      "max": 15.09,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s2b-idle-3-min5",
+     "engine": "doze:/tmp/dzb-m2-awake",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 244.67,
+      "min": 244.21,
+      "max": 245.28,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 257.28,
+      "min": 106.03,
+      "max": 315.05,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.34,
+      "min": 0.27,
+      "max": 0.67,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.1,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 31.41,
+      "min": 29.78,
+      "max": 47.08,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 6.6,
+      "min": 3.88,
+      "max": 9.69,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.36,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 32.22,
+      "energy_mw": 6.59
+     },
+     "top_power": {
+      "median": 0.3,
+      "min": 0.2,
+      "max": 0.6,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s1-idle-empty",
+     "engine": "colima:dozebench",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 996.91,
+      "min": 988.71,
+      "max": 1012.91,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 743.98,
+      "min": 689.88,
+      "max": 771.22,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.29,
+      "min": 0.2,
+      "max": 0.41,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 41.41,
+      "min": 23.49,
+      "max": 77.58,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 3.35,
+      "min": 1.75,
+      "max": 8.63,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.3,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 41.3,
+      "energy_mw": 3.91
+     },
+     "top_power": {
+      "median": 0.2,
+      "min": 0.1,
+      "max": 0.3,
+      "n": 30
+     },
+     "roles": {
+      "hostagent": 1,
+      "ssh": 1,
+      "vm": 1
+     },
+     "shared_mb": {
+      "median": 41.31,
+      "min": 41.24,
+      "max": 41.63,
+      "n": 31
+     }
+    },
+    {
+     "label": "s1-idle-empty",
+     "engine": "doze:/tmp/dzb-m2-sleep",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 110.06,
+      "min": 102.47,
+      "max": 115.41,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 146.39,
+      "min": 70.17,
+      "max": 153.5,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.04,
+      "min": 0.02,
+      "max": 0.33,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 8.92,
+      "min": 5.04,
+      "max": 18.07,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 0.33,
+      "min": 0.15,
+      "max": 9.09,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.04,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 8.56,
+      "energy_mw": 0.64
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0.3,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s1-idle-empty",
+     "engine": "doze:/tmp/dzb-m2-awake",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 111.69,
+      "min": 102.6,
+      "max": 115.74,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 161.92,
+      "min": 63.19,
+      "max": 163.22,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.03,
+      "min": 0.02,
+      "max": 0.35,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 8.75,
+      "min": 5.1,
+      "max": 19.09,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 0.25,
+      "min": 0.12,
+      "max": 7.21,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.04,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 8.27,
+      "energy_mw": 0.54
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0.3,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s2-idle-3",
+     "engine": "colima:dozebench",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 1176.78,
+      "min": 1169.77,
+      "max": 1176.88,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 701.34,
+      "min": 689.92,
+      "max": 1042.42,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.63,
+      "min": 0.43,
+      "max": 0.9,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.2,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 58.76,
+      "min": 45.19,
+      "max": 121.99,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 12.19,
+      "min": 5.78,
+      "max": 23.64,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.64,
+      "idle_wakeups_s": 0.01,
+      "intr_wakeups_s": 62.27,
+      "energy_mw": 12.28
+     },
+     "top_power": {
+      "median": 0.6,
+      "min": 0.4,
+      "max": 0.8,
+      "n": 30
+     },
+     "roles": {
+      "hostagent": 1,
+      "ssh": 1,
+      "vm": 1
+     },
+     "shared_mb": {
+      "median": 41.22,
+      "min": 40.81,
+      "max": 41.42,
+      "n": 31
+     }
+    },
+    {
+     "label": "s2-idle-3",
+     "engine": "doze:/tmp/dzb-m2-sleep",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 249.92,
+      "min": 14.48,
+      "max": 250.42,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 312.91,
+      "min": 15.09,
+      "max": 326.09,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.04,
+      "min": 0,
+      "max": 0.63,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.1,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 8.94,
+      "min": 0,
+      "max": 54.77,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 0.78,
+      "min": 0,
+      "max": 15.17,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.2,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 20.22,
+      "energy_mw": 3.6
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0.6,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s2-idle-3",
+     "engine": "doze:/tmp/dzb-m2-awake",
+     "seconds": 300,
+     "ticks": 31,
+     "footprint_mb": {
+      "median": 243.58,
+      "min": 243.03,
+      "max": 244.21,
+      "n": 31
+     },
+     "resident_mb": {
+      "median": 313.34,
+      "min": 311.11,
+      "max": 314.72,
+      "n": 31
+     },
+     "cpu_pct": {
+      "median": 0.39,
+      "min": 0.28,
+      "max": 0.6,
+      "n": 30
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.3,
+      "n": 30
+     },
+     "intr_wakeups_s": {
+      "median": 34.22,
+      "min": 30.61,
+      "max": 61.42,
+      "n": 30
+     },
+     "energy_mw": {
+      "median": 7.83,
+      "min": 4.09,
+      "max": 17.98,
+      "n": 30
+     },
+     "mean": {
+      "cpu_pct": 0.39,
+      "idle_wakeups_s": 0.01,
+      "intr_wakeups_s": 38.13,
+      "energy_mw": 7.95
+     },
+     "top_power": {
+      "median": 0.3,
+      "min": 0.2,
+      "max": 0.5,
+      "n": 30
+     },
+     "roles": {
+      "doze-containersd": 1,
+      "doze-vmm": 1,
+      "vm": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s0-daemon-only",
+     "engine": "colima:dozebench",
+     "seconds": 120,
+     "ticks": 13,
+     "footprint_mb": {
+      "median": 987.69,
+      "min": 979.52,
+      "max": 987.78,
+      "n": 13
+     },
+     "resident_mb": {
+      "median": 642.64,
+      "min": 609.38,
+      "max": 664.86,
+      "n": 13
+     },
+     "cpu_pct": {
+      "median": 0.31,
+      "min": 0.26,
+      "max": 0.46,
+      "n": 12
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "intr_wakeups_s": {
+      "median": 40.85,
+      "min": 35.58,
+      "max": 46.49,
+      "n": 12
+     },
+     "energy_mw": {
+      "median": 2.52,
+      "min": 1.46,
+      "max": 3.9,
+      "n": 12
+     },
+     "mean": {
+      "cpu_pct": 0.33,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 40.82,
+      "energy_mw": 2.61
+     },
+     "top_power": {
+      "median": 0.2,
+      "min": 0.2,
+      "max": 0.4,
+      "n": 12
+     },
+     "roles": {
+      "hostagent": 1,
+      "ssh": 1,
+      "vm": 1
+     },
+     "shared_mb": {
+      "median": 45.14,
+      "min": 41.63,
+      "max": 45.14,
+      "n": 13
+     }
+    },
+    {
+     "label": "s0-daemon-only",
+     "engine": "doze:/tmp/dzb-m2-sleep",
+     "seconds": 120,
+     "ticks": 13,
+     "footprint_mb": {
+      "median": 23,
+      "min": 17.03,
+      "max": 24.27,
+      "n": 13
+     },
+     "resident_mb": {
+      "median": 27.92,
+      "min": 27.92,
+      "max": 27.92,
+      "n": 13
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "roles": {
+      "doze-containersd": 1
+     },
+     "shared_mb": null
+    },
+    {
+     "label": "s0-daemon-only",
+     "engine": "doze:/tmp/dzb-m2-awake",
+     "seconds": 120,
+     "ticks": 13,
+     "footprint_mb": {
+      "median": 24.75,
+      "min": 17.25,
+      "max": 27.53,
+      "n": 13
+     },
+     "resident_mb": {
+      "median": 37.56,
+      "min": 37.56,
+      "max": 37.66,
+      "n": 13
+     },
+     "cpu_pct": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "idle_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "intr_wakeups_s": {
+      "median": 0,
+      "min": 0,
+      "max": 0.5,
+      "n": 12
+     },
+     "energy_mw": {
+      "median": 0,
+      "min": 0,
+      "max": 0.03,
+      "n": 12
+     },
+     "mean": {
+      "cpu_pct": 0,
+      "idle_wakeups_s": 0,
+      "intr_wakeups_s": 0.07,
+      "energy_mw": 0
+     },
+     "top_power": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 12
+     },
+     "roles": {
+      "doze-containersd": 1
+     },
+     "shared_mb": null
+    }
+   ],
+   "first_request_ms": {
+    "colima": {
+     "median": 1.7,
+     "min": 1.6,
+     "max": 2,
+     "n": 5,
+     "runs": [
+      2,
+      1.6,
+      1.9,
+      1.6,
+      1.7
+     ],
+     "seen": [
+      {
+       "engine": "colima",
+       "t": "15:25:48",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 2
+      },
+      {
+       "engine": "colima",
+       "t": "15:28:19",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.6
+      },
+      {
+       "engine": "colima",
+       "t": "15:30:50",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.9
+      },
+      {
+       "engine": "colima",
+       "t": "15:33:21",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.6
+      },
+      {
+       "engine": "colima",
+       "t": "15:35:52",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.7
+      }
+     ]
+    },
+    "m2-sleep": {
+     "median": 22.9,
+     "min": 22.4,
+     "max": 240.6,
+     "n": 5,
+     "runs": [
+      240.6,
+      22.9,
+      23.1,
+      22.4,
+      22.8
+     ],
+     "seen": [
+      {
+       "engine": "m2-sleep",
+       "t": "15:25:48",
+       "state": "sleeping",
+       "vm": "down",
+       "first_request_ms": 240.6
+      },
+      {
+       "engine": "m2-sleep",
+       "t": "15:28:19",
+       "state": "sleeping",
+       "vm": "up",
+       "first_request_ms": 22.9
+      },
+      {
+       "engine": "m2-sleep",
+       "t": "15:30:50",
+       "state": "sleeping",
+       "vm": "up",
+       "first_request_ms": 23.1
+      },
+      {
+       "engine": "m2-sleep",
+       "t": "15:33:21",
+       "state": "sleeping",
+       "vm": "up",
+       "first_request_ms": 22.4
+      },
+      {
+       "engine": "m2-sleep",
+       "t": "15:35:52",
+       "state": "sleeping",
+       "vm": "up",
+       "first_request_ms": 22.8
+      }
+     ]
+    },
+    "m2-awake": {
+     "median": 1.3,
+     "min": 1.1,
+     "max": 1.5,
+     "n": 5,
+     "runs": [
+      1.5,
+      1.3,
+      1.3,
+      1.1,
+      1.3
+     ],
+     "seen": [
+      {
+       "engine": "m2-awake",
+       "t": "15:25:48",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.5
+      },
+      {
+       "engine": "m2-awake",
+       "t": "15:28:19",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.3
+      },
+      {
+       "engine": "m2-awake",
+       "t": "15:30:50",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.3
+      },
+      {
+       "engine": "m2-awake",
+       "t": "15:33:21",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.1
+      },
+      {
+       "engine": "m2-awake",
+       "t": "15:35:52",
+       "state": "running",
+       "vm": "up",
+       "first_request_ms": 1.3
+      }
+     ]
+    }
+   },
+   "cold_start_ms": {
+    "colima": {
+     "median": 12299,
+     "min": 10583,
+     "max": 16862,
+     "n": 5,
+     "runs": [
+      16862,
+      10583,
+      11600,
+      15892,
+      12299
+     ]
+    },
+    "doze-m2-sleep": {
+     "median": 345,
+     "min": 327,
+     "max": 359,
+     "n": 5,
+     "runs": [
+      333,
+      327,
+      353,
+      345,
+      359
+     ]
+    }
+   },
+   "disk_mb": [
+    {
+     "engine": "colima",
+     "disk_mb": 2200,
+     "when": "workload"
+    },
+    {
+     "engine": "m2-sleep",
+     "disk_mb": 608,
+     "when": "workload"
+    },
+    {
+     "engine": "m2-awake",
+     "disk_mb": 619,
+     "when": "workload"
+    },
+    {
+     "engine": "colima",
+     "disk_mb": 2201,
+     "when": "stopped"
+    },
+    {
+     "engine": "m2-sleep",
+     "disk_mb": 608,
+     "when": "stopped"
+    },
+    {
+     "engine": "m2-awake",
+     "disk_mb": 619,
+     "when": "stopped"
+    }
+   ]
+  }
+ },
+ "doze_vm_asleep_first_request_ms": {
+  "median": 224.1,
+  "min": 220,
+  "max": 252.8,
+  "n": 5,
+  "runs": [
+   222.1,
+   252.8,
+   224.1,
+   220,
+   232.7
+  ],
+  "seen": [
+   {
+    "engine": "vmsleep",
+    "t": "15:41:56",
+    "state": "sleeping",
+    "vm": "down",
+    "first_request_ms": 222.1
+   },
+   {
+    "engine": "vmsleep",
+    "t": "15:45:03",
+    "state": "sleeping",
+    "vm": "down",
+    "first_request_ms": 252.8
+   },
+   {
+    "engine": "vmsleep",
+    "t": "15:48:09",
+    "state": "sleeping",
+    "vm": "down",
+    "first_request_ms": 224.1
+   },
+   {
+    "engine": "vmsleep",
+    "t": "15:51:15",
+    "state": "sleeping",
+    "vm": "down",
+    "first_request_ms": 220
+   },
+   {
+    "engine": "vmsleep",
+    "t": "15:54:21",
+    "state": "sleeping",
+    "vm": "down",
+    "first_request_ms": 232.7
+   }
+  ],
+  "warm_secs": 30
+ }
+}
