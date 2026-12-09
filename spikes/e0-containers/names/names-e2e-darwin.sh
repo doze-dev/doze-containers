@@ -1,4 +1,7 @@
-#!/usr/bin/env bash
+# shop.doze may be the shop stack's own name (its index, doze#277): the label must not have made it the container's.
+shop_ip=$(served shop.doze)
+[[ -n "$(served tls.containers.doze)" && "$shop_ip" != "$(served tls.containers.doze)" ]] \
+  && pass "8g a label may not take shop.doze" || fail "8g shop.doze answers as the container (${shop_ip:-nothing})"#!/usr/bin/env bash
 # `.doze` names for containers, end to end on this Mac, against the zone doze already serves (your ~/.doze: the network
 # daemon, the resolver and the front door that your Doze app or a stack's daemon holds). For the owner to run once:
 #
@@ -139,7 +142,10 @@ body=$(curl -sS --max-time 30 http://tls.containers.doze/; curl -sS --max-time 3
 [[ "$body" == *tls-ok* ]] && pass "8e an https-only container answers through its name" || fail "8e https-only: $body"
 body=$(curl -sS --max-time 30 http://api.containers.doze/; curl -sS --max-time 30 http://api.containers.doze/)
 [[ "$body" == *tls-ok* ]] && pass "8f a label's name answers as its container" || fail "8f label name: $body"
-[[ -z "$(resolves shop.doze)" ]] && pass "8g a label may not take shop.doze" || fail "8g shop.doze was taken"
+# shop.doze may be the shop stack's own name (its index, doze#277): the label must not have made it the container's.
+shop_ip=$(served shop.doze); tls_ip=$(served tls.containers.doze)
+[[ -n "$tls_ip" && "$shop_ip" != "$tls_ip" ]] && pass "8g a label may not take shop.doze" \
+  || fail "8g shop.doze answers as the container (${shop_ip:-nothing})"
 [[ -z "$(resolves quiet.containers.doze)" ]] && pass "8h dev.doze.names=off has no name" || fail "8h quiet is named"
 [[ -n "$(resolves containers.doze)" && -z "$(resolves dbb.containers.doze)" ]] \
   && pass "8i the index resolves; a typo under it does not" || fail "8i the index or a typo"

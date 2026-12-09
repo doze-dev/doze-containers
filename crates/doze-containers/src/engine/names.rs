@@ -8,12 +8,13 @@
 //! Nothing here needs an async runtime (doze-names' `claim` feature; decision 0002).
 //!
 //! Where the doze network runs (macOS, set up by doze), a name has an address of its own (198.19.x.y). Each of the
-//! container's own TCP ports (exposed by its image or `--expose`, or published) is a listener of the engine on the
-//! network's gateway address, which the network daemon translates `db.containers.doze:5432` to; each published port
-//! is also translated to the engine's listener for it, as before. The front door's route is one more listener,
-//! whose first connection finds the web port (`names/web.rs`). A connection to any of them wakes a sleeping
-//! container as one to a published port does. Where the network does not run, the name resolves to 127.0.0.1 and
-//! only its published ports and the front door's route reach it.
+//! container's own TCP ports (exposed by its image or `--expose`, or published; not 80 or 443, the front door's) is
+//! a listener of the engine on the network's gateway address, which the network daemon translates
+//! `db.containers.doze:5432` to; each published port is also translated to the engine's listener for it, as before.
+//! The front door's route is one more listener, registered as one of the name's ports, whose first connection finds
+//! the web port (`names/web.rs`). A connection to any of them wakes a sleeping container as one to a published port
+//! does. Where the network does not run, the name resolves to 127.0.0.1 and only its published ports and the front
+//! door's route reach it.
 //!
 //! Not done: UDP by name (the network daemon carries TCP), a port the container neither exposes nor was found
 //! listening on, and names on Linux (the registry is one person's; the Linux engine is a system service).
@@ -26,7 +27,9 @@ use doze_containers_proto::control::NameView;
 use doze_names::{Lease, Name, Registry, Tier};
 use doze_runspec::Protocol;
 use doze_runspec::net::Published;
+use own::{FRONT_DOOR_PORTS, own_ports};
 
+mod own;
 mod rule;
 pub(crate) mod web;
 
@@ -63,7 +66,7 @@ struct Held {
 pub(crate) struct Plan {
     /// The container's own name.
     pub(crate) own: Lease,
-    /// Its own TCP ports, each to be reached at the name (`db.containers.doze:5432`).
+    /// Its own TCP ports, each to be reached at the name (`db.containers.doze:5432`); not the front door's 80 and 443.
     pub(crate) ports: Vec<u16>,
     /// Each name and the container port its `http://` goes to; `None`: the web port.
     pub(crate) routes: Vec<(Lease, Option<u16>)>,
@@ -250,7 +253,10 @@ impl Names {
         self.hold_index(&registry);
         Some(Plan {
             own: lease,
-            ports,
+            ports: ports
+                .into_iter()
+                .filter(|p| !FRONT_DOOR_PORTS.contains(p))
+                .collect(),
             routes,
         })
     }
@@ -385,30 +391,6 @@ fn translate_published(lease: &Lease, published: &[Published]) -> Result<(), doz
         }
     }
     Ok(())
-}
-
-/// The container's own TCP ports to reach at its name: those it exposes and those it publishes, each once, except
-/// one a published port of the same number already answers for.
-fn own_ports(published: &[Published], exposed: &[u16]) -> Vec<u16> {
-    let held_on_mac = |p: u16| {
-        published
-            .iter()
-            .any(|b| b.protocol == Protocol::Tcp && b.host_port == p && b.host_ip.is_unspecified())
-    };
-    let mut ports: Vec<u16> = exposed
-        .iter()
-        .copied()
-        .chain(
-            published
-                .iter()
-                .filter(|p| p.protocol == Protocol::Tcp)
-                .map(|p| p.container_port),
-        )
-        .filter(|p| !held_on_mac(*p))
-        .collect();
-    ports.sort_unstable();
-    ports.dedup();
-    ports
 }
 
 impl<F: doze_fs::fs::Fs> super::Engine<F> {

@@ -56,3 +56,17 @@ fixed list.
   to port 80; a container with nothing listening is answered 502 in words), `doze_guest::webprobe` tests and
   `fuzz_webprobe`; the client hello answered with a server hello by a Bun TLS server and LibreSSL's `s_server`.
 - `spikes/e0-containers/names/names-e2e-darwin.sh` (the owner's run through `~/.doze`).
+
+## Amended 9 Dec 2026 (N2, from the owner's run of engine 0.1.1)
+
+- **The front door's route names the name's own address.** It was the listener's address at the gateway, which no
+  program on the Mac can connect to: the network daemon translates only connections to a name's address. https by
+  name, an https-only container and a label's name timed out or answered nothing (e2e 2, 5a, 8c, 8e, 8f). Each route
+  listener is now one of the name's ports (the highest not used there) and the route is `<address>:<that port>`.
+- **80 and 443 at a name are the front door's.** A container's exposed or published-to-itself 80 or 443 is no longer
+  listened for at its name: on a Mac the name's address is its own, so it took http from the front door
+  (`http://tls.containers.doze` reached an exposed 80 nothing listened on). They are still probed first for the web
+  port. Raw TCP to port 80 by name now goes through the front door, which speaks HTTP.
+- Tests: `where_names_are_translated_the_front_doors_route_is_the_names_own_address_and_a_registered_port` (fails on
+  0.1.1), `the_front_doors_ports_are_not_listened_for_at_a_name_but_are_probed_first`. On the owner's Mac, with the
+  network helper still from 6 Dec: e2e 1, 2, 3, 4b, 5a to 5c, 6, 7, 8a to 8g pass.

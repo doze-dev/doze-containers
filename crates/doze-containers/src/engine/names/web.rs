@@ -3,7 +3,10 @@
 //! - Each of the container's own TCP ports is a listener at its name (translated by the network daemon:
 //!   `db.containers.doze:5432`). A connection is carried as one to a published port is, by the agent's dial port
 //!   (no NAT road: nothing is published), and wakes a sleeping container the same way.
-//! - The front door's route is one more listener on the network's gateway (127.0.0.1 without it). Its first
+//! - The front door's route is one more listener of the name. Where the name is translated it is registered as one
+//!   of the name's ports (the highest not used there), and the route names that public address: the
+//!   network daemon translates only connections to a name's own address, so the front door could not reach the
+//!   listener at the gateway itself (its connections there timed out: https by name, found 9 Dec). Its first
 //!   connection wakes the container if it sleeps and finds the web port: the container's listening ports (the
 //!   agent's `listening`), each sent a TLS client hello then, if it said neither, a plain `GET`, through the dial port
 //!   (`doze_guest::webprobe`); the first that speaks HTTP, else the first that speaks TLS. It is kept until the
@@ -41,6 +44,15 @@ enum Role {
     Front,
 }
 
+/// The public port of a route's listener on a translated name: the highest not yet used there (never the front door's
+/// 80 or 443).
+fn route_port(used: &[u16]) -> u16 {
+    (1024..=u16::MAX)
+        .rev()
+        .find(|p| !used.contains(p))
+        .unwrap_or(u16::MAX)
+}
+
 impl<F: Fs> Engine<F> {
     /// Listens for a container's names as `plan` says and routes each name to its listener; returns the listeners,
     /// which close with the container's other ports.
@@ -50,22 +62,14 @@ impl<F: Fs> Engine<F> {
         let mut ports: Vec<(u16, SocketAddr)> = Vec::new();
         if plan.own.translated() {
             for port in &plan.ports {
-                match plan.own.listen(*port) {
-                    Ok(listener) => {
-                        let (socket, forwarding) = listener.into_parts();
-                        if let Some(f) = forwarding {
-                            self.names_lock().keep(id, f);
-                        }
-                        if let Some((b, at)) = self.serve_name(id, socket, Role::Port(*port)) {
-                            ports.push((*port, at));
-                            bound.push(b);
-                        }
-                    }
-                    Err(e) => eprintln!("{}:{port}: {e}", plan.own.name.host),
+                if let Some((b, at)) = self.public_listener(id, plan, *port, Role::Port(*port)) {
+                    ports.push((*port, at));
+                    bound.push(b);
                 }
             }
         }
         let https = self.names_lock().web_of(id).is_some_and(|(_, s)| s);
+        let mut taken = plan.ports.clone();
         let mut front: Option<SocketAddr> = None;
         for (lease, port) in &plan.routes {
             let at = match port {
@@ -74,13 +78,13 @@ impl<F: Fs> Engine<F> {
                     .find(|(q, _)| q == p)
                     .map(|(_, a)| *a)
                     .or_else(|| {
-                        let (b, at) = self.route_listener(id, plan, Role::Port(*p))?;
+                        let (b, at) = self.route_listener(id, plan, Role::Port(*p), &mut taken)?;
                         bound.push(b);
                         ports.push((*p, at));
                         Some(at)
                     }),
                 None => front.or_else(|| {
-                    let (b, at) = self.route_listener(id, plan, Role::Front)?;
+                    let (b, at) = self.route_listener(id, plan, Role::Front, &mut taken)?;
                     bound.push(b);
                     front = Some(at);
                     Some(at)
@@ -99,14 +103,47 @@ impl<F: Fs> Engine<F> {
         bound
     }
 
-    /// A listener for a route, on a free port of the name's own address (the gateway where it is translated).
+    /// A listener for one of the name's ports, `public`; returns it with the address the name reaches it at (the
+    /// name's own, on `public`, whatever it is really bound to).
+    #[allow(clippy::print_stderr)] // WHY: a name's port not reached is said in the daemon's log; the name still resolves
+    fn public_listener(
+        self: &Arc<Self>,
+        id: &str,
+        plan: &Plan,
+        public: u16,
+        role: Role,
+    ) -> Option<(Bound, SocketAddr)> {
+        match plan.own.listen(public) {
+            Ok(listener) => {
+                let at = listener.addr();
+                let (socket, forwarding) = listener.into_parts();
+                if let Some(f) = forwarding {
+                    self.names_lock().keep(id, f);
+                }
+                self.serve_name(id, socket, role).map(|(b, _)| (b, at))
+            }
+            Err(e) => {
+                eprintln!("{}:{public}: {e}", plan.own.name.host);
+                None
+            }
+        }
+    }
+
+    /// A listener for a route. Where the name is translated, one of its ports (the highest not `taken`, which it then
+    /// is), so the front door reaches it at the name; elsewhere a free port of the name's own address.
     #[allow(clippy::print_stderr)] // WHY: a route not had is said in the daemon's log
     fn route_listener(
         self: &Arc<Self>,
         id: &str,
         plan: &Plan,
         role: Role,
+        taken: &mut Vec<u16>,
     ) -> Option<(Bound, SocketAddr)> {
+        if plan.own.translated() {
+            let public = route_port(taken);
+            taken.push(public);
+            return self.public_listener(id, plan, public, role);
+        }
         match TcpListener::bind((plan.own.bind_addr(), 0)) {
             Ok(socket) => self.serve_name(id, socket, role),
             Err(e) => {

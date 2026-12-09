@@ -157,3 +157,54 @@ fn the_agents_zone_block_is_doze_names_block_on_a_mac() {
         );
     }
 }
+
+/// Where the zone's network runs, the network daemon translates only connections to a name's own address, so the
+/// front door's route must name that address and a port registered for it: a route at the gateway itself could not
+/// be reached (https by name timed out on a real Mac, 9 Dec). The translated network here is loopback's stand-in
+/// (`TRANSLATED_LOOPBACK`: the gateway 127.0.0.1, names on other 127.0.x.y addresses).
+#[test]
+fn where_names_are_translated_the_front_doors_route_is_the_names_own_address_and_a_registered_port()
+{
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = zone();
+    std::fs::write(
+        home.join(doze_names::listen::NETD_SERVING_FILE),
+        std::process::id().to_string(),
+    )
+    .unwrap();
+    let (fs, world) = (SimFs::new(), std::sync::Arc::new(World::default()));
+    let engine = engine(
+        &fs,
+        &world,
+        crate::config::Config {
+            names_home: Some(home.clone()),
+            ..config()
+        },
+    );
+    let registry = doze_names::Registry::open(&home, crate::engine::names::OWNER)
+        .with_net(doze_names::pool::TRANSLATED_LOOPBACK);
+    *engine.names_lock() = crate::engine::names::Names::with(Some(registry.clone()));
+    engine
+        .pull(crate::testkit::IMAGE, None, &mut |_| {})
+        .unwrap();
+    let id = on(&engine, "web", NetworkMode::Bridge, "", Sleep::Default);
+    let entry = registry.lookup("web.containers.doze").unwrap();
+    assert_ne!(entry.ip, "127.0.0.1", "an address of its own");
+    let (ip, public) = entry.target.rsplit_once(':').unwrap();
+    assert_eq!(
+        ip, entry.ip,
+        "the route is the name's own address, not the gateway"
+    );
+    let private = *entry
+        .ports
+        .get(public)
+        .expect("the route's port is registered");
+    // The network daemon would carry it to the private port at the gateway: the front door's listener answers there
+    // (that nothing in the fake container listens is its answer's to give).
+    let said = String::from_utf8(super::ports::ask(private).unwrap()).unwrap();
+    assert!(said.starts_with("HTTP/1.1 "), "{said}");
+    engine.remove(&id, true, false).unwrap();
+    assert!(registry.lookup("web.containers.doze").is_none());
+}

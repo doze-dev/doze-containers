@@ -69,7 +69,7 @@ fn with_the_network_up_a_name_has_its_own_address_its_published_ports_translated
     assert_eq!(host, "web.containers.doze");
     assert!(plan.own.translated());
     // Its own ports: exposed and published, less one a published port of the same number answers for.
-    assert_eq!(plan.ports, vec![80, 443]);
+    assert!(plan.ports.is_empty(), "80 and 443 stay the front door's");
     assert_eq!(plan.routes.len(), 1);
     assert_eq!(
         plan.routes[0].1, None,
@@ -243,4 +243,18 @@ fn a_name_another_program_holds_is_not_taken() {
     let _ = child.wait();
     // Its holder gone, the name is the engine's at the next claim.
     assert!(names.claim("a", "web", &none(), (&web, &[])).is_some());
+}
+
+/// 80 and 443 at a name are the front door's: http and https by name go to it, and it finds the web port. On a Mac a
+/// name's address is its own, so a container's 80 listened for at the name would take http from the front door
+/// (`http://tls.containers.doze` reached an exposed 80 nothing listened on, 9 Dec). They are still the first probed.
+#[test]
+fn the_front_doors_ports_are_not_listened_for_at_a_name_but_are_probed_first() {
+    let (_home, registry) = translated("front-ports");
+    let mut names = Names::with(Some(registry));
+    let plan = names
+        .claim("id1", "web", &none(), (&[], &[80, 443, 5432]))
+        .unwrap();
+    assert_eq!(plan.ports, vec![5432]);
+    assert_eq!(names.ports_of("id1"), vec![80, 443, 5432]);
 }
