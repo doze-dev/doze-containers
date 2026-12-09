@@ -23,10 +23,10 @@ class DozeContainers < Formula
 
   def caveats
     <<~EOS
-      Run `dzc install` once: it puts a per-user launchd job in place (no password) that starts the
-      engine on the first docker command and lets it sleep when idle. Then `eval "$(dzc shell-init)"`
-      points your own docker at it, `dzc` lists your containers and `dzc doctor` checks this Mac.
-      After `brew upgrade`, `dzc install` again moves to the new engine (when no container runs).
+      Type `dzc`: the first time, it sets the engine up for you (a per-user launchd job, no password)
+      that starts it when something connects and lets it sleep when idle. Then
+      `eval "$(dzc shell-init)"` points your own docker at it, and `dzc doctor` checks this Mac.
+      After `brew upgrade`, `dzc install` moves to the new engine (when no container runs).
       Before `brew uninstall`, `dzc uninstall` removes the job (your images and volumes stay).
     EOS
   end

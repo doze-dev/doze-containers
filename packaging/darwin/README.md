@@ -15,11 +15,11 @@ the first connection. This download is the engine and its command, `bin/dzc`.
 Keep the five files together: the daemon checks them against the manifest at each start and refuses a set that was
 changed. `libexec/doze-containers/doze-containersd --version` says what it is.
 
-Install it once: `dzc install` copies the engine to `~/.doze/containers/engine/` and puts a per-user launchd job in
-place (no password) that starts it on the first docker command and lets it sleep when idle. Then use `dzc` and your
-own `docker`:
+There is no install step: the first `dzc` copies the engine to `~/.doze/containers/engine/` and puts a per-user
+launchd job in place (no password) that starts it on the first docker command and lets it sleep when idle, and says
+`✓ set up for you`. (`dzc install` does the same by hand.) Then use `dzc` and your own `docker`:
 
-    bin/dzc install
+    bin/dzc
     eval "$(bin/dzc shell-init)"
     docker run --rm hello-world
     bin/dzc
