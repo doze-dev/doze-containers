@@ -83,14 +83,12 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
                 engine.volume_create(Some(name), labels, std::collections::BTreeMap::new())?;
             Answer::Volume(Engine::<F>::volume_view(&record, Vec::new()))
         }
-        Op::VolumeList => Answer::Volumes(
-            engine
-                .volumes()
-                .into_iter()
-                .map(|(v, users)| Engine::<F>::volume_view(&v, users))
-                .collect(),
-        ),
-        Op::DiskUsage => Answer::Disk(engine.disk()),
+        // Sizes are measured when the VM is awake (asking wakes nothing); asleep, the last ones are kept.
+        Op::VolumeList => Answer::Volumes(volumes(engine)),
+        Op::DiskUsage => {
+            engine.refresh_disk();
+            Answer::Disk(engine.disk())
+        }
         other => {
             return Err(Fault::new(
                 ErrorCode::Internal,
@@ -100,12 +98,28 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
     })
 }
 
+/// `volume.list`, each with what it holds as last measured (measured now when the VM is awake).
+fn volumes<F: Fs>(engine: &Arc<Engine<F>>) -> Vec<doze_containers_proto::control::VolumeView> {
+    engine.refresh_disk();
+    let sizes = engine.volume_sizes();
+    engine
+        .volumes()
+        .into_iter()
+        .map(|(v, users)| {
+            let mut view = Engine::<F>::volume_view(&v, users);
+            view.bytes = sizes.get(&v.name).copied().unwrap_or(0);
+            view
+        })
+        .collect()
+}
+
 fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
     Ok(match op {
         Op::EngineWake => Answer::Engine(engine.wake()?),
         Op::EngineStop { force, exit } => Answer::Engine(engine.engine_stop(force, exit)?),
         Op::EngineWarm { secs } => Answer::Engine(engine.set_warm(secs)?),
         Op::DiskReclaim { dry_run, volumes } => {
+            engine.refresh_disk();
             Answer::Reclaimed(engine.reclaim_disk(dry_run, volumes)?)
         }
         Op::ImageRemove { image } => engine.remove_image(&image, false).map(|_| done())?,

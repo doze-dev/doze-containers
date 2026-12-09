@@ -142,6 +142,10 @@ impl<F: Fs> Engine<F> {
         agent: Option<Arc<dyn Agent>>,
         why: Option<String>,
     ) -> Result<(), Fault> {
+        // What the volumes hold is measured while the agent can say: asleep, the last sizes are what is shown.
+        if let Some(agent) = &agent {
+            self.measure_volumes(agent.as_ref());
+        }
         {
             let mut inner = self.lock();
             inner.slept_because = why;

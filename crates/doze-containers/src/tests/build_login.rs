@@ -93,4 +93,20 @@ fn a_build_pulls_a_private_base_with_the_login_sent_for_its_registry_and_search_
         search.contains("Doze Containers does not search for images"),
         "{search}"
     );
+    // Swarm and plugins: the same shape, never a bare `page not found` (audit 2026-12-09, `docker swarm init`).
+    for (call, says) in [
+        (
+            "POST /v1.54/swarm/init",
+            "on this machine, and `docker compose` runs several together",
+        ),
+        ("GET /v1.54/services", "does not do swarm mode"),
+        ("GET /secrets", "does not do swarm mode"),
+        ("GET /v1.54/plugins", "does not do Docker plugins"),
+    ] {
+        let refused = http(&socket, &format!("{call} HTTP/1.1"), b"");
+        assert!(refused.starts_with("HTTP/1.1 501"), "{call}: {refused}");
+        assert!(refused.contains(says), "{call}: {refused}");
+    }
+    let unknown = http(&socket, "GET /v1.54/nothing/here HTTP/1.1", b"");
+    assert!(unknown.contains("page not found"), "{unknown}");
 }

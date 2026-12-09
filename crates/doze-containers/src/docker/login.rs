@@ -49,6 +49,33 @@ pub(super) fn refuse_search(head: &Head) -> Result<(), ApiError> {
     ))
 }
 
+/// Swarm mode and plugins: their calls (`docker swarm init`, `docker service`, `node`, `secret`, `config`,
+/// `plugin`) are refused in the one shape every refusal has, not with a bare `page not found` (audit
+/// 2026-12-09: `docker swarm init` said only that).
+pub(super) fn refuse_unserved(head: &Head) -> Result<(), ApiError> {
+    let path = head.target.split('?').next().unwrap_or_default();
+    let path = path.strip_prefix("/v1.").map_or(path, |rest| {
+        rest.trim_start_matches(|c: char| c.is_ascii_digit())
+    });
+    let family = path
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    let refusal = match family {
+        "swarm" | "services" | "nodes" | "tasks" | "secrets" | "configs" => {
+            "swarm mode (services, nodes, secrets, configs): it runs containers on this machine, and `docker compose` runs several together"
+        }
+        "plugins" => {
+            "Docker plugins: volumes, networks and logs are its own, with nothing to plug in"
+        }
+        _ => return Ok(()),
+    };
+    Err(ApiError::NotImplemented(format!(
+        "Doze Containers does not do {refusal}"
+    )))
+}
+
 /// The registry a login names: `serveraddress` is a host, or a URL of one (Docker's own registry is named by
 /// the URL of its old index).
 fn registry_of(address: &str) -> String {

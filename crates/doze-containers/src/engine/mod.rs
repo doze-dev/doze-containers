@@ -76,7 +76,7 @@ use crate::state::{ContainerRecord, DockerEvent, Happening, Store, What};
 use crate::util::now_nanos;
 use crate::vmm::Vmm;
 
-pub use exec::ExecView;
+pub use exec::{ExecView, HangsUp};
 pub use hub::Hub;
 pub use images::PullEvent;
 pub use inner::Calibration;
@@ -363,10 +363,12 @@ impl<F: Fs> Engine<F> {
         resolve(&self.lock(), name)
     }
 
-    /// Says why the VM is about to be needed, for the wake's event. The last to say so before a wake is the cause.
+    /// Says why the VM is about to be needed, for the wake's event. The last to say so before a wake begins is the
+    /// cause: once it is under way what asks next waits on it and did not cause it. (A `docker run` wakes the VM
+    /// at its create, then pulls while it boots; the pull's `POST /images/create` was said as the cause.)
     pub fn because(&self, cause: impl Into<String>) {
         let mut inner = self.lock();
-        if inner.agent.is_none() {
+        if inner.agent.is_none() && inner.vm.state() != doze_containers_policy::VmState::Starting {
             inner.wake_cause = Some(cause.into());
             inner.wake_client = crate::asker::client();
         }

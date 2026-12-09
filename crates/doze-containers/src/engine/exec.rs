@@ -12,6 +12,48 @@ use crate::agent::Duplex;
 use crate::state::{DockerEvent, Phase, What};
 use crate::util::{now_ms, random_hex};
 
+/// Linux's hang-up signal: what a terminal that closes sends its shell.
+const SIGHUP: i32 = 1;
+
+/// A client's input that says when it ends (its last read gives nothing, or fails): an exec's, so that the end
+/// of a terminal's client hangs up on the process ([`Engine::exec_hang_up`]). A detach (the detach keys) stops
+/// reading without an end, and hangs up on nothing.
+pub struct HangsUp<R> {
+    input: R,
+    ended: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl<R> std::fmt::Debug for HangsUp<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HangsUp")
+            .field("ended", &self.ended.is_none())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R> HangsUp<R> {
+    /// `input`, with `ended` run once when it ends.
+    pub fn new(input: R, ended: Box<dyn FnOnce() + Send>) -> Self {
+        Self {
+            input,
+            ended: Some(ended),
+        }
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for HangsUp<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.input.read(buf);
+        if matches!(read, Ok(0) | Err(_))
+            && !buf.is_empty()
+            && let Some(ended) = self.ended.take()
+        {
+            ended();
+        }
+        read
+    }
+}
+
 /// An exec, as `docker exec inspect` shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecView {
@@ -244,6 +286,27 @@ impl<F: Fs> Engine<F> {
             inner.vm.let_go(now_ms());
             let exit_code = super::vm::LOST;
             self.emit(inner, What::ExecExited { stream, exit_code }, None);
+        }
+    }
+
+    /// The client of an exec with a terminal has gone (its input ended): the process is hung up on, as a terminal
+    /// that closes hangs up on its shell (SIGHUP). Without this a shell whose client died (a killed terminal, a
+    /// live view that crashed) waited for input that never came, and its container, held awake by a running
+    /// exec, never slept again. An exec with no terminal is not touched: the end of its input is its stdin's end.
+    pub fn exec_hang_up(&self, exec: &str) {
+        let (agent, ticket) = {
+            let inner = self.lock();
+            let Some(state) = inner.execs.get(exec).filter(|e| e.spec.tty && e.running) else {
+                return;
+            };
+            (inner.agent.clone(), state.ticket.clone())
+        };
+        if let Some(agent) = agent {
+            // Ended already, or the VM went: nothing to hang up on.
+            let _ = agent.call(Op::SignalProcess {
+                stdio: ticket,
+                signal: SIGHUP,
+            });
         }
     }
 

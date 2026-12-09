@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use doze_containers_proto::guest::{
-    Answer, Capabilities, ContainerState, Listing, Op, ProcessListing,
+    Answer, Capabilities, ContainerState, Listing, Op, ProcessListing, VolumeListing,
 };
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 
@@ -241,6 +241,21 @@ impl Agent for FakeAgent {
                 state.volumes.push(name);
                 done()
             }
+            Op::VolumeList { sizes } => Ok(Answer::Volumes {
+                volumes: state
+                    .volumes
+                    .iter()
+                    .map(|name| VolumeListing {
+                        name: name.clone(),
+                        used_by: Vec::new(),
+                        bytes: state.volume_bytes.get(name).copied().filter(|_| sizes),
+                        complete: true,
+                        anonymous: false,
+                    })
+                    .collect(),
+                disk_bytes: 1 << 30,
+                disk_free_bytes: 1 << 29,
+            }),
             Op::VolumeRemove { name } => {
                 state.volumes.retain(|v| *v != name);
                 done()

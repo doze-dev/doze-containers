@@ -153,7 +153,12 @@ fn exec_start<F: Fs>(x: &mut Exchange<'_, F>, exec: &str) -> Result<(), ApiError
         // 8 at a time: 6 hung until their CLI was killed, the agent's stream held open for an input that never
         // ended.)
         let from_client: Box<dyn std::io::Read + Send> = if x.engine.exec_takes_input(exec) {
-            from_client
+            // A terminal's client that goes hangs up on its shell, which would otherwise hold the container awake.
+            let (engine, id) = (Arc::clone(x.engine), exec.to_owned());
+            Box::new(crate::engine::HangsUp::new(
+                from_client,
+                Box::new(move || engine.exec_hang_up(&id)),
+            ))
         } else {
             Box::new(std::io::empty())
         };

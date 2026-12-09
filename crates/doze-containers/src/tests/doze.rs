@@ -259,3 +259,54 @@ fn no_clean_up_removes_a_stack_volume() {
     assert!(engine.volume_prune(true, &|_| true).unwrap().is_empty());
     assert_eq!(engine.volumes().len(), 2);
 }
+
+/// Audit 2026-12-09 (cli-11, cli-12, tui-09): volumes were measured only for `docker system df`, so `dzc clean`
+/// asked to remove "1 volume, 0 B" that held 20 MB, and `volume.list` said every volume held 0 B. Asked while the
+/// VM is awake, they are measured (asking wakes nothing); asleep, the last sizes are said.
+#[test]
+fn volumes_say_what_they_hold_awake_and_asleep() {
+    use doze_containers_proto::control::{Answer, Op};
+    let (_, world, engine) = up();
+    let id = made(&engine, "keeps", RestartPolicy::No);
+    engine.start(&id).unwrap();
+    engine
+        .volume_create(Some("spare".into()), Default::default(), Default::default())
+        .unwrap();
+    {
+        let mut state = world.state.lock().unwrap();
+        state.volumes.push("spare".into());
+        state.volume_bytes.insert("spare".into(), 20 << 20);
+    }
+    let socket = listening(&engine, "volsize");
+    let mut client = Client::connect_as(&socket, "cli", "0").unwrap();
+    let said = |client: &mut Client| {
+        let Answer::Volumes(listed) = client.call(Op::VolumeList).unwrap() else {
+            panic!("volume.list")
+        };
+        let Answer::Disk(disk) = client.call(Op::DiskUsage).unwrap() else {
+            panic!("disk.usage")
+        };
+        let Answer::Reclaimed(would) = client
+            .call(Op::DiskReclaim {
+                dry_run: true,
+                volumes: true,
+            })
+            .unwrap()
+        else {
+            panic!("disk.reclaim")
+        };
+        (listed[0].bytes, disk.volumes_bytes, would.volumes[0].bytes)
+    };
+    assert_eq!(said(&mut client), (20 << 20, 20 << 20, 20 << 20));
+    // Written to since, then asleep: measured before the VM stopped, and said from then on.
+    world
+        .state
+        .lock()
+        .unwrap()
+        .volume_bytes
+        .insert("spare".into(), 30 << 20);
+    engine.engine_stop(true, false).unwrap();
+    assert!(!world.state.lock().unwrap().vm_up);
+    assert_eq!(said(&mut client), (30 << 20, 30 << 20, 30 << 20));
+    assert!(!world.state.lock().unwrap().vm_up, "asking woke nothing");
+}

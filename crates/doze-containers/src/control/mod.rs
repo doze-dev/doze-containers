@@ -405,7 +405,7 @@ fn byte_stream<F: Fs>(
             Ok(stream) => bridge(
                 stream,
                 Box::new(to_client),
-                Box::new(reader),
+                Box::new(hangs_up(engine, &exec, reader)),
                 Vec::new(),
                 closer(out),
                 Box::new(|| {}),
@@ -421,6 +421,16 @@ fn byte_stream<F: Fs>(
         .unwrap_or_else(PoisonError::into_inner)
         .shutdown(std::net::Shutdown::Both);
     engine.idle();
+}
+
+/// A client's input to an exec, which hangs up on a process with a terminal when the client goes.
+fn hangs_up<F: Fs>(
+    engine: &Arc<Engine<F>>,
+    exec: &str,
+    reader: impl std::io::Read + Send + 'static,
+) -> crate::engine::HangsUp<impl std::io::Read + Send + 'static> {
+    let (engine, exec) = (Arc::clone(engine), exec.to_owned());
+    crate::engine::HangsUp::new(reader, Box::new(move || engine.exec_hang_up(&exec)))
 }
 
 pub(crate) fn done() -> Answer {
