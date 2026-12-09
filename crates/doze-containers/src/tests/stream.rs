@@ -208,6 +208,15 @@ fn pull_with(registry: TwoLayers, stream_min_bytes: u64) -> Pulled {
     (fs, engine, pulled)
 }
 
+/// The tests that pull with streaming on, one at a time: `STREAMED` counts for the whole process, and a layer
+/// another test streamed between a test's reading of it and its check made that check fail (seen in a full run).
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static STREAMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    STREAMING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn staged_left(fs: &SimFs) -> Vec<String> {
     fs.names(&config().layers())
         .into_iter()
@@ -217,6 +226,7 @@ fn staged_left(fs: &SimFs) -> Vec<String> {
 
 #[test]
 fn a_layer_converted_while_it_downloads_is_the_image_converted_after() {
+    let _one = one_at_a_time();
     let before = STREAMED.load(Ordering::Relaxed);
     let (_, _, after_download) = pull_with(TwoLayers::new(false, false), u64::MAX);
     assert_eq!(
@@ -241,6 +251,7 @@ fn a_layer_converted_while_it_downloads_is_the_image_converted_after() {
 
 #[test]
 fn a_download_cut_short_is_tried_again_and_nothing_of_the_cut_one_is_used() {
+    let _one = one_at_a_time();
     let (_, _, whole) = pull_with(TwoLayers::new(false, false), u64::MAX);
     let (fs, _, cut) = pull_with(TwoLayers::new(true, false), 0);
     assert_eq!(cut.unwrap(), whole.unwrap());
@@ -251,6 +262,7 @@ fn a_download_cut_short_is_tried_again_and_nothing_of_the_cut_one_is_used() {
 
 #[test]
 fn bytes_that_do_not_match_their_digest_give_no_image_and_leave_nothing() {
+    let _one = one_at_a_time();
     let (fs, engine, pulled) = pull_with(TwoLayers::new(false, true), 0);
     let message = pulled.unwrap_err();
     assert!(
