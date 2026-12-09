@@ -159,6 +159,7 @@ impl Agent for FakeAgent {
                 held.state = Some(ContainerState::Running);
                 held.ticket = Some(stdio.0);
                 held.exited = None;
+                held.started = Some(std::time::Instant::now());
                 if state.ends_racing {
                     let world = Arc::clone(&self.0);
                     static NEXT: std::sync::atomic::AtomicU64 =
@@ -259,11 +260,26 @@ impl Agent for FakeAgent {
                 state.networks.retain(|n| *n != name);
                 done()
             }
-            Op::Dial { container, .. } => {
-                match state.held.get(&container).and_then(|h| h.ticket.as_ref()) {
-                    Some(_) => done(),
-                    None => Err(Fault::new(ErrorCode::Host, "connection refused")),
+            Op::Dial {
+                container, wait_ms, ..
+            } => {
+                let refused = || Err(Fault::new(ErrorCode::Host, "connection refused"));
+                let Some(h) = state.held.get(&container).filter(|h| h.ticket.is_some()) else {
+                    return refused();
+                };
+                // A program that listens late: the dial waits for it, as the agent's does, or is refused.
+                let listens = state.listens_after.zip(h.started).map(|(d, at)| at + d);
+                if let Some(at) = listens.filter(|at| *at > std::time::Instant::now()) {
+                    let until =
+                        std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
+                    if at > until {
+                        return refused();
+                    }
+                    drop(state);
+                    std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+                    return done();
                 }
+                done()
             }
             // Each running container: 7 MiB, a millisecond of CPU more at each asking, and 1500 bytes in and 900
             // out.

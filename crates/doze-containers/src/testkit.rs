@@ -47,6 +47,7 @@ struct Held {
     state: Option<ContainerState>,
     ticket: Option<String>,
     exited: Option<(i32, bool)>,
+    started: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -68,6 +69,8 @@ pub struct State {
     pub ends_racing: bool,
     /// Every exec's program cannot be run: the agent refuses it with this exit code, as for a missing `/bin/sh`.
     pub exec_fails: Option<u8>,
+    /// A container's program listens this long after its start: a dial before then is refused unless it waits.
+    pub listens_after: Option<std::time::Duration>,
     /// Streams are sessions as on the agent's dial port: frames both ways, carried on the guest's side by the
     /// agent's own relay; and the guest's end of the connection is never closed (as when the framework loses a
     /// half-close), so that only the end frames can end a stream.

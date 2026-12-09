@@ -68,6 +68,16 @@ const WAKE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 /// 5 and 6: 256 KiB reads 6,885 MB/s, 1 MiB 8,217, 4 MiB 8,672).
 const COPY_MOST: usize = 4 << 20;
 
+/// Whether a container started so lately that its program may not listen yet: within [`WAKE_PATIENCE`] of its start.
+/// Its connections wait for the port as a woken container's do (decision 0014's exception), by the dial port rather
+/// than NAT for that while. A start that is not a wake counts too: a stack's container is started by doze's daemon
+/// when the stack wakes it, and its first connection, dialled once, was refused and closed (502 at the front door,
+/// 9 Dec). Nothing says when the program first listened: a dial-port session is handed back before the guest has
+/// connected, so the daemon's readiness probe, which connects right after the start, could not be what marks it.
+fn fresh(runtime: Option<&super::inner::Runtime>) -> bool {
+    runtime.is_some_and(|r| r.started.is_some_and(|at| at.elapsed() < WAKE_PATIENCE))
+}
+
 impl<F: Fs> Engine<F> {
     /// One accepted connection, on a thread of its own: the container is woken if it sleeps (and the VM with
     /// it), the agent connects to the container's port, and bytes go both ways until both directions end. A
@@ -112,12 +122,13 @@ impl<F: Fs> Engine<F> {
         host_port: u16,
         client: &TcpStream,
     ) -> Result<(), Fault> {
-        // One look, no copies: this runs for every connection, and most find the container awake.
+        // One look, no copies: this runs for every connection, and most find the container awake. `woke`: it was
+        // asleep, or started so lately that its program may not listen yet ([`fresh`]); either way the connection waits.
         let (woke, cold, known, alone) = {
             let inner = self.lock();
             let asleep = inner.store.containers.get(id).map(|c| c.asleep);
             (
-                asleep == Some(true),
+                asleep == Some(true) || fresh(inner.runtime.get(id)),
                 asleep == Some(true) || inner.agent.is_none(),
                 asleep.is_some(),
                 // This connection is the container's only one being carried (it is counted already).
@@ -181,9 +192,21 @@ impl<F: Fs> Engine<F> {
                 return Self::carry_tcp(client, server, &early);
             }
         }
-        // A woken container: the session waits in the guest until the port listens.
+        self.last_road(&*agent, (id, port), &early, client, woke)
+    }
+
+    /// The roads left: a woken (or freshly started) container by the dial port, waiting in the guest until the port
+    /// listens; else the agent's `dial`, which waits likewise for one and connects once for the rest.
+    fn last_road(
+        &self,
+        agent: &dyn crate::agent::Agent,
+        (id, port): (&str, u16),
+        early: &[u8],
+        client: &TcpStream,
+        woke: bool,
+    ) -> Result<(), Fault> {
         let patience = u64::try_from(WAKE_PATIENCE.as_millis()).unwrap_or(30_000);
-        if woke && let Some(session) = agent.dial_port(id, port, &early, patience) {
+        if woke && let Some(session) = agent.dial_port(id, port, early, patience) {
             return carry_session(client, session, &[]);
         }
         let ticket = StreamTicket(format!("d-{}-{}", std::process::id(), next_dial()));
@@ -199,7 +222,7 @@ impl<F: Fs> Engine<F> {
                 0
             },
         })?;
-        self.join(&*agent, &ticket, client, &early)
+        self.join(agent, &ticket, client, early)
     }
 
     /// While a sleeping container (and perhaps the VM) wakes: the wake runs on a thread of its own and the

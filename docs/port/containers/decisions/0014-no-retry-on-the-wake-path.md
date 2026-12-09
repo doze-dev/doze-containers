@@ -36,3 +36,14 @@ nothing in Linux or the guest protocol says when it has.
 - `doze-containers-policy`: property tests that nothing on the wake path retries by itself ([STATUS.md](../STATUS.md)).
 - [notes/HISTORY.md](../../../../crates/doze-containers/notes/HISTORY.md), "Pass 2", "Decisions taken alone"
   (the first form, a 3 ms redial in the engine), and "1 Dec, 04:05-05:35" (the wait moved into the agent).
+
+## Amended 9 Dec 2026 (N2)
+
+The exception covers a container **started** in the last 30 s, not only one woken from sleep: its connections wait
+for the port the same way, by the dial port rather than NAT for that while. A doze stack's container is started by the
+stack's daemon when the stack wakes it (the engine sees a start, not a wake), so its first request through doze's front
+door was dialled once, refused while the program was still starting, and answered 502 in about 0.1 s. Nothing says
+when the program first listened (a dial-port session is handed back before the guest connects), so the window is
+time alone. Test: `a_freshly_started_containers_first_connection_waits_for_its_program_to_listen` (fails on 0.1.1);
+on a real Mac, `spikes/e0-containers/stack/first-request.sh`: 0.1.1 an empty reply in 0.04 s, now 200 in 2.1 s for a
+container whose server starts 2 s late.
