@@ -591,6 +591,12 @@ is said. `stop` thaws it before the stop signal. A container the user paused rea
 not sleep under a carried connection or a running exec. Restart policy `always` starts with the VM, not with the
 daemon.
 
+**Sleep when a client says** (`container.sleep`, `Engine::sleep_now`): a running container is put to sleep at once,
+whatever its rule, exactly as the rule would put it (no frozen stretch first). doze's stack daemon makes its
+containers with `never` and sleeps them this way when its own sleep chain decides, so a stack's container reads
+`asleep`, not `exited`, and its next `start` wakes it. `unchanged` if it is asleep already, `conflict` if it does
+not run.
+
 **A sleeper's wake, as clients are told it** (`engine/rouse.rs`). What a use does depends on the phase alone:
 asleep, it is woken; waking, the use waits for the wake under way (one wake, counted once); dozing, it is thawed
 at once; running, its idle clock starts again; never started or exited, nothing is woken and the caller's own rule applies. From the moment

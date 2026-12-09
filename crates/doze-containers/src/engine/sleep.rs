@@ -5,9 +5,9 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use doze_containers_policy::{SECOND, Service, ServiceAction, ServiceConfig, SleepRule};
-use doze_containers_proto::Fault;
 use doze_containers_proto::control::Sleep;
 use doze_containers_proto::guest::{Answer, Op};
+use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
 use super::{Engine, host};
@@ -120,6 +120,35 @@ impl<F: Fs> Engine<F> {
             );
             self.changed.notify_all();
         }
+    }
+
+    /// `container.sleep`: a running container put to sleep now, as its rule would once it was idle, whatever its
+    /// rule (a client that decides when its containers sleep, doze's stack daemon, makes them with `never`). It
+    /// then reads `asleep`, keeps its ports, and wakes on its next use, as any sleeper does.
+    ///
+    /// # Errors
+    /// `unchanged` if it is asleep already; `conflict` if it does not run (made, exited, or paused by its user);
+    /// the agent's fault if its process could not be asked to end.
+    pub fn sleep_now(self: &Arc<Self>, name: &str) -> Result<ContainerRecord, Fault> {
+        let id = self.resolve(name)?;
+        let lock = self.container_lock(&id);
+        let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let record = self.inspect(&id)?;
+        if record.asleep {
+            return Err(Fault::new(
+                ErrorCode::Unchanged,
+                "the container is asleep already",
+            ));
+        }
+        let agent = self.lock().agent.clone();
+        let (Phase::Running, Some(agent)) = (record.phase, agent) else {
+            return Err(Fault::new(
+                ErrorCode::Conflict,
+                "the container is not running",
+            ));
+        };
+        self.put_to_sleep(&id, &agent)?;
+        self.inspect(&id)
     }
 
     /// Stops a container for being idle: it is marked asleep first, so its exit is not an exit to anyone.
