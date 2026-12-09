@@ -219,8 +219,13 @@ fn a_sleeping_container_is_running_to_its_clients_and_wakes_on_use() {
     let record = engine.inspect(&id).unwrap();
     assert_eq!(record.phase, Phase::Running, "asleep is not exited");
     assert_eq!(crate::docker::state_word_for_tests(&record), "running");
+    let before = record.wakes;
     engine.rouse(&id, crate::engine::Trigger::Start).unwrap();
-    assert!(world.running().contains(&id) && !engine.inspect(&id).unwrap().asleep);
+    // Its sleep window is 0 s, so it may be asleep again by the time it is looked at: the wake is read from what
+    // stays (the wake is counted once its process has started again: `rouse.rs`), never from "awake now".
+    let after = engine.inspect(&id).unwrap();
+    assert_eq!(after.wakes, before + 1, "the use woke it");
+    assert_eq!(after.phase, Phase::Running, "woken, not exited");
 }
 
 /// The hang reproduced once in 200 cold runs (01:32): a process that ended before its start was recorded had its
