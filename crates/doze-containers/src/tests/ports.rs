@@ -381,3 +381,28 @@ fn a_port_this_engine_let_go_of_a_moment_ago_is_bound_again_when_it_comes_free()
     crate::testkit::joined(freeing, "the holder lets go");
     assert_eq!(ask(port).unwrap(), b"pong");
 }
+
+/// A container started (not woken from sleep) whose program listens a moment later: its first connection waits for
+/// the port, as a woken container's does, instead of being dialled once and closed. A stack's container is started
+/// by doze's daemon when the stack wakes it; the front door's first request after a sleep was answered 502 (9 Dec).
+/// For a while after the start, every connection waits so (nothing says when the program first listened).
+#[test]
+fn a_freshly_started_containers_first_connection_waits_for_its_program_to_listen() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    world.state.lock().unwrap().listens_after = Some(std::time::Duration::from_millis(400));
+    let port = free_port();
+    let id = on(
+        &engine,
+        "late",
+        NetworkMode::Bridge,
+        &format!("127.0.0.1:{port}:80"),
+        Sleep::Never,
+    );
+    assert!(!engine.inspect(&id).unwrap().asleep, "started, not woken");
+    assert_eq!(ask(port).unwrap(), b"pong", "the first connection waited");
+    assert_eq!(ask(port).unwrap(), b"pong");
+    assert_eq!(calls(&world, "dial"), 2);
+}
