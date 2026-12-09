@@ -198,3 +198,64 @@ fn a_connection_that_ends_with_a_stats_stream_open_gives_back_exactly_its_hold()
         "and nothing is taken again when the streams end"
     );
 }
+
+/// `docker container prune` (and `docker system prune`, which asks it) leaves a doze stack's containers: the stack
+/// owns them, stopped or not. Others go as Docker has it.
+#[test]
+fn a_prune_never_removes_a_stack_container() {
+    let (_fs, _world, engine) = up();
+    let make = |name: &str, stack: Option<&str>| {
+        let mut request = doze_runspec::ContainerRequest::default();
+        if let Some(s) = stack {
+            request.labels.insert("dev.doze.stack".into(), s.into());
+        }
+        let spec = CreateSpec {
+            name: Some(name.into()),
+            image: IMAGE.into(),
+            request,
+            stack: stack.map(str::to_owned),
+            ..CreateSpec::default()
+        };
+        engine.create(spec).unwrap().id
+    };
+    let mail = make("post-mail", Some("post"));
+    let loose = make("loose", None);
+    let socket = listening(&engine, "prune");
+    let mut conn = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    conn.write_all(b"POST /v1.47/containers/prune HTTP/1.1\r\nHost: docker\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut answer = String::new();
+    std::io::Read::read_to_string(&mut conn, &mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(
+        answer.contains(&loose) && !answer.contains(&mail),
+        "{answer}"
+    );
+    assert!(engine.inspect(&mail).is_ok(), "the stack's container stays");
+    assert!(engine.inspect(&loose).is_err(), "the other goes");
+}
+
+/// A stack's volume holds its data: `disk.reclaim` with volumes and Docker's `volume prune --all` leave it, even
+/// with no container mounting it. Another unused volume goes.
+#[test]
+fn no_clean_up_removes_a_stack_volume() {
+    let (_fs, _world, engine) = up();
+    let labels: std::collections::BTreeMap<String, String> =
+        [("dev.doze.stack".to_owned(), "post".to_owned())].into();
+    for name in ["post-mail-data", "post-push-data"] {
+        engine
+            .volume_create(Some(name.into()), labels.clone(), Default::default())
+            .unwrap();
+    }
+    engine
+        .volume_create(Some("spare".into()), Default::default(), Default::default())
+        .unwrap();
+    let would = engine.reclaim_disk(true, true).unwrap();
+    let names: Vec<_> = would.volumes.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names, ["spare"], "the dry run lists only what goes");
+    engine.reclaim_disk(false, true).unwrap();
+    let left: Vec<_> = engine.volumes().into_iter().map(|v| v.0.name).collect();
+    assert_eq!(left, ["post-mail-data", "post-push-data"]);
+    assert!(engine.volume_prune(true, &|_| true).unwrap().is_empty());
+    assert_eq!(engine.volumes().len(), 2);
+}
