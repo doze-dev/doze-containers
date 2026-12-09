@@ -43,4 +43,5 @@ mod vm;
 mod waking;
 mod warm;
 mod whole;
+mod wire_memory;
 mod zero;

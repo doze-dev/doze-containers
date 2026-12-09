@@ -79,7 +79,8 @@ impl<F: Fs> LayerTap for Streams<F> {
         if target.as_ref() != Some(&layer.digest) {
             return None;
         }
-        let (bytes, chunks) = sync_channel::<Chunk>(CHUNKS_IN_FLIGHT);
+        let (bytes, chunks) = sync_channel::<Chunk>(PIECES_IN_FLIGHT);
+        let (back, spent) = sync_channel::<Vec<u8>>(PIECES_IN_FLIGHT + 2);
         let (dirs_to, dirs) = channel::<DirIndex>();
         let (done_to, done) = channel::<Option<(ErofsSummary, DirIndex)>>();
         let staged = self.layers_dir.join(staged_name());
@@ -87,7 +88,7 @@ impl<F: Fs> LayerTap for Streams<F> {
         let spawned = std::thread::Builder::new()
             .name("layer-stream".into())
             .spawn(move || {
-                let result = read_streamed(&fs, &at, chunks, &dirs);
+                let result = read_streamed(&fs, &at, Chunks::new(chunks, back), &dirs);
                 if result.is_none() {
                     let _ = fs.remove_file(&at);
                 }
@@ -105,14 +106,24 @@ impl<F: Fs> LayerTap for Streams<F> {
                 staged,
             },
         ));
-        Some(Box::new(Sink { to: Some(bytes) }))
+        Some(Box::new(Sink {
+            to: Some(bytes),
+            filling: Vec::new(),
+            spent,
+        }))
     }
 }
 
-/// How many pieces of a download may wait for the converting thread: past it the download waits (it is then the
-/// slower of the two, and the pull ends when both do). A piece is one read of the blob store (at most 64 KiB; a
-/// TLS record, 16 KiB, as a rule), so at most 16 MiB wait.
-const CHUNKS_IN_FLIGHT: usize = 256;
+/// The download's bytes go to the converting thread in pieces of this size, gathered from the blob store's reads (a
+/// TLS record, 16 KiB, as a rule).
+const PIECE: usize = 1 << 20;
+
+/// How many pieces may wait for the converting thread: past it the download waits (it is then the slower of the
+/// two, and the pull ends when both do). With the one being filled and the one being read, at most six pieces
+/// (6 MiB) exist, and they are used again and again: a piece for every read of the store (as it was) made a 500 MB
+/// layer tens of thousands of allocations, up to 16 MiB of them waiting at once, and the allocator kept their
+/// pages dirty in the daemon long after the pull.
+const PIECES_IN_FLIGHT: usize = 4;
 
 enum Chunk {
     Bytes(Vec<u8>),
@@ -121,51 +132,108 @@ enum Chunk {
 
 struct Sink {
     to: Option<SyncSender<Chunk>>,
+    /// The piece being gathered.
+    filling: Vec<u8>,
+    /// Pieces the converting thread has read, to be filled again.
+    spent: Receiver<Vec<u8>>,
 }
 
-impl TapSink for Sink {
-    fn write(&mut self, bytes: &[u8]) {
+impl Sink {
+    /// Sends the piece gathered so far; the next is one the converter gave back, or a new one.
+    fn send(&mut self) {
+        let next = self.spent.try_recv().unwrap_or_default();
+        let piece = std::mem::replace(&mut self.filling, next);
         // A converter that stopped reading (its tar ended, or it failed) takes no more.
         if let Some(to) = &self.to
-            && to.send(Chunk::Bytes(bytes.to_vec())).is_err()
+            && to.send(Chunk::Bytes(piece)).is_err()
         {
             self.to = None;
         }
     }
+}
 
-    fn complete(self: Box<Self>) {
+impl TapSink for Sink {
+    fn write(&mut self, mut bytes: &[u8]) {
+        while self.to.is_some() && !bytes.is_empty() {
+            if self.filling.capacity() == 0 {
+                self.filling.reserve_exact(PIECE);
+            }
+            let room = PIECE.saturating_sub(self.filling.len()).min(bytes.len());
+            let (now, rest) = bytes.split_at(room);
+            self.filling.extend_from_slice(now);
+            bytes = rest;
+            if self.filling.len() >= PIECE {
+                self.send();
+            }
+        }
+    }
+
+    fn complete(mut self: Box<Self>) {
+        if !self.filling.is_empty() {
+            self.send();
+        }
         if let Some(to) = &self.to {
             let _ = to.send(Chunk::End);
         }
     }
 }
 
-/// The download's bytes as a reader: it ends at [`Chunk::End`], and fails if the download stopped before it.
+/// The download's bytes as a reader: it ends at [`Chunk::End`], and fails if the download stopped before it. Each
+/// piece read goes back to the sink to be filled again.
 struct Chunks {
     from: Receiver<Chunk>,
+    back: SyncSender<Vec<u8>>,
     piece: Vec<u8>,
     at: usize,
     ended: bool,
 }
 
-impl Read for Chunks {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        while self.at >= self.piece.len() {
-            if self.ended {
-                return Ok(0);
-            }
+impl Chunks {
+    fn new(from: Receiver<Chunk>, back: SyncSender<Vec<u8>>) -> Self {
+        Self {
+            from,
+            back,
+            piece: Vec::new(),
+            at: 0,
+            ended: false,
+        }
+    }
+}
+
+impl BufRead for Chunks {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        while self.at >= self.piece.len() && !self.ended {
             match self.from.recv() {
-                Ok(Chunk::Bytes(piece)) => (self.piece, self.at) = (piece, 0),
+                Ok(Chunk::Bytes(next)) => {
+                    let mut read = std::mem::replace(&mut self.piece, next);
+                    self.at = 0;
+                    if read.capacity() > 0 {
+                        read.clear();
+                        // Full or gone, the sink makes a new piece or has finished: either way this one goes.
+                        let _ = self.back.try_send(read);
+                    }
+                }
                 Ok(Chunk::End) => self.ended = true,
                 Err(_) => return Err(io::Error::other("the layer's download stopped")),
             }
         }
-        let rest = self.piece.get(self.at..).unwrap_or_default();
+        Ok(self.piece.get(self.at..).unwrap_or_default())
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.at = self.at.saturating_add(amount).min(self.piece.len());
+    }
+}
+
+// The pieces are the buffer: no `BufReader` (and its own megabyte) over them.
+impl Read for Chunks {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let rest = self.fill_buf()?;
         let n = rest.len().min(buf.len());
         if let (Some(to), Some(from)) = (buf.get_mut(..n), rest.get(..n)) {
             to.copy_from_slice(from);
         }
-        self.at += n;
+        self.consume(n);
         Ok(n)
     }
 }
@@ -176,19 +244,10 @@ impl Read for Chunks {
 fn read_streamed<F: Fs>(
     fs: &F,
     at: &Path,
-    chunks: Receiver<Chunk>,
+    mut reader: Chunks,
     dirs: &Receiver<DirIndex>,
 ) -> Option<(ErofsSummary, DirIndex)> {
     let (image, _) = fs.open_or_create(at).ok()?;
-    let mut reader = io::BufReader::with_capacity(
-        1 << 20,
-        Chunks {
-            from: chunks,
-            piece: Vec::new(),
-            at: 0,
-            ended: false,
-        },
-    );
     let kind = kind_of(reader.fill_buf().ok()?);
     let read = read_erofs(reader, kind, &LayerLimits::default(), &image).ok()?;
     let mut dirs = dirs.recv().ok()?;
@@ -210,5 +269,56 @@ impl Streaming {
         self.dirs.send(dirs).ok()?;
         let (summary, after) = self.done.recv().ok()??;
         Some((summary, after, self.staged))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever sizes the download's reads come in, the converter reads the same bytes, and the pieces it reads
+    /// go back to be filled again: a layer of any size takes at most a handful of them.
+    #[test]
+    fn the_download_reaches_the_converter_whole_through_a_few_pieces_used_again() {
+        let body: Vec<u8> = (0..5 * PIECE + 12_345)
+            .map(|i| (i * 7 % 253) as u8)
+            .collect();
+        for step in [16 * 1024, 1000, PIECE + 1, 3 * PIECE] {
+            let (bytes, chunks) = sync_channel::<Chunk>(PIECES_IN_FLIGHT);
+            let (back, spent) = sync_channel::<Vec<u8>>(PIECES_IN_FLIGHT + 2);
+            let reader = std::thread::spawn(move || {
+                let mut got = Vec::new();
+                Chunks::new(chunks, back).read_to_end(&mut got).map(|_| got)
+            });
+            let mut sink: Box<dyn TapSink> = Box::new(Sink {
+                to: Some(bytes),
+                filling: Vec::new(),
+                spent,
+            });
+            for part in body.chunks(step) {
+                sink.write(part);
+            }
+            sink.complete();
+            let got = reader.join().unwrap().unwrap();
+            assert!(got == body, "written {step} bytes at a time");
+        }
+    }
+
+    #[test]
+    fn a_download_that_stops_without_completing_is_an_error_to_the_converter() {
+        let (bytes, chunks) = sync_channel::<Chunk>(PIECES_IN_FLIGHT);
+        let (back, spent) = sync_channel::<Vec<u8>>(PIECES_IN_FLIGHT + 2);
+        let reader = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            Chunks::new(chunks, back).read_to_end(&mut got)
+        });
+        let mut sink = Sink {
+            to: Some(bytes),
+            filling: Vec::new(),
+            spent,
+        };
+        sink.write(&[1; 3 * PIECE / 2]);
+        drop(sink);
+        assert!(reader.join().unwrap().is_err());
     }
 }

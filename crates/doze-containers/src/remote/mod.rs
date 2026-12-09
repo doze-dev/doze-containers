@@ -87,6 +87,14 @@ pub trait Wire: Send + Sync {
     /// # Errors
     /// The connection failing; an HTTP error status is a response, not an error.
     fn send(&self, request: WireRequest<'_, '_>) -> Result<HttpResponse, Error>;
+
+    /// A [`Session`] began: until the last one ends, what it sends may reuse the connections earlier requests
+    /// opened.
+    fn begin(&self) {}
+
+    /// A [`Session`] ended: once no other is open, idle connections (and the buffers each holds) are let go, so a
+    /// pull leaves nothing of its network behind in the daemon.
+    fn end(&self) {}
 }
 
 /// A [`Transport`] as a [`Wire`] that can only `GET`: what an engine opened with nothing more has (its tests'

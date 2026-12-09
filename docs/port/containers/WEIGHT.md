@@ -132,3 +132,48 @@ parsers (`hostloop.swift`, `hostlooprequest.swift`). It lets a container reach a
 under Docker Desktop and OrbStack, and it has to live in the helper, the one process on the Mac that lives exactly as
 long as the VM. CI's Xcode builds the helper about 17 KB larger than this Mac's, so the line is now set from CI's
 measure. New line: 269,200 B plus 5%, plus 10,000 B.
+
+### 2026-12-09: what a pull leaves in the daemon's memory (no line moves)
+
+The daemon sat at about 45 MB after pulling 568 MB of images and went back to about 10 MB only when restarted.
+Measured with `spikes/e0-containers/pullmem/pull-footprint.sh` (a throwaway engine, no VM; phys_footprint, what
+Activity Monitor shows) on macOS 27, and attributed with `MallocStackLogging=full` and `malloc_history -allEvents` /
+`-highWaterMark` on a build with symbols. The live heap after a pull was small (3.8 MB, then 0.3 MB with this
+change); the footprint was pages the allocator had freed and kept. macOS 27's allocator gives them back over
+minutes, and `malloc_zone_pressure_relief` gives back none of them (tried through lldb: 0 bytes), so the fix is to
+not make them. Four causes, each fixed where it is made:
+
+- **The trust store.** rustls-native-certs asks the Security framework for each root's trust settings, and the
+  framework parses the whole trust-settings property list again for each of the 158 roots: about 60 MB of
+  allocations, most under 1 KiB, once per daemon. A pull that fails at once (only the store read) took the daemon
+  from 2.3 to 7.4 MB, still 6.1 MB five minutes later. The daemon now has a child read it
+  (`doze-containersd --print-trust-roots`, `transport/roots.rs`) and keeps the certificates (170 KB): 2.3 → 3.7 MB.
+  If the child cannot, the daemon reads the store itself, as before.
+- **ureq's pool.** The agent lived as long as the daemon, and ureq drops an idle connection only when its pool is
+  next used: every connection of the last pull (up to ten, each with 256 KiB of buffers and its TLS state) stayed
+  until the next pull. The agent now lives while a registry session does. The output buffer is 32 KiB, not 128.
+- **The body reader** (`StallGuard`) allocated a new buffer for every read of every layer (tens of thousands per
+  pull); it now reads through six buffers of 64 KiB that the reader hands back.
+- **The layer converted while it downloads** got every read of the store as its own allocation, up to 256 of them
+  (16 MiB) waiting; it now gets 1 MiB pieces, at most four waiting, used again, and no `BufReader` over them.
+
+Before (main 9a1295c) and after, phys_footprint in MB, idle 2.3 for both; two or three engines pulling at once, so the
+times are not compared here:
+
+| Pull | Peak, before → after | Right after | 1 min | 5 min | 10 min |
+|---|---|---|---|---|---|
+| alpine:3.20 | 9.9 → 6.1 | 13.4 → 9.7 | 13.3 → 9.6 | 9.0 → 5.1 | 9.0 → 5.1 |
+| postgres:16-alpine | 22.0 → 20.5, 24.4 | 22.6 → 21.3, 24.3 | 18.6 → 17.2, 24.3 | 9.7 → 7.5, 15.3 | 9.7 → 7.5, 11.6 |
+| node:22 | 41.7 → 41.7 | 20.4 → 17.7 | 17.0 → 18.0 | 13.3 → 10.4 | 13.3 → 10.4 |
+| postgres:16, node:22, python:3.12-slim in turn, one engine | 42.3 → 38.2 | 22.1 → 16.5 | 17.7 → 12.8 | 22.6 → 12.8 | 22.7 → 12.2 |
+
+postgres:16-alpine was measured twice after (the second run is the one after the comma). The allocator's timing varies
+from run to run, and that second run held more at ten minutes than before the change. What does not vary is the floor: the trust store's 4 to 5 MB and the pool's 2 to 3 MB
+no longer stay. node:22 pulled alone, one engine at a time, three times each: 36.6, 36.7, 36.9 s before and 36.4,
+36.4, 41.1 s after (the last with a build running beside it). `doze-containersd` grows by 16,576 B (`__text`
+5,372,228 → 5,390,084 B), under its line.
+
+What is left of a pull's peak is the conversion in doze-oci (the SDK): at node:22's high-water mark about 20 MB of
+the heap was file tails kept for the inodes (`erofs::build::Builder::store`, one `Vec` per file, up to a 64 MiB budget
+per layer, for the streamed layer and the one in order at once) and the tree beside them, freed when each layer is
+written. It goes back within about five minutes; an arena for the tails and a smaller budget are the SDK's next step.

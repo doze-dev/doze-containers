@@ -39,7 +39,7 @@ The daemon's modules:
 | `handover.rs` | The pool of vsock connections the helper hands over |
 | `hostagent.rs`, `host.rs` | The `Vmm` of a Linux host: the agent as a child process, the host's checks and `dzc-test doctor` |
 | `remote/` | A registry that asks who is calling: one `Session` per client request (see "Registries that ask for a login") |
-| `registry.rs`, `transport.rs` | `doze-oci-registry` served on loopback with `--registry-port N` (off by default: 5050, its old port, is pgAdmin's default); HTTPS to registries (`ureq`, `rustls`), each connection opened by `doze-dial`'s race of a host's IPv6 and IPv4 addresses (RFC 8305) |
+| `registry.rs`, `transport.rs` | `doze-oci-registry` served on loopback with `--registry-port N` (off by default: 5050, its old port, is pgAdmin's default); HTTPS to registries (`ureq`, `rustls`), each connection opened by `doze-dial`'s race of a host's IPv6 and IPv4 addresses (RFC 8305). The agent, and its idle connections, live while a registry session does; on macOS the trust store is read by a child of the daemon (`doze-containersd --print-trust-roots`, `transport/roots.rs`), whose Security framework work would otherwise stay in the daemon's footprint |
 | `daemonlog.rs` | The daemon's own log (`--log FILE`): its standard error through a pipe, each line stamped, in FILE and FILE.1 |
 | `host/doctor.rs` | `--doctor --json`: the host's checks as one document (Linux: the kernel's; macOS: virtualization, DATA on APFS), the asset set, the socket's path |
 | `logs.rs`, `logs/` | Containers' output on the host |
