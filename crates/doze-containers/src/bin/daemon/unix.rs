@@ -138,7 +138,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let transport = Box::new(doze_containers::transport::Https::new());
     let engine = Engine::open(config.clone(), RealFs, vmm, transport)
         .map_err(|e| format!("cannot open the state: {e}"))?;
-    engine.set_wire(Box::new(doze_containers::transport::Https::new()));
+    engine.set_wire(Box::new(wire()));
     engine.hold_until_resumed();
     let group = option(args, "--socket-group")
         .map(|g| group_id(&g))
@@ -285,6 +285,15 @@ fn version() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The way out to registries. On macOS the trust store is read by a child (`transport::roots`): reading it in the
+/// daemon left about 5 MB of the Security framework's freed pages in the daemon's footprint for good.
+fn wire() -> doze_containers::transport::Https {
+    match std::env::current_exe() {
+        Ok(me) if !HOSTED => doze_containers::transport::Https::with_roots_from(me),
+        _ => doze_containers::transport::Https::new(),
+    }
+}
+
 pub(crate) fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
@@ -295,6 +304,15 @@ pub(crate) fn main() -> ExitCode {
     }
     if args.iter().any(|a| a == "--print-launchd-job") {
         return args::print_launchd_job(&args);
+    }
+    if args
+        .iter()
+        .any(|a| a == doze_containers::transport::roots::FLAG)
+    {
+        return match doze_containers::transport::roots::print(&mut std::io::stdout().lock()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
     }
     start_log(&args);
     eprintln!(

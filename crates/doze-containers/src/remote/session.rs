@@ -54,6 +54,12 @@ pub struct Session<'a> {
     asking: Mutex<()>,
 }
 
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        self.wire.end();
+    }
+}
+
 impl std::fmt::Debug for Session<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Session")
@@ -81,6 +87,7 @@ impl<'a> Session<'a> {
     /// `login`.
     #[must_use]
     pub fn new(wire: &'a dyn Wire, host: &str, login: RegistryAuth) -> Self {
+        wire.begin();
         Self {
             wire,
             login,

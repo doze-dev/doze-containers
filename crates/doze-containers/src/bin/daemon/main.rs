@@ -11,6 +11,7 @@
 //! doze-containersd --doctor --json [the directory flags]
 //! doze-containersd --print-launchd-job --home DIR [--label LABEL] [-- FLAGS]
 //! doze-containersd --version
+//! doze-containersd --print-trust-roots
 //! ```
 //!
 //! On macOS the directories come from Doze's home (`--home DIR`, else `$DOZE_HOME`; `doze_containers_client::dirs`):
@@ -26,6 +27,8 @@
 //!
 //! `--doctor --json` prints the host's checks as one JSON document and exits 0 when every required one passes.
 //! `--version` prints `doze-containersd X.Y.Z`, then `control protocol N, guest protocol M`, and starts nothing.
+//! `--print-trust-roots` writes this machine's trust roots to standard output for the daemon that ran it (macOS:
+//! `doze_containers::transport::roots`) and starts nothing.
 //!
 //! On Linux there is no VM: the agent runs on the host's kernel (`hostagent`), the daemon must be root, and it
 //! refuses to start on a host that lacks a kernel feature it needs, naming each (`host::checks`). The directories
