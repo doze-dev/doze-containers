@@ -32,3 +32,23 @@ pub(super) fn own_ports(published: &[Published], exposed: &[u16]) -> Vec<u16> {
     ports.dedup();
     ports
 }
+
+/// The container's own TCP ports its name answers on, as the views say them (`db.containers.doze:5432`): those it exposes
+/// and publishes, each once, ascending; never the front door's. A published port of the same number on this Mac is
+/// one of them: the name's translation of it reaches the same server (docs/containers/addresses.md in doze).
+pub(super) fn answered(published: &[Published], exposed: &[u16]) -> Vec<u16> {
+    let mut ports: Vec<u16> = exposed
+        .iter()
+        .copied()
+        .chain(
+            published
+                .iter()
+                .filter(|p| p.protocol == Protocol::Tcp)
+                .map(|p| p.container_port),
+        )
+        .filter(|p| !FRONT_DOOR_PORTS.contains(p))
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}

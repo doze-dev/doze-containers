@@ -230,6 +230,7 @@ impl Names {
         let web = http_port(labels);
         let mut views = vec![NameView {
             host: host.clone(),
+            ports: own::answered(published, exposed),
             port: web.map(|(p, _)| p),
             https: web.is_some_and(|(_, s)| s),
             refused: None,
@@ -309,6 +310,7 @@ impl Names {
             }
             views.push(NameView {
                 host: asked.host,
+                ports: Vec::new(),
                 port: asked.port,
                 https: false,
                 refused,
