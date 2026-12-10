@@ -546,9 +546,9 @@ of the other one adopt the engine that is there (§10).
 tarball's sha256 (`packaging/homebrew/render.sh`) and uploads the result as the asset `doze-containers.rb`. It is
 for macOS on Apple silicon only (on Linux the engine is a root system service: the deb or the rpm). It installs
 `libexec/doze-containers` whole into the keg's `libexec`, and `bin/dzc` into the keg's `bin`. Its test asks the keg's
-daemon and `dzc` for `--version` and reads the manifest. Its caveats say to run `dzc install` once (the launchd
-job, no password; the formula itself installs no job), `dzc install` again after `brew upgrade`, and `dzc uninstall`
-before removing it.
+daemon and `dzc` for `--version` and reads the manifest. Its caveats say the first `dzc` sets the engine up (the
+launchd job, no password; the formula itself installs no job: storyboard cli-01, no init step), `dzc install` after
+`brew upgrade`, and `dzc uninstall` before removing it.
 
 `smoke-macos` installs it for real on the runner (`packaging/homebrew/smoke.sh`), from the tarball by a `file://`
 url: once as released, checking afterwards that the keg's set is still its manifest's byte for byte and its
@@ -559,8 +559,8 @@ signatures valid (§5 had this as inferred: Homebrew rewrites only programs that
 doze's own `doze.rb`) with `Formula/doze-containers.rb`, as doze's release does for its formula; the owner merges it.
 It needs the secret `HOMEBREW_TAP_TOKEN` here (contents and pull-requests write on the tap), which does not exist yet
 (2026-12-08): without it the job says so in a warning and the run's summary and ends green, so the release is not
-held back, and the formula stays the release's asset for a person to use from a tap of their own. Nothing starts the engine after `brew install` alone: activation is `dzc install`'s (or Doze's), not the
-formula's.
+held back, and the formula stays the release's asset for a person to use from a tap of their own. Nothing starts the engine after `brew install` alone: activation is the first `dzc`'s (doze-containers-cli's
+`mac_first.rs`, in the first SDK tag after sdk-v0.9.0), `dzc install`'s or Doze's, never the formula's.
 
 The packages: `packaging/linux/doze-containers-pkg.sh` packages the tarball's `bin/dzc` as `/usr/bin/dzc`; the
 `linux` job looks into the deb (and the rpm where the runner has `rpm`) for it, and `smoke-linux` runs it against the
