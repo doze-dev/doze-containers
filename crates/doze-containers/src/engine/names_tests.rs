@@ -258,3 +258,20 @@ fn the_front_doors_ports_are_not_listened_for_at_a_name_but_are_probed_first() {
     assert_eq!(plan.ports, vec![5432]);
     assert_eq!(names.ports_of("id1"), vec![80, 443, 5432]);
 }
+
+/// A name's view says every port it answers on (docs/containers/addresses.md in doze): what the image exposes, with no
+/// `-p` (`db.containers.doze:5432`), and each published port's container side, a same-numbered one included (the
+/// name's translation of it reaches the same server); never the front door's 80 and 443.
+#[test]
+fn a_names_view_says_the_ports_it_answers_on() {
+    let (_home, registry) = translated("view-ports");
+    let mut names = Names::with(Some(registry));
+    let published = [
+        port(ANY4, 6379, 6379, Protocol::Tcp),
+        port(ANY4, 5353, 53, Protocol::Udp),
+    ];
+    names
+        .claim("id1", "db", &none(), (&published, &[80, 5432]))
+        .unwrap();
+    assert_eq!(names.views_of("id1")[0].ports, vec![5432, 6379]);
+}
