@@ -177,3 +177,23 @@ What is left of a pull's peak is the conversion in doze-oci (the SDK): at node:2
 the heap was file tails kept for the inodes (`erofs::build::Builder::store`, one `Vec` per file, up to a 64 MiB budget
 per layer, for the streamed layer and the one in order at once) and the tree beside them, freed when each layer is
 written. It goes back within about five minutes; an arena for the tails and a smaller budget are the SDK's next step.
+
+### 2026-12-11: `dzc` on x86_64 Linux 2,443,800 → 2,845,300 B
+
+Measured 2,709,824 B by CI's `weight-containers` on doze-containers#78, which moves the SDK from sdk-v0.10.0 to
+sdk-v0.11.0; 87 packages against a line of 92, unchanged. `dzc` is doze's doze-containers-cli behind a main, so it carries
+what the SDK's commands gained. Attributed with x86_64 builds (zig as the linker, release profile, stripped) of `dzc` on
+three SDKs, and `cargo bloat --crates` on each:
+
+| SDK | `dzc` | change | where (`.text`, `cargo bloat`) |
+|---|---|---|---|
+| sdk-v0.10.0 (engine main) | 2,403,904 B | | |
+| doze main after #290 and #291 (c22f3eb7f) | 2,692,768 B | +288,864 B | the containers' own verbs (run, ps, logs, exec with a raw terminal, start, stop, restart, rm, pull, images, inspect): doze-containers-cli +183 KiB, std +42 KiB (the processes and terminal they drive), doze-containers-view +14 KiB |
+| sdk-v0.11.0 (#293 addresses, #304 the words) | 2,735,776 B | +43,008 B | how a container is reached (doze-containers-view's `address`): view +15 KiB, cli +8 KiB, serde_json +13 KiB (the front door's registry read), doze-runspec +4 KiB (the image table) |
+
+No package is added, and nothing is pulled in by a feature left unused. The two new lock edges (doze-containers-cli on
+ratatui-crossterm, doze-containers-client on serde_json) name crates already in `dzc`'s tree: `exec`'s raw terminal and
+the front door's registry read use them. The one duplicate version, `syn` 2 and 3, is proc-macro only and adds nothing to
+the binary. Work that ships: `dzc` runs containers without Docker's CLI and says how each is reached. New line: the
+measured size plus 5%.
+
