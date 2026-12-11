@@ -10,13 +10,13 @@ bundles a pinned release of it.
 | `doze-containers` | the daemon (`doze-containersd`), its macOS VM helper (Swift, `vmm/`) and kernel configs (`assets/kernel`) |
 | `doze-guest` | PID 1 inside the VM and the container runtime |
 | `doze-dockerapi` | the Docker Engine API wire contract |
-| `doze-oci-registry` | an OCI Distribution registry over the engine's blob store |
 | `doze-ext4` | the ext4 formatter for volumes |
 | `doze-h2` | HTTP/2 and HPACK for the relay of BuildKit's gRPC (not used by the daemon yet) |
 | `doze-containers-policy` | the sleep and wake state machines |
 | `doze-compose` | the Compose file reader |
 
-From doze's SDK, by git: `doze-oci` (images, blob store, pulls), `doze-runspec` (an image and a request to a run plan),
+From doze's SDK, by git: `doze-oci` (images, blob store, pulls), `doze-oci-registry` (an OCI Distribution registry over
+the engine's blob store; in this repository until sdk-v0.12.0), `doze-runspec` (an image and a request to a run plan),
 `doze-containers-proto` and `doze-containers-client` (the control and guest protocols), `doze-fs`.
 
 - Build and check: `cargo xtask gates`. Assets: `cargo xtask containers-assets --help`.

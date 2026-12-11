@@ -13,7 +13,8 @@ lines over doze's `doze-containers-cli`, the same library as `doze containers`, 
 engine has a release of its own (below), and `dzc` is in every file of it.
 
 - **doze-dev/doze** is the platform. It holds the SDK, the crates other repositories use by git tag `sdk-vX.Y.Z`; this
-  engine takes `doze-oci`, `doze-runspec`, `doze-containers-proto`, `doze-containers-client` and `doze-fs` from it. The
+  engine takes `doze-oci`, `doze-oci-registry` (the OCI registry over the engine's blob store, with its `NOTES.md` and
+  `tests/real-clients.sh`), `doze-runspec`, `doze-containers-proto`, `doze-containers-client` and `doze-fs` from it. The
   `doze containers` commands and the app's containers pages live there, and doze bundles a pinned release of this engine.
 - **doze-broker** is the kafka module (binary `doze-kafka`, module key `kafka`); **doze-cloud** is the aws module
   (binary `doze-aws`, key `aws`); **doze-examples** holds the example stacks (Market, shop); **doze-registry** signs
@@ -29,7 +30,6 @@ engine has a release of its own (below), and `dzc` is in every file of it.
 | `crates/dzc` | `dzc`, the product's command: `doze_containers_cli::process` with `Invocation::dzc()` and this release's version. Something it lacks is a change to doze-containers-cli in doze-dev/doze and a new SDK tag, never code here |
 | `crates/doze-guest` | the agent: PID 1 in the VM and the container runtime (`seccomp/` the default profile) |
 | `crates/doze-dockerapi` | the Docker Engine API's wire contract, no server |
-| `crates/doze-oci-registry` | an OCI Distribution registry over the engine's blob store |
 | `crates/doze-ext4` | the ext4 formatter for data disks (`examples/mkdisk`) |
 | `crates/doze-h2` | HTTP/2 frames, HPACK and one connection's state, blocking and by hand, for the engine's relay of BuildKit's gRPC (`doze-containers/src/build/kit`), with the relay itself and gRPC messages read field by field; `fuzz/` its fuzz targets |
 | `crates/doze-containers-policy` | the sleep and wake state machines |

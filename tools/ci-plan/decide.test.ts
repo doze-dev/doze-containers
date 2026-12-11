@@ -1,5 +1,5 @@
 // The planner's rules, on this repository's shape written out by hand: doze-containers is built from the policy, the
-// Docker API, ext4 and the registry, and its tests use doze-guest; doze-compose stands alone.
+// Docker API and ext4, and its tests use doze-guest; doze-compose stands alone.
 import { describe, expect, test } from "bun:test";
 import { decide, place } from "./decide";
 import { builtFrom, reached, workspace } from "./graph";
@@ -11,11 +11,10 @@ const manifest = (name: string, deps: string[] = [], dev: string[] = [], extra =
 
 const WS = workspace(
   new Map([
-    ["crates/doze-containers", manifest("doze-containers", ["doze-containers-policy", "doze-dockerapi", "doze-ext4", "doze-oci-registry"], ["doze-guest"])],
+    ["crates/doze-containers", manifest("doze-containers", ["doze-containers-policy", "doze-dockerapi", "doze-ext4"], ["doze-guest"])],
     ["crates/doze-containers-policy", manifest("doze-containers-policy")],
     ["crates/doze-dockerapi", manifest("doze-dockerapi")],
     ["crates/doze-ext4", manifest("doze-ext4")],
-    ["crates/doze-oci-registry", manifest("doze-oci-registry")],
     ["crates/doze-guest", manifest("doze-guest")],
     ["crates/doze-compose", manifest("doze-compose")],
     ["xtask", manifest("xtask")],
@@ -104,7 +103,7 @@ describe("a crate's source", () => {
     expect(ran("crates/doze-containers/src/serve.rs")).toEqual(DAEMON);
     expect(ran("crates/doze-containers/Cargo.toml")).toEqual(DAEMON);
   });
-  test.each(["doze-containers-policy", "doze-dockerapi", "doze-oci-registry"])("%s is in the daemon, so the daemon's jobs run", (crate) => {
+  test.each(["doze-containers-policy", "doze-dockerapi"])("%s is in the daemon, so the daemon's jobs run", (crate) => {
     expect(ran(`crates/${crate}/src/lib.rs`)).toEqual(DAEMON);
   });
   test("doze-ext4 is in the daemon and makes the guest tests' disks", () => {
@@ -129,7 +128,7 @@ describe("a crate's tests", () => {
   test("reach that crate's checks and no built program", () => {
     expect(ran("crates/doze-containers-policy/tests/properties.rs")).toEqual(CHECKS);
     expect(ran("crates/doze-containers/proptest-regressions/state.txt")).toEqual(CHECKS);
-    expect(ran("crates/doze-oci-registry/examples/serve.rs")).toEqual(CHECKS);
+    expect(ran("crates/doze-dockerapi/examples/serve.rs")).toEqual(CHECKS);
     expect(decide(WS, { files: ["crates/doze-dockerapi/tests/requests.rs"] }).crates).toEqual(["doze-dockerapi"]);
   });
   test("doze-guest's tests are what the guest tests run", () => {
