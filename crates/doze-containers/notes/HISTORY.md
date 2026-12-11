@@ -480,7 +480,9 @@ in `volume-create`), listed by `docker volume ls`, kept in the container's recor
 - **Streamed request bodies** in `docker/http.rs`: `Conn::head()` and `Conn::body()` give a handler the head and
   then the body as a reader (Content-Length of any size or chunked, `100 Continue` first, nothing read ahead of
   the reader). The JSON routes keep `Conn::request()` and its 16 MiB bound.
-- **`doze-oci-registry` served on `127.0.0.1:5050`** by the daemon (`--registry-port N|off`; `registry.rs`), over the
+- **`doze-oci-registry` served on `127.0.0.1:5050`** by the daemon (`--registry-port N|off`; `registry.rs`; the
+  listener and the flag were removed on 2026-12-11: ECR is served by doze-cloud itself, and only the builder's
+  relayed connections reach the registry now, `build/kit/registry.rs`), over the
   engine's own blob store: the engine now holds one `doze_oci_registry::Registry` and uses its `BlobStore` for
   everything, so there is one instance and one directory.
 - **A push of what the engine has copies no layer.** `docker push` is done by the engine (`engine/push.rs`:

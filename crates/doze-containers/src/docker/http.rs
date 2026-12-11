@@ -35,8 +35,6 @@ impl Stream for UnixStream {
     }
 }
 
-impl Stream for std::net::TcpStream {}
-
 /// One client connection.
 #[derive(Debug)]
 pub struct Conn<S: Stream = UnixStream> {

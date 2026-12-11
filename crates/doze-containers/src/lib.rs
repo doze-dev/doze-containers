@@ -34,8 +34,6 @@ pub mod launchd;
 pub mod logs;
 #[cfg(unix)]
 pub mod readable;
-#[cfg(unix)]
-pub mod registry;
 pub mod remote;
 #[cfg(unix)]
 pub mod serve;

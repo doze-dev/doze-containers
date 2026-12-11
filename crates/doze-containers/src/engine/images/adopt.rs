@@ -116,20 +116,6 @@ impl<F: Fs> Engine<F> {
         )
     }
 
-    /// A manifest was pushed to the engine's registry: the image is made runnable under the name it was pushed
-    /// as. A manifest that is not a runnable image here (another platform, an artifact) stays in the registry.
-    pub fn pushed(&self, host: &str, name: &str, reference: &str, digest: &str) {
-        let Ok(top) = digest.parse::<Digest>() else {
-            return;
-        };
-        let full = if reference.contains(':') {
-            format!("{host}/{name}@{reference}")
-        } else {
-            format!("{host}/{name}:{reference}")
-        };
-        let _ = self.adopt_image(&full, &top, "pushed");
-    }
-
     /// The registry is about to be asked whether a repository has a blob: if it is a blob of one of the engine's
     /// images, the repository is given it, so that a push of an image the engine has sends no layer.
     pub fn offer_blob(&self, name: &str, digest: &str) {

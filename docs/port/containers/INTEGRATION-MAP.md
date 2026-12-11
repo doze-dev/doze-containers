@@ -59,7 +59,9 @@ in pass 2/3, the `.doze` name has not).
 One accept loop speaks both, told apart by the first byte (`{` = control), so one activated socket is enough and the
 Docker socket can be a symlink (notes/HISTORY.md:113, 297). Also `RUN/vmm.sock`, `RUN/vmm.lock`, `RUN/vsock.sock`
 (the helper's vsock descriptor handover; the old `RUN/agent-*.sock` bridges are removed),
-`RUN/daemon.lock` (one daemon per run dir). A loopback registry port (`--registry-port`).
+`RUN/daemon.lock` (one daemon per run dir). No registry port: the loopback listener (`--registry-port`) was
+removed on 2026-12-11, since ECR is to be served by doze-cloud itself; the engine's registry is reached only by its
+builder, inside the VM.
 
 **Directories** (`src/bin/daemon.rs:44-60`, `src/host.rs:556`): `--data`/`DOZE_CONTAINERS_DATA` (store, layers, state,
 logs, `vm/data.img`; must be APFS on macOS for free clones), `--run`/`DOZE_CONTAINERS_RUN` (≤103-byte socket paths,
@@ -69,7 +71,7 @@ Dev setup: `spikes/e0-containers/engine/env.sh` (`~/.doze-engine-dev/data`, `/tm
 `target/containers-assets/`).
 
 **Flags** (`daemon.rs:73-120`): `--memory --cpus --warm-secs --idle-exit-secs N|never --reclaim-idle-secs
---sleep-heavy-secs N|never --waking-page-ms --registry-port --pull-workers --no-net --socket-group --inherit
+--sleep-heavy-secs N|never --waking-page-ms --pull-workers --no-net --socket-group --inherit
 --balloon-continuous --heartbeat-ms --stream-min-mb`. These are what Settings › Engine/Resources would set.
 
 **Starting** today: `dzc-test` starts the daemon when the socket does not answer; `dzc-test launch -- docker …` also sets

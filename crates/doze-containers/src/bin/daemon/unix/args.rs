@@ -148,12 +148,6 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
     if let Some(ms) = number("--waking-page-ms")? {
         config.waking_page_ms = ms;
     }
-    match option(args, "--registry-port").as_deref() {
-        Some("off") | None => {}
-        Some(_) => {
-            config.registry_port = number("--registry-port")?.and_then(|p| u16::try_from(p).ok())
-        }
-    }
     config.share_roots = share_roots(args)?;
     config.names_home = names_home(args);
     config.builder = builder(args, config.builder.clone())?;

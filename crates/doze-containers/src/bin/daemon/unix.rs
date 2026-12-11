@@ -72,27 +72,6 @@ fn group_id(name: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("--socket-group {name}: no such group"))
 }
 
-/// The engine's own registry, on loopback only. A port that is taken is said and is not fatal.
-fn serve_registry(config: &Config, engine: &Arc<Engine<RealFs>>) -> Result<(), String> {
-    if let Some(port) = config.registry_port {
-        // The engine's own registry, on loopback only. A port that is taken is said and is not fatal.
-        match std::net::TcpListener::bind(("127.0.0.1", port)) {
-            Ok(listener) => {
-                let engine = Arc::clone(engine);
-                std::thread::Builder::new()
-                    .name("registry".into())
-                    .stack_size(128 * 1024)
-                    .spawn(move || doze_containers::registry::serve(&engine, &listener))
-                    .map_err(|e| e.to_string())?;
-            }
-            Err(e) => {
-                eprintln!("doze-containersd: the registry is not served: 127.0.0.1:{port}: {e}")
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Takes up what the daemon before this one left, on a thread of its own; requests wait for it
 /// (`Engine::hold_until_resumed`).
 fn resume_in_background(engine: &Arc<Engine<RealFs>>) -> Result<(), String> {
@@ -156,7 +135,6 @@ fn run(args: &[String]) -> Result<(), String> {
             .spawn(move || doze_containers::serve::accept(&engine, &listener))
             .map_err(|e| e.to_string())?;
     }
-    serve_registry(&config, &engine)?;
     resume_in_background(&engine)?;
     // SIGTERM and SIGINT: stop taking clients, leave a warm VM its deadline, exit cleanly.
     let asked_to_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
