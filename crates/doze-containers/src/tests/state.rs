@@ -195,7 +195,7 @@ fn the_event_log_is_bounded_and_answers_since() {
 }
 
 /// Pushes the engine's image to its own registry as `app:1` without a wire: the repository is offered each blob
-/// (as the registry's listener does before a `HEAD`), then the manifest is put.
+/// (as the registry's connection does before a `HEAD`), then the manifest is put.
 fn push_to_own_registry(engine: &crate::engine::Engine<SimFs>) -> Option<doze_oci::Digest> {
     let image = engine.image(IMAGE).ok()?;
     for blob in image.layers.iter().map(|l| &l.blob).chain([&image.config]) {
@@ -255,14 +255,14 @@ fn one_rule_keeps_what_the_engine_or_its_registry_refers_to_across_a_power_cut()
     );
     assert_eq!(
         engine
-            .adopt_image("localhost:5050/app:1", &digest, "pushed")
+            .adopt_image("localhost/app:1", &digest, "pushed")
             .unwrap()
             .layers
             .len(),
         1,
         "and runs again without a pull"
     );
-    engine.remove_image("localhost:5050/app:1", false).unwrap();
+    engine.remove_image("localhost/app:1", false).unwrap();
     assert!(registry_is_whole(&engine));
     // With a cut after every disk operation of push-then-remove: whatever the registry still names is whole.
     let script = |fs: &SimFs| {

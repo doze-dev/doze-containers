@@ -10,6 +10,7 @@
 mod archiveput;
 mod binds;
 mod build_login;
+mod builder_registry;
 mod disk;
 mod doze;
 mod dozing;

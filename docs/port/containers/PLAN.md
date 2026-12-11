@@ -276,7 +276,8 @@ and makes the seam invisible:
   in the engine (Trivy is the usual one); that would be a later, optional step.
 
 Sleep behaviour: the registry listener is held by the system like the Docker socket; the first push or pull wakes the engine, and
-it sleeps again after.
+it sleeps again after. *Superseded 2026-12-11:* ECR is to be served by doze-cloud itself, and the engine's loopback registry
+listener (`--registry-port`) was removed; the engine's registry is reached only by its builder, inside the VM.
 
 ## 8. The AWS services
 

@@ -1,22 +1,19 @@
-//! The engine's own registry: `doze-oci-registry` served on a loopback port, over the engine's blob store.
+//! The engine's own registry as the builder reaches it: `doze-oci-registry` over the engine's blob store, served
+//! on each connection the agent relays from the builder's `127.0.0.1:`[`super::REGISTRY_PORT`]. Nothing listens
+//! on the host: the loopback listener (`--registry-port`) was removed on 2026-12-11.
 //!
-//! One store, two ways in. A blob the engine pulled is a blob the registry can serve, and a layer pushed to the
-//! registry is a layer the engine can run from: nothing is copied either way. Two things make that true beyond
-//! sharing the directory:
-//!
-//! - **A push of what the engine has copies no layer.** `docker push` asks the repository for each blob first
-//!   (`HEAD`), and a registry serves a blob only through a repository that links it. When the blob is one of the
-//!   engine's images', the repository is given the link just before the question is answered, so the answer is
-//!   "there" and the client sends nothing.
-//! - **A pushed image runs without a pull.** When a manifest is accepted, the engine reads it from the store,
-//!   converts its layers and records the image under the name it was pushed as.
+//! One store, two ways in. A blob the engine pulled is a blob the registry can serve, and a layer the builder
+//! pushes is a layer the engine can run from: nothing is copied either way. A push of what the engine has copies
+//! no layer: the builder asks the repository for each blob first (`HEAD`), and a registry serves a blob only
+//! through a repository that links it. When the blob is one of the engine's images', the repository is given the
+//! link just before the question is answered, so the answer is "there" and the builder sends nothing. A build's
+//! manifest is made an image by the import (`import.rs`), not when it is pushed.
 //!
 //! What may be thrown away is one rule for both: a blob is kept while an image of the engine's names it OR a
 //! repository of the registry links it (`state::images::settle`). The registry's own collection is never run:
 //! it would not know the engine's images.
 
 use std::io::{self, Read};
-use std::net::TcpListener;
 use std::sync::Arc;
 
 use doze_fs::fs::Fs;
@@ -36,42 +33,12 @@ fn parts(path: &str) -> Option<(&str, &str, &str)> {
     matches!(kind, "blobs" | "manifests").then_some((name, kind, last))
 }
 
-/// Serves the registry on `listener` until it fails.
-pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, listener: &TcpListener) {
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else {
-            break;
-        };
-        let engine = Arc::clone(engine);
-        let _ = std::thread::Builder::new()
-            .name("registry".into())
-            .stack_size(512 * 1024)
-            .spawn(move || {
-                engine.busy();
-                let _ = stream.set_nodelay(true);
-                let _ = connection(&engine, stream, Served::Port);
-                engine.idle();
-            });
-    }
-}
-
-/// Who a connection is from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Served {
-    /// The loopback port (`--registry-port`): the user's own `docker push` and `pull`.
-    Port,
-    /// The builder of BuildKit builds, on its own loopback (`build/kit`): it reads anything, and writes only to a
-    /// build's own repository under `doze-build/`, which the engine imports from and nothing is adopted from by
-    /// itself. A Dockerfile's `RUN` step that reaches the port can then not put an image under a name.
-    Builder,
-}
-
 /// Whether the builder may not make this request.
 fn refused_to_builder(method: &str, path: &str) -> bool {
     let writes = !matches!(method, "GET" | "HEAD");
     let ours = path
         .strip_prefix("/v2/")
-        .and_then(|p| p.strip_prefix(crate::build::kit::PUSHED_REPOSITORY))
+        .and_then(|p| p.strip_prefix(super::PUSHED_REPOSITORY))
         .is_some_and(|p| p.starts_with('/') && !p.contains(".."));
     writes && !ours
 }
@@ -83,7 +50,7 @@ fn for_builder<F: Fs>(
     method: &str,
     path: &str,
     query: &str,
-) -> Option<crate::build::kit::mirror::Answer> {
+) -> Option<super::mirror::Answer> {
     if refused_to_builder(method, path) {
         let body = br#"{"errors":[{"code":"DENIED","message":"the builder writes only to its builds' repositories"}]}"#;
         let headers = vec![
@@ -102,7 +69,7 @@ fn for_builder<F: Fs>(
 fn send_own<S: crate::docker::http::Stream>(
     conn: &mut Conn<S>,
     head: &crate::docker::http::Head,
-    (status, headers, body): crate::build::kit::mirror::Answer,
+    (status, headers, body): super::mirror::Answer,
 ) -> io::Result<bool> {
     let whole = conn.body(head)?.drain(MAX_DRAIN);
     let mut body = if head.method == "HEAD" {
@@ -114,23 +81,21 @@ fn send_own<S: crate::docker::http::Stream>(
     Ok(whole)
 }
 
-/// Serves one connection to the registry until it ends.
+/// Serves one connection of the builder's to the registry until it ends: it reads anything, and writes only to a
+/// build's own repository under `doze-build/`, which the engine imports from and nothing is adopted from by itself.
+/// A Dockerfile's `RUN` step that reaches the port can then not put an image under a name.
 ///
 /// # Errors
 /// The connection fails.
 pub fn connection<F: Fs, S: crate::docker::http::Stream>(
     engine: &Arc<Engine<F>>,
     stream: S,
-    served: Served,
 ) -> io::Result<()> {
     let mut conn = Conn::new(stream, Vec::new());
     while let Some(head) = conn.head()? {
         let (path, query) = head.target.split_once('?').unwrap_or((&head.target, ""));
         let named = parts(path);
-        let own = (served == Served::Builder)
-            .then(|| for_builder(engine, &head.method, path, query))
-            .flatten();
-        if let Some(answer) = own {
+        if let Some(answer) = for_builder(engine, &head.method, path, query) {
             if !send_own(&mut conn, &head, answer)? {
                 break;
             }
@@ -157,10 +122,6 @@ pub fn connection<F: Fs, S: crate::docker::http::Stream>(
             (response, whole)
         };
         let status = response.status;
-        let digest = response
-            .headers
-            .get("Docker-Content-Digest")
-            .map(str::to_owned);
         let out: Vec<(&str, String)> = response
             .headers
             .iter()
@@ -173,12 +134,6 @@ pub fn connection<F: Fs, S: crate::docker::http::Stream>(
             response.body.into_reader()
         };
         conn.send_stream(status, &out, &mut body)?;
-        if let (Some((name, "manifests", reference)), "PUT", 201, Some(digest), Served::Port) =
-            (named, head.method.as_str(), status, digest, served)
-        {
-            let host = head.header("host").unwrap_or("localhost");
-            engine.pushed(host, name, reference, &digest);
-        }
         if !whole
             || head
                 .header("connection")

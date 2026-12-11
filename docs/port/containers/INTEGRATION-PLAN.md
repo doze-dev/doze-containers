@@ -161,7 +161,9 @@ Order and parallelism at a glance (→ is "needs"):
   - `--doctor --json`: the host checks `dzc-test doctor` prints today (`host.rs`), so the CLI can show them without
     linking the engine.
   - Loopback registry off by default (`--registry-port off`) until ECR (E5) needs it: 5050 is pgAdmin's default
-    port **(inferred risk)**, and nothing in M1 uses it.
+    port **(inferred risk)**, and nothing in M1 uses it. **Removed on 2026-12-11** (the flag and the listener):
+    ECR is to be served by doze-cloud itself, so nothing needed it; the engine's registry is reached only by its
+    builder, inside the VM.
   - Data on APFS checked at start with a plain message (ARCHITECTURE: clones need APFS).
 - **Acceptance:** unit tests per op; on macOS, with a `stats` stream open the VM still sleeps at the end of its warm
   window and the daemon still idle-exits; `--doctor --json` on macOS and both Linux kernels.

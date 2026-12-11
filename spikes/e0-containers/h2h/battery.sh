@@ -28,7 +28,7 @@ end() {
 cleanup() {
   for c in $(docker ps -aq --filter label=dev.doze.h2h=1) $N-web $N-a $N-a2 $N-reg; do docker rm -f -v "$c" > /dev/null 2>&1; done
   docker volume rm $N-vol $N-vol2 > /dev/null 2>&1; docker network rm $N-net > /dev/null 2>&1
-  docker rmi $N/tagged:2 $N/committed:1 localhost:15100/$N/alpine:1 localhost:5050/$N/alpine:2 > /dev/null 2>&1
+  docker rmi $N/tagged:2 $N/committed:1 localhost:15100/$N/alpine:1 > /dev/null 2>&1
   (cd "$here/compose" && docker compose --profile tools down -v --remove-orphans > /dev/null 2>&1)
 }
 cleanup

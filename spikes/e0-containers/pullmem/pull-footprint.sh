@@ -18,7 +18,7 @@ SOCK="$T/run/docker.sock"
 mkdir -p "$T/assets"
 # shellcheck disable=SC2086
 "$DAEMON" --data "$T/data" --run "$T/run" --assets "$T/assets" --log "$T/engine.log" \
-  --no-names --idle-exit-secs never --registry-port off ${EXTRA:-} &
+  --no-names --idle-exit-secs never ${EXTRA:-} &
 PID=$!
 trap 'kill $PID 2>/dev/null; wait $PID 2>/dev/null; rm -rf "$T"' EXIT
 for _ in $(seq 1 100); do [[ -S "$SOCK" ]] && break; sleep 0.1; done

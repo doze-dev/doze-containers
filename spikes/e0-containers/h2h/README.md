@@ -98,7 +98,8 @@ their times in `vm_events.json`: starting and stopping VMs reconfigures the Mac'
   and the battery's `networks` step fail for that reason.
 - Our engine logs `the registry is not served: 127.0.0.1:5050: Address already in use`: the engine agent's own
   daemon holds the port. It does not touch any row (the battery's built-in-registry half is not in this battery).
-  Since W2 the engine's registry is off unless `--registry-port` asks for it, so this no longer happens.
+  Since W2 the engine's registry is off unless `--registry-port` asks for it, so this no longer happens; on
+  2026-12-11 the flag and the listener were removed.
 - DNS on this Mac dropped several times during the dry run, each time within a minute or two of one of our VMs
   stopping (see `vm_events.json` and the `waiting for DNS` lines of `work/dry-*.log`); the cold starts' "uplink lease
   (DHCP)" stage took up to 48 s in that window. The harness waits it out instead of recording failures.

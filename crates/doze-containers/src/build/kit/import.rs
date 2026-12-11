@@ -3,7 +3,7 @@
 //! The builder has pushed the image to a repository of the engine's registry of the build's own
 //! (`doze-build/<id>`, tag `latest`). Its blobs are already in the engine's store, which the registry shares:
 //! importing reads the manifest, converts the layers the engine does not have yet (`adopt_image`, as for a
-//! `docker push` to the engine's registry), records the image under the names the CLI asked for, and takes the
+//! `docker load`), records the image under the names the CLI asked for, and takes the
 //! repository away again, so that what keeps the blobs from then on is the image, as for any other.
 
 use doze_containers_proto::{ErrorCode, Fault};
@@ -29,7 +29,7 @@ fn repository(pushed: &str) -> Option<&str> {
 
 impl<F: Fs> Engine<F> {
     /// A connection the builder made to the engine's registry (its `127.0.0.1:`[`super::REGISTRY_PORT`]), served on a
-    /// thread of its own with the builder's rules ([`crate::registry::Served::Builder`]).
+    /// thread of its own with the builder's rules ([`super::registry::connection`]).
     pub(crate) fn serve_builder_registry(
         self: &std::sync::Arc<Self>,
         stdio: &doze_containers_proto::StreamTicket,
@@ -44,11 +44,7 @@ impl<F: Fs> Engine<F> {
             .stack_size(512 * 1024)
             .spawn(move || {
                 if let Ok(stream) = agent.open_stream(&stdio) {
-                    let _ = crate::registry::connection(
-                        &engine,
-                        stream,
-                        crate::registry::Served::Builder,
-                    );
+                    let _ = super::registry::connection(&engine, stream);
                 }
             });
     }

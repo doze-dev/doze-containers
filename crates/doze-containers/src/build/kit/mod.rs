@@ -22,6 +22,7 @@ pub mod import;
 pub mod later;
 pub mod mirror;
 pub mod progress;
+pub mod registry;
 pub mod session;
 pub mod solve;
 pub mod usage;

@@ -6,7 +6,7 @@
 //!                  [--stream-min-mb N] [--push-chunk-mb N]
 //!                  [--heartbeat-ms N]
 //!                  [--balloon-continuous] [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net]
-//!                  [--registry-port N] [--share-root DIR]... [--names-home DIR | --no-names]
+//!                  [--share-root DIR]... [--names-home DIR | --no-names]
 //!                  [--inherit | --launchd] [--socket-group NAME]
 //! doze-containersd --doctor --json [the directory flags]
 //! doze-containersd --print-launchd-job --home DIR [--label LABEL] [-- FLAGS]
@@ -20,7 +20,8 @@
 //! path longer than 103 bytes, the assets beside the daemon, and the log `<home>/containers/logs/engine.log`. Each
 //! flag (or `DOZE_CONTAINERS_DATA`, `_RUN`, `_ASSETS`) overrides its default. `--log FILE` keeps the daemon's own
 //! standard error in FILE and FILE.1, at most `--log-bytes` (8 MiB) together; `--log -` leaves it on standard
-//! error. The engine's own registry is off unless `--registry-port N` (5050 is pgAdmin's default port).
+//! error. The engine's own registry is reached only by its builder, inside the VM: nothing of it listens on the
+//! host (`--registry-port` was removed on 2026-12-11).
 //!
 //! A container with published ports gets a `.doze` name (`web.containers.doze`) in the registry of Doze's home, or
 //! of `--names-home DIR`; `--no-names` (or `DOZE_ZONE=off`) gives none. Not on Linux.

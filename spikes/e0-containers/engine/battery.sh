@@ -6,10 +6,10 @@
 # Output: a table on standard output and out/battery.tsv.
 here=$(cd "$(dirname "$0")" && pwd); source "$here/env.sh"
 # The daemon exits when idle and the Docker CLI cannot start it (in the product launchd holds the socket): for the
-# length of this script it is told to stay. The registry step pushes to the engine's own registry on
-# localhost:5050, which is off unless asked for: it is asked for here.
+# length of this script it is told to stay. The registry step pushes to a registry container; the engine's own
+# registry on localhost:5050 (`--registry-port`) was removed on 2026-12-11, and its half of the step with it.
 pkill -f "doze-containers[d] .*--run $DOZE_CONTAINERS_RUN( |$)"; while pgrep -f "doze-containers[d] .*--run $DOZE_CONTAINERS_RUN( |$)" > /dev/null; do sleep 0.05; done   # SIGTERM is a clean exit: wait for it
-export DOZE_CONTAINERS_DAEMON_ARGS="--idle-exit-secs never --registry-port 5050"
+export DOZE_CONTAINERS_DAEMON_ARGS="--idle-exit-secs never"
 "$DZC" engine status > /dev/null || exit 1
 PTY="python3 $here/withpty.py"   # script(1) needs a terminal on its standard input, which a harness does not have
 export DOCKER_HOST=$DOZE_DOCKER_HOST
@@ -37,7 +37,7 @@ end() {
 cleanup() {
   for c in $(docker ps -aq --filter label=dev.doze.s2=1) $N-web $N-a $N-a2 $N-reg buildx_buildkit_default; do docker rm -f -v "$c" > /dev/null 2>&1; done
   docker volume rm buildx_buildkit_default_state > /dev/null 2>&1
-  docker volume rm $N-vol $N-vol2 > /dev/null 2>&1; docker network rm $N-net > /dev/null 2>&1; docker rmi $N/tagged:2 localhost:15000/$N/alpine:1 localhost:5050/$N/alpine:2 > /dev/null 2>&1
+  docker volume rm $N-vol $N-vol2 > /dev/null 2>&1; docker network rm $N-net > /dev/null 2>&1; docker rmi $N/tagged:2 localhost:15000/$N/alpine:1 > /dev/null 2>&1
 }
 cleanup
 trap cleanup EXIT
@@ -66,7 +66,7 @@ step build-legacy; DOCKER_BUILDKIT=0 run docker build $L -t $N/legacy:1 "$S/api"
 step buildx-container-driver; run docker buildx create --name $N-builder --driver docker-container --driver-opt image=public.ecr.aws/vend/moby/buildkit:buildx-stable-1 --bootstrap; end
 step build-buildkit-load; run docker buildx build --builder $N-builder --load -t $N/bk:1 "$S/api"; expect built docker run --rm $L $N/bk:1 cat /out.txt; end
 step build-output-local; run docker buildx build --builder $N-builder --output type=local,dest="$W/out-local" "$S/api"; ran=$((ran+1)); [ -f "$W/out-local/out.txt" ] || fails="$fails | --output type=local wrote no out.txt"; docker buildx rm $N-builder > /dev/null 2>&1; docker rmi $N/bk:1 > /dev/null 2>&1; end
-step registry-push; run docker run -d --name $N-reg $L -p 15000:5000 $REGISTRY; for i in $(seq 1 100); do curl -s -m 1 -o /dev/null http://127.0.0.1:15000/v2/ && break; sleep 0.2; done; run docker tag $ALPINE localhost:15000/$N/alpine:1; run docker push localhost:15000/$N/alpine:1; run docker rmi localhost:15000/$N/alpine:1; run docker pull localhost:15000/$N/alpine:1; expect pushed-and-pulled docker run --rm localhost:15000/$N/alpine:1 echo pushed-and-pulled; run docker tag $ALPINE localhost:5050/$N/alpine:2; expect "Layer already exists" docker push localhost:5050/$N/alpine:2; run docker rmi localhost:5050/$N/alpine:2; expect from-our-own docker run --rm localhost:5050/$N/alpine:2 echo from-our-own; end
+step registry-push; run docker run -d --name $N-reg $L -p 15000:5000 $REGISTRY; for i in $(seq 1 100); do curl -s -m 1 -o /dev/null http://127.0.0.1:15000/v2/ && break; sleep 0.2; done; run docker tag $ALPINE localhost:15000/$N/alpine:1; run docker push localhost:15000/$N/alpine:1; run docker rmi localhost:15000/$N/alpine:1; run docker pull localhost:15000/$N/alpine:1; expect pushed-and-pulled docker run --rm localhost:15000/$N/alpine:1 echo pushed-and-pulled; end
 step compose-up; cd "$here/compose"; run docker compose up -d --wait; run docker compose ps; run docker compose logs --no-color --tail 3; run docker compose exec -T web nginx -v; run docker compose top; run docker compose images; expect 200 curl -s -m 5 -o /dev/null -w "%{http_code}" http://127.0.0.1:18089/; end
 step compose-run-profile; expect "tool ran" docker compose --profile tools run --rm tool; to 4 docker compose events > "$W/out.last" 2>&1; run docker compose stop; run docker compose start; run docker compose restart api; end
 step compose-down; run docker compose --profile tools down -v --remove-orphans; cd "$here"; end
