@@ -29,8 +29,8 @@ doze-containers-proto = { workspace = true }
 doze-containers-client = { workspace = true }
 doze-containers-policy = { path = "../doze-containers-policy" }
 doze-dockerapi = { path = "../doze-dockerapi" }
-# The registry the daemon serves on loopback, over the engine's own blob store.
-doze-oci-registry = { path = "../doze-oci-registry" }
+# The OCI registry over the engine's own blob store (doze's SDK).
+doze-oci-registry = { workspace = true }
 doze-h2 = { path = "../doze-h2" }
 doze-fs = { workspace = true }
 # The data disk is formatted by our own formatter the first time: no mke2fs anywhere.
@@ -77,7 +77,7 @@ doze-fs = { workspace = true, features = ["sim"] }
 doze-guest = { path = "../doze-guest" }
 proptest = "1"
 # The registry with its test guard on: what the engine's logins, pulls and pushes are checked against.
-doze-oci-registry = { path = "../doze-oci-registry", features = ["test-auth"] }
+doze-oci-registry = { workspace = true, features = ["test-auth"] }
 
 [[bin]]
 name = "doze-containersd"

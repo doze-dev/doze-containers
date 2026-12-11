@@ -1,7 +1,8 @@
 # Private registries, checked for real
 
 `check.sh` runs the stock docker CLI against a real `doze-containersd`, against `doze-oci-registry`'s `serve`
-example over TLS (a CA made for the run; once asking with Bearer, once with Basic) and against Docker Hub and
+example (in doze's SDK since sdk-v0.12.0: it builds it from a doze checkout, `DOZE_CORE`, default `../doze`) over
+TLS (a CA made for the run; once asking with Bearer, once with Basic) and against Docker Hub and
 ghcr.io for public images. It can be run again at any time; everything it makes is in one directory under `/tmp`,
 and it stops what it starts.
 

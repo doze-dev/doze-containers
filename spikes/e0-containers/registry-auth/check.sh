@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Private registries, checked for real: the stock docker CLI against a real doze-containersd, against
-#   (a) doze-oci-registry's `serve` example over TLS with a test CA, asking with Bearer and then with Basic, and
+#   (a) doze-oci-registry's `serve` example (doze's SDK, built from a doze checkout) over TLS with a test CA,
+#       asking with Bearer and then with Basic, and
 #   (b) Docker Hub and ghcr.io, public images: the 401, the anonymous token, the pull.
 #
 #   spikes/e0-containers/registry-auth/check.sh [work directory]
@@ -20,7 +21,8 @@
 # On Linux the daemon runs without a VM and must be root: run the script with sudo there.
 #
 # Environment: REG_HOST (registry.127.0.0.1.nip.io), PORT (5443; three ports from it are used), PASSWORD,
-# CARGO_TARGET_DIR, SKIP_BUILD=1 (use what is built).
+# CARGO_TARGET_DIR, SKIP_BUILD=1 (use what is built), DOZE_CORE (a checkout of doze-dev/doze, default ../doze: the
+# registry has lived in its SDK since sdk-v0.12.0).
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
@@ -69,7 +71,7 @@ is_loopback "$REG_HOST" || { echo "$REG_HOST does not answer 127.0.0.1 here: set
 
 if [ -z "${SKIP_BUILD:-}" ]; then
   cargo build -p doze-containers --bins || exit 99
-  cargo build -p doze-oci-registry --example serve || exit 99
+  CARGO_TARGET_DIR="$TARGET" cargo build --manifest-path "${DOZE_CORE:-$repo/../doze}/Cargo.toml" -p doze-oci-registry --example serve || exit 99
 fi
 DAEMON="$TARGET/debug/doze-containersd"
 SERVE="$TARGET/debug/examples/serve"

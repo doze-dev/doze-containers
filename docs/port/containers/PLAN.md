@@ -82,7 +82,7 @@ containers (a Linux guest), GPUs, real instance hardware.
 | Crate | Part |
 |---|---|
 | `doze-oci` | Image references, registry client, content-addressed store, layer conversion. No runtime, no UI. |
-| `doze-oci-registry` | The registry server (OCI distribution API) over the same store. |
+| `doze-oci-registry` | The registry server (OCI distribution API) over the same store. In doze's SDK since sdk-v0.12.0. |
 | `doze-guest` | The guest agent. The same code runs in the VM (macOS, Windows) and directly on a Linux host. |
 | `doze-containers` | The engine daemon and the CLI's engine commands; the control protocol; the Docker-API shim behind a feature. |
 | `doze-compose` | The native Compose layer: reads the Compose Spec and maps it onto engine services, networks, volumes and wake order (section 6.1). Depends on the control protocol only. |
