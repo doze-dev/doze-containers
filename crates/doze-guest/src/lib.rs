@@ -97,14 +97,12 @@ mod agent_tests;
 /// The binary's entry point: PID 1 of the VM, a child of the engine (`--stdio`), or the first moments of a
 /// container's process (`--child`, which the agent runs itself).
 #[cfg(target_os = "linux")]
-#[must_use]
 pub fn run_main() -> std::process::ExitCode {
     linux::main()
 }
 
 /// The binary's entry point on a system that is not Linux: it says so.
 #[cfg(not(target_os = "linux"))]
-#[must_use]
 pub fn run_main() -> std::process::ExitCode {
     eprintln!(
         "doze-guest runs on Linux only: it is the container runtime inside the Doze Containers VM"

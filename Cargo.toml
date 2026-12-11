@@ -9,7 +9,7 @@ members = ["crates/*", "xtask"]
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/doze-dev/doze-containers"
-rust-version = "1.99"
+rust-version = "1.100"
 publish = false
 
 # One set of rules for every crate (`[lints] workspace = true`). The port's
