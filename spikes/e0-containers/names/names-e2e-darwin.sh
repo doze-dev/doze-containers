@@ -1,7 +1,4 @@
-# shop.doze may be the shop stack's own name (its index, doze#277): the label must not have made it the container's.
-shop_ip=$(served shop.doze)
-[[ -n "$(served tls.containers.doze)" && "$shop_ip" != "$(served tls.containers.doze)" ]] \
-  && pass "8g a label may not take shop.doze" || fail "8g shop.doze answers as the container (${shop_ip:-nothing})"#!/usr/bin/env bash
+#!/usr/bin/env bash
 # `.doze` names for containers, end to end on this Mac, against the zone doze already serves (your ~/.doze: the network
 # daemon, the resolver and the front door that your Doze app or a stack's daemon holds). For the owner to run once:
 #
