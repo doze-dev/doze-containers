@@ -90,4 +90,8 @@ impl<F: doze_fs::fs::Fs> super::Engine<F> {
     ) -> Vec<super::listen::Bound> {
         Vec::new()
     }
+
+    /// No names to listen at.
+    #[allow(clippy::unused_self)] // WHY: the same call as on macOS
+    pub(crate) fn listen_learned(self: &Arc<Self>, _id: &str, _listening: &[u16]) {}
 }
