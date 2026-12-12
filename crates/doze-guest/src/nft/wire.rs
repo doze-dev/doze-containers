@@ -25,6 +25,8 @@ pub(super) const IPV4: u8 = 2;
 pub(super) const REG_1: u32 = 1;
 /// The second.
 pub(super) const REG_2: u32 = 2;
+/// The second 32-bit register, the second word of register 1 (`NFT_REG32_01`).
+const REG32_01: u32 = 9;
 /// The verdict register.
 const REG_VERDICT: u32 = 0;
 
@@ -214,5 +216,58 @@ impl Bytes {
     /// `masq`: the source becomes the address of the interface the packet leaves by.
     pub(super) fn masquerade(&mut self) {
         self.expression("masq", |_| {});
+    }
+
+    /// The packet's IPv4 destination and port as one 32-bit word in register 1, in the bytes `p1 p2 c d` (the
+    /// port, big-endian, then the last two octets of the address), for the connection's mark
+    /// ([`Self::set_ct_mark`]). The last two octets go into the first 32-bit register (`c d 0 0`) and the source and
+    /// destination ports into the second (`s1 s2 p1 p2`); the two are then shifted left by 16 bits as one 64-bit
+    /// value. The kernel's shift counts the first word as the more significant and works on each word in the host's
+    /// order, so on a little-endian machine (arm64 and x86_64, every machine the agent runs on) the first word
+    /// becomes `p1 p2 c d`. Proven on a real kernel by the root test
+    /// `udp_to_the_mac_and_the_zone_keeps_its_destination_in_each_datagrams_mark`.
+    pub(super) fn destination_word(&mut self) {
+        self.payload(1, 18, 2);
+        self.expression("payload", |e| {
+            e.attr_u32(1, REG32_01); // NFTA_PAYLOAD_DREG
+            e.attr_u32(2, 2); // the transport header
+            e.attr_u32(3, 0); // both ports
+            e.attr_u32(4, 4);
+        });
+        self.expression("bitwise", |e| {
+            e.attr_u32(1, REG_1); // NFTA_BITWISE_SREG
+            e.attr_u32(2, REG_1); // NFTA_BITWISE_DREG
+            e.attr_u32(3, 8); // NFTA_BITWISE_LEN: both words
+            e.attr_u32(6, 1); // NFTA_BITWISE_OP: NFT_BITWISE_LSHIFT
+            e.data(7, &16u32.to_ne_bytes()); // NFTA_BITWISE_DATA: the shift, a u32 in the host's order
+        });
+    }
+
+    /// `bitwise`: register 1 (4 bytes) becomes itself and `mask`, exclusive-or `xor`.
+    pub(super) fn mask_xor(&mut self, mask: [u8; 4], xor: [u8; 4]) {
+        self.expression("bitwise", |e| {
+            e.attr_u32(1, REG_1);
+            e.attr_u32(2, REG_1);
+            e.attr_u32(3, 4);
+            e.data(4, &mask);
+            e.data(5, &xor);
+        });
+    }
+
+    /// `ct mark set`: the connection's mark becomes register 1.
+    pub(super) fn set_ct_mark(&mut self) {
+        self.expression("ct", |e| {
+            e.attr_u32(2, 3); // NFTA_CT_KEY: NFT_CT_MARK
+            e.attr_u32(4, REG_1); // NFTA_CT_SREG
+        });
+    }
+
+    /// `meta mark set ct mark`: the packet's mark becomes its connection's.
+    pub(super) fn mark_from_ct(&mut self) {
+        self.ct(3);
+        self.expression("meta", |e| {
+            e.attr_u32(2, 3); // NFTA_META_KEY: NFT_META_MARK
+            e.attr_u32(3, REG_1); // NFTA_META_SREG
+        });
     }
 }

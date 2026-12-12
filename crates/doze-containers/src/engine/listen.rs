@@ -50,6 +50,23 @@ impl Bound {
         }
     }
 
+    /// A UDP socket of a name (`names/udp.rs`): `socket` is a copy of its descriptor, to wake its thread.
+    #[cfg(target_os = "macos")] // names are macOS's only
+    pub(crate) fn udp(
+        address: SocketAddr,
+        closed: Arc<AtomicBool>,
+        released: Arc<AtomicBool>,
+        socket: Option<socket2::Socket>,
+    ) -> Self {
+        Self {
+            address,
+            udp: true,
+            closed,
+            released,
+            socket,
+        }
+    }
+
     /// Whether this is a listener on `port` of that protocol.
     pub(super) fn holds(&self, port: u16, udp: bool) -> bool {
         self.address.port() == port && self.udp == udp

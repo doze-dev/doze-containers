@@ -462,7 +462,7 @@ refused, it reaches a server on the Mac's 127.0.0.1 or `::1` instead, as under D
   included, as under Docker Desktop and OrbStack. Nothing outside this engine's containers reaches it this way, and
   the LAN reaches nothing new.
 - **Not covered:**
-  - UDP: it goes through the NAT to the Mac's bridge address, as before. DNS is decision 0017's.
+  - UDP: decision 0026, below. DNS is decision 0017's.
   - `--network host` containers and BuildKit's `RUN` steps are covered since 12 Dec (below).
   - A Linux host: there `host.docker.internal` is the default bridge's gateway, as under Docker Engine with
     `--add-host host.docker.internal:host-gateway`, and a server on the host's 127.0.0.1 is not reached, as under
@@ -482,13 +482,36 @@ A `.doze` name's address on a Mac (198.19.0.0/17) is translated by doze's networ
 connections made on the Mac. A container's TCP connection to the block is moved to the same listener as the router's
 (a third rule in the `dns` chain), and the agent sends it to the helper at once with its address (request version
 2: the address, then the port). The helper connects to it from the Mac, and to nothing outside the block. The block
-is `doze_guest::zone` and `hostZoneNet` in the helper, tested equal to doze's (`doze_names::pool::VIRTUAL`). Not
-covered: UDP.
+is `doze_guest::zone` and `hostZoneNet` in the helper, tested equal to doze's (`doze_names::pool::VIRTUAL`). UDP
+to the block: decision 0026, below.
 
 With names on but the Mac not set up (`Shared`), a `.doze` name resolves to 127.0.0.1 on the Mac. The agent answers it
 with the router instead, so the connection takes the loopback road above (decision 0025;
 `doze_guest::zonedns`, applied in `linux/net/hostdns.rs` to each answer from the Mac, only for a container that has
 the host listener).
+
+### UDP to the Mac and to `.doze` names, and a container's UDP ports by name (decision 0026)
+
+- **In the container's namespace:** UDP twins of the rules above move UDP to the router (its port 53 stays the DNS
+  server's) and to 198.19.0.0/17 to a fourth socket, a UDP socket on 127.0.0.11. The kernel rewrites the destination,
+  so the rule keeps it first in the connection's mark (`nft::Action::DnatKeeping`: the port and the address's last two
+  octets, by core nf_tables expressions), and a filter chain copies that mark onto each datagram
+  (`Action::MarkFromConnection`); the socket reads it with `SO_RCVMARK`. Not in the VM's namespace (`--network host`,
+  `RUN` steps): the agent's own UDP to the router (DHCP) must not move.
+- **In the agent** (`linux/net/hostloop_udp.rs`, the pure half `udproad.rs`): one thread per container waits on the
+  socket; a session per container socket and destination has two threads and a vsock connection to the helper with
+  request version 3 (`[3, 17, a, b, c, d, port]`, 0.0.0.0 for the Mac's loopback). Datagrams go with a two-byte length
+  both ways. A session ends after 90 s quiet; 1,024 per container (the quietest goes) and 1,024 in the agent. An empty
+  datagram from the helper is the Mac's port unreachable, sent on to the container as an ICMP port unreachable from a
+  raw socket in its namespace, so its client fails at once. A helper that does not carry version 3 (an older one) has
+  its sessions' datagrams dropped, said once.
+- **In the helper** (`vmm/hostloopudp.swift`): a UDP socket connected to the zone address or 127.0.0.1 (::1 when that
+  refuses), relaying; an `ECONNREFUSED` goes back as the empty datagram.
+- **By name, from the Mac** (`engine/names/udp.rs`): each exposed or published `/udp` port is a UDP socket on the doze
+  network's gateway, registered as `<port>/udp`, carried as a published UDP port is (`engine/udp.rs`).
+- **Not covered:** source addresses (the container sees the address it sent to, the Mac's service the helper);
+  multicast; Linux; one container socket sending to two destinations at once (the second waits for the first's
+  conntrack entry to go); doze's network daemon must carry UDP (doze#340, #342) for anything in the block.
 
 ### `RUN` steps and `--network host` reach the Mac too (12 Dec)
 

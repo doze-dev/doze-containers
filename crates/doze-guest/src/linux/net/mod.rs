@@ -27,6 +27,7 @@ mod hostdns;
 mod hostloop;
 #[cfg(test)]
 mod hostloop_tests;
+mod hostloop_udp;
 mod links;
 mod marked;
 

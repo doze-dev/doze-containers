@@ -18,7 +18,7 @@ use std::time::Duration;
 use super::dns::sockets::{Space, open_sockets};
 use super::{hostloop, inside};
 
-const MAC: Ipv4Addr = Ipv4Addr::new(10, 99, 0, 1);
+pub(super) const MAC: Ipv4Addr = Ipv4Addr::new(10, 99, 0, 1);
 const NETNS: &str = "doze-hostloop-test";
 
 fn ip(args: &str) {
@@ -36,7 +36,7 @@ fn quiet(args: &[&str]) -> bool {
 }
 
 /// The stand-in container's namespace, made afresh, and the Mac's address on the test's own loopback.
-fn container() -> File {
+pub(super) fn container() -> File {
     let _ = quiet(&["netns", "del", NETNS]);
     let _ = quiet(&["addr", "del", "10.99.0.1/32", "dev", "lo"]);
     ip(&format!("netns add {NETNS}"));
@@ -53,7 +53,7 @@ fn container() -> File {
     File::open(format!("/run/netns/{NETNS}")).unwrap()
 }
 
-fn cleanup() {
+pub(super) fn cleanup() {
     let _ = quiet(&["netns", "del", NETNS]);
     let _ = quiet(&["addr", "del", "10.99.0.1/32", "dev", "lo"]);
 }

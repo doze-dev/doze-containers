@@ -6,7 +6,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
 
 use doze_runspec::net::Cidr;
 
-use crate::nft::{Action, Chain, Family, Hook, Match, Rule, Ruleset};
+use crate::nft::{Action, Chain, Family, Hook, Kept, Match, Rule, Ruleset};
 
 use super::ADDRESS;
 
@@ -33,6 +33,8 @@ pub(in crate::linux::net) struct Opened {
     pub(in crate::linux::net) udp: UdpSocket,
     pub(in crate::linux::net) tcp: TcpListener,
     pub(in crate::linux::net) host: Option<(TcpListener, Ipv4Addr)>,
+    /// The listener of UDP to the Mac (`hostloop_udp`), in a container's own namespace only.
+    pub(in crate::linux::net) host_udp: Option<super::super::hostloop_udp::Road>,
 }
 
 fn dns_rule(to: Ipv4Addr, l4: u8, port: u16) -> Rule {
@@ -71,7 +73,7 @@ fn rules(
     also: &[Ipv4Addr],
     mac: Option<Ipv4Addr>,
     ports: (u16, u16),
-    host_port: Option<u16>,
+    (host_port, udp_port): (Option<u16>, Option<u16>),
     space: Space,
 ) -> Vec<Rule> {
     let mut rules = Vec::new();
@@ -94,7 +96,47 @@ fn rules(
     if let (Some(mac), Some(port)) = (mac, host_port) {
         rules.extend(host_rules(mac, port));
     }
+    if let (Some(mac), Some(port), Space::Container) = (mac, udp_port, space) {
+        rules.extend(udp_rules(mac, port));
+    }
     rules
+}
+
+/// The UDP twins of [`host_rules`]: UDP to the router (its port 53 went to the DNS server first) and to the zone's
+/// block goes to the UDP listener on 127.0.0.11, and the connection keeps where it was going in its mark.
+fn udp_rules(mac: Ipv4Addr, port: u16) -> Vec<Rule> {
+    let to = |address: Match| vec![Match::Family(Family::V4), Match::L4(17), address];
+    let mut rules = vec![Rule {
+        matches: to(Match::Daddr(mac.into())),
+        action: Action::DnatKeeping(ADDRESS.into(), port, Kept::Router),
+    }];
+    rules.extend(
+        Cidr::new(crate::zone::NET.into(), crate::zone::PREFIX).map(|zone| Rule {
+            matches: to(Match::DaddrNet(zone)),
+            action: Action::DnatKeeping(ADDRESS.into(), port, Kept::Zone),
+        }),
+    );
+    rules
+}
+
+/// The chain that gives each UDP datagram to 127.0.0.11 its connection's mark: the address translation (and so
+/// [`Action::DnatKeeping`]) runs for a connection's first packet only, and the UDP listener reads the mark of each.
+fn mark_chain() -> Chain {
+    Chain {
+        name: "udp-mark",
+        nat: false,
+        hook: Hook::Output,
+        priority: 0,
+        accept: true,
+        rules: vec![Rule {
+            matches: vec![
+                Match::Family(Family::V4),
+                Match::L4(17),
+                Match::Daddr(ADDRESS.into()),
+            ],
+            action: Action::MarkFromConnection,
+        }],
+    }
 }
 
 /// Opens the server's two sockets in the calling thread's namespace. As under Docker they are on ports the kernel
@@ -104,7 +146,9 @@ fn rules(
 /// answers the same and takes the port, and there is no listener for `mac`.
 ///
 /// With `mac` (in the VM: the router), what is sent to the router's port 53 comes here too, and a third socket
-/// listens on 127.0.0.11 for TCP connections to the router and to the doze zone's block (`hostloop`).
+/// listens on 127.0.0.11 for TCP connections to the router and to the doze zone's block (`hostloop`). In a
+/// container's own namespace a fourth, a UDP socket, takes UDP to them (`hostloop_udp`); without it UDP goes as
+/// before.
 pub(in crate::linux::net) fn open_sockets(
     also: &[Ipv4Addr],
     mac: Option<Ipv4Addr>,
@@ -121,13 +165,20 @@ pub(in crate::linux::net) fn open_sockets(
         Some((listener, _)) => Some(listener.local_addr()?.port()),
         None => None,
     };
+    let host_udp = match (mac, space) {
+        (Some(_), Space::Container) => super::super::hostloop_udp::Road::open(),
+        _ => None,
+    };
+    let udp_port = host_udp
+        .as_ref()
+        .map(super::super::hostloop_udp::Road::port);
     let chain = Chain {
         name: "dns",
         nat: true,
         hook: Hook::Output,
         priority: -100,
         accept: true,
-        rules: rules(also, mac, ports, host_port, space),
+        rules: rules(also, mac, ports, (host_port, udp_port), space),
     };
     // In a container's own namespace the VM's table name is no other program's; in the VM's it is the firewall's.
     let ruleset = Ruleset {
@@ -139,12 +190,21 @@ pub(in crate::linux::net) fn open_sockets(
         ipv4_only: false,
         uplink: String::new(),
         sets: Vec::new(),
-        chains: vec![chain],
+        chains: if udp_port.is_some() {
+            vec![chain, mark_chain()]
+        } else {
+            vec![chain]
+        },
         isolated_bridges: Vec::new(),
         routes: Vec::new(),
     };
     match crate::linux::nftsend::apply(&crate::nft::batch(&ruleset, 1)) {
-        Ok(()) => Ok(Opened { udp, tcp, host }),
+        Ok(()) => Ok(Opened {
+            udp,
+            tcp,
+            host,
+            host_udp,
+        }),
         // The VM's namespace is everyone's: its port 53 is not taken.
         Err(e) if space == Space::Vm => Err(io::Error::other(e.message)),
         Err(_) => {
@@ -153,6 +213,7 @@ pub(in crate::linux::net) fn open_sockets(
                 udp: UdpSocket::bind(at)?,
                 tcp: TcpListener::bind(at)?,
                 host: None,
+                host_udp: None,
             })
         }
     }
@@ -187,7 +248,7 @@ mod tests {
             &[MAC],
             Some(MAC),
             (1001, 1002),
-            Some(1003),
+            (Some(1003), None),
             Space::Container,
         );
         let to = std::net::IpAddr::from(ADDRESS);
@@ -225,8 +286,61 @@ mod tests {
     }
 
     #[test]
+    fn udp_to_the_router_and_the_zone_goes_to_the_udp_listener_keeping_its_destination() {
+        let made = rules(
+            &[MAC],
+            Some(MAC),
+            (1001, 1002),
+            (Some(1003), Some(1004)),
+            Space::Container,
+        );
+        let to = std::net::IpAddr::from(ADDRESS);
+        // Port 53 of the router stays the DNS server's: its rule comes first.
+        assert_eq!(
+            first_dnat(&made, MAC, 17, 53, false),
+            Some(Action::Dnat(to, 1001))
+        );
+        assert_eq!(
+            first_dnat(&made, MAC, 17, 47_811, false),
+            Some(Action::DnatKeeping(to, 1004, Kept::Router))
+        );
+        let zone = Ipv4Addr::new(198, 19, 81, 192);
+        for port in [53, 9000] {
+            assert_eq!(
+                first_dnat(&made, zone, 17, port, false),
+                Some(Action::DnatKeeping(to, 1004, Kept::Zone))
+            );
+        }
+        // Outside the block (OrbStack's part of 198.19) nothing moves it.
+        assert_eq!(
+            first_dnat(&made, Ipv4Addr::new(198, 19, 248, 1), 17, 9000, false),
+            None
+        );
+        // TCP keeps its own listener.
+        assert_eq!(
+            first_dnat(&made, MAC, 6, 5432, false),
+            Some(Action::Dnat(to, 1003))
+        );
+        let mark = mark_chain();
+        assert_eq!(
+            (mark.nat, mark.hook, mark.priority),
+            (false, Hook::Output, 0)
+        );
+        assert_eq!(
+            mark.rules.first().map(|r| r.action),
+            Some(Action::MarkFromConnection)
+        );
+    }
+
+    #[test]
     fn in_the_vms_namespace_the_agents_own_sockets_pass_first() {
-        let made = rules(&[], Some(MAC), (1001, 1002), Some(1003), Space::Vm);
+        let made = rules(
+            &[],
+            Some(MAC),
+            (1001, 1002),
+            (Some(1003), Some(1004)),
+            Space::Vm,
+        );
         assert_eq!(
             made.first(),
             Some(&Rule {
@@ -235,8 +349,10 @@ mod tests {
             })
         );
         assert_eq!(first_dnat(&made, MAC, 6, 5432, true), Some(Action::Accept));
+        // UDP to the Mac is a container's road only: the VM's own UDP to the router (DHCP's renewals) is left alone.
+        assert_eq!(first_dnat(&made, MAC, 17, 67, false), None);
         // Without the road (no listener), the router's other ports are left alone.
-        let bare = rules(&[], Some(MAC), (1001, 1002), None, Space::Container);
+        let bare = rules(&[], Some(MAC), (1001, 1002), (None, None), Space::Container);
         assert_eq!(first_dnat(&bare, MAC, 6, 5432, false), None);
     }
 }

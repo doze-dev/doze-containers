@@ -24,7 +24,7 @@ app yet").
 | `doze-runspec` | From an image config and a request to the whole plan the agent executes (`RunPlan`): argv, environment, user and groups, capabilities, device rules, cgroup v2 values, mounts, generated `/etc` files; restart and health state machines | 103 tests. **Compared with a real Docker engine (Moby 29.5.2, runc 1.3.5) on 256 recorded cases: 10,641 of 10,654 fields agree**; the 13 left are deliberate | Moby 27/28, runc 1.2, cgroup v1, the systemd cgroup driver |
 | `doze-containers-policy` | When the VM and each service sleep and wake (PLAN 4.2), as state machines fed events and a clock; the learned warm window; the wake budget as code | 28 tests, with property tests that the VM is never stopped while held and that nothing on the wake path retries by itself | the numbers themselves on Linux and Windows (E0 there is not run) |
 | `doze-containers-proto` | The control protocol (clients to the engine) and the guest protocol (the engine to the agent), as wire types and a codec, framed as `doze-control` frames its own | 10 tests that hold the wire lines byte for byte | nothing speaks the control protocol yet |
-| `doze-guest` | The agent: PID 1 in the VM and the container runtime. Namespaces, cgroup v2, overlay over EROFS layers (disks at boot, or files of a virtio-fs share), `pivot_root`, capabilities, a device filter (eBPF) and Docker's default seccomp profile; exec with and without a terminal; freeze; OOM, memory-pressure and disk-full events; vsock with one connection per stream; a persistent data disk; named and anonymous volumes with Docker's copy-up; networking (bridges and veths by netlink, the embedded DNS server, nftables by hand, published ports, `dial` for TCP and UDP); file copy, `diff`, `export`, `top`, live `update`; x86-64 images through Rosetta. All `unsafe` in `src/sys/` (22 blocks) | Rerun here on our kernel: `all` 117, `net` 74, `volumes` 27, `tty` 5, `engine-ops` 16, `rosetta` 71, `disk-full` 12; macOS 185+. The 102 networking scenarios recorded from Docker replay with real packets on Linux 6.8; `docker cp` matched on 71 of 81 recorded cases; postgres on a volume survives a hard kill of the VM | a full Linux-ring run with every change in; a quiet machine (bind mounts: "Bind mounts from the Mac", below) |
+| `doze-guest` | The agent: PID 1 in the VM and the container runtime. Namespaces, cgroup v2, overlay over EROFS layers (disks at boot, or files of a virtio-fs share), `pivot_root`, capabilities, a device filter (eBPF) and Docker's default seccomp profile; exec with and without a terminal; freeze; OOM, memory-pressure and disk-full events; vsock with one connection per stream; a persistent data disk; named and anonymous volumes with Docker's copy-up; networking (bridges and veths by netlink, the embedded DNS server, nftables by hand, published ports, `dial` for TCP and UDP); file copy, `diff`, `export`, `top`, live `update`; x86-64 images through Rosetta. All `unsafe` in `src/sys/` (27 blocks) | Rerun here on our kernel: `all` 117, `net` 74, `volumes` 27, `tty` 5, `engine-ops` 16, `rosetta` 71, `disk-full` 12; macOS 185+. The 102 networking scenarios recorded from Docker replay with real packets on Linux 6.8; `docker cp` matched on 71 of 81 recorded cases; postgres on a volume survives a hard kill of the VM | a full Linux-ring run with every change in; a quiet machine (bind mounts: "Bind mounts from the Mac", below) |
 | `doze-ext4` | Our own ext4 formatter: an empty, sparse data disk made on the host | 47 tests. **Byte-identical to `mke2fs` 1.47.0 on 48 option sets**; `e2fsck` clean; mounted under a workload on Linux 6.8 and our 6.18; 24 crash cuts with journal replay; the agent's volume tests on its images | x86-64 kernels; Windows hosts; e2fsprogs other than 1.47.0 |
 | `doze-containers` | **The engine**, standalone: a daemon with its own socket, a Swift helper that owns the VM and outlives the daemon, crash-safe state, the control protocol and a test client (`dzc-test`), the container lifecycle with logs on the host, sleep and wake, networking, published ports on the Mac that wake a sleeping container, the data disk from `doze-ext4`, and a Docker API socket | 34 tests. **The real `docker` CLI and the real Compose plugin run against it.** Rerun here: `docker run` from a sleeping VM in 431 ms; a published nginx answering from fully asleep in 695 ms; `compose up --wait`/`down -v`. Agent's runs: battery 18 of 28, side by side with Moby 50 of 54, a soak of 29,384 runs with 30 daemon kills | the registry inside it, `docker build` (UDP and IPv6 published ports: below, 8 Dec); memory returned to macOS; launchd |
 
@@ -237,7 +237,7 @@ carries a container's TCP to 198.19.0.0/17 to the helper, which connects from th
 | The guest's half on a real kernel | `a_connection_to_the_doze_zone_is_moved_with_its_address_and_one_outside_it_is_not`, root, in the Lima VM |
 | The helper's parser | `fuzz_host_loopback`: 100,000,000 runs, every 3-byte request, the zone's edges, no failure |
 
-Not matched: UDP to a name (the network daemon carries TCP only). `--network host` and BuildKit's `RUN` steps: since
+Not matched: UDP to a name: since 13 Dec (decision 0026, above). `--network host` and BuildKit's `RUN` steps: since
 12 Dec (below, under the Mac's loopback).
 
 **12 Dec: names on, the Mac not set up (`Shared`).** Every `.doze` name resolves to 127.0.0.1 on the Mac, which in a
@@ -250,6 +250,29 @@ connection takes 0022's road to the Mac's loopback (decision 0025).
 | Through the reader | `a_doze_name_on_the_macs_loopback_reaches_the_container_as_the_router` (`hostdns.rs`), with and without the road |
 | `Own` is unchanged | A throwaway engine with this agent on this Mac (names set up): `shop.doze` and `db.shop.doze` resolve to their 198.19 addresses from a user network and the default bridge, and the front door answers by name |
 | `Shared` on a real Mac | Not run here: a throwaway home cannot make the Mac's resolver answer a `.doze` name with 127.0.0.1 without writing `/etc/resolver`. The owner's run is R-2.3 of doze's reachability note |
+
+## UDP to the Mac and to `.doze` names from a container, and a container's UDP ports by name (13 Dec)
+
+Reachability step 8 (decision 0026). A container's UDP to `host.docker.internal` reached only the Mac's bridge address,
+and its UDP to a `.doze` address was dropped by doze's network daemon. Now the agent catches both in the container's
+namespace and the helper sends them from the Mac (request version 3), and an engine socket on the gateway answers a
+container's own `/udp` ports by name. The destination of each datagram is kept in its connection's mark: the note's
+`IP_RECVORIGDSTADDR` gives the rewritten destination, proven below.
+
+| Checked | How |
+|---|---|
+| `IP_RECVORIGDSTADDR` after a DNAT | Root test `ip_recvorigdstaddr_gives_the_rewritten_destination_not_the_original`, Linux 6.8 in the Lima VM: a datagram sent to 198.19.83.116:9000 said `127.0.0.11:48791`, the listener. So it is not used |
+| The mark, and the answers | Root test `udp_to_the_mac_and_the_zone_keeps_its_destination_in_each_datagrams_mark`: datagrams to the router and to the block arrive with their destinations (a connection's later datagram, which passes no nat rule, too), and connected clients hear the answers from the addresses they sent to |
+| A refusal fails the client at once | Root test `a_refusal_reaches_the_containers_client_as_connection_refused`: the ICMP port unreachable from 127.0.0.11 reaches a connected client as "connection refused", in well under a second |
+| An older helper | Root test `with_no_helper_to_carry_it_a_session_ends_cleanly_and_is_not_asked_again`: 200 datagrams, one request to the helper, the refusal said once, no session left |
+| The pure parts | `udproad_tests.rs` (11, on macOS too): the request, the mark both ways, control messages and arbitrary bytes, the ICMP message's checksums, the table's bound, idle end and refusal; `dns/sockets.rs` (the rules; none in the VM's namespace); `engine/names_tests.rs` (a name's UDP ports, `<port>/udp` registered) |
+| The helper's parsers | `fuzz_host_loopback` with the version 3 request and the datagram header: 100,000,000 runs, every UDP protocol byte at the block's edges, every 2-byte header, no failure. The helper builds with `swiftc -O` |
+| Sizes | `initramfs.cpio` 1,603,072 B (line moved to 1,608,000 B, WEIGHT.md); `doze-vmm` 258,040 B unsigned (line 292,700 B) |
+| On a real Mac | Not run here: names-e2e checks 9a to 9e (`spikes/e0-containers/names/names-e2e-darwin.sh`), the owner's. 9a and 9c to 9e need doze's network daemon to carry UDP (doze#340, #342) |
+
+Not matched: source addresses (a container sees the address it sent to, the Mac's service the helper); multicast;
+`--network host` and `RUN` steps (their UDP goes as before); one container socket sending to two destinations by this
+road at once (the second is dropped while the first's conntrack entry lives); Linux.
 
 ## The Mac's loopback from a container (8 Dec)
 

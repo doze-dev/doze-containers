@@ -108,8 +108,8 @@ impl<'a> Flow<'a> {
             match self.first_match(chain).map(|rule| rule.action) {
                 Some(Action::Drop) => return false,
                 None if !chain.accept => return false,
-                Some(Action::Accept) | None => {}
-                Some(Action::Dnat(address, port)) => {
+                Some(Action::Accept | Action::MarkFromConnection) | None => {}
+                Some(Action::Dnat(address, port) | Action::DnatKeeping(address, port, _)) => {
                     self.to = address;
                     self.port = Some(port);
                     self.dnatted = true;

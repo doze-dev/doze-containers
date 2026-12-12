@@ -16,8 +16,11 @@
 //! does. Where the network does not run, the name resolves to 127.0.0.1 and only its published ports and the front
 //! door's route reach it.
 //!
-//! Not done: UDP by name (the network daemon carries TCP), a port the container neither exposes nor was found
-//! listening on, and names on Linux (the registry is one person's; the Linux engine is a system service).
+//! Each of its own UDP ports (exposed or published as `/udp`) is a UDP socket of the engine on the gateway in the same
+//! way (`names/udp.rs`, decision 0026); doze's network daemon reaches it once it carries UDP.
+//!
+//! Not done: a port the container neither exposes nor was found listening on, and names on Linux (the registry is one
+//! person's; the Linux engine is a system service).
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
@@ -31,6 +34,7 @@ use own::{FRONT_DOOR_PORTS, own_ports};
 
 mod own;
 mod rule;
+mod udp;
 pub(crate) mod web;
 
 pub(crate) use rule::{TRUST_LABEL, http_port, names_off};
@@ -384,12 +388,17 @@ fn claim(registry: &Registry, host: &str) -> Result<Lease, doze_names::Error> {
     }
 }
 
-/// Each published TCP port on the wildcard translated to the engine's listener for it (the same port: the listener
-/// is bound on every address).
+/// Each published port on the wildcard translated to the engine's socket for it (the same port: the socket is bound on
+/// every address); a UDP one as `<port>/udp` (decision 0026), which a network daemon from before UDP skips.
 fn translate_published(lease: &Lease, published: &[Published]) -> Result<(), doze_names::Error> {
     for p in published {
-        if p.protocol == Protocol::Tcp && p.host_ip == IpAddr::V4(Ipv4Addr::UNSPECIFIED) {
-            lease.forward(p.host_port, p.host_port)?;
+        if p.host_ip != IpAddr::V4(Ipv4Addr::UNSPECIFIED) {
+            continue;
+        }
+        match p.protocol {
+            Protocol::Tcp => lease.forward(p.host_port, p.host_port)?,
+            Protocol::Udp => lease.forward_udp(p.host_port, p.host_port)?,
+            Protocol::Sctp => {}
         }
     }
     Ok(())

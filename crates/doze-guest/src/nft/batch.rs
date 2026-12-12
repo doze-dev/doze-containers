@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use doze_runspec::net::Cidr;
 
 use super::wire::{ACK, APPEND, Bytes, CREATE, INET, IPV4, REG_1, REG_2, REQUEST, SUBSYSTEM};
-use super::{Action, Chain, Elements, Family, Hook, Match, Rule, Ruleset, Set, TABLE};
+use super::{Action, Chain, Elements, Family, Hook, Kept, Match, Rule, Ruleset, Set, TABLE};
 
 const BATCH_BEGIN: u16 = 0x10;
 const BATCH_END: u16 = 0x11;
@@ -188,13 +188,24 @@ fn rule(to: &mut Bytes, table: &str, chain: &str, rule: &Rule) {
             Action::Accept => list.verdict(true),
             Action::Drop => list.verdict(false),
             Action::Masquerade => list.masquerade(),
-            Action::Dnat(address, port) => {
-                list.load(REG_1, &address_bytes(address));
-                list.load(REG_2, &port.to_be_bytes());
-                list.dnat(if address.is_ipv4() { 2 } else { 10 });
+            Action::Dnat(address, port) => dnat(list, address, port),
+            Action::DnatKeeping(address, port, kept) => {
+                list.destination_word();
+                if kept == Kept::Router {
+                    list.mask_xor([0xff, 0xff, 0, 0], [0, 0, 0x80, 0]);
+                }
+                list.set_ct_mark();
+                dnat(list, address, port);
             }
+            Action::MarkFromConnection => list.mark_from_ct(),
         }
     });
+}
+
+fn dnat(list: &mut Bytes, address: IpAddr, port: u16) {
+    list.load(REG_1, &address_bytes(address));
+    list.load(REG_2, &port.to_be_bytes());
+    list.dnat(if address.is_ipv4() { 2 } else { 10 });
 }
 
 fn chain(to: &mut Bytes, table: &str, chain: &Chain) {

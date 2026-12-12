@@ -29,6 +29,11 @@ shop_ip=$(served shop.doze)
 #      refused label name (shop.doze), `dev.doze.names=off`, the index at containers.doze (exact: a typo stays
 #      unknown) and its page. 8c, 8e, 8f and 8j need a doze whose front door has the index and TLS routes
 #      (doze#277) holding the front door: the app or a stack daemon of that build.
+#   9. UDP (decision 0026): a container to a stack's name (9a, with UDP_NAME set: a stack serving a UDP echo), to the
+#      Mac's loopback (9b, a bun echo this script starts on 127.0.0.1:UDP_PORT), to another container's
+#      `.containers.doze` UDP port (9c); the Mac to a container's UDP port by name (9d); an unregistered port refused at
+#      once (9e, and 9e' for nothing listening on the Mac's loopback). 9a and 9c to 9e need doze's network daemon to
+#      carry UDP (doze#340, #342). Needs `bun` on PATH.
 set -uo pipefail
 
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS only"; exit 2; }
@@ -76,7 +81,7 @@ start_engine() {
 
 stop_engine() {
   if [[ -n "$ENGINE_PID" ]] && kill -0 "$ENGINE_PID" 2>/dev/null; then
-    d rm -f "$WEB" "$WEB2" plain db tls quiet >/dev/null 2>&1
+    d rm -f "$WEB" "$WEB2" plain db tls quiet udpecho >/dev/null 2>&1
     kill "$ENGINE_PID"
     for _ in $(seq 1 100); do kill -0 "$ENGINE_PID" 2>/dev/null || break; sleep 0.1; done
   fi
@@ -152,6 +157,43 @@ shop_ip=$(served shop.doze); tls_ip=$(served tls.containers.doze)
 page=$(curl -sS --max-time 10 -H 'Accept: text/html' http://containers.doze/)
 [[ "$page" == *plain.containers.doze* ]] && pass "8j the index lists plain" || fail "8j index: ${page:0:200}"
 d rm -f plain db tls quiet >/dev/null
+
+echo "==> UDP (decision 0026): 9a and 9c to 9e need a doze whose network daemon carries UDP (doze#340, #342)"
+UDP_PORT=${UDP_PORT:-47811}
+bun "$(dirname "$0")/udp-echo.ts" "$UDP_PORT" >"$T/udp-echo.log" 2>&1 &
+ECHO_PID=$!
+sleep 1
+# One datagram from a container with socat, which fails at once on a port unreachable ("Connection refused").
+udp_ask() { # host port
+  d run --rm alpine:3.20 sh -c "apk add -q socat >/dev/null 2>&1; t0=\$(date +%s%N); \
+    echo ping-udp | socat -T 3 - UDP:$1:$2 2>&1; echo \"ms=\$(( (\$(date +%s%N) - t0) / 1000000 ))\"" 2>&1
+}
+if [[ -n "${UDP_NAME:-}" ]]; then
+  out=$(udp_ask "$UDP_NAME" "${UDP_NAME_PORT:-9000}")
+  [[ "$out" == *ping-udp* ]] && pass "9a a container's UDP reached $UDP_NAME:${UDP_NAME_PORT:-9000}" || fail "9a UDP to a stack's name: $out"
+else
+  echo "SKIP 9a: set UDP_NAME (and UDP_NAME_PORT) to a stack's UDP echo, e.g. UDP_NAME=echo.shop.doze UDP_NAME_PORT=9000"
+fi
+out=$(udp_ask host.docker.internal "$UDP_PORT")
+[[ "$out" == *ping-udp* ]] && pass "9b a container's UDP reached the Mac's 127.0.0.1:$UDP_PORT" || fail "9b UDP to the Mac's loopback: $out"
+d run -d --name udpecho --expose 9000/udp alpine:3.20 sh -c \
+  'apk add -q socat >/dev/null 2>&1 && exec socat UDP-LISTEN:9000,fork EXEC:cat' >/dev/null
+for _ in $(seq 1 100); do d logs udpecho >/dev/null 2>&1; [[ -n "$(served udpecho.containers.doze)" ]] && break; sleep 0.1; done
+sleep 5 # socat installed and listening
+out=$(udp_ask udpecho.containers.doze 9000)
+[[ "$out" == *ping-udp* ]] && pass "9c a container's UDP reached udpecho.containers.doze:9000" || fail "9c container to container by UDP: $out"
+out=$(echo ping-mac | nc -u -w 3 udpecho.containers.doze 9000 2>&1)
+[[ "$out" == *ping-mac* ]] && pass "9d the Mac's UDP reached udpecho.containers.doze:9000 by name" || fail "9d the Mac to a container by UDP: $out"
+out=$(udp_ask udpecho.containers.doze 9999)
+ms=${out##*ms=}
+[[ "$out" == *refused* ]] && (( ${ms:-9999} < 1500 )) && pass "9e an unregistered UDP port refused in $ms ms" \
+  || fail "9e an unregistered UDP port: $out"
+out=$(udp_ask host.docker.internal 47899)
+ms=${out##*ms=}
+[[ "$out" == *refused* ]] && (( ${ms:-9999} < 1500 )) && pass "9e' nothing on the Mac's 127.0.0.1:47899, refused in $ms ms" \
+  || fail "9e' the Mac's loopback, nothing listening: $out"
+d rm -f udpecho >/dev/null
+kill "$ECHO_PID" 2>/dev/null
 
 d rm -f "$WEB" >/dev/null
 gone 6 $WEB.containers.doze
