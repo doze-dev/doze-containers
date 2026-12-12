@@ -485,6 +485,11 @@ connections made on the Mac. A container's TCP connection to the block is moved 
 is `doze_guest::zone` and `hostZoneNet` in the helper, tested equal to doze's (`doze_names::pool::VIRTUAL`). Not
 covered: UDP, `--network host`, BuildKit's `RUN` steps.
 
+With names on but the Mac not set up (`Shared`), a `.doze` name resolves to 127.0.0.1 on the Mac. The agent answers it
+with the router instead, so the connection takes the loopback road above (decision 0025;
+`doze_guest::zonedns`, applied in `linux/net/hostdns.rs` to each answer from the Mac, only for a container that has
+the host listener).
+
 ### Published ports on macOS
 
 The daemon listens on the Mac for each binding. Each connection takes one of two roads (`engine/ports.rs`; the NAT

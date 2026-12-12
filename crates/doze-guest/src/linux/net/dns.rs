@@ -71,6 +71,9 @@ struct Shared {
     uplink: uplink::Shared,
     turn: AtomicUsize,
     tcp_clients: AtomicUsize,
+    /// In the VM, with the road to the Mac in place (`hostloop`): the router, which a `.doze` name the Mac answers
+    /// with its loopback is answered with (`crate::zonedns`).
+    router: Option<Ipv4Addr>,
 }
 
 impl Shared {
@@ -147,12 +150,14 @@ impl Server {
         let mac = hostdns::host().and_then(|_| uplink::router(&uplink));
         let opened = inside(netns, || open_sockets(also, mac))?;
         let (udp, tcp, host) = (opened.udp, opened.tcp, opened.host);
+        let router = host.as_ref().map(|(_, mac)| *mac);
         let (stop_read, stop_write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
         let shared = Arc::new(Shared {
             view: RwLock::new(Arc::new(view)),
             uplink,
             turn: AtomicUsize::new(usize::from(random_u16())),
             tcp_clients: AtomicUsize::new(0),
+            router,
         });
         let stop_tcp = stop_read.try_clone()?;
         let (for_udp, for_tcp) = (shared.clone(), shared.clone());
@@ -304,7 +309,7 @@ impl Udp {
         forward.socket = socket;
         forward.sent_id = random_u16();
         forward.deadline = Instant::now() + UPSTREAM_WAIT;
-        if host.ask(&forward.query, forward.sent_id, at) {
+        if host.ask(&forward.query, forward.sent_id, at, self.shared.router) {
             self.in_flight.push(forward);
         } else {
             self.fail(&forward);

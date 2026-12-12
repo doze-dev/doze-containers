@@ -238,6 +238,17 @@ carries a container's TCP to 198.19.0.0/17 to the helper, which connects from th
 
 Not matched: UDP to a name (the network daemon carries TCP only); `--network host` and BuildKit's `RUN` steps.
 
+**12 Dec: names on, the Mac not set up (`Shared`).** Every `.doze` name resolves to 127.0.0.1 on the Mac, which in a
+container is the container. The agent now answers a `.doze` name the Mac gives as loopback with the router, so the
+connection takes 0022's road to the Mac's loopback (decision 0025).
+
+| Checked | How |
+|---|---|
+| The rewrite | `zonedns.rs` tests: loopback becomes the router, nothing else changes; any case, through a CNAME; public names, other addresses and AAAA left alone; every truncation and a pointer loop change nothing. `fuzz_zonedns`: 2,611,091 runs in 180 s, no failure |
+| Through the reader | `a_doze_name_on_the_macs_loopback_reaches_the_container_as_the_router` (`hostdns.rs`), with and without the road |
+| `Own` is unchanged | A throwaway engine with this agent on this Mac (names set up): `shop.doze` and `db.shop.doze` resolve to their 198.19 addresses from a user network and the default bridge, and the front door answers by name |
+| `Shared` on a real Mac | Not run here: a throwaway home cannot make the Mac's resolver answer a `.doze` name with 127.0.0.1 without writing `/etc/resolver`. The owner's run is R-2.3 of doze's reachability note |
+
 ## The Mac's loopback from a container (8 Dec)
 
 Inside a container, `host.docker.internal:<port>` reached only a server on the Mac's bridge address. A server on

@@ -69,7 +69,7 @@ fn tcp_client(mut stream: TcpStream, shared: &Shared) {
                     .flatten()
                     .filter(|h| h.available());
                 let asked = match host {
-                    Some(host) => host.ask_wait(&query, UPSTREAM_WAIT),
+                    Some(host) => host.ask_wait(&query, UPSTREAM_WAIT, shared.router),
                     None => ask_tcp(&packet, &shared.upstream(&view)),
                 };
                 asked.unwrap_or_else(|| build_response(&query, Rcode::ServFail, &[], MAX_TCP))
