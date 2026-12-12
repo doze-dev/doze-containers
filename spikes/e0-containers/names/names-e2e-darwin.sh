@@ -107,6 +107,9 @@ for _ in $(seq 1 90); do [[ -z "$(helper)" ]] && break; sleep 1; done
 if [[ -n "$(helper)" ]]; then
   fail "4 the VM never stopped"
 else
+  # This Mac answers from its cache for the name's 10 s TTL, and a lookup from the cache reaches no one, so nothing
+  # could wake; the VM can stop sooner than that after check 3. Wait it out, as an idle VM's first lookup would.
+  sleep 11
   dscacheutil -flushcache 2>/dev/null
   resolves $WEB.containers.doze >/dev/null
   sleep 1
