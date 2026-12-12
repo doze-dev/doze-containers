@@ -154,7 +154,8 @@ Built in #33 (the relay, the builder, the import) and #34 (FROM a local image, `
 Not done, not checked:
 - **DNS at a wake:** the first lookup after a wake now answers at once (#39, below).
 - **Bridges a wiped engine left on a Linux host:** removed when an agent starts (#38).
-- **RUN steps on a Linux host get public DNS servers**, and their network is BuildKit's host network.
+- **RUN steps on a Linux host get public DNS servers**, and their network is BuildKit's host network. In the VM they
+  get the router since 12 Dec.
 - **A `--platform` build FROM an image built here** gets the image built here, whatever its platform (as the
   classic builder). FROM a pulled image it gets the platform asked for.
 - **The weight:** see decision 0016. Both lines hold, and 108 KB is left on macOS.
@@ -176,6 +177,18 @@ Not matched:
   reason for both.
 - **The Mac's search domains are not applied:** a container's `resolv.conf` decides its search list.
 - **The helper's line moved:** 216,200 → 246,200 B (`WEIGHT.md`).
+
+**12 Dec: Go programs could not resolve through it.** `docker build` FROM `public.ecr.aws/...` failed on the owner's
+Mac (engine 0.1.4) at `load metadata` with "lookup public.ecr.aws on 127.0.0.11:53: ... i/o timeout"; `docker pull`
+of the same image worked. The Mac's `dns_query` gives the header's flags as the question's (`01 00`), so the answer
+was not marked as a response; Go's resolver (BuildKit, `crane`) drops such a reply and times out, musl and busybox
+read it. The agent now marks it (decision 0017, correction).
+
+| Checked | How |
+|---|---|
+| Reproduced | A throwaway engine from the 0.1.4 release under a scratch home on this Mac: the build failed as on the owner's; `crane digest` of the same image from a user network failed the same way; `dig` against 127.0.0.11 warned "query response not set", flags `rd` only. A Swift probe of `dns_query` printed flags `01 00` for three names |
+| Fixed | The same engine with this agent: the build passes (FROM resolved, a RUN step resolved `registry.npmjs.org`); `crane digest` answers in 1.5 s; `dig` shows `qr rd ra`. `spikes/e0-containers/buildkit/real-check.sh` 22 of 22, with its new check 8b (FROM `public.ecr.aws`, a RUN step's lookup) |
+| The agent's half | `the_macs_answer_reaches_the_client_marked_as_a_response_under_its_id` (`hostdns.rs`): fails without the change, passes with it |
 
 ## The first container after a wake reaches the internet (8 Dec)
 
@@ -224,7 +237,19 @@ carries a container's TCP to 198.19.0.0/17 to the helper, which connects from th
 | The guest's half on a real kernel | `a_connection_to_the_doze_zone_is_moved_with_its_address_and_one_outside_it_is_not`, root, in the Lima VM |
 | The helper's parser | `fuzz_host_loopback`: 100,000,000 runs, every 3-byte request, the zone's edges, no failure |
 
-Not matched: UDP to a name (the network daemon carries TCP only); `--network host` and BuildKit's `RUN` steps.
+Not matched: UDP to a name (the network daemon carries TCP only). `--network host` and BuildKit's `RUN` steps: since
+12 Dec (below, under the Mac's loopback).
+
+**12 Dec: names on, the Mac not set up (`Shared`).** Every `.doze` name resolves to 127.0.0.1 on the Mac, which in a
+container is the container. The agent now answers a `.doze` name the Mac gives as loopback with the router, so the
+connection takes 0022's road to the Mac's loopback (decision 0025).
+
+| Checked | How |
+|---|---|
+| The rewrite | `zonedns.rs` tests: loopback becomes the router, nothing else changes; any case, through a CNAME; public names, other addresses and AAAA left alone; every truncation and a pointer loop change nothing. `fuzz_zonedns`: 2,611,091 runs in 180 s, no failure |
+| Through the reader | `a_doze_name_on_the_macs_loopback_reaches_the_container_as_the_router` (`hostdns.rs`), with and without the road |
+| `Own` is unchanged | A throwaway engine with this agent on this Mac (names set up): `shop.doze` and `db.shop.doze` resolve to their 198.19 addresses from a user network and the default bridge, and the front door answers by name |
+| `Shared` on a real Mac | Not run here: a throwaway home cannot make the Mac's resolver answer a `.doze` name with 127.0.0.1 without writing `/etc/resolver`. The owner's run is R-2.3 of doze's reachability note |
 
 ## The Mac's loopback from a container (8 Dec)
 
@@ -252,8 +277,18 @@ Docker Desktop and OrbStack.** Nothing listens on the Mac for this.
 
 Not matched:
 - **UDP** goes through the NAT to the bridge address, as before.
-- **`--network host` containers** reach only the bridge address.
-- **BuildKit's `RUN` steps** reach only the bridge address.
+- **`--network host` containers and BuildKit's `RUN` steps**: until 12 Dec they reached only the bridge address.
+
+**12 Dec: `RUN` steps and `--network host` reach the Mac too** (decision 0022's addendum). Both had public DNS
+servers and no name for the Mac.
+
+| What | How it was checked |
+|---|---|
+| A `RUN` step and a `--network host` container on a private engine (0.1.4 plus this change, `--no-names`, a `.doze`-zone address from the Mac's resolver) | `getent hosts shop.doze` answered 198.19.81.192, `nc -z shop.doze 80` connected, `wget host.docker.internal:18091` reached a bun server on the Mac's 127.0.0.1, `registry.npmjs.org` resolved. Before: `nameserver 8.8.8.8`, "bad address" for both names |
+| The stock CLI against it | `buildkit/real-check.sh` 24 of 24 on this Mac, with the new check 8c (a `RUN` step and a `--network host` container reach a server on the Mac's loopback by `host.docker.internal`) |
+| The pieces | the rules (`dns/sockets.rs`: the router's port 53 to the server, the mark rule first in the VM's table), the Mac's names (`dns/vm.rs`), the host-network files (`engine/hostnet.rs`), the builder's `[dns]`; root test `in_the_vms_namespace_the_agents_marked_connection_to_the_mac_is_not_moved` |
+
+Not matched: UDP; a Linux host (unchanged: its `RUN` steps keep public DNS servers, its host network is the host's).
 - **Every connection to the Mac now passes through the agent's copy:** about 0.1 ms more to the first byte, bulk 3
   to 8 GB/s where a direct NAT connection measured 5 to 11 GB/s, and at most 1,024 at once.
 - **The bridge first:** when one server listens on loopback and another on the bridge address (or every address) at

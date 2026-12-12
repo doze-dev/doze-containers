@@ -74,7 +74,9 @@ Two things stand in the way of a plain byte relay:
   image pushed on later goes compressed.
 - **RUN steps run on BuildKit's host network**, the builder's own namespace. They can reach the builder's registry
   port, which accepts writes only to builds' repositories and records nothing by itself. On a Linux host they get
-  public DNS servers (BuildKit drops the engine's localhost resolver).
+  public DNS servers (BuildKit drops the engine's localhost resolver). In the VM, since 12 Dec, they get the router
+  (decision 0022's addendum), so the Mac's resolver, its names and `.doze` names reach them; before, they had
+  public DNS servers there too.
 - **Not matched:**
   - A `--platform` build FROM an image built here gets that image, whatever its platform (as the classic builder).
   - A build without `--pull` running at the same moment as a `--pull` one also resolves at the registry.

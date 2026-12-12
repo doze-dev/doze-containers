@@ -75,6 +75,9 @@ impl LinuxRuntime {
                 }
             },
         };
+        if space == Namespace::Host {
+            self.net.host_network();
+        }
         let etc = etc_in(&self.layout, &space, etc);
         let net = plan.net.clone().filter(|_| space == Namespace::Private);
         let target = Target::Root {

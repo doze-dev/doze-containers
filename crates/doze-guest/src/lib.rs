@@ -37,6 +37,7 @@
 //! - [`translate`]: images for another architecture: the `binfmt_misc` line that makes Rosetta the interpreter
 //!   of x86-64 programs.
 //! - [`zone`]: the doze zone's addresses on a Mac (198.19.0.0/17), which the agent carries through the helper.
+//! - [`zonedns`]: a `.doze` name the Mac resolves to its loopback, answered in a container with the router.
 //! - [`client`]: the engine's side of the channel, small and blocking, as the tests and the VM harness use it.
 //!
 //! **Linux only**: `sys` (every `unsafe` block of the crate, each a thin wrapper with its invariant written
@@ -85,6 +86,7 @@ pub mod translate;
 pub mod trims;
 pub mod webprobe;
 pub mod zone;
+pub mod zonedns;
 
 #[cfg(target_os = "linux")]
 mod linux;

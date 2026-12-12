@@ -228,7 +228,7 @@ holding the agent, and these devices:
 | `doze-layers` | the converted-layers directory, a read-only virtio-fs share, mounted at `/layers` |
 | `doze-binds` | a second virtio-fs share holding the host directories containers bind; starts empty and its set is replaced at run time (`binds` admin op, then `share-add` to the agent). The helper keeps the framework's object for each directory that stays: a new object for the same path cuts every bind made from it. A daemon that takes a VM over asks the agent for its shares (`share-list`) before it changes the set |
 | Rosetta | a share at `/run/rosetta` with its binfmt_misc entry, for `linux/amd64` images |
-| network | Virtualization.framework's NAT; the agent runs DHCP. The VM keeps one Ethernet address (`DATA/vm/mac`), so the Mac gives it the same IP address each boot. The last lease is kept (`state/uplink.json`), used by the engine at once on later boots, and put on the VM's interface from its first moment (`doze-vmm --uplink`, the kernel's `doze.uplink=`, the agent's `uplink/hint.rs`): a container started before the Mac's DHCP answer has a way out (decision 0020) |
+| network | Virtualization.framework's NAT; the agent runs DHCP. The VM keeps one Ethernet address (`DATA/vm/mac`), so the Mac gives it the same IP address each boot. The last lease is kept (`state/uplink.json`), used by the engine at once on later boots, and put on the VM's interface from its first moment (`doze-vmm --uplink`, the kernel's `doze.uplink=`, the agent's `uplink/hint.rs`): a container started before the Mac's DHCP answer has a way out (decision 0018) |
 | vsock, balloon, entropy, console | |
 
 The VM gets every core (its kernel brings up 4 and the agent the rest while containers wait for a CPU) and a memory
@@ -425,7 +425,8 @@ each boot. So in the VM, a question for the VM's resolvers goes to the helper in
 - The agent's DNS server (127.0.0.11; on the default bridge too, which catches what the container sends to port 53 of
   the resolvers its `resolv.conf` names) sends it over vsock port 10243.
 - The helper asks the Mac's resolver (libresolv's `dns_query`: split DNS, a VPN's domains, `/etc/resolver`) and
-  sends back the whole answer.
+  sends back the whole answer. The agent marks it as a response, which `dns_query` does not (Go drops a reply that
+  is not marked: decision 0017, correction of 12 Dec).
 - The engine leaves a DNS view's `upstream` empty in the VM for "the VM's resolvers"; `--dns` servers are asked
   over the network as named.
 - A question the Mac has not answered in 4 s gets SERVFAIL.
@@ -440,8 +441,8 @@ VM's NAT first, as it always did, to a server on the Mac's bridge address or on 
 refused, it reaches a server on the Mac's 127.0.0.1 or `::1` instead, as under Docker Desktop and OrbStack.
 
 - **In the container's namespace:** the container's DNS server has a third socket, a TCP listener on 127.0.0.11, and a
-  rule after the DNS rules in the same `dns` chain moves TCP to the router there (port 53 excepted: that stays the
-  VM's resolver's). The DNS server's TCP thread accepts both, so this adds no thread while nothing comes.
+  rule after the DNS rules in the same `dns` chain moves TCP to the router there (the router's port 53, UDP and TCP,
+  goes to the DNS server itself, as 127.0.0.11:53 does). The DNS server's TCP thread accepts both, so this adds no thread while nothing comes.
 - **In the agent** (`linux/net/hostloop.rs`): each connection gets a thread, at most 1,024 at once. The kernel says
   where it was going (`SO_ORIGINAL_DST`; anything but the router is closed).
   - The agent connects to the router's port through the NAT and copies. This is the fast road: 3 to 8 GB/s for one
@@ -461,8 +462,7 @@ refused, it reaches a server on the Mac's 127.0.0.1 or `::1` instead, as under D
   the LAN reaches nothing new.
 - **Not covered:**
   - UDP: it goes through the NAT to the Mac's bridge address, as before. DNS is decision 0017's.
-  - Containers on `--network host`: they are in the VM's own namespace and have no DNS server there.
-  - BuildKit's `RUN` steps.
+  - `--network host` containers and BuildKit's `RUN` steps are covered since 12 Dec (below).
   - A Linux host: there `host.docker.internal` is the default bridge's gateway, as under Docker Engine with
     `--add-host host.docker.internal:host-gateway`, and a server on the host's 127.0.0.1 is not reached, as under
     Docker on Linux.
@@ -482,7 +482,38 @@ connections made on the Mac. A container's TCP connection to the block is moved 
 (a third rule in the `dns` chain), and the agent sends it to the helper at once with its address (request version
 2: the address, then the port). The helper connects to it from the Mac, and to nothing outside the block. The block
 is `doze_guest::zone` and `hostZoneNet` in the helper, tested equal to doze's (`doze_names::pool::VIRTUAL`). Not
-covered: UDP, `--network host`, BuildKit's `RUN` steps.
+covered: UDP.
+
+With names on but the Mac not set up (`Shared`), a `.doze` name resolves to 127.0.0.1 on the Mac. The agent answers it
+with the router instead, so the connection takes the loopback road above (decision 0025;
+`doze_guest::zonedns`, applied in `linux/net/hostdns.rs` to each answer from the Mac, only for a container that has
+the host listener).
+
+### `RUN` steps and `--network host` reach the Mac too (12 Dec)
+
+Both had public DNS servers (BuildKit's fallback; the run plan's default), no name for the Mac, and none of the rules
+above, so a `.doze` name did not resolve and only the Mac's bridge address answered. In the VM now:
+
+- **The Mac's names are answered by every container's DNS server**: `host.docker.internal`,
+  `gateway.docker.internal` and `host.containers.internal` are the router (A; no records for other types), when the
+  server has the road to the Mac (`linux/net/dns/vm.rs`). A container's hosts file says the same; a `RUN` step's
+  hosts file is BuildKit's, so it asks.
+- **`RUN` steps** run in the builder's namespace, which has the host rules already. The builder's `buildkitd.toml`
+  names the router as its resolver (`[dns]`, `build/kit/builder.rs`), and the router's port 53 is moved to the
+  builder's DNS server like 127.0.0.11's: BuildKit drops a loopback resolver from a step's `resolv.conf`, not this
+  one.
+- **`--network host` containers** get the router as resolver and the Mac's names in their files
+  (`engine/hostnet.rs`; a `--dns` or `--add-host` of their own wins). The first one to start has the agent start a
+  DNS server in the VM's own namespace, with the same rules as a container's in a table of its own (`doze-host`):
+  127.0.0.11:53 and the router's port 53 to the server, TCP to the router and to the zone to the host listener. The
+  agent's own sockets in that namespace (the NAT road's connects, the server's forwards and TCP questions) carry the
+  mark `0x646f7a65` (`SO_MARK`, `linux/net/marked.rs`), and the table's first rule lets marked packets pass, so the
+  agent does not catch its own. It stays until the agent ends: nothing runs before the first such container.
+- **Not covered:** UDP (as above); a Linux host (its host network is the host's, and its `RUN` steps keep public
+  DNS, as under Docker Engine).
+- **Checked by:** unit tests of the rules, the files and the answers; the root test
+  `in_the_vms_namespace_the_agents_marked_connection_to_the_mac_is_not_moved`; `buildkit/real-check.sh` check 8c
+  on a Mac.
 
 ### Published ports on macOS
 

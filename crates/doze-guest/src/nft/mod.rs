@@ -246,6 +246,8 @@ pub enum Match {
     Established,
     /// `ct status dnat`: the connection's destination was rewritten by a published port.
     Dnatted,
+    /// `meta mark N`: the socket that sent it carries this mark (`SO_MARK`).
+    Mark(u32),
 }
 
 /// What a rule does with a packet it matches. Every action ends the chain for that packet.

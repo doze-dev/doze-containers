@@ -16,7 +16,7 @@ use crate::util::{now_nanos, rfc3339_nanos};
 
 const SERVER_VERSION: &str = concat!("29.0.0-doze.", env!("CARGO_PKG_VERSION"));
 /// What is true of this engine and a Docker client should be told once, in `info`.
-const NETWORK_NOTE: &str = "Doze Containers: published ports are TCP over IPv4 on the Mac; UDP and IPv6 bindings are recorded and reachable at the VM's address only.";
+const NETWORK_NOTE: &str = "Doze Containers: published ports (TCP and UDP, IPv4 and IPv6) are bound on the Mac; a port under 1024 on every address only. UDP from a container reaches the Mac's bridge address, not its loopback or a .doze name.";
 
 pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
     match route {

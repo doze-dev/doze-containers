@@ -46,8 +46,8 @@ containers read a `.doze` name as "the VM resolves it as this machine does", whi
   door 48 ms (a new TLS handshake each request). Load 3 to 4.
 - **What it opens:** a container can reach what a program on the Mac can reach at a `.doze` address, which is what
   the names are for. Nothing new listens on the Mac.
-- **Not covered:** UDP to the block (netd carries TCP only); `--network host` containers and BuildKit's `RUN` steps
-  (no `dns` chain there, as in 0022); a Linux host (names are off there).
+- **Not covered:** UDP to the block (netd carries TCP only); a Linux host (names are off there). `--network host`
+  containers and BuildKit's `RUN` steps are covered since 12 Dec (decision 0022's addendum).
 - **An older helper** refuses a version 2 request (it reads 3 bytes and finds no version 1): the container's
   connection is closed at once, not hung.
 - **Weight:** `doze-vmm` 235,952 B here (line 292,700 B), `initramfs.cpio` 1,555,968 B (line 1,568,180 B); no line

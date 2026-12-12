@@ -19,3 +19,9 @@ name = "fuzz_webprobe"
 path = "fuzz_targets/fuzz_webprobe.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "fuzz_zonedns"
+path = "fuzz_targets/fuzz_zonedns.rs"
+test = false
+doc = false

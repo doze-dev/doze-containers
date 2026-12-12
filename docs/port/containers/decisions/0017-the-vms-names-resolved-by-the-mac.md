@@ -74,6 +74,21 @@ The proxy simply answers nothing for its first 2.3 s or so after each VM boot.
 - **An older helper paired with a newer agent** refuses the vsock connection, and the agent falls back to the VM's
   resolvers (the NAT) for the agent's life.
 
+## Correction, 12 Dec 2026: the answer was not marked as one
+
+"The whole answer as the wire has it" held for everything but the header's flags. `dns_query` gives them as the
+question's: `01 00`, recursion desired and nothing else (measured on macOS 27 for every name tried). musl and busybox
+read such a message; `dig` warns "query response not set"; **Go's resolver drops it** and waits for another until its
+5 s timeout, twice. So every Go program in a container failed to resolve through the agent: BuildKit's `load
+metadata` for a registry the builder's mirror does not stand in for (`FROM public.ecr.aws/...`: "lookup
+public.ecr.aws on 127.0.0.11:53: read udp ... i/o timeout", on the owner's Mac with engine 0.1.4), `crane`, and so
+on. The checks above all used musl or busybox clients.
+
+Since then the agent marks each answer from the helper as a response with recursion available, where it already puts
+the client's id (`hostdns.rs`, `as_answer`; test
+`the_macs_answer_reaches_the_client_marked_as_a_response_under_its_id`). The agent, not the helper: it is the one
+place every answer passes on its way to a container (over UDP and TCP), and it ships in the same set as the helper.
+
 ## Evidence
 
 - The measurements above, on this Mac with a throwaway engine:

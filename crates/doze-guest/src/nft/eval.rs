@@ -87,6 +87,8 @@ impl<'a> Flow<'a> {
             // The first packet of a flow is new.
             Match::Established => false,
             Match::Dnatted => self.dnatted,
+            // The firewall's packets are containers' and the outside's; none is the agent's own, which is marked.
+            Match::Mark(_) => false,
         }
     }
 

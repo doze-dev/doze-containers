@@ -13,6 +13,13 @@
 //!   printable ASCII, at most 253 bytes;
 //! - an answer: tag (2), then a whole DNS message (any id: ours is put in its place).
 //!
+//! **The answer is marked as one here.** The Mac's `dns_query` gives the message with the header flags of the
+//! question (`01 00`: recursion desired, and neither "response" nor "recursion available"), measured on macOS 27
+//! for every name. musl and busybox read it anyway; Go's resolver (BuildKit, crane, every Go program in a container)
+//! drops a message that is not marked as a response and waits for another until its 5 s timeout, twice, so
+//! `docker build` FROM a registry no local image names failed with "lookup ... on 127.0.0.11:53: i/o timeout".
+//! The helper's own answers (no records, SERVFAIL) were always marked.
+//!
 //! The helper answers every question it reads, SERVFAIL if its resolver has not answered within its deadline.
 //! A connection that ends ends the questions waiting on it: each is answered SERVFAIL by its own deadline here.
 //! When there is no helper to connect to (an agent outside a VM, an older helper) nothing is sent this way, and
@@ -21,7 +28,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::os::fd::AsFd;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -32,10 +39,12 @@ pub(crate) const PORT: u32 = 10_243;
 /// The longest name sent.
 const MOST_NAME: usize = 253;
 
-/// Where an answer goes: a forward's own socket, and the id the forward sent under.
+/// Where an answer goes: a forward's own socket, and the id the forward sent under; with the router, a `.doze`
+/// name answered with the Mac's loopback is answered with the router (`zonedns`).
 struct Waiting {
     reply_to: SocketAddr,
     id: u16,
+    router: Option<Ipv4Addr>,
 }
 
 #[derive(Default)]
@@ -89,6 +98,23 @@ pub(crate) fn question(tag: u16, query: &Query) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The helper's message as the answer a client takes: under `id`, marked as a response, with recursion available
+/// (the Mac's resolver recurses). The Mac's `dns_query` leaves both flags clear (the module's notes).
+/// With `router`, a `.doze` name the Mac answered with its loopback is answered with the router, which the
+/// container's connection is carried from to the Mac's loopback (decisions 0022 and 0025).
+fn as_answer(message: &[u8], id: u16, router: Option<Ipv4Addr>) -> Vec<u8> {
+    let mut message = message.to_vec();
+    if let Some(router) = router {
+        crate::zonedns::loopback_to_router(&mut message, router);
+    }
+    if let Some([id_hi, id_lo, flags, more, ..]) = message.get_mut(..4) {
+        [*id_hi, *id_lo] = id.to_be_bytes();
+        *flags |= 0x80;
+        *more |= 0x80;
+    }
+    message
+}
+
 fn connect() -> Option<File> {
     let socket = rustix::net::socket(
         rustix::net::AddressFamily::VSOCK,
@@ -128,7 +154,7 @@ impl HostDns {
                 let _ = std::thread::Builder::new()
                     .name("dns-host".into())
                     .stack_size(128 * 1024)
-                    .spawn(move || self.read(&conn));
+                    .spawn(move || self.read(&*conn));
                 true
             }
             None => {
@@ -138,8 +164,15 @@ impl HostDns {
         }
     }
 
-    /// Sends `query` to the helper; its answer comes to `reply_to` under `id`. `false` when it was not sent.
-    pub(crate) fn ask(&'static self, query: &Query, id: u16, reply_to: SocketAddr) -> bool {
+    /// Sends `query` to the helper; its answer comes to `reply_to` under `id` (`router`: see [`as_answer`]).
+    /// `false` when it was not sent.
+    pub(crate) fn ask(
+        &'static self,
+        query: &Query,
+        id: u16,
+        reply_to: SocketAddr,
+        router: Option<Ipv4Addr>,
+    ) -> bool {
         if !self.available() {
             return false;
         }
@@ -152,7 +185,14 @@ impl HostDns {
         let (Some(frame), Some(conn)) = (question(tag, query), inner.conn.clone()) else {
             return false;
         };
-        inner.waiting.insert(tag, Waiting { reply_to, id });
+        inner.waiting.insert(
+            tag,
+            Waiting {
+                reply_to,
+                id,
+                router,
+            },
+        );
         if (&*conn).write_all(&frame).is_err() {
             inner.waiting.remove(&tag);
             inner.conn = None;
@@ -166,10 +206,11 @@ impl HostDns {
         &'static self,
         query: &Query,
         wait: std::time::Duration,
+        router: Option<Ipv4Addr>,
     ) -> Option<Vec<u8>> {
         let socket = UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).ok()?;
         socket.set_read_timeout(Some(wait)).ok()?;
-        if !self.ask(query, query.id, socket.local_addr().ok()?) {
+        if !self.ask(query, query.id, socket.local_addr().ok()?, router) {
             return None;
         }
         let mut buffer = vec![0u8; 65_536];
@@ -179,8 +220,7 @@ impl HostDns {
     }
 
     /// The helper's answers, each to its forward, until the connection ends.
-    fn read(&self, conn: &File) {
-        let mut reader = conn;
+    fn read(&self, mut reader: impl Read) {
         loop {
             let mut length = [0u8; 2];
             if reader.read_exact(&mut length).is_err() {
@@ -197,10 +237,7 @@ impl HostDns {
             let (Some(waiting), true) = (waiting, message.len() >= 12) else {
                 continue;
             };
-            let mut message = message.to_vec();
-            if let Some(id) = message.get_mut(..2) {
-                id.copy_from_slice(&waiting.id.to_be_bytes());
-            }
+            let message = as_answer(message, waiting.id, waiting.router);
             if let Some(sender) = self.sender.get() {
                 let _ = sender.send_to(&message, waiting.reply_to);
             }
@@ -234,6 +271,86 @@ mod tests {
         let mut want = vec![0, 26, 1, 2, 0, 28, 0, 1];
         want.extend_from_slice(b"registry-1.docker.io");
         assert_eq!(framed, Some(want));
+    }
+
+    /// What Go's resolver checks of a reply before it reads one (`checkResponse` in `net/dnsclient_unix.go`): the
+    /// response flag and the id it sent. Anything else it drops and waits for another, until its timeout.
+    fn go_takes(reply: &[u8], id: u16) -> bool {
+        reply.len() >= 12 && reply[2] & 0x80 != 0 && reply[..2] == id.to_be_bytes()
+    }
+
+    /// `message` as the helper sends it, through the reader, to a client waiting under id 0x1234: what it gets.
+    fn relay(message: &[u8], router: Option<Ipv4Addr>) -> Vec<u8> {
+        let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let host = HostDns {
+            inner: Mutex::default(),
+            sender: OnceLock::new(),
+        };
+        let _ = host
+            .sender
+            .set(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+        host.lock().waiting.insert(
+            7,
+            Waiting {
+                reply_to: client.local_addr().unwrap(),
+                id: 0x1234,
+                router,
+            },
+        );
+        let mut frame = u16::try_from(2 + message.len())
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        frame.extend([0, 7]);
+        frame.extend(message);
+        host.read(&frame[..]);
+        let mut reply = [0u8; 512];
+        let read = client.recv(&mut reply).unwrap();
+        reply[..read].to_vec()
+    }
+
+    /// An answer as the Mac's `dns_query` gives it (the question's flags, 01 00, kept): `name A`, one address.
+    fn macs_answer(name: &[&[u8]], address: [u8; 4]) -> Vec<u8> {
+        let mut message = vec![0xab, 0xcd, 0x01, 0x00, 0, 1, 0, 1, 0, 0, 0, 0];
+        for label in name {
+            message.push(label.len() as u8);
+            message.extend(*label);
+        }
+        message.extend([0, 0, 1, 0, 1, 0xc0, 12, 0, 1, 0, 1, 0, 0, 1, 0x2c, 0, 4]);
+        message.extend(address);
+        message
+    }
+
+    #[test]
+    fn the_macs_answer_reaches_the_client_marked_as_a_response_under_its_id() {
+        // `public.ecr.aws A`, as measured on macOS 27.
+        let message = macs_answer(&[b"public", b"ecr", b"aws"], [75, 2, 101, 78]);
+        let reply = relay(&message, Some(Ipv4Addr::new(192, 168, 64, 1)));
+        assert!(go_takes(&reply, 0x1234), "{reply:02x?}");
+        assert_eq!(
+            reply[2..4],
+            [0x81, 0x80],
+            "response, recursion desired and available"
+        );
+        assert_eq!(
+            reply[4..],
+            message[4..],
+            "the rest is the Mac's, as it gave it"
+        );
+    }
+
+    #[test]
+    fn a_doze_name_on_the_macs_loopback_reaches_the_container_as_the_router() {
+        // Names on, the Mac not set up for addresses of their own: `db.shop.doze` is 127.0.0.1 on the Mac.
+        let message = macs_answer(&[b"db", b"shop", b"doze"], [127, 0, 0, 1]);
+        let reply = relay(&message, Some(Ipv4Addr::new(192, 168, 64, 1)));
+        assert_eq!(reply[reply.len() - 4..], [192, 168, 64, 1]);
+        // Where the road to the Mac is not in place (no router), the answer is the Mac's.
+        let reply = relay(&message, None);
+        assert_eq!(reply[reply.len() - 4..], [127, 0, 0, 1]);
     }
 
     #[test]
