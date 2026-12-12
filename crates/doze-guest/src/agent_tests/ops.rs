@@ -7,6 +7,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::runtime::ExitStatus;
 
+mod browse;
 mod fake;
 
 pub(super) use fake::fake;

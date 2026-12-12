@@ -18,6 +18,7 @@
 mod anonymous;
 mod archive;
 mod boundary;
+mod browse;
 mod copyup;
 mod disk;
 mod engineops;

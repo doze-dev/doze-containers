@@ -1,4 +1,5 @@
-//! A container's files, in and out: `archive-stat`, `archive-get`, `archive-put`, `export` and `changes`.
+//! A container's files, in and out: `archive-stat`, `archive-get`, `archive-put`, `export` and `changes`; and
+//! `list-dir` and `read-file` for a person browsing them (`browse`).
 //!
 //! A request is answered at once (the path is found, or it is not, in Docker's words) and what it found is
 //! held under the request's ticket. The engine then opens a stream connection with the ticket, as it does
@@ -7,6 +8,7 @@
 //! for is dropped after 30 seconds. `release` ends a container's transfers first, so nothing holds its root
 //! open when it is unmounted.
 
+mod browse;
 mod changes;
 mod get;
 mod put;

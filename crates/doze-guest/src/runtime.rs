@@ -408,6 +408,20 @@ pub enum OpsCall<'a> {
         /// The stream's ticket.
         stdio: &'a StreamTicket,
     },
+    /// A directory's entries, for a person browsing them. Answers `files`.
+    List {
+        /// The container's first process, if it runs.
+        pid: Option<u32>,
+        /// What was asked.
+        ask: &'a doze_containers_proto::files::ListDir,
+    },
+    /// Part of a regular file. Answers `chunk`.
+    Read {
+        /// The container's first process, if it runs.
+        pid: Option<u32>,
+        /// What was asked.
+        ask: &'a doze_containers_proto::files::ReadFile,
+    },
     /// How the writable layer differs from the image. Answers `changes`, or `done` when the list goes on a
     /// stream.
     Changes {

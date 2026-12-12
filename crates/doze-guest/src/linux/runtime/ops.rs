@@ -118,6 +118,8 @@ impl LinuxRuntime {
                 self.free(&stdio.0)?;
                 self.archive.export(self.target(container, None), &stdio.0)
             }
+            OpsCall::List { pid, ask } => self.archive.list(self.target(&ask.container, pid), ask),
+            OpsCall::Read { pid, ask } => self.archive.read(self.target(&ask.container, pid), ask),
             OpsCall::Changes { container, stdio } => {
                 let ticket = stdio.map(|ticket| ticket.0.as_str());
                 if let Some(ticket) = ticket {

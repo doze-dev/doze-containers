@@ -23,7 +23,7 @@ fn ticket(kind: &str) -> StreamTicket {
 
 /// The agent names a container by its id; Docker names it as the client did (`Could not find the file /x in
 /// container web`).
-fn as_given(name: &str, id: &str) -> impl Fn(Fault) -> Fault + use<> {
+pub(super) fn as_given(name: &str, id: &str) -> impl Fn(Fault) -> Fault + use<> {
     let (ours, theirs) = (format!("in container {id}"), format!("in container {name}"));
     move |mut f| {
         f.message = f.message.replace(&ours, &theirs);
@@ -31,7 +31,7 @@ fn as_given(name: &str, id: &str) -> impl Fn(Fault) -> Fault + use<> {
     }
 }
 
-fn unexpected(op: &str, answer: &Answer) -> Fault {
+pub(super) fn unexpected(op: &str, answer: &Answer) -> Fault {
     fault(ErrorCode::Protocol, format!("`{op}` answered {answer:?}"))
 }
 
@@ -42,6 +42,15 @@ impl<F: Fs> Engine<F> {
     fn files_agent(self: &Arc<Self>, id: &str) -> Result<VmHold<F>, Fault> {
         self.because(format!("files of {}", id.get(..12).unwrap_or(id)));
         let hold = self.hold_vm()?;
+        self.root_ready(hold, id)
+    }
+
+    /// The hold, once the VM holds a root for the container `id`.
+    pub(super) fn root_ready(
+        self: &Arc<Self>,
+        hold: VmHold<F>,
+        id: &str,
+    ) -> Result<VmHold<F>, Fault> {
         let agent = hold.agent();
         // A container the VM does not hold a root for (created and never started, or not since the VM booted):
         // its root is prepared now, as Docker can copy into a created container (buildx's docker-container driver

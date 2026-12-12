@@ -9,6 +9,7 @@
 
 mod archiveput;
 mod binds;
+mod browse;
 mod build_login;
 mod builder_registry;
 mod disk;
