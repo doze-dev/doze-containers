@@ -28,7 +28,8 @@ shop_ip=$(served shop.doze)
 #      (its web port found), `db.containers.doze:5432` with no -p, an https-only container, a label's name, a
 #      refused label name (shop.doze), `dev.doze.names=off`, the index at containers.doze (exact: a typo stays
 #      unknown) and its page. 8c, 8e, 8f and 8j need a doze whose front door has the index and TLS routes
-#      (doze#277) holding the front door: the app or a stack daemon of that build.
+#      (doze#277) holding the front door: the app or a stack daemon of that build. 8k: a port the container
+#      never exposed, found listening, answers at its name.
 set -uo pipefail
 
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS only"; exit 2; }
@@ -129,6 +130,8 @@ d run -d --name tls --label dev.doze.domains=api.containers.doze,docs.containers
   -keyout /k -out /c -days 1 2>/dev/null && printf "server { listen 8443 ssl; ssl_certificate /c; ssl_certificate_key /k; \
   location / { return 200 tls-ok; } }\n" > /etc/nginx/conf.d/default.conf && nginx -g "daemon off;"' >/dev/null
 d run -d --name quiet --label dev.doze.names=off nginx:alpine >/dev/null
+# An API on a port its image never exposed: found listening, then answered at its name (0023, amended 12 Dec).
+d run -d --name hidden alpine:3.20 sh -c 'while true; do echo hidden-ok | nc -l -p 3000; done' >/dev/null
 sleep 3
 dscacheutil -flushcache 2>/dev/null
 [[ "$(resolves plain.containers.doze)" == 198.19.* ]] && pass "8a plain (no -p) has a name" || fail "8a plain has no name"
@@ -151,7 +154,11 @@ shop_ip=$(served shop.doze); tls_ip=$(served tls.containers.doze)
   && pass "8i the index resolves; a typo under it does not" || fail "8i the index or a typo"
 page=$(curl -sS --max-time 10 -H 'Accept: text/html' http://containers.doze/)
 [[ "$page" == *plain.containers.doze* ]] && pass "8j the index lists plain" || fail "8j index: ${page:0:200}"
-d rm -f plain db tls quiet >/dev/null
+# The engine's looks after a start (1, 5 and 15 s) find 3000; give them the 15 s.
+for _ in $(seq 1 20); do nc -z -w 2 hidden.containers.doze 3000 2>/dev/null && break; sleep 1; done
+body=$(nc -w 5 hidden.containers.doze 3000 </dev/null 2>&1)
+[[ "$body" == *hidden-ok* ]] && pass "8k hidden.containers.doze:3000 answers, never exposed" || fail "8k unexposed port by name: $body"
+d rm -f plain db tls quiet hidden >/dev/null
 
 d rm -f "$WEB" >/dev/null
 gone 6 $WEB.containers.doze

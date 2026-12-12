@@ -56,7 +56,7 @@ impl Bound {
     }
 
     /// Ends the serving loop: the flag is set and a connection (or datagram) of our own wakes the thread to see it.
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
         // On Linux a shutdown of the socket wakes a thread blocked in its `accept` (EINVAL) or `recv`, whatever
         // the network does with a connection to the port. The connection of our own below may never reach the

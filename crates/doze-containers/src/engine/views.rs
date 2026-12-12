@@ -25,7 +25,10 @@ struct Live {
 impl<F: Fs> Engine<F> {
     /// One `stats` of the agent, and each container's memory kept from it as last sampled. Every `stats` the
     /// engine asks goes through here, so the list can show memory without asking for one of its own.
-    pub(crate) fn sample(&self, agent: &dyn crate::agent::Agent) -> Option<Vec<ContainerStats>> {
+    pub(crate) fn sample(
+        self: &std::sync::Arc<Self>,
+        agent: &dyn crate::agent::Agent,
+    ) -> Option<Vec<ContainerStats>> {
         let Ok(Answer::Stats(all)) = agent.call(Op::Stats) else {
             return None;
         };
@@ -178,14 +181,14 @@ impl<F: Fs> Engine<F> {
 
     /// What a running container uses right now, asked of the agent; `None` when the VM sleeps or it does not run.
     #[must_use]
-    pub fn stats(&self, id: &str) -> Option<ContainerStats> {
+    pub fn stats(self: &std::sync::Arc<Self>, id: &str) -> Option<ContainerStats> {
         self.stats_all()?.into_iter().find(|s| s.container == id)
     }
 
     /// What every running container uses, asked of the agent in one request; `None` while the VM sleeps (nothing
     /// is woken, and nothing is asked). Asking is not a use: it moves no idle clock.
     #[must_use]
-    pub fn stats_all(&self) -> Option<Vec<ContainerStats>> {
+    pub fn stats_all(self: &std::sync::Arc<Self>) -> Option<Vec<ContainerStats>> {
         let agent = self.lock().agent.clone()?;
         self.sample(&*agent)
     }

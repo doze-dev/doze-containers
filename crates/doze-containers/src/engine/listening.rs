@@ -25,9 +25,10 @@ const LATER: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
 impl<F: Fs> Engine<F> {
     /// Asks the agent which ports each of `ids` listens on (each not looked at within [`LOOK_EVERY`], or every one
     /// when `now`), keeps the answers, and tells everyone listening of a container whose list changed. Nothing is
-    /// asked of an agent without the feature, or of a container that has no runtime here.
+    /// asked of an agent without the feature, or of a container that has no runtime here. A port newly found is
+    /// listened for at the container's name too ([`Engine::listen_learned`]) before anyone is told.
     pub(crate) fn look_listening(
-        &self,
+        self: &Arc<Self>,
         agent: &dyn crate::agent::Agent,
         ids: &[String],
         now: bool,
@@ -65,8 +66,11 @@ impl<F: Fs> Engine<F> {
                 continue;
             };
             let changed = runtime.listening.as_ref().is_none_or(|(p, _)| *p != ports);
-            runtime.listening = Some((ports, Instant::now()));
+            runtime.listening = Some((ports.clone(), Instant::now()));
             if changed {
+                drop(inner);
+                self.listen_learned(&id, &ports);
+                let mut inner = self.lock();
                 self.emit(&mut inner, crate::state::What::Container { id }, None);
             }
         }

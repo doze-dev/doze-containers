@@ -16,8 +16,8 @@
 //! does. Where the network does not run, the name resolves to 127.0.0.1 and only its published ports and the front
 //! door's route reach it.
 //!
-//! Not done: UDP by name (the network daemon carries TCP), a port the container neither exposes nor was found
-//! listening on, and names on Linux (the registry is one person's; the Linux engine is a system service).
+//! A port the container was found listening on is one more listener of the name (`names/learned.rs`). Not done: UDP
+//! by name (the network daemon carries TCP), and names on Linux (the registry is one person's; the Linux engine is a system service).
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
@@ -29,6 +29,7 @@ use doze_runspec::Protocol;
 use doze_runspec::net::Published;
 use own::{FRONT_DOOR_PORTS, own_ports};
 
+mod learned;
 mod own;
 mod rule;
 pub(crate) mod web;
