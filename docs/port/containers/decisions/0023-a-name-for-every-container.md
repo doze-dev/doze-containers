@@ -70,3 +70,30 @@ fixed list.
 - Tests: `where_names_are_translated_the_front_doors_route_is_the_names_own_address_and_a_registered_port` (fails on
   0.1.1), `the_front_doors_ports_are_not_listened_for_at_a_name_but_are_probed_first`. On the owner's Mac, with the
   network helper still from 6 Dec: e2e 1, 2, 3, 4b, 5a to 5c, 6, 7, 8a to 8g pass.
+
+## Amended 12 Dec 2026 (the ports a container listens on)
+
+- **A port found listening is reached at the name too.** The engine now asks the agent which ports each running
+  container listens on (`listening`) a second after its start, at 5 and 15 s, and with each `stats` it asks anyway
+  (the load check every 30 s while containers run, a meter while a window shows them), at most once every 10 s per
+  container; never by a timer of its own, and never of a sleeping container. Each port found that the name does not
+  answer on (not 80 or 443) becomes one more listener of the name, as an exposed port's is, and one more port in the
+  name's view (`names[].ports`), so `api.blog.containers.doze:3000` reaches an API on 3000 that was never exposed or
+  published. The list itself is in the container's view (`listening`), kept while it sleeps; the app and the live
+  view say each port and where it is reached. This closes the owner's Names UX gap 1 of 8 Dec ("no `-p` needed").
+- **Only added during a run.** A port the container stops listening on keeps its listener until the container stops
+  (a connection there is refused by the container, as with an exposed port nothing listens on); the next start plans
+  the name from its exposed and published ports again and the looks add what it listens on then. A sleeping
+  container keeps its listeners, so a connection to a learned port wakes it like any other.
+- **Only where the name is translated** (its own 198.19 address). Where the name is 127.0.0.1 a port there would be
+  this Mac's, not the container's, so nothing is added.
+- **Idle cost.** One more thread per learned port, parked in `accept` (the name listener's 128 KiB stack, as for an
+  exposed port); one `listening` request (a read of the container's `/proc/net/tcp*` in the guest) per container at
+  most every 10 s while something already samples, three after a start. No new timer while the engine is idle.
+- **Security** is unchanged in kind: a learned port is reachable from this Mac by its name, as an exposed one is;
+  never from the LAN (the listeners are on the doze network's gateway). A server bound to the container's loopback
+  alone is not listed and not reached.
+- **Not covered**: UDP; removing a learned port's listener before the container stops; names on Linux.
+- Tests: `a_port_found_listening_is_added_to_a_translated_names_ports_once_and_never_the_front_doors`,
+  `without_the_network_a_port_found_listening_is_not_added`, `tests::listening`. The real Mac:
+  `names-e2e-darwin.sh` check 8k (the owner's run: it needs `~/.doze`'s network daemon and front door).

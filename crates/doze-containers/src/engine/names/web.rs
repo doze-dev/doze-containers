@@ -37,7 +37,7 @@ const PROBED_MOST: usize = 16;
 
 /// What a name listener does with a connection.
 #[derive(Debug, Clone, Copy)]
-enum Role {
+pub(super) enum Role {
     /// Carried to this container port.
     Port(u16),
     /// The front door's: to the web port.
@@ -106,7 +106,7 @@ impl<F: Fs> Engine<F> {
     /// A listener for one of the name's ports, `public`; returns it with the address the name reaches it at (the
     /// name's own, on `public`, whatever it is really bound to).
     #[allow(clippy::print_stderr)] // WHY: a name's port not reached is said in the daemon's log; the name still resolves
-    fn public_listener(
+    pub(super) fn public_listener(
         self: &Arc<Self>,
         id: &str,
         plan: &Plan,

@@ -275,3 +275,30 @@ fn a_names_view_says_the_ports_it_answers_on() {
         .unwrap();
     assert_eq!(names.views_of("id1")[0].ports, vec![5432, 6379]);
 }
+
+#[test]
+fn a_port_found_listening_is_added_to_a_translated_names_ports_once_and_never_the_front_doors() {
+    let (_home, registry) = translated("learned");
+    let mut names = Names::with(Some(registry));
+    let pg = [port(ANY4, 15432, 5432, Protocol::Tcp)];
+    names.claim("api", "api", &none(), (&pg, &[8081])).unwrap();
+    // 5432 and 8081 it answers on already; 80 is the front door's; 3000 and 9229 are new.
+    let (lease, new) = names.learned("api", &[80, 3000, 5432, 8081, 9229]).unwrap();
+    assert_eq!(lease.name.host, "api.containers.doze");
+    assert_eq!(new, [3000, 9229]);
+    assert_eq!(names.views_of("api")[0].ports, [3000, 5432, 8081, 9229]);
+    assert_eq!(names.ports_of("api"), [3000, 5432, 8081, 9229]);
+    // Asked again, nothing is new; a container it does not name has nothing to learn.
+    assert!(names.learned("api", &[3000, 9229]).is_none());
+    assert!(names.learned("other", &[3000]).is_none());
+}
+
+#[test]
+fn without_the_network_a_port_found_listening_is_not_added() {
+    // The name is 127.0.0.1 there: a port at it would be this Mac's, not the container's.
+    let registry = Registry::open(&home("learned-down"), OWNER);
+    let mut names = Names::with(Some(registry));
+    names.claim("api", "api", &none(), (&[], &[])).unwrap();
+    assert!(names.learned("api", &[3000]).is_none());
+    assert!(names.views_of("api")[0].ports.is_empty());
+}
