@@ -425,7 +425,8 @@ each boot. So in the VM, a question for the VM's resolvers goes to the helper in
 - The agent's DNS server (127.0.0.11; on the default bridge too, which catches what the container sends to port 53 of
   the resolvers its `resolv.conf` names) sends it over vsock port 10243.
 - The helper asks the Mac's resolver (libresolv's `dns_query`: split DNS, a VPN's domains, `/etc/resolver`) and
-  sends back the whole answer.
+  sends back the whole answer. The agent marks it as a response, which `dns_query` does not (Go drops a reply that
+  is not marked: decision 0017, correction of 12 Dec).
 - The engine leaves a DNS view's `upstream` empty in the VM for "the VM's resolvers"; `--dns` servers are asked
   over the network as named.
 - A question the Mac has not answered in 4 s gets SERVFAIL.

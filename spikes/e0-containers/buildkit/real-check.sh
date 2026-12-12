@@ -103,6 +103,15 @@ printf 'services:\n  app:\n    build: .\n    image: dzbk-check-compose\n' > "$W/
 out=$( (cd "$W/compose" && bounded 600 docker compose build 2>&1) )
 is "docker compose build" "built by compose" "$(docker run --rm dzbk-check-compose 2>&1 || printf %s "$out" | tail -3)"
 
+# 8b. FROM a registry no local image names: BuildKit (Go's resolver, which drops a reply not marked as one) looks the
+# registry up through the builder's DNS server, with no mirror in front; then a RUN step resolves a name. In the VM
+# both failed with "lookup ... on 127.0.0.11:53: i/o timeout" until the agent marked the Mac's answers (12 Dec).
+mkdir -p "$W/remote"
+printf 'FROM public.ecr.aws/docker/library/busybox:1.36\nRUN nslookup registry.npmjs.org >/dev/null && echo resolved-in-run > /r\nCMD ["cat", "/r"]\n' > "$W/remote/Dockerfile"
+out=$(build --no-cache -t dzbk-check-remote "$W/remote")
+is "FROM public.ecr.aws (the builder resolves the registry), and a RUN step resolves a name" "resolved-in-run" "$(docker run --rm dzbk-check-remote 2>&1 || printf %s "$out" | tail -3)"
+docker rmi -f public.ecr.aws/docker/library/busybox:1.36 >/dev/null 2>&1
+
 # 9. An amd64 image built on an arm64 machine (AMD64=0 leaves it out): in the macOS VM its RUN steps run through
 # Rosetta, on a Linux host through BuildKit's QEMU; the image is kept and runs.
 arm=$(uname -m); if [ "${AMD64:-1}" = 1 ] && { [ "$arm" = arm64 ] || [ "$arm" = aarch64 ]; }; then

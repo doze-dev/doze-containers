@@ -2,6 +2,8 @@
 // questions (`dnsquestion.swift`); each is asked of the Mac's own resolver with libresolv's `dns_query`, which
 // follows the system's DNS configuration (split DNS, a VPN's domains, /etc/resolver, search domains) and gives the
 // whole answer as the wire has it, any record type, its TTLs kept. Each answer goes back with the question's tag.
+// `dns_query` leaves the header's flags as the question's (01 00: not marked as a response); the agent marks it
+// (`doze-guest`'s `hostdns.rs`), as it puts its own id in, so this helper sends what the resolver gave.
 //
 // A question the resolver has not answered within `hostDNSDeadline` is answered SERVFAIL; its late answer is
 // dropped. Questions are asked at once and answered in any order. A frame that is not a question ends the

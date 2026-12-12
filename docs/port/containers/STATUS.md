@@ -177,6 +177,18 @@ Not matched:
 - **The Mac's search domains are not applied:** a container's `resolv.conf` decides its search list.
 - **The helper's line moved:** 216,200 → 246,200 B (`WEIGHT.md`).
 
+**12 Dec: Go programs could not resolve through it.** `docker build` FROM `public.ecr.aws/...` failed on the owner's
+Mac (engine 0.1.4) at `load metadata` with "lookup public.ecr.aws on 127.0.0.11:53: ... i/o timeout"; `docker pull`
+of the same image worked. The Mac's `dns_query` gives the header's flags as the question's (`01 00`), so the answer
+was not marked as a response; Go's resolver (BuildKit, `crane`) drops such a reply and times out, musl and busybox
+read it. The agent now marks it (decision 0017, correction).
+
+| Checked | How |
+|---|---|
+| Reproduced | A throwaway engine from the 0.1.4 release under a scratch home on this Mac: the build failed as on the owner's; `crane digest` of the same image from a user network failed the same way; `dig` against 127.0.0.11 warned "query response not set", flags `rd` only. A Swift probe of `dns_query` printed flags `01 00` for three names |
+| Fixed | The same engine with this agent: the build passes (FROM resolved, a RUN step resolved `registry.npmjs.org`); `crane digest` answers in 1.5 s; `dig` shows `qr rd ra`. `spikes/e0-containers/buildkit/real-check.sh` 22 of 22, with its new check 8b (FROM `public.ecr.aws`, a RUN step's lookup) |
+| The agent's half | `the_macs_answer_reaches_the_client_marked_as_a_response_under_its_id` (`hostdns.rs`): fails without the change, passes with it |
+
 ## The first container after a wake reaches the internet (8 Dec)
 
 `apk update` in the first container after a VM boot failed for both of Alpine's repositories on 6 of 6 boots
