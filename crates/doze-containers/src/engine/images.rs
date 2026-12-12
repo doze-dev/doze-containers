@@ -374,35 +374,9 @@ impl<F: Fs> Engine<F> {
             .map(|_| ())
     }
 
-    /// An image as the control protocol shows it, with what it shares with others told apart from what is its
-    /// own.
+    /// An image as the control protocol shows it (`stock::image_view`).
     #[must_use]
     pub fn image_view(&self, image: &ImageRecord) -> ImageView {
-        let inner = self.lock();
-        let elsewhere = |chain: &str| {
-            inner
-                .store
-                .images
-                .iter()
-                .any(|i| i.digest != image.digest && i.layers.iter().any(|l| l.chain == chain))
-        };
-        let (mut unique_bytes, mut shared_bytes) = (0u64, 0u64);
-        for layer in &image.layers {
-            let bytes = layer.blob_bytes + layer.image_bytes;
-            if elsewhere(&layer.chain) {
-                shared_bytes += bytes
-            } else {
-                unique_bytes += bytes
-            }
-        }
-        ImageView {
-            digest: image.digest.clone(),
-            references: image.references.clone(),
-            platform: image.platform.clone(),
-            unique_bytes,
-            shared_bytes,
-            pulled_ms: image.pulled_ms,
-            origin: image.origin.clone(),
-        }
+        super::stock::image_view(&self.lock(), image)
     }
 }

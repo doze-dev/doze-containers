@@ -52,6 +52,9 @@ pub use rouse::{CONTAINER, ENGINE, Roused, Trigger, phase_of, roused};
 mod saveload;
 mod sleep;
 mod start;
+mod stock;
+
+pub(crate) use inner::resolve;
 mod tickets;
 mod timers;
 mod udp;
@@ -308,6 +311,9 @@ impl<F: Fs> Engine<F> {
         inner
             .subscribers
             .retain(|tx| tx.send(Arc::clone(&event)).is_ok());
+        if stock::touches(event.docker.as_ref()) {
+            self.retell(inner);
+        }
     }
 
     /// A container's event, with Docker's name for it and the attributes Docker gives it.
@@ -416,31 +422,6 @@ impl<F: Fs> Engine<F> {
     /// The hub of a container: where its output is shared out and its input comes in.
     pub(crate) fn hub(&self, id: &str) -> Arc<Hub> {
         Arc::clone(self.lock().hubs.entry(id.to_owned()).or_default())
-    }
-}
-
-pub(crate) fn resolve<F: Fs>(inner: &Inner<F>, name: &str) -> Result<String, Fault> {
-    let containers = &inner.store.containers;
-    if containers.contains_key(name) {
-        return Ok(name.to_owned());
-    }
-    let bare = name.strip_prefix('/').unwrap_or(name);
-    if let Some(found) = containers.values().find(|c| c.name == bare) {
-        return Ok(found.id.clone());
-    }
-    let mut matches = containers
-        .keys()
-        .filter(|id| !name.is_empty() && id.starts_with(name));
-    match (matches.next(), matches.next()) {
-        (Some(id), None) => Ok(id.clone()),
-        (Some(_), Some(_)) => Err(fault(
-            ErrorCode::Invalid,
-            format!("multiple IDs found with provided prefix: {name}"),
-        )),
-        _ => Err(fault(
-            ErrorCode::NotFound,
-            format!("No such container: {name}"),
-        )),
     }
 }
 

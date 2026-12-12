@@ -13,8 +13,10 @@ use doze_runspec::{
 
 use crate::engine::CreateSpec;
 
+use doze_containers_proto::labels::COMPOSE_PROJECT;
+
 /// The label that gives a container a sleep rule from a Docker client: seconds of idleness, or `never`.
-pub(crate) const SLEEP_LABEL: &str = "dev.doze.sleep";
+pub(crate) const SLEEP_LABEL: &str = doze_containers_proto::labels::SLEEP;
 
 fn bad(e: impl std::fmt::Display) -> ApiError {
     ApiError::BadRequest(e.to_string())
@@ -195,7 +197,7 @@ pub(crate) fn spec(
     request.ports = ports(host)?;
     request.restart = restart(host)?;
     request.links.clone_from(&host.links);
-    let stack = config.labels.get("com.docker.compose.project").cloned();
+    let stack = config.labels.get(COMPOSE_PROJECT).cloned();
     let bind_must_exist = host
         .mounts
         .iter()

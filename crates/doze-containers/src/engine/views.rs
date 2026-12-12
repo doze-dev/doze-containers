@@ -1,6 +1,6 @@
 //! Stored state as the control protocol shows it.
 
-use doze_containers_proto::control::{ContainerPhase, ContainerView, DiskView};
+use doze_containers_proto::control::{ContainerPhase, ContainerView, Owner};
 use doze_containers_proto::guest::{Answer, ContainerStats, Op};
 use doze_fs::fs::Fs;
 
@@ -109,6 +109,7 @@ impl<F: Fs> Engine<F> {
                 .health_of(&record.id)
                 .map(|h| h.status().as_str().to_owned()),
             stack: record.stack.clone(),
+            owner: Owner::of(&record.request.labels),
             hostname,
             names,
             created_ms: record.created_ms,
@@ -204,52 +205,5 @@ impl<F: Fs> Engine<F> {
     #[must_use]
     pub fn blob_size(&self, digest: &doze_oci::Digest) -> Option<u64> {
         self.blobs().size(digest).ok().flatten()
-    }
-
-    /// `disk.usage`, from what the engine holds: nothing is walked and the VM is not asked.
-    #[must_use]
-    pub fn disk(&self) -> DiskView {
-        let logs_bytes = self.logs.bytes();
-        let inner = self.lock();
-        let mut seen = std::collections::BTreeSet::new();
-        let mut images_bytes = 0u64;
-        for layer in inner.store.images.iter().flat_map(|i| i.layers.iter()) {
-            if seen.insert(layer.chain.as_str()) {
-                images_bytes += layer.blob_bytes + layer.image_bytes;
-            }
-        }
-        let used: std::collections::BTreeSet<_> = inner
-            .store
-            .containers
-            .values()
-            .map(|c| &c.image_digest)
-            .collect();
-        // What removing every unused image would give back: the layers no used image shares, each counted once
-        // (images share layers; a classic build keeps an image per step).
-        let kept: std::collections::BTreeSet<&str> = inner
-            .store
-            .images
-            .iter()
-            .filter(|i| used.contains(&i.digest))
-            .flat_map(|i| i.layers.iter().map(|l| l.chain.as_str()))
-            .collect();
-        let mut counted = std::collections::BTreeSet::new();
-        let reclaimable_bytes = inner
-            .store
-            .images
-            .iter()
-            .filter(|i| !used.contains(&i.digest))
-            .flat_map(|i| i.layers.iter())
-            .filter(|l| !kept.contains(l.chain.as_str()) && counted.insert(l.chain.as_str()))
-            .map(|l| l.blob_bytes + l.image_bytes)
-            .sum();
-        DiskView {
-            images_bytes,
-            containers_bytes: inner.containers_bytes,
-            volumes_bytes: inner.volumes_bytes,
-            build_cache_bytes: 0,
-            logs_bytes,
-            reclaimable_bytes,
-        }
     }
 }

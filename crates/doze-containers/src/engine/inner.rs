@@ -18,6 +18,9 @@ use super::Engine;
 use super::{Hub, Ticket, binds, listen};
 use crate::agent::Agent;
 use crate::state::{Happening, Store};
+use doze_containers_proto::ErrorCode;
+
+use super::fault;
 
 /// What this machine's wakes cost, measured on it (UX section 8, point 5): kept in `calibration.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -217,6 +220,8 @@ pub(crate) struct Inner<F: Fs> {
     /// How many containers ran when the engine's state was last told (an `Engine` event); `None`: never told.
     /// A container's start or end that changes it tells the engine's state too (`status -w` counts them).
     pub told_running: Option<usize>,
+    /// What was last told of the stock ([`Engine::retell`]).
+    pub told: super::stock::Told,
     /// The stages of the start that last ended its timing ([`Engine::log_stages`]): taken by the wake that
     /// caused it.
     pub start_stages: Vec<(String, u64)>,
@@ -238,7 +243,7 @@ impl<F: Fs> Inner<F> {
     }
 
     pub(super) fn new(store: Store<F>, vm: Vm, calibration: Calibration) -> Self {
-        Self {
+        let mut made = Self {
             store,
             vm,
             agent: None,
@@ -292,6 +297,37 @@ impl<F: Fs> Inner<F> {
             exit_waker: None,
             told_running: None,
             start_stages: Vec::new(),
-        }
+            told: super::stock::Told::default(),
+        };
+        // What a client reads on connecting is the stock now; only what changes after is told.
+        made.told = super::stock::Told::of(&made);
+        made
+    }
+}
+
+/// The id of the container a client names: its id, its name (with or without Docker's slash), or a prefix of its id
+/// that fits no other.
+pub(crate) fn resolve<F: Fs>(inner: &Inner<F>, name: &str) -> Result<String, Fault> {
+    let containers = &inner.store.containers;
+    if containers.contains_key(name) {
+        return Ok(name.to_owned());
+    }
+    let bare = name.strip_prefix('/').unwrap_or(name);
+    if let Some(found) = containers.values().find(|c| c.name == bare) {
+        return Ok(found.id.clone());
+    }
+    let mut matches = containers
+        .keys()
+        .filter(|id| !name.is_empty() && id.starts_with(name));
+    match (matches.next(), matches.next()) {
+        (Some(id), None) => Ok(id.clone()),
+        (Some(_), Some(_)) => Err(fault(
+            ErrorCode::Invalid,
+            format!("multiple IDs found with provided prefix: {name}"),
+        )),
+        _ => Err(fault(
+            ErrorCode::NotFound,
+            format!("No such container: {name}"),
+        )),
     }
 }

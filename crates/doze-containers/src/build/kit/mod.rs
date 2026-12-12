@@ -51,7 +51,7 @@ pub const NAME: &str = "doze-builder";
 pub const VOLUME: &str = "doze-builder-state";
 
 /// The label on everything the engine runs for itself; its value says what for.
-pub const MANAGED_LABEL: &str = "dev.doze.managed";
+pub const MANAGED_LABEL: &str = doze_containers_proto::labels::MANAGED;
 
 /// The repository the builder pushes each build to, under a tag of the build's own.
 pub const PUSHED_REPOSITORY: &str = "doze-build";
@@ -220,7 +220,7 @@ pub(crate) fn answer<F: doze_fs::fs::Fs>(
 /// lists and prunes, and refused to Docker's removals.
 #[must_use]
 pub fn is_managed(labels: &BTreeMap<String, String>) -> bool {
-    labels.contains_key(MANAGED_LABEL)
+    doze_containers_proto::labels::is_managed(labels)
 }
 
 /// Docker's answer to a removal of something the engine runs for itself.

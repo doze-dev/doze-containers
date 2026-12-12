@@ -94,7 +94,8 @@ fn run(args: &[String]) -> Result<(), String> {
     };
     std::fs::create_dir_all(&config.run).map_err(|e| format!("{}: {e}", config.run.display()))?;
     // One daemon per run directory: the lock goes with the process.
-    let lock = std::fs::File::create(config.run.join("daemon.lock")).map_err(|e| e.to_string())?;
+    let lock = std::fs::File::create(config.run.join(doze_containers_client::dirs::DAEMON_LOCK))
+        .map_err(|e| e.to_string())?;
     // A daemon that is on its way out (idle) may still hold it for a moment: wait for that one, not for ever.
     let mut tries = 0;
     while lock.try_lock().is_err() {

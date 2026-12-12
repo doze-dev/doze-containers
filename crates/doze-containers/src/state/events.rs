@@ -78,6 +78,27 @@ pub enum What {
     },
     /// Something only Docker's event stream reports (an image was tagged, a volume was made).
     Other,
+    /// An image came or changed, as told then (`engine/stock.rs`).
+    Image(doze_containers_proto::control::ImageView),
+    /// An image went.
+    ImageRemoved {
+        /// Its manifest digest.
+        digest: doze_oci::Digest,
+    },
+    /// A volume came or changed, as told then.
+    Volume(doze_containers_proto::control::VolumeView),
+    /// A volume went.
+    VolumeRemoved {
+        /// Its name.
+        name: String,
+    },
+    /// The disk's totals or the clean-up's dry run moved, as told then.
+    Disk {
+        /// The totals.
+        disk: doze_containers_proto::control::DiskView,
+        /// The dry run.
+        reclaimable: doze_containers_proto::control::DiskReclaimView,
+    },
 }
 
 /// The same happening as Docker's `/events` reports it.

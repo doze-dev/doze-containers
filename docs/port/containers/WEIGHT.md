@@ -235,3 +235,26 @@ session (500 ms while it has one); a session's two threads live only while it ca
 
 `doze-vmm` grows too (`vmm/hostloopudp.swift`): 236,728 → 258,040 B built here unsigned (`__text` 93,592 → 98,444 B),
 under its line of 292,700 B, which does not move.
+
+### 2026-12-13: `dzc` on x86_64 Linux 2,845,300 → 3,013,000 B (the SDK moves to sdk-v0.16.0, the stock)
+
+Measured 2,869,528 B by CI's `weight-containers` on doze-containers#93, which moves the SDK from sdk-v0.15.0 to
+sdk-v0.16.0: 28,576 B (+1.0%) over main's 2,840,952 B (6270d78, merge-queue run 49029416577); 87 packages against a
+line of 92, unchanged. Main had grown to within 4,348 B of the line since sdk-v0.11.0, so the rise crosses it. `dzc` is
+doze's doze-containers-cli behind a main, so it carries what the SDK's protocol gained. Attributed with
+`cargo bloat --crates` on aarch64 Linux builds of `dzc` (release, unstripped) on both SDKs, `.text` by crate:
+
+| Crate | Change | What |
+|---|---|---|
+| serde_core, serde | +14,643 B | the derives for the new events (`Image`, `ImageRemoved`, `Volume`, `VolumeRemoved`, `Disk`), `seq`, `used_by` and `owner` (doze#356) |
+| doze_containers_proto | +5,632 B | the same types, `Owner::of` and the shared label keys |
+| std | +2,150 B | |
+| doze_containers_tui | +1,434 B | its changes in doze#356 and doze#358 (a stack container's shell through its stack) |
+| doze_containers_cli | −2,048 B | |
+
+No package is added. Idle cost: none; `dzc` keeps no server, and the events replace re-reads rather than adding work.
+Work that ships: every client is told each change to the images, volumes and disk, and each container's owner. New
+line: the measured size plus 5%.
+
+`doze-containers` grows on the same build, 7,940,464 → 8,044,544 B (the engine's stock telling, `engine/stock.rs`, and
+the new protocol), under its line of 8,171,300 B, which does not move.

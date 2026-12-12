@@ -13,7 +13,7 @@ use doze_runspec::net::Published;
 pub(crate) const PREWAKE_CLIENT: &str = "dns";
 
 /// The label a doze stack puts on its containers (as on macOS).
-pub(crate) const STACK_LABEL: &str = "dev.doze.stack";
+pub(crate) const STACK_LABEL: &str = doze_containers_proto::labels::STACK;
 
 /// Whether a container asked for no names: there are none to ask about here.
 pub(crate) fn names_off(_labels: &BTreeMap<String, String>) -> bool {
