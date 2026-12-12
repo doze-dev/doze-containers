@@ -174,9 +174,12 @@ fi
 out=$(udp_ask host.docker.internal "$UDP_PORT")
 [[ "$out" == *ping-udp* ]] && pass "9b a container's UDP reached the Mac's 127.0.0.1:$UDP_PORT" || fail "9b UDP to the Mac's loopback: $out"
 d run -d --name udpecho --expose 9000/udp alpine:3.20 sh -c \
-  'apk add -q socat >/dev/null 2>&1 && exec socat UDP-LISTEN:9000,fork EXEC:cat' >/dev/null
+  'apk add -q socat >/dev/null 2>&1 && exec socat UDP4-LISTEN:9000,fork EXEC:cat' >/dev/null
 for _ in $(seq 1 100); do d logs udpecho >/dev/null 2>&1; [[ -n "$(served udpecho.containers.doze)" ]] && break; sleep 0.1; done
 sleep 5 # socat installed and listening
+# An echo that exited takes its name with it (rightly): say why, or 9c to 9e read as a naming fault.
+[[ "$(d inspect -f "{{.State.Running}}" udpecho 2>/dev/null)" == true ]] \
+  || echo "NOTE udpecho is not running: $(d logs udpecho 2>&1 | tail -1)"
 out=$(udp_ask udpecho.containers.doze 9000)
 [[ "$out" == *ping-udp* ]] && pass "9c a container's UDP reached udpecho.containers.doze:9000" || fail "9c container to container by UDP: $out"
 out=$(echo ping-mac | nc -u -w 3 udpecho.containers.doze 9000 2>&1)

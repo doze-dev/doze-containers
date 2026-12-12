@@ -165,40 +165,31 @@ pub(in crate::linux::net) fn open_sockets(
         Some((listener, _)) => Some(listener.local_addr()?.port()),
         None => None,
     };
-    let host_udp = match (mac, space) {
+    let mut host_udp = match (mac, space) {
         (Some(_), Space::Container) => super::super::hostloop_udp::Road::open(),
         _ => None,
     };
     let udp_port = host_udp
         .as_ref()
         .map(super::super::hostloop_udp::Road::port);
-    let chain = Chain {
-        name: "dns",
-        nat: true,
-        hook: Hook::Output,
-        priority: -100,
-        accept: true,
-        rules: rules(also, mac, ports, (host_port, udp_port), space),
+    let apply = |udp_port: Option<u16>| {
+        let rules = rules(also, mac, ports, (host_port, udp_port), space);
+        crate::linux::nftsend::apply(&crate::nft::batch(
+            &ruleset(space, rules, udp_port.is_some()),
+            1,
+        ))
     };
-    // In a container's own namespace the VM's table name is no other program's; in the VM's it is the firewall's.
-    let ruleset = Ruleset {
-        table: if space == Space::Vm {
-            VM_TABLE
-        } else {
-            crate::nft::TABLE
-        },
-        ipv4_only: false,
-        uplink: String::new(),
-        sets: Vec::new(),
-        chains: if udp_port.is_some() {
-            vec![chain, mark_chain()]
-        } else {
-            vec![chain]
-        },
-        isolated_bridges: Vec::new(),
-        routes: Vec::new(),
-    };
-    match crate::linux::nftsend::apply(&crate::nft::batch(&ruleset, 1)) {
+    let mut applied = apply(udp_port);
+    // A kernel that refuses the UDP road's rules (no `ct mark`) must not take the TCP road and the names with it.
+    if let (Err(e), Some(_)) = (&applied, udp_port) {
+        crate::linux::log(&format!(
+            "UDP to the Mac is off in this container: {}",
+            e.message
+        ));
+        host_udp = None;
+        applied = apply(None);
+    }
+    match applied {
         Ok(()) => Ok(Opened {
             udp,
             tcp,
@@ -207,7 +198,11 @@ pub(in crate::linux::net) fn open_sockets(
         }),
         // The VM's namespace is everyone's: its port 53 is not taken.
         Err(e) if space == Space::Vm => Err(io::Error::other(e.message)),
-        Err(_) => {
+        Err(e) => {
+            crate::linux::log(&format!(
+                "the names' rules are off in this container: {}",
+                e.message
+            ));
             let at = SocketAddr::new(ADDRESS.into(), 53);
             Ok(Opened {
                 udp: UdpSocket::bind(at)?,
@@ -216,6 +211,36 @@ pub(in crate::linux::net) fn open_sockets(
                 host_udp: None,
             })
         }
+    }
+}
+
+/// The `dns` chain of `rules` in its table, with the chain that marks UDP for the road when `udp`.
+fn ruleset(space: Space, rules: Vec<Rule>, udp: bool) -> Ruleset {
+    let chain = Chain {
+        name: "dns",
+        nat: true,
+        hook: Hook::Output,
+        priority: -100,
+        accept: true,
+        rules,
+    };
+    // In a container's own namespace the VM's table name is no other program's; in the VM's it is the firewall's.
+    Ruleset {
+        table: if space == Space::Vm {
+            VM_TABLE
+        } else {
+            crate::nft::TABLE
+        },
+        ipv4_only: false,
+        uplink: String::new(),
+        sets: Vec::new(),
+        chains: if udp {
+            vec![chain, mark_chain()]
+        } else {
+            vec![chain]
+        },
+        isolated_bridges: Vec::new(),
+        routes: Vec::new(),
     }
 }
 
