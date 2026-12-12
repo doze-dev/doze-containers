@@ -188,7 +188,13 @@ fn with_no_helper_to_carry_it_a_session_ends_cleanly_and_is_not_asked_again() {
         }
         Ok(())
     });
-    std::thread::sleep(Duration::from_secs(1));
+    // Where the kernel has a vsock transport (a CI runner is a VM), the connect to the host may take seconds to fail.
+    for _ in 0..200 {
+        if SAID_REFUSED.load(Ordering::Relaxed) && LIVE.load(Ordering::SeqCst) == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let live = LIVE.load(Ordering::SeqCst);
     let asked = ASKED.load(Ordering::Relaxed);
     drop(stop_write);
