@@ -37,13 +37,21 @@ const LISTEN_PATIENCE: Duration = Duration::from_secs(30);
 /// `buildkitd.toml`: BuildKit's own collection keeps its cache under `keep_bytes`, and every registry host in
 /// `mirrored` is looked for first in the engine's registry on the builder's loopback (local images), then at
 /// the registry itself.
+///
+/// With `router` (in the VM: the Mac), RUN steps ask it for names (`[dns]`): the agent answers what a container sends
+/// to port 53 of the router as the container's own DNS server does, so a RUN step resolves as a container does
+/// (the Mac's resolver, `.doze` names included). BuildKit drops the builder's 127.0.0.11 from RUN's
+/// `resolv.conf` (a loopback resolver) and would put public resolvers in its place.
 #[must_use]
-pub fn config(keep_bytes: u64, mirrored: &[String]) -> String {
+pub fn config(keep_bytes: u64, mirrored: &[String], router: Option<std::net::IpAddr>) -> String {
     let local = format!("127.0.0.1:{REGISTRY_PORT}");
     let mut text = format!(
         "# Written by doze-containers at each start of the builder.\n[worker.oci]\n  gc = true\n  maxUsedSpace = \"{}MB\"\n\n[registry.\"{local}\"]\n  http = true\n",
         keep_bytes / 1_000_000
     );
+    if let Some(router) = router {
+        text.push_str(&format!("\n[dns]\n  nameservers = [\"{router}\"]\n"));
+    }
     for host in mirrored {
         text.push_str(&format!(
             "\n[registry.\"{host}\"]\n  mirrors = [\"{local}\"]\n"
@@ -136,7 +144,7 @@ impl<F: Fs> Engine<F> {
         if let Ok(old) = self.resolve(NAME) {
             self.remove(&old, true, false)?;
         }
-        let record = self.create(self.builder_spec(&image))?;
+        let record = self.create(self.builder_spec(&image, self.vm_router()))?;
         self.start(&record.id)?;
         let ports = vec![EnginePort {
             port: REGISTRY_PORT,
@@ -150,7 +158,7 @@ impl<F: Fs> Engine<F> {
         Ok(record.id)
     }
 
-    fn builder_spec(&self, image: &str) -> CreateSpec {
+    fn builder_spec(&self, image: &str, router: Option<std::net::IpAddr>) -> CreateSpec {
         let settings = &self.config.builder;
         let mut mirrored = vec!["docker.io".to_owned()];
         for image in self.images() {
@@ -169,7 +177,7 @@ impl<F: Fs> Engine<F> {
             command: Some(Vec::new()),
             env: vec![format!(
                 "DOZE_BUILDKITD_TOML={}",
-                config(settings.cache_keep_bytes, &mirrored)
+                config(settings.cache_keep_bytes, &mirrored, router)
             )],
             labels: BTreeMap::from([
                 (MANAGED_LABEL.to_owned(), "builder".to_owned()),
@@ -373,6 +381,14 @@ mod tests {
         let text = config(
             10_000_000_000,
             &["docker.io".to_owned(), "ghcr.io".to_owned()],
+            None,
+        );
+        assert!(!text.contains("[dns]"), "{text}");
+        let router = std::net::IpAddr::from([192, 168, 64, 1]);
+        let with = config(1_000_000, &[], Some(router));
+        assert!(
+            with.contains("[dns]\n  nameservers = [\"192.168.64.1\"]"),
+            "{with}"
         );
         assert!(text.contains("maxUsedSpace = \"10000MB\""), "{text}");
         assert!(

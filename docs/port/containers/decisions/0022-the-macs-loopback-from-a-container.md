@@ -76,8 +76,7 @@ Servers bound to 127.0.0.1 include:
     first byte, and 0.4 to 0.8 GB/s.
 - **Not covered:**
   - UDP: it goes through the NAT to the bridge address, as before. DNS is decision 0017's.
-  - `--network host` containers: they are in the VM's own namespace, with no DNS server there.
-  - BuildKit's `RUN` steps.
+  - `--network host` containers and BuildKit's `RUN` steps: covered since 12 Dec (the addendum below).
   - A connection that neither road answers: it was accepted already, so the container sees a reset, not a refusal.
   - Past 1,024 connections to the Mac at once, the rest are closed. Before this, connections to the router did not
     pass through the agent.
@@ -118,3 +117,23 @@ Servers bound to 127.0.0.1 include:
     byte and 0.4 to 0.8 GB/s. Hence the change.
 - The root tests `linux::net::hostloop_tests`: run in the Lima VM as root, and gating CI through `guest-boot`.
 - `fuzz_host_loopback`: 100,000,000 runs, every 3-byte request, and every frame length up to 1 MiB, with no failure.
+
+## Addendum, 12 Dec 2026: `RUN` steps and `--network host`
+
+Both had public DNS servers (BuildKit drops a loopback resolver from a step's `resolv.conf` and puts Google's in;
+the run plan gave a host-network container the same), no name for the Mac, and no host rules, so they reached only
+the Mac's bridge address and no `.doze` name. Now, in the VM:
+
+- Every container's DNS server answers the Mac's names (`host.docker.internal`, `gateway.docker.internal`,
+  `host.containers.internal`) with the router, and the router's port 53, UDP and TCP, is moved to that server as
+  127.0.0.11:53 is (it used to go to the Mac's NAT resolver, which knows no container and drops nothing new).
+- The builder's `buildkitd.toml` names the router as its resolver, so `RUN` steps ask the builder's DNS server; the
+  builder's namespace has had the host rules all along.
+- A `--network host` container gets the router as resolver and the Mac's names in its files. The first one has the
+  agent start a DNS server and the same rules in the VM's own namespace (nftables table `doze-host`). The agent's own
+  sockets there are marked (`SO_MARK`) and the table's first rule passes marked packets, so the NAT road's connects
+  and the server's forwards are not caught by the rules they serve. The VM's kernel has no `socket` or cgroup match,
+  so a mark is the one way to tell the agent's packets apart.
+- Rejected: `--add-host` style entries injected into each Solve (BuildKit's `add-hosts`). It covers the names but
+  not `.doze` names or any other resolver work, and rewrites every build request.
+- Not covered: UDP, and a Linux host (unchanged).

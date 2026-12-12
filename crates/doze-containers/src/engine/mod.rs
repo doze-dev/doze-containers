@@ -21,6 +21,7 @@ mod exits;
 mod files;
 mod health;
 mod hosted;
+mod hostnet;
 pub use hosted::{HOST_BRIDGE, HOST_BRIDGE_PREFIX};
 pub mod hub;
 mod images;

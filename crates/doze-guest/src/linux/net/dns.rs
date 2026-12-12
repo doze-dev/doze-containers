@@ -46,8 +46,9 @@ use crate::linux::uplink;
 
 pub(super) mod sockets;
 mod tcp;
+mod vm;
 
-use sockets::open_sockets;
+use sockets::{Space, open_sockets};
 
 use super::hostdns;
 
@@ -114,6 +115,9 @@ impl Shared {
             Ok(query) => query,
             Err(malformed) => return Ok(error_response(malformed, Rcode::FormErr)),
         };
+        if let Some(answer) = vm::mac_name(&query, self.router, limit) {
+            return Ok(answer);
+        }
         let view = self.view();
         let turn = self.turn.fetch_add(1, Ordering::Relaxed);
         match reply_for(&answer(&view, &query.question(), turn), TTL) {
@@ -146,9 +150,19 @@ impl Server {
         uplink: uplink::Shared,
         also: &[Ipv4Addr],
     ) -> io::Result<Self> {
+        Self::start_in(netns, view, uplink, also, Space::Container)
+    }
+
+    fn start_in(
+        netns: BorrowedFd<'_>,
+        view: DnsView,
+        uplink: uplink::Shared,
+        also: &[Ipv4Addr],
+        space: Space,
+    ) -> io::Result<Self> {
         // In the VM, the container's TCP connections to the Mac (the router) come to this server too (`hostloop`).
         let mac = hostdns::host().and_then(|_| uplink::router(&uplink));
-        let opened = inside(netns, || open_sockets(also, mac))?;
+        let opened = inside(netns, || open_sockets(also, mac, space))?;
         let (udp, tcp, host) = (opened.udp, opened.tcp, opened.host);
         let router = host.as_ref().map(|(_, mac)| *mac);
         let (stop_read, stop_write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
@@ -217,7 +231,7 @@ impl Forward {
             if let Some(id) = self.packet.get_mut(..2) {
                 id.copy_from_slice(&self.sent_id.to_be_bytes());
             }
-            let sent = UdpSocket::bind(local).and_then(|socket| {
+            let sent = super::marked::udp(local).and_then(|socket| {
                 socket.connect((resolver, 53))?;
                 socket.send(&self.packet)?;
                 Ok(socket)

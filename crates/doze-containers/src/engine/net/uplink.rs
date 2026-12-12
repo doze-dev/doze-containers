@@ -14,7 +14,7 @@ impl<F: Fs> Engine<F> {
     /// What the VM's own interface got from the Mac: its address, the router (which is the Mac) and the
     /// resolvers. The lease arrives some 100 to 500 ms after the VM starts, on the Mac's schedule; a start that
     /// comes before it waits for it here, once, for at most two seconds, and goes on without if there is none.
-    pub(super) fn uplink(self: &Arc<Self>, agent: &Arc<dyn Agent>) -> UplinkInfo {
+    pub(crate) fn uplink(self: &Arc<Self>, agent: &Arc<dyn Agent>) -> UplinkInfo {
         if let Some(known) = self.lock().uplink.clone() {
             return known;
         }

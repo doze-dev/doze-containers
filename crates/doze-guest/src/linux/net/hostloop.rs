@@ -5,7 +5,7 @@
 //!
 //! How: the container's DNS server has a third socket in the container's namespace, a TCP listener on
 //! 127.0.0.11, and a rule in the same namespace moves the container's TCP connections to the router there (port
-//! 53 excepted: that stays the VM's resolver's). Its TCP thread accepts them (`dns/tcp.rs`); each is carried by a
+//! 53 goes to the DNS server itself, as 127.0.0.11:53 does). Its TCP thread accepts them (`dns/tcp.rs`); each is carried by a
 //! thread of its own: the connection's original destination is read from the kernel (`SO_ORIGINAL_DST`), and the
 //! agent connects to that port of the router itself, through the NAT. NAT first because it is the fast road (3 to
 //! 8 GB/s for one transfer through the agent, against well under 1 GB/s by vsock) and most servers listen on every
@@ -161,7 +161,9 @@ fn serve(stream: TcpStream, router: Ipv4Addr) {
         return;
     }
     let to = SocketAddr::from((router, port));
-    if let Ok(out) = TcpStream::connect_timeout(&to, NAT_CONNECT) {
+    // Marked: in the VM's namespace (a `--network host` container's) this connection to the router must not be
+    // brought back here by the rule that brought the container's (`dns/sockets.rs`).
+    if let Ok(out) = super::marked::tcp(to, NAT_CONNECT) {
         let _ = out.set_nodelay(true);
         return dial::copy(&Conn::from_fd(OwnedFd::from(out)), stream);
     }

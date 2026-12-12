@@ -15,7 +15,7 @@ use std::os::fd::AsFd;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use super::dns::sockets::open_sockets;
+use super::dns::sockets::{Space, open_sockets};
 use super::{hostloop, inside};
 
 const MAC: Ipv4Addr = Ipv4Addr::new(10, 99, 0, 1);
@@ -72,7 +72,10 @@ fn a_containers_connection_to_the_mac_reaches_it_with_its_port_and_its_half_clos
             .write_all(format!("read {} bytes", got.len()).as_bytes())
             .unwrap();
     });
-    let opened = inside(netns.as_fd(), || open_sockets(&[], Some(MAC))).unwrap();
+    let opened = inside(netns.as_fd(), || {
+        open_sockets(&[], Some(MAC), Space::Container)
+    })
+    .unwrap();
     let (listener, mac) = opened.host.unwrap();
     assert_eq!(mac, MAC);
     let accepting = std::thread::spawn(move || {
@@ -100,35 +103,74 @@ fn a_containers_connection_to_the_mac_reaches_it_with_its_port_and_its_half_clos
 
 #[test]
 #[ignore = "needs root and `ip`: guest-boot/test-linux.sh"]
-fn port_53_of_the_mac_and_other_addresses_are_not_moved() {
+fn port_53_of_the_mac_comes_to_the_dns_server_and_other_addresses_are_not_moved() {
     let netns = container();
-    let opened = inside(netns.as_fd(), || open_sockets(&[], Some(MAC))).unwrap();
+    let opened = inside(netns.as_fd(), || {
+        open_sockets(&[], Some(MAC), Space::Container)
+    })
+    .unwrap();
     let (listener, _) = opened.host.unwrap();
     listener.set_nonblocking(true).unwrap();
-    // Port 53 of the Mac stays the VM's resolver's (here nothing answers it), and another address is not the Mac.
+    // Port 53 of the Mac is the DNS server's (a RUN step's resolver is the router: BuildKit drops 127.0.0.11), and
+    // another address is not the Mac.
     let tried = inside(netns.as_fd(), || {
-        for to in [
-            SocketAddr::from((MAC, 53)),
-            SocketAddr::from(([10, 99, 0, 3], 80)),
-        ] {
-            assert!(
-                TcpStream::connect_timeout(&to, Duration::from_millis(300)).is_err(),
-                "{to}"
-            );
-        }
+        TcpStream::connect_timeout(&SocketAddr::from((MAC, 53)), Duration::from_secs(5))?;
+        let to = SocketAddr::from(([10, 99, 0, 3], 80));
+        assert!(TcpStream::connect_timeout(&to, Duration::from_millis(300)).is_err());
         Ok(())
     });
+    let asked = opened.tcp.accept();
     let moved = listener.accept();
     cleanup();
     tried.unwrap();
-    assert!(moved.is_err(), "a connection was moved to the listener");
+    assert!(
+        asked.is_ok(),
+        "port 53 of the Mac did not reach the DNS server"
+    );
+    assert!(
+        moved.is_err(),
+        "a connection was moved to the host listener"
+    );
+}
+
+#[test]
+#[ignore = "needs root and `ip`: guest-boot/test-linux.sh"]
+fn in_the_vms_namespace_the_agents_marked_connection_to_the_mac_is_not_moved() {
+    // The stand-in namespace plays the VM's: a `--network host` container's connection is moved, the agent's own
+    // (marked, as its NAT road is) is not, so it is never brought back to the agent.
+    let netns = container();
+    let opened = inside(netns.as_fd(), || open_sockets(&[], Some(MAC), Space::Vm)).unwrap();
+    let (listener, _) = opened.host.unwrap();
+    let to = SocketAddr::from((MAC, 4242));
+    let unmarked = inside(netns.as_fd(), || {
+        TcpStream::connect_timeout(&to, Duration::from_secs(5))?;
+        Ok(())
+    });
+    let first = listener.accept();
+    listener.set_nonblocking(true).unwrap();
+    let marked = inside(netns.as_fd(), || {
+        assert!(super::marked::tcp(to, Duration::from_millis(300)).is_err());
+        Ok(())
+    });
+    let second = listener.accept();
+    cleanup();
+    unmarked.unwrap();
+    marked.unwrap();
+    assert!(
+        first.is_ok(),
+        "an unmarked connection to the Mac was not moved"
+    );
+    assert!(second.is_err(), "the agent's marked connection was moved");
 }
 
 #[test]
 #[ignore = "needs root and `ip`: guest-boot/test-linux.sh"]
 fn a_connection_to_the_doze_zone_is_moved_with_its_address_and_one_outside_it_is_not() {
     let netns = container();
-    let opened = inside(netns.as_fd(), || open_sockets(&[], Some(MAC))).unwrap();
+    let opened = inside(netns.as_fd(), || {
+        open_sockets(&[], Some(MAC), Space::Container)
+    })
+    .unwrap();
     let (listener, _) = opened.host.unwrap();
     let zone = std::net::SocketAddrV4::new(Ipv4Addr::new(198, 19, 83, 116), 443);
     let accepting = std::thread::spawn(move || {

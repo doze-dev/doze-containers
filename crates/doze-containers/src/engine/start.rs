@@ -8,7 +8,7 @@ use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_fs::fs::Fs;
 use doze_runspec::RunPlan;
 
-use super::{Engine, fault, host, hub};
+use super::{Engine, fault, host, hostnet, hub};
 use crate::agent::Agent;
 use crate::state::{ContainerRecord, ImageRecord, Phase};
 use crate::util::now_ms;
@@ -210,7 +210,14 @@ impl<F: Fs> Engine<F> {
         let net = self.net_join(agent, record, &self.ports_of(record, image))?;
         let embedded_dns = net.dns.is_some();
         let opened = self.open_ports(&record.id, &record.name, &net.published);
-        let launched = opened.and_then(|()| self.launch(agent, record, image, plan.with_net(net)));
+        let launched = opened.and_then(|()| {
+            self.launch(
+                agent,
+                record,
+                image,
+                hostnet::with_net(plan, net, self.vm_router(), &record.request),
+            )
+        });
         match launched {
             Ok((ticket, pid)) => Ok((ticket, pid, embedded_dns)),
             Err(why) => {

@@ -122,14 +122,10 @@ fn condition(to: &mut Bytes, condition: &Match) {
             });
             to.lookup(set.as_str());
         }
-        Match::Family(family) => {
-            to.meta(15); // NFT_META_NFPROTO
-            to.compare(false, &[if *family == Family::V4 { 2 } else { 10 }]);
-        }
-        Match::L4(number) => {
-            to.meta(16); // NFT_META_L4PROTO
-            to.compare(false, &[*number]);
-        }
+        // NFT_META_NFPROTO 15, NFT_META_L4PROTO 16, NFT_META_MARK 3 (a u32 in the host's order).
+        Match::Family(family) => meta_is(to, 15, &[if *family == Family::V4 { 2 } else { 10 }]),
+        Match::L4(number) => meta_is(to, 16, &[*number]),
+        Match::Mark(mark) => meta_is(to, 3, &mark.to_ne_bytes()),
         Match::Saddr(net) | Match::SaddrNot(net) => {
             prefix(to, net, matches!(condition, Match::SaddrNot(_)))
         }
@@ -173,6 +169,12 @@ fn condition(to: &mut Bytes, condition: &Match) {
             to.compare(true, &0u32.to_ne_bytes());
         }
     }
+}
+
+/// `meta KEY == value`.
+fn meta_is(to: &mut Bytes, key: u32, value: &[u8]) {
+    to.meta(key);
+    to.compare(false, value);
 }
 
 fn rule(to: &mut Bytes, table: &str, chain: &str, rule: &Rule) {

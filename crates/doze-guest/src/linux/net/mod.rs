@@ -28,6 +28,7 @@ mod hostloop;
 #[cfg(test)]
 mod hostloop_tests;
 mod links;
+mod marked;
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -90,6 +91,9 @@ pub(crate) struct Net {
     containers: BTreeMap<String, Attached>,
     next_port: u64,
     pub(crate) dials: Dials,
+    /// In the VM, once a `--network host` container has started: the DNS server and the road to the Mac in the
+    /// VM's own namespace (`dns::Server::start_vm`), kept for the VM's life.
+    vm_dns: Option<dns::Server>,
 }
 
 fn net_fault(what: impl std::fmt::Display, error: &io::Error) -> Fault {
@@ -150,6 +154,25 @@ impl Net {
             containers: BTreeMap::new(),
             next_port: 0,
             dials: Dials::default(),
+            vm_dns: None,
+        }
+    }
+
+    /// At a `--network host` container's start, in the VM: its namespace is the VM's, which has no DNS server and
+    /// no road to the Mac until now. Made once, then kept; nothing happens on a Linux host. A failure is logged
+    /// and the container starts as before (the VM's resolvers, the bridge address only).
+    pub(crate) fn host_network(&mut self) {
+        if self.vm_dns.is_some() {
+            return;
+        }
+        let own = match File::open("/proc/self/ns/net") {
+            Ok(own) => own,
+            Err(why) => return log(&format!("the VM's namespace for host networking: {why}")),
+        };
+        match dns::Server::start_vm(own.as_fd(), self.uplink.clone()) {
+            Some(Ok(server)) => self.vm_dns = Some(server),
+            Some(Err(why)) => log(&format!("the DNS server for host networking: {why}")),
+            None => {}
         }
     }
 

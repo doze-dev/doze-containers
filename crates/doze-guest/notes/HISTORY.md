@@ -584,9 +584,9 @@ its Wi-Fi drops are looked into (docs/port/containers/HOST-NETWORK.md).
 
 ## Every unsafe block
 
-All 23 are in `src/sys/` (19 in `mod.rs`, 4 in `filters.rs`), in 17 functions. `unsafe_code` is `deny` for the
+All 24 are in `src/sys/` (19 in `mod.rs`, 4 in `filters.rs`, 1 in `sockmark.rs`), in 18 functions. `unsafe_code` is `deny` for the
 crate; each function allows it locally, and clippy's `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block`
-are `deny`. Three came with the transport (two in `vsock_bind`, one in `default_sigpipe`) and one with networking (`bind_to_device`). Networking, bind mounts, file copy, Rosetta and the volume work added none; the trim of 2026-11-30 added `fitrim`, and the disk on demand of 2026-12-08 `ext4_resize`.
+are `deny`. Three came with the transport (two in `vsock_bind`, one in `default_sigpipe`) and one with networking (`bind_to_device`). Networking, bind mounts, file copy, Rosetta and the volume work added none; the trim of 2026-11-30 added `fitrim`, the disk on demand of 2026-12-08 `ext4_resize`, and host networking's rules of 2026-12-12 `socket_mark`.
 
 | Function | Unsafe operation | Why it is sound |
 |---|---|---|
@@ -608,6 +608,7 @@ are `deny`. Three came with the transport (two in `vsock_bind`, one in `default_
 | `bind_to_device` | `setsockopt(SO_BINDTODEVICE)` | reads exactly the interface name's bytes from the caller's string, borrowed for the call; the socket is borrowed for the call. It is what lets the DHCP client use a UDP socket on an interface with no address (and so need no packet socket and no `sockaddr_ll`) |
 | `fitrim` | `ioctl(FITRIM)` | reads and writes exactly one `struct fstrim_range` (three u64, `#[repr(C)]`) through a pointer to a live, initialised value borrowed for the call; the directory's descriptor is borrowed for the call. It replaces the `discard` mount option (rustix has no FITRIM) |
 | `ext4_resize` | `ioctl(EXT4_IOC_RESIZE_FS)` | reads exactly one u64 (the new block count) through a pointer to a live, initialised value borrowed for the call; the directory's descriptor is borrowed for the call. The data disk grows online with it (decision 0021); rustix has no form of it |
+| `socket_mark` | `setsockopt(SO_MARK)` | reads exactly one u32 through a pointer to a live, initialised value borrowed for the call; the socket is borrowed for the call. It marks the agent's own sockets in the VM's namespace so its nftables table lets them pass; rustix has no form of it |
 | `bpf_load_device_program` | `syscall(SYS_bpf, BPF_PROG_LOAD)` | reads `size_of::<ProgLoad>()` bytes of a live `#[repr(C)]` struct laid out as the start of `union bpf_attr`; its two pointers are to the caller's slices, borrowed for the call |
 | | `OwnedFd::from_raw_fd` | the descriptor the kernel just returned, which nothing else owns |
 | `bpf_attach_device_program` | `syscall(SYS_bpf, BPF_PROG_ATTACH)` | reads `size_of::<ProgAttach>()` bytes of a live `#[repr(C)]` struct holding two borrowed descriptors and numbers; no pointers |

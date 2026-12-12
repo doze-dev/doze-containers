@@ -37,7 +37,7 @@ fn ask_tcp(packet: &[u8], resolvers: &[IpAddr]) -> Option<Vec<u8>> {
         let sent_id = random_u16().to_be_bytes();
         let mut ours = packet.to_vec();
         ours.get_mut(..2)?.copy_from_slice(&sent_id);
-        let asked = TcpStream::connect_timeout(&SocketAddr::new(*resolver, 53), UPSTREAM_WAIT)
+        let asked = super::super::marked::tcp(SocketAddr::new(*resolver, 53), UPSTREAM_WAIT)
             .and_then(|mut stream| {
                 stream.set_read_timeout(Some(UPSTREAM_WAIT))?;
                 stream.set_write_timeout(Some(UPSTREAM_WAIT))?;

@@ -112,6 +112,21 @@ out=$(build --no-cache -t dzbk-check-remote "$W/remote")
 is "FROM public.ecr.aws (the builder resolves the registry), and a RUN step resolves a name" "resolved-in-run" "$(docker run --rm dzbk-check-remote 2>&1 || printf %s "$out" | tail -3)"
 docker rmi -f public.ecr.aws/docker/library/busybox:1.36 >/dev/null 2>&1
 
+# 8c. On a Mac, a RUN step and a `--network host` container reach the Mac as every other container does: the
+# router is their resolver (not BuildKit's public fallback), host.docker.internal resolves, and a server on the
+# Mac's loopback answers it (decisions 0016, 0022, 0024). Before, both had 8.8.8.8 and "bad address 'host.docker.internal'".
+if [ "$(uname -s)" = Darwin ] && command -v bun >/dev/null; then
+  port=18093
+  bun -e "Bun.serve({hostname:'127.0.0.1',port:$port,fetch(){return new Response('mac-loopback')}})" >/dev/null 2>&1 & srv=$!
+  sleep 1
+  printf 'FROM alpine:3.20\nRUN wget -q -O /r -T 5 http://host.docker.internal:%s/\nCMD ["cat", "/r"]\n' "$port" > "$W/remote/Dockerfile.mac"
+  out=$(build --no-cache -t dzbk-check-mac -f "$W/remote/Dockerfile.mac" "$W/remote")
+  is "a RUN step reaches a server on the Mac's loopback by host.docker.internal" "mac-loopback" "$(docker run --rm dzbk-check-mac 2>&1 || printf %s "$out" | tail -3)"
+  is "a --network host container reaches it too" "mac-loopback" "$(docker run --rm --network host alpine:3.20 wget -q -O- -T 5 "http://host.docker.internal:$port/" 2>&1)"
+  { kill "$srv"; wait "$srv"; } 2>/dev/null
+  docker rmi -f dzbk-check-mac >/dev/null 2>&1
+fi
+
 # 9. An amd64 image built on an arm64 machine (AMD64=0 leaves it out): in the macOS VM its RUN steps run through
 # Rosetta, on a Linux host through BuildKit's QEMU; the image is kept and runs.
 arm=$(uname -m); if [ "${AMD64:-1}" = 1 ] && { [ "$arm" = arm64 ] || [ "$arm" = aarch64 ]; }; then

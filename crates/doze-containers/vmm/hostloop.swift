@@ -10,8 +10,9 @@
 //
 // The Mac's side dials loopback or the zone's block only. No socket listens on the Mac for this. Nothing
 // runs until a connection comes: the listener is the VM's socket device's, and each connection has two threads
-// while it lives, at most `hostLoopbackMost` connections at once (past that the answer is "failed" and the agent
-// goes through the VM's NAT instead, as it does on "refused").
+// while it lives, at most `hostLoopbackMost` connections at once (past that the answer is "failed"). The agent asks
+// here only after the VM's NAT failed (a zone connection: at once, with no NAT), so on "failed" or "refused" it closes
+// the container's connection: there is no other road left to try.
 
 import Foundation
 import Virtualization
