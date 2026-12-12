@@ -347,6 +347,9 @@ impl Agent for FakeAgent {
             Op::ShareAdd(spec) => state.shares.add(spec),
             Op::ShareRemove { host_path } => Ok(state.shares.remove(&host_path)),
             Op::ShareList => Ok(state.shares.list()),
+            Op::Listening { .. } => Ok(Answer::Listening(
+                state.listening.clone().unwrap_or_default(),
+            )),
             _ => done(),
         }
     }
@@ -377,7 +380,11 @@ impl Agent for FakeAgent {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             kernel: "fake".into(),
-            features: Vec::new(),
+            features: if self.0.state.lock().unwrap().listening.is_some() {
+                vec![doze_containers_proto::guest::LISTENING_FEATURE.to_owned()]
+            } else {
+                Vec::new()
+            },
             architectures: vec!["arm64".into()],
             cpus: 2,
             memory_bytes: 1 << 30,

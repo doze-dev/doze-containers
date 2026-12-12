@@ -10,12 +10,9 @@
 )]
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
-use std::os::unix::net::UnixStream;
-use std::path::Path;
-use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc::Sender};
 use std::time::Duration;
+use std::{io::Write, os::unix::net::UnixStream, path::Path};
 
 use doze_containers_proto::guest::{ContainerState, Event};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
@@ -113,6 +110,8 @@ pub struct State {
     /// Every `release`, in order, whether the agent held the container or not: the container and the volumes
     /// named.
     pub released: Vec<(String, Vec<String>)>,
+    /// The ports every running container listens on, as an agent with the `listening` feature says (`None`: without it).
+    pub listening: Option<Vec<u16>>,
     /// How many `stats` requests the agent answered.
     pub stats_asked: u64,
     /// The last `start` request, as its wire JSON.

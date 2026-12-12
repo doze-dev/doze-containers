@@ -39,19 +39,19 @@ too_many_arguments = "deny"
 
 # doze's SDK, by git: one spelling for every crate (two spellings of one source would be two copies of each crate).
 [workspace.dependencies]
-doze-fs = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.12.0" }
-doze-oci = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.12.0" }
-doze-runspec = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.12.0" }
+doze-fs = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.14.0" }
+doze-oci = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.14.0" }
+doze-runspec = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.14.0" }
 # The OCI Distribution API over the engine's blob store; in the SDK since sdk-v0.12.0 so other modules can serve images.
-doze-oci-registry = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.12.0" }
-doze-containers-proto = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.12.0" }
-doze-containers-client = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.12.0" }
-doze-os = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.12.0" }
+doze-oci-registry = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.14.0" }
+doze-containers-proto = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.14.0" }
+doze-containers-client = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.14.0" }
+doze-os = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.14.0" }
 # The `.doze` registry, claims and translated ports only (`claim`): std, no async runtime (decision 0002).
-doze-names = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.12.0", default-features = false, features = ["claim"] }
-doze-dial = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.12.0" }
+doze-names = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.14.0", default-features = false, features = ["claim"] }
+doze-dial = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.14.0" }
 # The commands of doze-containers, its words and its live view: all of `dzc` (crates/dzc).
-doze-containers-cli = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.12.0" }
+doze-containers-cli = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.14.0" }
 
 [profile.release]
 lto = "fat"

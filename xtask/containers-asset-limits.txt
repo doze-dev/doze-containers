@@ -5,6 +5,6 @@
 # signature (its certificate chain and timestamp; ad hoc carries neither).
 # name             max_bytes    measured
 Image              10109039   # 9,627,656
-initramfs.cpio     1576000    # 1,493,504
+initramfs.cpio     1584000    # 1,579,008 by CI (2026-12-12: the SDK moves to sdk-v0.14.0; see WEIGHT.md)
 doze-vmm           292700     # 269,200 by CI (2026-12-08: containers reach the Mac's loopback; see WEIGHT.md)
 doze-containersd   6243300    # 5,936,496 (2026-12-08: .doze names for containers; see WEIGHT.md)
