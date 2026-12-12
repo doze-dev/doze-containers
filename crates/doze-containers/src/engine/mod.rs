@@ -29,6 +29,7 @@ mod inner;
 mod kill;
 pub mod life;
 mod listen;
+mod listening;
 #[cfg(target_os = "macos")]
 pub(crate) mod names;
 // No `.doze` names for containers on Linux (the registry is one person's; that engine is a system service).

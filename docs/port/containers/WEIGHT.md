@@ -197,3 +197,12 @@ the front door's registry read use them. The one duplicate version, `syn` 2 and 
 the binary. Work that ships: `dzc` runs containers without Docker's CLI and says how each is reached. New line: the
 measured size plus 5%.
 
+### 2026-12-12: `initramfs.cpio` 1,576,000 → 1,584,000 B (the SDK moves to sdk-v0.14.0)
+
+Measured by CI's `containers-kernel` on doze-containers#87: 1,579,008 B, a rise of 5,120 B over main's 1,573,888 B
+(run 48964880047), and 3,008 B over the line. The agent's code is unchanged; it links doze's `doze-containers-proto`, and between
+sdk-v0.12.0 and sdk-v0.14.0 that crate gained the Files tab's guest ops and replies (`files.rs`, `b64.rs`, doze#345) and
+the view's `listening` field (doze#343): serde code for the new variants, compressed in the cpio. Not attributed further
+on this Mac: building the initramfs needs Docker, and the owner's Docker is not ours to use. Any engine branch on
+sdk-v0.14.0 carries the same rise. Idle cost: none (no thread, no timer; the ops run only when asked). The line moves to
+1,584,000 B: the measured size and about 5,000 B.

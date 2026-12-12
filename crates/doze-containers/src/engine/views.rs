@@ -30,12 +30,16 @@ impl<F: Fs> Engine<F> {
             return None;
         };
         let at = std::time::Instant::now();
-        let mut inner = self.lock();
-        for one in &all {
-            if let Some(runtime) = inner.runtime.get_mut(&one.container) {
-                runtime.memory = Some((one.memory_bytes, at));
+        {
+            let mut inner = self.lock();
+            for one in &all {
+                if let Some(runtime) = inner.runtime.get_mut(&one.container) {
+                    runtime.memory = Some((one.memory_bytes, at));
+                }
             }
         }
+        let ids: Vec<String> = all.iter().map(|s| s.container.clone()).collect();
+        self.look_listening(agent, &ids, false);
         Some(all)
     }
 
@@ -56,6 +60,8 @@ impl<F: Fs> Engine<F> {
             let Some(agent) = agent else {
                 return;
             };
+            engine.look_listening(&*agent, std::slice::from_ref(&id), true);
+            engine.later_looks(&id, generation);
             if engine.sample(&*agent).is_some() {
                 let mut inner = engine.lock();
                 engine.emit(&mut inner, crate::state::What::Container { id }, None);
@@ -71,7 +77,7 @@ impl<F: Fs> Engine<F> {
             let held = self.names_lock();
             (held.host_of(&record.id), held.views_of(&record.id))
         };
-        let (waking_for, frozen, sampled, live) = {
+        let (waking_for, frozen, sampled, live, listening) = {
             let inner = self.lock();
             let runtime = inner.runtime.get(&record.id);
             (
@@ -81,6 +87,7 @@ impl<F: Fs> Engine<F> {
                 runtime.is_some_and(|r| r.frozen),
                 runtime.and_then(|r| r.memory),
                 Self::live(&inner, &record.id),
+                runtime.and_then(|r| r.listening.as_ref().map(|(ports, _)| ports.clone())),
             )
         };
         let phase = super::rouse::phase_of(record, waking_for.is_some(), frozen);
@@ -120,6 +127,9 @@ impl<F: Fs> Engine<F> {
             waking_for,
             stopped_by: record.stopped_by.clone().filter(|_| exited),
             oom: exited.then_some(record.oom),
+            // The last list it was seen listening on: kept while it sleeps; not said once it has ended.
+            listening: listening
+                .filter(|_| !matches!(phase, ContainerPhase::Exited | ContainerPhase::Created)),
         }
     }
 
