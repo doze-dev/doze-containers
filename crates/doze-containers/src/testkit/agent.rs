@@ -11,6 +11,8 @@ use doze_containers_proto::guest::{
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 
 use super::{State, World};
+
+mod browse;
 use crate::agent::{Agent, Duplex};
 
 pub(super) struct FakeAgent(pub(super) Arc<World>);
@@ -332,6 +334,8 @@ impl Agent for FakeAgent {
                 state.archives.insert(stdio.0, archive);
                 Ok(Answer::Path(stat))
             }
+            Op::ListDir(ask) => Ok(Answer::Files(browse::listing_of(&state, &ask.path))),
+            Op::ReadFile(ask) => browse::chunk_of(&state, &ask),
             Op::ArchiveStat { path, .. } => Ok(Answer::Path(World::archive_of(&state, &path)?.0)),
             Op::ArchivePut { stdio, .. } => {
                 state.unpacks.insert(stdio.0);

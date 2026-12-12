@@ -206,3 +206,15 @@ the view's `listening` field (doze#343): serde code for the new variants, compre
 on this Mac: building the initramfs needs Docker, and the owner's Docker is not ours to use. Any engine branch on
 sdk-v0.14.0 carries the same rise. Idle cost: none (no thread, no timer; the ops run only when asked). The line moves to
 1,584,000 B: the measured size and about 5,000 B.
+
+### 2026-12-12: `initramfs.cpio` 1,584,000 → 1,592,000 B (a container's files for the Files tab)
+
+The agent answers the Files tab's guest ops: `list-dir` and `read-file` (`doze-guest/src/linux/archive/browse.rs`),
+a folder's entries and part of a file, read from the container's root through the same `Scope` as `docker cp`. The
+protocol types they use came with sdk-v0.14.0 (the entry above); this is the agent's own code: the dispatch, the
+folder walk (`read_dir` over a reopened descriptor, sorted and capped before anything is stat'ed) and the reads in parts.
+Measured on darwin/arm64 with `cargo xtask containers-assets --only agent` at sdk-v0.14.0: 1,588,224 B, about 9,200 B
+over #87's 1,579,008 B and 4,224 B over its line. The bytes of a part travel as a hand-written base64 in
+doze-containers-proto; the base64 crate measured about 9,700 B more, so it was not used. Idle cost: none (no thread,
+no timer; the ops run when asked). The line moves to 1,592,000 B: the measured size and about 3,800 B, and CI's
+`containers-kernel` gives the measured figure.

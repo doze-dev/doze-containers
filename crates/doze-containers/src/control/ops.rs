@@ -172,10 +172,36 @@ fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
             }
         }
         Op::VolumeRemove { name } => engine.volume_remove(&name).map(|()| done())?,
+        op @ (Op::ContainerFiles { .. } | Op::ContainerRead { .. }) => browse(engine, op)?,
         other => {
             return Err(Fault::new(
                 ErrorCode::Internal,
                 format!("{other:?} has no handler"),
+            ));
+        }
+    })
+}
+
+/// `container.files` and `container.read`: a container's files as a person browses them.
+fn browse<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
+    Ok(match op {
+        Op::ContainerFiles {
+            container,
+            path,
+            most,
+            wake,
+        } => Answer::Files(engine.browse_dir(&container, &path, most, wake)?),
+        Op::ContainerRead {
+            container,
+            path,
+            offset,
+            length,
+            wake,
+        } => Answer::Chunk(engine.browse_read(&container, &path, (offset, length), wake)?),
+        other => {
+            return Err(Fault::new(
+                ErrorCode::Internal,
+                format!("{other:?} is not about files"),
             ));
         }
     })

@@ -1,6 +1,7 @@
 //! What the fake runtime does with a request about a container's processes, limits or files.
 
 use doze_containers_proto::Fault;
+use doze_containers_proto::files::{DirListing, FileChunk};
 use doze_containers_proto::guest::{Answer, PathStat, ProcessInfo};
 
 use crate::agent_tests::Fake;
@@ -152,6 +153,43 @@ fn fake_files(fake: &mut Fake, call: &OpsCall<'_>) -> Result<Answer, Fault> {
                 None => Answer::Changes(Vec::new()),
             })
         }
+        OpsCall::List { .. } | OpsCall::Read { .. } => fake_browse(fake, call),
         _ => unreachable!("not a request about files"),
+    }
+}
+
+/// The part of [`fake`] that is about browsing files.
+fn fake_browse(fake: &mut Fake, call: &OpsCall<'_>) -> Result<Answer, Fault> {
+    let pid_of = |fake: &Fake, container: &str, pid: Option<u32>| {
+        assert!(fake.prepared.contains(container), "files of no container");
+        pid.map_or_else(|| "stopped".to_owned(), |pid| pid.to_string())
+    };
+    match call {
+        OpsCall::List { pid, ask } => {
+            let pid = pid_of(fake, &ask.container, *pid);
+            fake.call("ops_list", format!("{} {pid} {}", ask.container, ask.path))?;
+            Ok(Answer::Files(DirListing {
+                path: ask.path.clone(),
+                entries: Vec::new(),
+                total: 0,
+            }))
+        }
+        OpsCall::Read { pid, ask } => {
+            let pid = pid_of(fake, &ask.container, *pid);
+            let detail = format!(
+                "{} {pid} {} {} {}",
+                ask.container, ask.path, ask.offset, ask.length
+            );
+            fake.call("ops_read", detail)?;
+            Ok(Answer::Chunk(FileChunk {
+                path: ask.path.clone(),
+                size: 0,
+                mtime_secs: 0,
+                mtime_nanos: 0,
+                offset: ask.offset,
+                bytes: Vec::new(),
+            }))
+        }
+        _ => unreachable!("not a request about browsing"),
     }
 }

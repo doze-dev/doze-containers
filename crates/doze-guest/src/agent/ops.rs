@@ -1,5 +1,6 @@
 //! The requests about a container that is already there: its processes (`top`, `signal-process`), its
-//! limits (`update`), and its files (`archive-stat`, `archive-get`, `archive-put`, `export`, `changes`).
+//! limits (`update`), and its files (`archive-stat`, `archive-get`, `archive-put`, `export`, `changes`, and
+//! `list-dir` and `read-file` for a person browsing them).
 //!
 //! The rules: processes and limits are a running container's; files are any held container's, running or
 //! not (its root is mounted from `prepare` to `release`). A ticket must be free before a stream is promised
@@ -25,6 +26,8 @@ pub(super) fn is_ours(op: &Op) -> bool {
             | Op::ArchivePut { .. }
             | Op::Export { .. }
             | Op::Changes { .. }
+            | Op::ListDir(_)
+            | Op::ReadFile(_)
     )
 }
 
@@ -46,6 +49,16 @@ impl<R: Runtime> Agent<R> {
                     container: &container,
                     files: &files,
                 })
+            }
+            Op::ListDir(ask) => {
+                let pid = self.held(&ask.container)?;
+                crate::cpath::Asked::new(&ask.path)?;
+                self.runtime.ops(OpsCall::List { pid, ask: &ask })
+            }
+            Op::ReadFile(ask) => {
+                let pid = self.held(&ask.container)?;
+                crate::cpath::Asked::new(&ask.path)?;
+                self.runtime.ops(OpsCall::Read { pid, ask: &ask })
             }
             op => self.files_op(op),
         }
