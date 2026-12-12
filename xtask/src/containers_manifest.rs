@@ -292,4 +292,29 @@ mod tests {
         );
         assert!(config_differences(lock, lock).is_empty());
     }
+
+    /// The agent's nftables rules need these (`doze-guest`'s `nft`): a kernel without one refuses the whole batch,
+    /// and a container loses its names' roads to the Mac. `ct mark` (the UDP road, decision 0026) was missing once,
+    /// which only a Mac run found.
+    #[test]
+    fn the_kernel_has_every_firewall_feature_the_agents_rules_use() {
+        let lock = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/doze-containers/assets/kernel/config.lock");
+        let lock = std::fs::read_to_string(lock).unwrap();
+        for option in [
+            "NF_TABLES",
+            "NF_TABLES_INET",
+            "NF_CONNTRACK",
+            "NF_CONNTRACK_MARK",
+            "NFT_CT",
+            "NFT_NAT",
+            "NFT_MASQ",
+        ] {
+            let line = format!("CONFIG_{option}=y");
+            assert!(
+                lock.lines().any(|l| l == line),
+                "{line} is not in config.lock"
+            );
+        }
+    }
 }

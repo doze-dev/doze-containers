@@ -84,6 +84,7 @@ pub mod steps;
 pub mod tar;
 pub mod translate;
 pub mod trims;
+pub mod udproad;
 pub mod webprobe;
 pub mod zone;
 pub mod zonedns;

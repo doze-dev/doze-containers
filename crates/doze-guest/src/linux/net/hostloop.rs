@@ -104,7 +104,7 @@ pub(crate) fn said(answer: u8) -> Said {
 
 /// The connection the helper made for `request` (to the Mac's loopback, or to a zone address); `None` when it did
 /// not connect.
-fn through_helper(request: &[u8]) -> Option<Conn> {
+pub(super) fn through_helper(request: &[u8]) -> Option<Conn> {
     let socket = rustix::net::socket_with(
         rustix::net::AddressFamily::VSOCK,
         rustix::net::SocketType::STREAM,

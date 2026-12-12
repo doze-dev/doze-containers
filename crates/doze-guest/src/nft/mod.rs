@@ -250,7 +250,8 @@ pub enum Match {
     Mark(u32),
 }
 
-/// What a rule does with a packet it matches. Every action ends the chain for that packet.
+/// What a rule does with a packet it matches. Every action but [`Action::MarkFromConnection`] ends the chain for that
+/// packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     /// Let it pass this chain.
@@ -261,6 +262,21 @@ pub enum Action {
     Dnat(IpAddr, u16),
     /// Rewrite its source to the address of the interface it leaves by.
     Masquerade,
+    /// [`Action::Dnat`], and first the connection keeps where it was going in its mark (`ct mark`), as
+    /// [`Kept`] says: the agent's UDP road to the Mac reads it from each datagram (`linux/net/hostloop_udp.rs`).
+    DnatKeeping(IpAddr, u16, Kept),
+    /// The packet's mark becomes its connection's (`meta mark set ct mark`); the chain goes on.
+    MarkFromConnection,
+}
+
+/// What [`Action::DnatKeeping`] keeps in the connection's mark: the bytes `p1 p2 c d`, the destination port
+/// (big-endian) and the last two octets of the address, read on a little-endian machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// A destination in the doze zone's block (198.19.0.0/17): `c` is below 128.
+    Zone,
+    /// The router: the address is known, so `c d` become `0x80 0`.
+    Router,
 }
 
 /// One rule.

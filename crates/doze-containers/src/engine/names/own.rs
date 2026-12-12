@@ -12,10 +12,20 @@ pub(crate) const FRONT_DOOR_PORTS: [u16; 2] = [80, 443];
 /// one a published port of the same number already answers for. Not all are listened for at the name
 /// ([`FRONT_DOOR_PORTS`]).
 pub(super) fn own_ports(published: &[Published], exposed: &[u16]) -> Vec<u16> {
+    own_ports_of(published, exposed, Protocol::Tcp)
+}
+
+/// The container's own ports of `protocol` to reach at its name (`exposed` being those it exposes of that
+/// protocol): [`own_ports`] for TCP, and for UDP (decision 0026) the same rule, with no front door to leave out.
+pub(super) fn own_ports_of(
+    published: &[Published],
+    exposed: &[u16],
+    protocol: Protocol,
+) -> Vec<u16> {
     let held_on_mac = |p: u16| {
         published
             .iter()
-            .any(|b| b.protocol == Protocol::Tcp && b.host_port == p && b.host_ip.is_unspecified())
+            .any(|b| b.protocol == protocol && b.host_port == p && b.host_ip.is_unspecified())
     };
     let mut ports: Vec<u16> = exposed
         .iter()
@@ -23,7 +33,7 @@ pub(super) fn own_ports(published: &[Published], exposed: &[u16]) -> Vec<u16> {
         .chain(
             published
                 .iter()
-                .filter(|p| p.protocol == Protocol::Tcp)
+                .filter(|p| p.protocol == protocol)
                 .map(|p| p.container_port),
         )
         .filter(|p| !held_on_mac(*p))

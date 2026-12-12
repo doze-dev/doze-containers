@@ -79,10 +79,13 @@ fn with_the_network_up_a_name_has_its_own_address_its_published_ports_translated
     let entry = registry.lookup(&host).unwrap();
     assert_ne!(entry.ip, "127.0.0.1");
     assert_eq!(entry.owner, OWNER);
-    // The published TCP ports translated to the engine's listeners for them; UDP not.
-    assert_eq!(entry.ports.get("18080"), Some(&18080));
-    assert_eq!(entry.ports.get("9229"), Some(&9229));
-    assert_eq!(entry.ports.len(), 2);
+    // The published ports translated to the engine's sockets for them; UDP as `<port>/udp` (decision 0026).
+    let mut ports: Vec<_> = entry.ports.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    ports.sort_unstable();
+    assert_eq!(
+        ports,
+        [("15353/udp", 15353), ("18080", 18080), ("9229", 9229)]
+    );
     let file = doze_names::ports::read_ports(registry.path());
     assert_eq!(file[&host].ports.get("18080"), Some(&18080));
     // The index is held, exact: a name nobody holds under it stays unknown.
@@ -274,4 +277,25 @@ fn a_names_view_says_the_ports_it_answers_on() {
         .claim("id1", "db", &none(), (&published, &[80, 5432]))
         .unwrap();
     assert_eq!(names.views_of("id1")[0].ports, vec![5432, 6379]);
+}
+
+/// A name's own UDP ports (decision 0026): exposed and published as `/udp`, each once, less one a published UDP port of
+/// the same number on every address answers for; the front door's 80 and 443 are TCP's only, so UDP keeps them.
+#[test]
+fn a_names_own_udp_ports_are_its_exposed_and_published_ones() {
+    let published = [
+        port(ANY4, 5353, 53, Protocol::Udp),
+        port(ANY4, 9000, 9000, Protocol::Udp),
+        port(ANY4, 5432, 5432, Protocol::Tcp),
+    ];
+    assert_eq!(
+        own::own_ports_of(&published, &[443, 9000, 8125], Protocol::Udp),
+        vec![53, 443, 8125]
+    );
+    assert_eq!(
+        own::own_ports_of(&[], &[], Protocol::Udp),
+        Vec::<u16>::new()
+    );
+    // TCP's are unchanged by UDP's.
+    assert_eq!(own::own_ports(&published, &[5432, 6379]), vec![6379]);
 }

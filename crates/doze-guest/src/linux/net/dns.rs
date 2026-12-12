@@ -164,6 +164,7 @@ impl Server {
         let mac = hostdns::host().and_then(|_| uplink::router(&uplink));
         let opened = inside(netns, || open_sockets(also, mac, space))?;
         let (udp, tcp, host) = (opened.udp, opened.tcp, opened.host);
+        let host_udp = opened.host_udp;
         let router = host.as_ref().map(|(_, mac)| *mac);
         let (stop_read, stop_write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
         let shared = Arc::new(Shared {
@@ -173,7 +174,7 @@ impl Server {
             tcp_clients: AtomicUsize::new(0),
             router,
         });
-        let stop_tcp = stop_read.try_clone()?;
+        let (stop_tcp, stop_read_udp) = (stop_read.try_clone()?, stop_read.try_clone()?);
         let (for_udp, for_tcp) = (shared.clone(), shared.clone());
         let name = |kind: &str| std::thread::Builder::new().name(format!("dns-{kind}"));
         name("udp").spawn(move || {
@@ -185,6 +186,9 @@ impl Server {
             .serve(&stop_read)
         })?;
         name("tcp").spawn(move || serve_tcp(&tcp, host.as_ref(), &for_tcp, &stop_tcp))?;
+        if let Some(road) = host_udp {
+            road.serve(stop_read_udp)?;
+        }
         Ok(Self {
             shared,
             _stop: stop_write,

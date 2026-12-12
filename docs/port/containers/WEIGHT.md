@@ -218,3 +218,20 @@ over #87's 1,579,008 B and 4,224 B over its line. The bytes of a part travel as 
 doze-containers-proto; the base64 crate measured about 9,700 B more, so it was not used. Idle cost: none (no thread,
 no timer; the ops run when asked). The line moves to 1,592,000 B: the measured size and about 3,800 B, and CI's
 `containers-kernel` gives the measured figure.
+
+### 2026-12-13: `initramfs.cpio` 1,592,000 → 1,608,000 B (UDP to the Mac and to `.doze` names, decision 0026)
+
+The agent carries a container's UDP to the Mac's loopback and to the doze zone's block (reachability step 8): the UDP
+socket on 127.0.0.11 and its sessions (`linux/net/hostloop_udp.rs`), the pure half (`udproad.rs`: the version 3 request,
+the mark, the control messages, the ICMP port unreachable, the table of sessions), the rules that keep a datagram's
+destination in the connection's mark (`nft`), and `recvmsg` with control messages (`sys/recvmsg.rs`). Measured on
+darwin/arm64 with `cargo xtask containers-assets --only agent`: 1,603,072 B, 14,848 B over main's 1,588,224 B and
+11,072 B over the line. By symbol (a glibc build at `opt-level = "z"` in the Lima VM, text and data 1,541,825 →
+1,556,923 B): the road about 8 KB, `udproad` about 2 KB, the rest the nft expressions, the rules and code inlined into
+the DNS server's start. The sessions' queue is a `Mutex` and `Condvar` of our own: `std::sync::mpsc` measured about
+3 KB more (+20,658 B in all). Idle cost: one thread per container waiting in `poll`, with no timeout while it has no
+session (500 ms while it has one); a session's two threads live only while it carries datagrams. The line moves to
+1,608,000 B: the measured size and about 5,000 B; CI's `containers-kernel` gives the measured figure.
+
+`doze-vmm` grows too (`vmm/hostloopudp.swift`): 236,728 → 258,040 B built here unsigned (`__text` 93,592 → 98,444 B),
+under its line of 292,700 B, which does not move.

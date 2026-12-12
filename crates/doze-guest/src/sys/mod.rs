@@ -4,6 +4,7 @@
 
 mod filters;
 mod host;
+mod recvmsg;
 mod sockmark;
 mod vsock;
 
@@ -12,7 +13,8 @@ pub(crate) use host::{
     LO_FLAGS_AUTOCLEAR, LO_FLAGS_DIRECT_IO, LO_FLAGS_READ_ONLY, loop_configure, loop_free,
     unshare_mounts,
 };
-pub(crate) use sockmark::socket_mark;
+pub(crate) use recvmsg::recv_with_control;
+pub(crate) use sockmark::{ICMP_FILTER, SO_RCVMARK, SOL_RAW, socket_mark, socket_option};
 pub(crate) use vsock::vsock_buffer;
 
 use std::ffi::{CStr, c_char, c_long};

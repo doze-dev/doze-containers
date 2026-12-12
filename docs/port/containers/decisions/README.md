@@ -32,6 +32,7 @@ while building and stands until the owner says otherwise.
 | [0023](0023-a-name-for-every-container.md) | Every container has a `.doze` name, its own ports reached through the engine; the web port found at the first connection; label names by the zone's rule; an exact index | coordinator, 8 Dec |
 | [0024](0024-the-doze-zone-from-a-container.md) | A container reaches `.doze` names (198.19.0.0/17) through the helper, from the Mac | N2, 9 Dec |
 | [0025](0025-a-doze-name-on-the-macs-loopback-is-the-router.md) | A `.doze` name the Mac resolves to its loopback (names on, the Mac not set up) is the router in a container, so 0022 carries it | reachability step 2, 12 Dec |
+| [0026](0026-udp-from-a-container-to-the-mac-and-by-name.md) | UDP from a container reaches the Mac's loopback and `.doze` names through the helper (request version 3, the destination kept in the connection's mark), and a container's UDP ports are reached by name | reachability step 8, 13 Dec |
 
 Smaller choices taken while building have no record of their own; they are listed in STATUS.md ("Decisions taken
 while building") and in [notes/HISTORY.md](../../../../crates/doze-containers/notes/HISTORY.md), "Decisions the

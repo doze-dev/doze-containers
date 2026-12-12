@@ -100,6 +100,7 @@ impl<F: Fs> Engine<F> {
                 eprintln!("{}: {e}", lease.name.host);
             }
         }
+        bound.extend(self.udp_name_listeners(id, plan));
         bound
     }
 
@@ -364,34 +365,7 @@ fn answer(client: &TcpStream, status: &str, more: &str, body: &str) {
 impl<F: Fs> Engine<F> {
     /// The TCP ports a container exposes: its image's (`EXPOSE`) and its own (`--expose`).
     pub(crate) fn exposed_tcp(&self, id: &str) -> Vec<u16> {
-        let (expose, image) = {
-            let inner = self.lock();
-            let Some(record) = inner.store.containers.get(id) else {
-                return Vec::new();
-            };
-            let image = inner
-                .store
-                .images
-                .iter()
-                .find(|i| i.digest == record.image_digest)
-                .cloned();
-            (record.request.expose.clone(), image)
-        };
-        let from_image = image
-            .and_then(|i| self.image_config(&i).ok())
-            .map(|c| c.config.exposed_ports.keys().cloned().collect::<Vec<_>>())
-            .unwrap_or_default();
-        let mut ports: Vec<u16> = from_image
-            .iter()
-            .chain(&expose)
-            .filter_map(|key| doze_runspec::parse_port_spec(key).ok())
-            .flatten()
-            .filter(|m| m.protocol == doze_runspec::Protocol::Tcp)
-            .map(|m| m.container_port)
-            .collect();
-        ports.sort_unstable();
-        ports.dedup();
-        ports
+        self.exposed(id, doze_runspec::Protocol::Tcp)
     }
 }
 
