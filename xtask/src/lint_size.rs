@@ -1,6 +1,6 @@
 //! The file-size gate: every `.rs` file stays under a hard line limit, and files over a soft limit are listed so
 //! they are split by responsibility before they hit it. A file is named for what it holds: a name that says only
-//! that it is the overflow of another file (`more`, `foo_rest`, `table_a`, `foo_part2`, `foo_r3`) fails too.
+//! that it is another file's overflow (`more`, `misc`, `foo_rest`, `table_a`, `foo_part2`, `foo_r3`) fails too.
 
 use std::fs;
 use std::io;
@@ -89,10 +89,10 @@ fn report(files: &[Sized], soft: usize, hard: usize) -> ExitCode {
     }
 }
 
-/// Whether a file's name says only that it is the overflow of another file: `more`, `extras`, `rest`, or a stem
-/// ending `_more`, `_extras`, `_rest`, `_second`, `_a`, `_b`, `_part<n>` or `_r<n>` (a review round), or `part<n>`
-/// or `r<n>` alone. A `mod.rs` is judged by its folder's name. Names of real things (`v2`, `parts`, `rest_api`)
-/// pass.
+/// Whether a file's name says only that it is the overflow of another file: `more`, `extras`, `rest`, `other`,
+/// `misc`, or a stem ending in one of them or in `_second`, `_a`, `_b`, `_part<n>` or `_r<n>` (a review round), or
+/// `part<n>` or `r<n>` alone. A `mod.rs` is judged by its folder's name. Names of real things (`v2`, `parts`,
+/// `rest_api`, `others`) pass.
 fn size_named(path: &Path) -> bool {
     let stem = path.file_stem().and_then(|s| s.to_str());
     let name = if stem == Some("mod") {
@@ -111,7 +111,7 @@ fn size_named(path: &Path) -> bool {
     };
     let last = name.rsplit('_').next().unwrap_or(name);
     let suffixed = last.len() < name.len();
-    matches!(last, "more" | "extras" | "rest")
+    matches!(last, "more" | "extras" | "rest" | "other" | "misc")
         || (suffixed && matches!(last, "second" | "a" | "b"))
         || numbered(last, "part")
         || numbered(last, "r")
@@ -203,6 +203,9 @@ mod tests {
             "src/registry_tests_more.rs",
             "tests/legacy_more.rs",
             "src/user_extras.rs",
+            "src/ui/other.rs",
+            "src/docker/misc.rs",
+            "src/net_misc.rs",
             "src/cli_rest.rs",
             "src/errors/table_a.rs",
             "src/errors/table_b.rs",
@@ -233,6 +236,8 @@ mod tests {
             "src/part.rs",
             "src/second.rs",
             "src/rest_api.rs",
+            "src/library/others.rs",
+            "src/miscount.rs",
             "src/restore.rs",
             "src/more_than.rs",
             "src/r2d2.rs",

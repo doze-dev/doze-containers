@@ -155,7 +155,7 @@ Order and parallelism at a glance (→ is "needs"):
     `guest::Op::Stats` per interval for all containers; nothing while the VM is asleep; **not** a holder, so it never
     keeps the VM or the daemon up), `ContainerView.slept_at_ms`, `ContainerView.last_memory_bytes`.
   - `disk.reclaim {dry_run, volumes}` returning exactly what goes (reusing the Docker API's prune code in
-    `docker/images.rs`, `docker/misc.rs`), for `doze containers clean`.
+    `docker/images.rs`, `docker/volumes.rs`, `docker/networks.rs`), for `doze containers clean`.
   - `engine.stop {exit}`: stop containers, VM, then let the daemon exit (`doze containers stop`); `engine.stop`
     without it stays `sleep --force`.
   - `--doctor --json`: the host checks `dzc-test doctor` prints today (`host.rs`), so the CLI can show them without
