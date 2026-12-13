@@ -39,6 +39,7 @@ mod pushes;
 mod rm_volumes;
 mod secrets;
 mod state;
+mod stock;
 mod stream;
 mod told;
 mod told_wire;

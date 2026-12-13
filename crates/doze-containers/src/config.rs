@@ -133,13 +133,13 @@ impl Config {
     /// The control protocol's socket.
     #[must_use]
     pub fn control_socket(&self) -> PathBuf {
-        self.run.join("engine.sock")
+        self.run.join(doze_containers_client::dirs::CONTROL_SOCKET)
     }
 
     /// The Docker Engine API's socket.
     #[must_use]
     pub fn docker_socket(&self) -> PathBuf {
-        self.run.join("docker.sock")
+        self.run.join(doze_containers_client::dirs::DOCKER_SOCKET)
     }
 
     /// The blob store.

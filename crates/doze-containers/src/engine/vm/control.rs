@@ -132,6 +132,13 @@ impl<F: Fs> Engine<F> {
         Ok(self.engine_view())
     }
 
+    /// The VM's footprint in bytes while it is awake (the VM's helper is asked); `None` while it is not.
+    #[must_use]
+    pub fn footprint(&self) -> Option<u64> {
+        self.lock().agent.as_ref()?;
+        self.vmm.status().map(|s| s.footprint_bytes)
+    }
+
     /// `engine.status`, from what the engine holds; the VM is not asked anything but its footprint, and only
     /// when it is awake.
     #[must_use]
@@ -191,6 +198,7 @@ impl<F: Fs> Engine<F> {
             connect_wakes_in_ms: calibration.connect_wakes_in_ms(),
             warm_secs,
             slept_because: slept_because.filter(|_| vm == VmPhase::Asleep),
+            seq: None,
         }
     }
 

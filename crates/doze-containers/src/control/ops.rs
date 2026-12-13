@@ -8,7 +8,7 @@ use std::time::Duration;
 use doze_containers_proto::control::{
     Answer, ContainerStatsView, Event, EventKind, FrameBody, Op, PullProgress, StatsView,
 };
-use doze_containers_proto::{ErrorCode, Fault};
+use doze_containers_proto::{ErrorCode, Fault, labels};
 use doze_fs::fs::Fs;
 
 use super::{Out, done, event_of};
@@ -33,7 +33,7 @@ pub(super) fn is_quick(op: &Op) -> bool {
 
 pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
     Ok(match op {
-        Op::EngineStatus => Answer::Engine(engine.engine_view()),
+        Op::EngineStatus => status(engine),
         Op::ImageList => Answer::Images(
             engine
                 .images()
@@ -54,9 +54,7 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
             };
             Answer::Container(Box::new(engine.view(&engine.create(spec)?)))
         }
-        Op::ContainerList => {
-            Answer::Containers(engine.list().iter().map(|c| engine.view(c)).collect())
-        }
+        Op::ContainerList => containers(engine),
         Op::ContainerInspect { container } => {
             Answer::Container(Box::new(engine.view(&engine.inspect(&container)?)))
         }
@@ -84,7 +82,10 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
             Answer::Volume(Engine::<F>::volume_view(&record, Vec::new()))
         }
         // Sizes are measured when the VM is awake (asking wakes nothing); asleep, the last ones are kept.
-        Op::VolumeList => Answer::Volumes(volumes(engine)),
+        Op::VolumeList => {
+            engine.refresh_disk();
+            Answer::Volumes(engine.volume_list())
+        }
         Op::DiskUsage => {
             engine.refresh_disk();
             Answer::Disk(engine.disk())
@@ -98,22 +99,58 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
     })
 }
 
-/// `volume.list`, each with what it holds as last measured (measured now when the VM is awake).
-fn volumes<F: Fs>(engine: &Arc<Engine<F>>) -> Vec<doze_containers_proto::control::VolumeView> {
-    engine.refresh_disk();
-    let sizes = engine.volume_sizes();
-    engine
-        .volumes()
-        .into_iter()
-        .map(|(v, users)| {
-            let mut view = Engine::<F>::volume_view(&v, users);
-            view.bytes = sizes.get(&v.name).copied().unwrap_or(0);
-            view
-        })
-        .collect()
+/// `container.list`: every container but the engine's own (its builder), which no client is shown.
+fn containers<F: Fs>(engine: &Arc<Engine<F>>) -> Answer {
+    Answer::Containers(
+        engine
+            .list()
+            .iter()
+            .filter(|c| !labels::is_managed(&c.request.labels))
+            .map(|c| engine.view(c))
+            .collect(),
+    )
+}
+
+/// `engine.status`, with the number the next event will get: taken first, so that whatever changes while the
+/// view and the lists are read is replayed to a client that subscribes from it.
+fn status<F: Fs>(engine: &Arc<Engine<F>>) -> Answer {
+    let seq = engine.next_seq();
+    let mut view = engine.engine_view();
+    view.seq = Some(seq);
+    Answer::Engine(view)
+}
+
+/// Refuses what the engine runs for itself (its builder and its volume), by name: the control protocol never
+/// lists them and never lets a client remove them, as the Docker API does not.
+fn refuse_managed<F: Fs>(engine: &Arc<Engine<F>>, op: &Op) -> Result<(), Fault> {
+    let (container, volume) = match op {
+        Op::ContainerRemove { container, .. } => (Some(container.as_str()), None),
+        Op::VolumeRemove { name } => (None, Some(name.as_str())),
+        _ => return Ok(()),
+    };
+    let managed = container
+        .and_then(|c| engine.inspect(c).ok())
+        .is_some_and(|c| labels::is_managed(&c.request.labels))
+        || volume.is_some_and(|v| {
+            engine
+                .volumes()
+                .iter()
+                .any(|(r, _)| r.name == v && labels::is_managed(&r.labels))
+        });
+    if managed {
+        let what = container.or(volume).unwrap_or_default();
+        return Err(Fault::new(
+            ErrorCode::Conflict,
+            format!(
+                "{what} is the engine's builder for docker build, and stops by itself a minute after a build; to free its cache: docker buildx prune"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
+    refuse_managed(engine, &op)?;
     Ok(match op {
         Op::EngineWake => Answer::Engine(engine.wake()?),
         Op::EngineStop { force, exit } => Answer::Engine(engine.engine_stop(force, exit)?),
@@ -261,7 +298,10 @@ pub(super) fn stats<F: Fs>(
         let event = Event {
             seq,
             at_ms: crate::util::now_ms(),
-            kind: EventKind::Stats(StatsView { containers }),
+            kind: EventKind::Stats(StatsView {
+                containers,
+                footprint_bytes: engine.footprint(),
+            }),
         };
         if !out.frame(id, FrameBody::Event(event)) {
             return;
@@ -279,16 +319,20 @@ pub(super) fn slow<F: Fs>(
     cancelled: &AtomicBool,
 ) {
     match op {
-        Op::Events { since } => {
+        Op::Events { since, stock } => {
             let (past, live) = engine.subscribe(since);
+            // The stock's events go only to a client that asked: one that does not know them is never sent them.
+            let told = |h: &crate::state::Happening| {
+                event_of(engine, h).filter(|e| stock || !e.kind.is_stock())
+            };
             out.frame(id, FrameBody::Ok(done()));
-            for event in past.iter().filter_map(|h| event_of(engine, h)) {
+            for event in past.iter().filter_map(&told) {
                 out.frame(id, FrameBody::Event(event));
             }
             while !cancelled.load(Ordering::Relaxed) {
                 match live.recv_timeout(Duration::from_millis(200)) {
                     Ok(happening) => {
-                        let sent = event_of(engine, &happening)
+                        let sent = told(&happening)
                             .is_none_or(|event| out.frame(id, FrameBody::Event(event)));
                         if !sent {
                             break;

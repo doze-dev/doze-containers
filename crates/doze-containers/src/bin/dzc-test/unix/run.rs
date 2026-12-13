@@ -121,14 +121,20 @@ pub(super) fn run(dirs: &Dirs, client: &mut Client, f: &Flags) -> Result<u8, Str
     let mut code = 0;
     let id = view.id.clone();
     events
-        .stream(Op::Events { since: Some(0) }, |event| match event.kind {
-            EventKind::Container(c) if c.id == id && c.phase == ContainerPhase::Exited => {
-                code = c.exit_code.unwrap_or(0);
-                false
-            }
-            EventKind::ContainerRemoved { id: gone } if gone == id => false,
-            _ => true,
-        })
+        .stream(
+            Op::Events {
+                since: Some(0),
+                stock: false,
+            },
+            |event| match event.kind {
+                EventKind::Container(c) if c.id == id && c.phase == ContainerPhase::Exited => {
+                    code = c.exit_code.unwrap_or(0);
+                    false
+                }
+                EventKind::ContainerRemoved { id: gone } if gone == id => false,
+                _ => true,
+            },
+        )
         .map_err(|f| said(&f))?;
     let _ = carried.join();
     if f.rm {
@@ -168,13 +174,19 @@ pub(super) fn exec(dirs: &Dirs, client: &mut Client, f: &Flags) -> Result<u8, St
     let carried = io::carry(stream, f.stdin, f.tty);
     let mut code = 0;
     events
-        .stream(Op::Events { since: Some(0) }, |event| match event.kind {
-            EventKind::ExecExited { stream, exit_code } if stream == ticket => {
-                code = exit_code;
-                false
-            }
-            _ => true,
-        })
+        .stream(
+            Op::Events {
+                since: Some(0),
+                stock: false,
+            },
+            |event| match event.kind {
+                EventKind::ExecExited { stream, exit_code } if stream == ticket => {
+                    code = exit_code;
+                    false
+                }
+                _ => true,
+            },
+        )
         .map_err(|f| said(&f))?;
     let _ = carried.join();
     Ok(u8::try_from(code.clamp(0, 255)).unwrap_or(255))

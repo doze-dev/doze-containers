@@ -93,13 +93,11 @@ pub(super) fn users<F: Fs>(inner: &Inner<F>, volume: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether a doze stack owns this container or volume: doze's stack daemon labels each it makes with
-/// `dev.doze.stack`. No clean-up removes one (Docker's `container prune`, `volume prune`, `disk.reclaim`): the stack
-/// makes it once and keeps its data in it, stopped or asleep (2026-12-09, the owner's app removed a stack's stopped
-/// containers as leftovers). Removing one by name still works.
-pub(crate) fn stacks_own(labels: &std::collections::BTreeMap<String, String>) -> bool {
-    labels.contains_key("dev.doze.stack")
-}
+/// Whether a doze stack owns this container or volume ([`doze_containers_proto::labels::stacks_own`]). No clean-up
+/// removes one (Docker's `container prune`, `volume prune`, `disk.reclaim`): the stack makes it once and keeps its
+/// data in it, stopped or asleep (2026-12-09, the owner's app removed a stack's stopped containers as leftovers).
+/// Removing one by name still works.
+pub(crate) use doze_containers_proto::labels::stacks_own;
 
 impl<F: Fs> Engine<F> {
     /// `volume.create`. The VM is not woken: the directory is made in the guest at the first start that mounts
@@ -313,6 +311,8 @@ impl<F: Fs> Engine<F> {
                 .iter()
                 .filter_map(|v| Some((v.name.clone(), v.bytes?)))
                 .collect();
+            // A measure is a change of the stock like any other: told if it moved.
+            self.retell(&mut inner);
         }
     }
 

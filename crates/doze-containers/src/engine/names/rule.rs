@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 pub(crate) const ZONE: &str = doze_names::labels::CONTAINERS_ZONE;
 
 /// The label that has a container trust the doze root (`--label dev.doze.ca=true`): off for a plain `docker run`.
-pub(crate) const TRUST_LABEL: &str = "dev.doze.ca";
+pub(crate) const TRUST_LABEL: &str = doze_containers_proto::labels::CA;
 
 /// The label that turns a container's names off.
 pub(crate) const NAMES_LABEL: &str = "dev.doze.names";
@@ -58,9 +58,9 @@ pub(crate) fn http_port(labels: &BTreeMap<String, String>) -> Option<(u16, bool)
         .map(|p| (p, https))
 }
 
-const PROJECT: &str = "com.docker.compose.project";
-const SERVICE: &str = "com.docker.compose.service";
-const NUMBER: &str = "com.docker.compose.container-number";
+use doze_containers_proto::labels::{
+    COMPOSE_NUMBER as NUMBER, COMPOSE_PROJECT as PROJECT, COMPOSE_SERVICE as SERVICE,
+};
 
 /// A DNS label is at most 63 bytes (RFC 1035 §2.3.4).
 const LABEL_MOST: usize = 63;

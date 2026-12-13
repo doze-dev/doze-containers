@@ -47,7 +47,7 @@ pub(crate) const OWNER: &str = "doze-containers";
 
 /// The label a doze stack puts on the containers it makes (doze-daemon's `container::STACK_LABEL`): their names are
 /// the stack's, never `<name>.containers.doze`.
-pub(crate) const STACK_LABEL: &str = "dev.doze.stack";
+pub(crate) const STACK_LABEL: &str = doze_containers_proto::labels::STACK;
 
 /// One named container's names.
 #[derive(Debug)]

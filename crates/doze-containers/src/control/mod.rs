@@ -8,6 +8,9 @@
 
 mod ops;
 mod said;
+mod told;
+
+pub(crate) use told::event_of;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -15,14 +18,11 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use doze_containers_proto::control::{
-    Answer, Event, EventKind, Frame, FrameBody, Greeting, Hello, NeedsYouView, Op, Request,
-};
+use doze_containers_proto::control::{Answer, Frame, FrameBody, Greeting, Hello, Op, Request};
 use doze_containers_proto::{CONTROL_PROTO, ErrorCode, Fault, wire};
 use doze_fs::fs::Fs;
 
 use crate::engine::{Engine, Ticket};
-use crate::state::{Happening, What};
 use crate::streams::{AttachOptions, LogOptions, attach, bridge, send_logs};
 
 /// One connection's writing side, shared by the threads that answer on it.
@@ -279,58 +279,6 @@ fn dispatch<F: Fs>(
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&request.id);
         });
-}
-
-/// A logged happening as the control protocol's event, with the container's state as it is now.
-pub(crate) fn event_of<F: Fs>(engine: &Engine<F>, happening: &Happening) -> Option<Event> {
-    let kind = match &happening.what {
-        What::Engine => EventKind::Engine(engine.engine_view()),
-        What::Container { id } => {
-            EventKind::Container(Box::new(engine.view(&engine.inspect(id).ok()?)))
-        }
-        What::ContainerRemoved { id } => EventKind::ContainerRemoved { id: id.clone() },
-        What::ExecExited { stream, exit_code } => EventKind::ExecExited {
-            stream: stream.clone(),
-            exit_code: *exit_code,
-        },
-        What::Pull(progress) => EventKind::Pull(progress.clone()),
-        What::Wake {
-            cause,
-            took_ms,
-            stages,
-            container,
-            client,
-        } => EventKind::Wake {
-            cause: cause.clone(),
-            took_ms: *took_ms,
-            stages: stages.clone(),
-            container: container.clone(),
-            client: client.clone(),
-        },
-        // A notice that ended is sent with the sentence it takes back. A line logged before that sentence was
-        // kept (by an engine before this one) has none, and is not sent: as then.
-        What::NeedsYou {
-            kind,
-            subject,
-            fault,
-            was,
-            details,
-            since_ms,
-        } => EventKind::NeedsYou(NeedsYouView {
-            fault: fault.clone().or_else(|| was.clone())?,
-            kind: kind.clone(),
-            subject: subject.clone(),
-            cleared: fault.is_none(),
-            since_ms: *since_ms,
-            details: details.clone(),
-        }),
-        What::Other => return None,
-    };
-    Some(Event {
-        seq: happening.seq,
-        at_ms: happening.at_nanos / 1_000_000,
-        kind,
-    })
 }
 
 /// What ends the client's connection from the reading side (a detach).

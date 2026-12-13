@@ -41,12 +41,13 @@ fn dirs() -> Result<Dirs, String> {
 /// Connects to the daemon, starting it if nothing answers: what launchd's socket activation will do in the
 /// product, done here by hand.
 fn connect(dirs: &Dirs) -> Result<Client, String> {
-    let socket = dirs.run.join("engine.sock");
+    let socket = dirs.run.join(doze_containers_client::dirs::CONTROL_SOCKET);
     if let Ok(client) = Client::connect(&socket) {
         return Ok(client);
     }
     // Under systemd's socket activation there is one socket, the Docker one, and it speaks both protocols.
-    if let Ok(client) = Client::connect(&dirs.run.join("docker.sock")) {
+    if let Ok(client) = Client::connect(&dirs.run.join(doze_containers_client::dirs::DOCKER_SOCKET))
+    {
         return Ok(client);
     }
     let daemon = std::env::current_exe()
@@ -276,10 +277,16 @@ fn more(client: &mut Client, name: &str, f: &Flags) -> Result<u8, String> {
             simple(client, op, false)
         }
         "events" => client
-            .stream(Op::Events { since: f.since }, |event| {
-                println!("{}", serde_json::to_string(&event).unwrap_or_default());
-                true
-            })
+            .stream(
+                Op::Events {
+                    since: f.since,
+                    stock: true,
+                },
+                |event| {
+                    println!("{}", serde_json::to_string(&event).unwrap_or_default());
+                    true
+                },
+            )
             .map(|()| 0)
             .map_err(|f| said(&f)),
         "volume" => match (f.rest.first().map(String::as_str), f.rest.get(1)) {
@@ -359,7 +366,12 @@ pub(crate) fn main() -> ExitCode {
             eprintln!("dzc-test: {why}");
             return ExitCode::from(125);
         }
-        println!("unix://{}", dirs.run.join("docker.sock").display());
+        println!(
+            "unix://{}",
+            dirs.run
+                .join(doze_containers_client::dirs::DOCKER_SOCKET)
+                .display()
+        );
         return ExitCode::SUCCESS;
     }
     if name == "launch" {
@@ -375,7 +387,12 @@ pub(crate) fn main() -> ExitCode {
         let mut command = std::process::Command::new(program);
         command.args(arguments).env(
             "DOCKER_HOST",
-            format!("unix://{}", dirs.run.join("docker.sock").display()),
+            format!(
+                "unix://{}",
+                dirs.run
+                    .join(doze_containers_client::dirs::DOCKER_SOCKET)
+                    .display()
+            ),
         );
         let failed = std::os::unix::process::CommandExt::exec(&mut command);
         eprintln!("dzc-test: {program}: {failed}");

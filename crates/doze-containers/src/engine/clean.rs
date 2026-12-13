@@ -5,16 +5,16 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use doze_containers_proto::Fault;
-use doze_containers_proto::control::{DiskReclaimView, ImageGone, VolumeGone};
+use doze_containers_proto::control::{DiskReclaimView, ImageGone};
 use doze_fs::fs::Fs;
 
-use super::{Engine, host, volumes};
+use super::{Engine, host};
 use crate::build::classic::is_intermediate;
 use crate::state::ImageRecord;
 
 /// Each image that goes with the bytes that go with it: the layers no image that stays holds, each counted with
 /// the first image that goes and holds it (images share layers).
-fn priced(gone: &[ImageRecord], kept: &[ImageRecord]) -> Vec<ImageGone> {
+pub(super) fn priced(gone: &[ImageRecord], kept: &[ImageRecord]) -> Vec<ImageGone> {
     let held: BTreeSet<&str> = kept
         .iter()
         .flat_map(|i| i.layers.iter().map(|l| l.chain.as_str()))
@@ -56,18 +56,7 @@ impl<F: Fs> Engine<F> {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut inner = self.lock();
-            let used: BTreeSet<_> = inner
-                .store
-                .containers
-                .values()
-                .map(|c| c.image_digest.clone())
-                .collect();
-            let (gone, kept): (Vec<ImageRecord>, Vec<ImageRecord>) = inner
-                .store
-                .images
-                .iter()
-                .cloned()
-                .partition(|i| !used.contains(&i.digest));
+            let (gone, kept) = super::stock::unused_images(&inner);
             let priced = priced(&gone, &kept);
             if !dry_run && !gone.is_empty() {
                 inner.store.images = kept;
@@ -80,21 +69,7 @@ impl<F: Fs> Engine<F> {
             priced
         };
         let volumes = if volumes {
-            let unused: Vec<VolumeGone> = {
-                let inner = self.lock();
-                inner
-                    .store
-                    .volumes
-                    .values()
-                    .filter(|v| volumes::users(&inner, &v.name).is_empty())
-                    .filter(|v| !volumes::stacks_own(&v.labels))
-                    .map(|v| VolumeGone {
-                        name: v.name.clone(),
-                        bytes: inner.volume_sizes.get(&v.name).copied().unwrap_or(0),
-                        last_used_ms: inner.store.volume_used.get(&v.name).copied(),
-                    })
-                    .collect()
-            };
+            let unused = super::stock::unused_volumes(&self.lock());
             if !dry_run {
                 for volume in &unused {
                     self.volume_remove(&volume.name)?;
