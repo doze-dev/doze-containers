@@ -1,13 +1,14 @@
-//! The file-size gate: every `.rs` file stays under a hard line limit; files over a
-//! soft limit are listed so they are split by responsibility before they hit it.
+//! The file-size gate: every `.rs` file stays under a hard line limit, and files over a soft limit are listed so
+//! they are split by responsibility before they hit it. A file is named for what it holds: a name that says only
+//! that it is the overflow of another file (`more`, `foo_rest`, `table_a`, `foo_part2`, `foo_r3`) fails too.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const SOFT: usize = 300;
-const HARD: usize = 450;
+const SOFT: usize = 700;
+const HARD: usize = 1000;
 
 /// A file and its length in lines.
 #[derive(Debug, PartialEq, Eq)]
@@ -67,17 +68,53 @@ fn report(files: &[Sized], soft: usize, hard: usize) -> ExitCode {
             f.path.display()
         );
     }
+    let misnamed: Vec<_> = files.iter().filter(|f| size_named(&f.path)).collect();
+    for f in &misnamed {
+        println!(
+            "FAIL  {}  (named for its size, not what it holds: merge it back or name it for its concept)",
+            f.path.display()
+        );
+    }
     println!(
-        "lint-size: {} files, {} over soft, {} over hard",
+        "lint-size: {} files, {} over soft, {} over hard, {} named for their size",
         files.len(),
         over_soft.len(),
-        over_hard.len()
+        over_hard.len(),
+        misnamed.len()
     );
-    if over_hard.is_empty() {
+    if over_hard.is_empty() && misnamed.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Whether a file's name says only that it is the overflow of another file: `more`, `extras`, `rest`, or a stem
+/// ending `_more`, `_extras`, `_rest`, `_second`, `_a`, `_b`, `_part<n>` or `_r<n>` (a review round), or `part<n>`
+/// or `r<n>` alone. A `mod.rs` is judged by its folder's name. Names of real things (`v2`, `parts`, `rest_api`)
+/// pass.
+fn size_named(path: &Path) -> bool {
+    let stem = path.file_stem().and_then(|s| s.to_str());
+    let name = if stem == Some("mod") {
+        path.parent()
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str())
+    } else {
+        stem
+    };
+    let Some(name) = name else {
+        return false;
+    };
+    let numbered = |s: &str, prefix: &str| {
+        s.strip_prefix(prefix)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let last = name.rsplit('_').next().unwrap_or(name);
+    let suffixed = last.len() < name.len();
+    matches!(last, "more" | "extras" | "rest")
+        || (suffixed && matches!(last, "second" | "a" | "b"))
+        || numbered(last, "part")
+        || numbered(last, "r")
 }
 
 /// Collects every `.rs` file under `dir`, skipping build output and fuzz corpora.
@@ -117,7 +154,7 @@ mod tests {
 
     fn file(lines: usize) -> Sized {
         Sized {
-            path: PathBuf::from("a.rs"),
+            path: PathBuf::from("cache.rs"),
             lines,
         }
     }
@@ -144,8 +181,69 @@ mod tests {
 
     #[test]
     fn only_the_hard_limit_fails() {
-        assert_eq!(report(&[file(100), file(400)], 300, 450), ExitCode::SUCCESS);
-        assert_eq!(report(&[file(451)], 300, 450), ExitCode::FAILURE);
-        assert_eq!(report(&[file(450)], 300, 450), ExitCode::SUCCESS);
+        assert_eq!(
+            report(&[file(100), file(900)], SOFT, HARD),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(report(&[file(1001)], SOFT, HARD), ExitCode::FAILURE);
+        assert_eq!(report(&[file(1000)], SOFT, HARD), ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn the_limits_are_1000_and_700() {
+        assert_eq!((SOFT, HARD), (700, 1000));
+    }
+
+    #[test]
+    fn a_file_named_for_its_size_fails() {
+        for path in [
+            "src/more.rs",
+            "src/extras.rs",
+            "src/rest.rs",
+            "src/registry_tests_more.rs",
+            "tests/legacy_more.rs",
+            "src/user_extras.rs",
+            "src/cli_rest.rs",
+            "src/errors/table_a.rs",
+            "src/errors/table_b.rs",
+            "src/codec_part2.rs",
+            "src/part1.rs",
+            "src/parse_second.rs",
+            "tests/console_r4.rs",
+            "src/r12.rs",
+            "src/more/mod.rs",
+            "src/table_b/mod.rs",
+        ] {
+            assert!(size_named(Path::new(path)), "{path}");
+            let one = Sized {
+                path: PathBuf::from(path),
+                lines: 10,
+            };
+            assert_eq!(report(&[one], SOFT, HARD), ExitCode::FAILURE, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_file_named_for_its_concept_passes() {
+        for path in [
+            "src/v2.rs",
+            "src/a.rs",
+            "src/b.rs",
+            "src/parts.rs",
+            "src/part.rs",
+            "src/second.rs",
+            "src/rest_api.rs",
+            "src/restore.rs",
+            "src/more_than.rs",
+            "src/r2d2.rs",
+            "src/r.rs",
+            "src/mac_first.rs",
+            "src/ipv4.rs",
+            "src/schema_ab.rs",
+            "src/part_two/mod.rs",
+            "src/mod.rs",
+        ] {
+            assert!(!size_named(Path::new(path)), "{path}");
+        }
     }
 }

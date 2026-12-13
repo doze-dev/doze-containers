@@ -14,7 +14,6 @@
 mod bench;
 mod files;
 mod matrix;
-mod more;
 mod owner;
 mod trees;
 mod watch;
@@ -283,9 +282,9 @@ pub(crate) fn run(name: &str) {
     let wanted = |part: &str| name == "binds" || name == part;
     if wanted("binds-matrix") {
         matrix::matrix(&mut rig, &mut t);
-        more::sources(&mut rig, &mut t);
-        more::engine_socket(&mut rig, &mut t);
-        more::shares_come_and_go(&mut rig, &mut t);
+        matrix::sources(&mut rig, &mut t);
+        matrix::engine_socket(&mut rig, &mut t);
+        matrix::shares_come_and_go(&mut rig, &mut t);
     }
     if wanted("binds-files") {
         files::semantics(&mut rig, &mut t);
