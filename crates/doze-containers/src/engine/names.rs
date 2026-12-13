@@ -19,8 +19,8 @@
 //! Each of its own UDP ports (exposed or published as `/udp`) is a UDP socket of the engine on the gateway in the same
 //! way (`names/udp.rs`, decision 0026); doze's network daemon reaches it once it carries UDP.
 //!
-//! Not done: a port the container neither exposes nor was found listening on, and names on Linux (the registry is one
-//! person's; the Linux engine is a system service).
+//! A TCP port the container was found listening on is one more listener of the name (`names/learned.rs`). Not done:
+//! names on Linux (the registry is one person's; the Linux engine is a system service).
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
@@ -32,6 +32,7 @@ use doze_runspec::Protocol;
 use doze_runspec::net::Published;
 use own::{FRONT_DOOR_PORTS, own_ports};
 
+mod learned;
 mod own;
 mod rule;
 mod udp;
