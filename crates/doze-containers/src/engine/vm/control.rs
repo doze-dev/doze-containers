@@ -204,9 +204,17 @@ impl<F: Fs> Engine<F> {
 
     /// At daemon start: if a VM is still running from a daemon before, take it up (which reconciles); if none
     /// is, nothing that the state says runs does, and restart policies say what starts with the engine.
+    ///
+    /// Then the engine's start is told: an `engine` event once what it took up is told, so that a client or a stack's
+    /// daemon following from an earlier event number knows to read everything again (what a daemon before this
+    /// one said may have changed with it: containers it ran and this one found gone are exited).
     pub fn resume(self: &Arc<Self>) {
         self.resume_state();
         self.resumed();
+        {
+            let mut inner = self.lock();
+            self.emit(&mut inner, crate::state::What::Engine, None);
+        }
         self.builder_adopt();
     }
 

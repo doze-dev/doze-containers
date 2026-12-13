@@ -99,7 +99,8 @@ impl<F: Fs> Engine<F> {
         self.stop_by(name, grace_secs, None)
     }
 
-    /// [`Engine::stop`], saying who stopped it (`ContainerView::stopped_by`) until it starts again.
+    /// [`Engine::stop`], saying who stopped it (`ContainerView::stopped_by`) until it starts again: `by`, else the
+    /// control client asking, else `the engine`.
     ///
     /// # Errors
     /// As [`Engine::stop`].
@@ -109,6 +110,8 @@ impl<F: Fs> Engine<F> {
         grace_secs: Option<u32>,
         by: Option<String>,
     ) -> Result<ContainerRecord, Fault> {
+        // Always someone: a stop with no name reads to a stack's daemon as a crash.
+        let by = Some(super::stacked::who(by));
         let id = self.resolve(name)?;
         let lock = self.container_lock(&id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -387,7 +390,21 @@ impl<F: Fs> Engine<F> {
         name: &str,
         grace_secs: Option<u32>,
     ) -> Result<ContainerRecord, Fault> {
-        match self.stop(name, grace_secs) {
+        self.restart_by(name, grace_secs, None)
+    }
+
+    /// [`Engine::restart`], saying who stopped it between (as [`Engine::stop_by`]): until the start, its exit is a
+    /// stop, not a crash.
+    ///
+    /// # Errors
+    /// As [`Engine::restart`].
+    pub fn restart_by(
+        self: &Arc<Self>,
+        name: &str,
+        grace_secs: Option<u32>,
+        by: Option<String>,
+    ) -> Result<ContainerRecord, Fault> {
+        match self.stop_by(name, grace_secs, by) {
             Ok(_) => {}
             Err(f) if f.code == ErrorCode::Unchanged => {}
             Err(f) => return Err(f),

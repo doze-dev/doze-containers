@@ -16,6 +16,21 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// `conflict` for a running container without `force`, in Docker's words.
     pub fn remove(self: &Arc<Self>, name: &str, force: bool, volumes: bool) -> Result<(), Fault> {
+        self.remove_by(name, force, volumes, None)
+    }
+
+    /// [`Engine::remove`], saying who stopped a running one it removes (as [`Engine::stop_by`]), so its exit on
+    /// the way out is a stop: not a crash to a stack's daemon, and not one its restart policy answers.
+    ///
+    /// # Errors
+    /// As [`Engine::remove`].
+    pub fn remove_by(
+        self: &Arc<Self>,
+        name: &str,
+        force: bool,
+        volumes: bool,
+        by: Option<String>,
+    ) -> Result<(), Fault> {
         let id = self.resolve(name)?;
         let lock = self.container_lock(&id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -30,6 +45,13 @@ impl<F: Fs> Engine<F> {
                 );
                 return Err(fault(ErrorCode::Conflict, message));
             }
+            let mut stopping = record.clone();
+            stopping.user_stopped = true;
+            stopping.stopped_by = Some(super::stacked::who(by));
+            self.lock()
+                .store
+                .put_container(stopping, false)
+                .map_err(host)?;
             // The guard must not outlive this line: the wait below takes the lock again.
             let agent = self.lock().agent.clone();
             if let Some(agent) = agent {

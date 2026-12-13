@@ -161,9 +161,28 @@ fn commit<F: Fs>(
     x.json(201, &json!({ "Id": id.to_string() }))
 }
 
+/// A doze stack's container is its stack's to stop, kill, restart and pause (`engine/stacked.rs`): refused here,
+/// naming the doze command. A Docker call is never a stack's daemon. Start, unpause and removal are not refused.
+fn stack_guard<F: Fs>(
+    engine: &std::sync::Arc<crate::engine::Engine<F>>,
+    route: &Route,
+) -> Result<(), doze_containers_proto::Fault> {
+    use crate::engine::Down;
+    match route {
+        Route::ContainerStop { id, .. } => engine.stack_guard(id, Down::Stop),
+        Route::ContainerRestart { id, .. } => engine.stack_guard(id, Down::Restart),
+        Route::ContainerPause { id } => engine.stack_guard(id, Down::Pause),
+        Route::ContainerKill { id, signal } => {
+            engine.stack_guard_signal(id, signal.as_deref().unwrap_or("SIGKILL"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The calls that move a container and answer nothing: 204.
 fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
     let engine = x.engine;
+    stack_guard(engine, &route).map_err(api_error)?;
     let secs = |timeout: Option<i64>| timeout.and_then(|t| u32::try_from(t).ok());
     match route {
         Route::ContainerStart { id, .. } => {
@@ -187,7 +206,11 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
         ),
         Route::ContainerRestart { id, params } => drop(
             engine
-                .restart(&id, secs(params.timeout))
+                .restart_by(
+                    &id,
+                    secs(params.timeout),
+                    Some(docker_verb(&x.head, "restart")),
+                )
                 .map_err(api_error)?,
         ),
         Route::ContainerKill { id, signal } => engine
@@ -206,7 +229,12 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
                 )));
             }
             engine
-                .remove(&id, params.force, params.volumes)
+                .remove_by(
+                    &id,
+                    params.force,
+                    params.volumes,
+                    Some(docker_verb(&x.head, "rm")),
+                )
                 .map_err(api_error)?;
         }
         Route::ContainerRename { id, name } => engine.rename(&id, &name).map_err(api_error)?,
