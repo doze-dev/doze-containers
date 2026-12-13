@@ -336,3 +336,40 @@ fn a_runtime_refusal_changes_nothing() {
     )
     .unwrap();
 }
+
+/// The case the property test found (merge queue, 2026-12-13): a paused container is killed, starts again and
+/// is paused again. The new start runs unpaused in a cgroup made anew, so the second pause is a real one.
+#[test]
+fn a_container_killed_while_paused_starts_unpaused_and_pauses_again() {
+    let mut agent = Agent::new(Fake::default());
+    ask(&mut agent, prepare("a")).unwrap();
+    let pid = started(ask(&mut agent, start("a", "t1")));
+    let pause = || Op::Freeze {
+        container: "a".into(),
+    };
+    ask(&mut agent, pause()).unwrap();
+    let ended = end(&mut agent, pid, ExitStatus::Signal(9));
+    assert!(matches!(
+        ended[..],
+        [Some(Frame::Event(Event::Exited { .. }))]
+    ));
+    assert_eq!(agent.phase("a"), Some(Phase::Exited));
+    assert_eq!(code(ask(&mut agent, pause())), ErrorCode::Conflict);
+    let again = started(ask(&mut agent, start("a", "t1")));
+    assert_eq!(
+        agent.phase("a"),
+        Some(Phase::Running {
+            pid: again,
+            frozen: false
+        })
+    );
+    ask(&mut agent, pause()).unwrap();
+    assert_eq!(
+        agent.phase("a"),
+        Some(Phase::Running {
+            pid: again,
+            frozen: true
+        })
+    );
+    assert!(agent.runtime().frozen.contains("a"));
+}

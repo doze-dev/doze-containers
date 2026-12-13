@@ -390,8 +390,7 @@ proptest! {
             let _ = ask(&mut agent, op);
             let running = agent.runtime().running.keys().next().copied();
             if let (true, Some(pid)) = (end_one, running) {
-                agent.runtime().running.remove(&pid);
-                agent.exited(pid, ExitStatus::Code(0));
+                end(&mut agent, pid, ExitStatus::Code(0));
             }
         }
     }

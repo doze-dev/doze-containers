@@ -343,6 +343,40 @@ fn code(answer: Result<Answer, Fault>) -> ErrorCode {
     answer.unwrap_err().code
 }
 
+/// A running process ends as it would on the system, and the agent is told, this process first: when it is
+/// its container's first process the pid namespace dies and takes the container's other processes with it,
+/// and the container's frozen cgroup is left with nothing in it (a paused container can be killed), which the
+/// next start makes anew, unfrozen. The agent's answers, one for each process that ended.
+fn end(
+    agent: &mut Agent<Fake>,
+    pid: u32,
+    status: crate::runtime::ExitStatus,
+) -> Vec<Option<Frame>> {
+    let Some(container) = agent.runtime().running.remove(&pid) else {
+        return Vec::new();
+    };
+    let first = matches!(
+        agent.phase(&container),
+        Some(crate::agent::Phase::Running { pid: p, .. }) if p == pid
+    );
+    let mut gone = vec![pid];
+    if first {
+        let fake = agent.runtime();
+        fake.frozen.remove(&container);
+        let rest: Vec<u32> = fake
+            .running
+            .iter()
+            .filter(|(_, c)| **c == container)
+            .map(|(p, _)| *p)
+            .collect();
+        for p in &rest {
+            fake.running.remove(p);
+        }
+        gone.extend(rest);
+    }
+    gone.into_iter().map(|p| agent.exited(p, status)).collect()
+}
+
 mod dial;
 mod edges;
 mod host;

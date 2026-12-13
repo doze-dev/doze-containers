@@ -131,21 +131,8 @@ proptest! {
                 Move::Exit(nth, code) => {
                     let pids: Vec<u32> = agent.runtime().running.keys().copied().collect();
                     if let Some(pid) = pids.get(nth % pids.len().max(1)).copied() {
-                        let container = agent.runtime().running.remove(&pid).unwrap();
-                        // A first process takes its container's other processes with it (the pid namespace dies).
-                        let first = matches!(agent.phase(&container), Some(Phase::Running { pid: p, .. }) if p == pid);
-                        let mut gone = vec![pid];
-                        if first {
-                            agent.runtime().frozen.remove(&container);
-                            let rest: Vec<u32> = agent.runtime().running.iter().filter(|(_, c)| **c == container).map(|(p, _)| *p).collect();
-                            for p in &rest {
-                                agent.runtime().running.remove(p);
-                            }
-                            gone.extend(rest);
-                        }
-                        for p in gone {
-                            let status = if code < 0 { ExitStatus::Signal(9) } else { ExitStatus::Code(code) };
-                            let event = agent.exited(p, status);
+                        let status = if code < 0 { ExitStatus::Signal(9) } else { ExitStatus::Code(code) };
+                        for event in end(&mut agent, pid, status) {
                             let reported = matches!(event, Some(Frame::Event(Event::Exited { .. })));
                             prop_assert!(reported);
                         }
