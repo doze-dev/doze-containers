@@ -89,10 +89,10 @@ fn report(files: &[Sized], soft: usize, hard: usize) -> ExitCode {
     }
 }
 
-/// Whether a file's name says only that it is the overflow of another file: `more`, `extras`, `rest`, `other`,
-/// `misc`, or a stem ending in one of them or in `_second`, `_a`, `_b`, `_part<n>` or `_r<n>` (a review round), or
-/// `part<n>` or `r<n>` alone. A `mod.rs` is judged by its folder's name. Names of real things (`v2`, `parts`,
-/// `rest_api`, `others`) pass.
+/// Whether a file's name says only that it is the overflow of another file: `more`, `extras`, `other`, `misc`, or a
+/// stem ending in one of them or in `_rest`, `_second`, `_a`, `_b`, `_part<n>` or `_r<n>` (a review round), or
+/// `part<n>` or `r<n>` alone. A `mod.rs` is judged by its folder's name. Names of real things (`v2`, `parts`, `rest`
+/// for a REST protocol, `rest_api`, `others`) pass.
 fn size_named(path: &Path) -> bool {
     let stem = path.file_stem().and_then(|s| s.to_str());
     let name = if stem == Some("mod") {
@@ -111,8 +111,8 @@ fn size_named(path: &Path) -> bool {
     };
     let last = name.rsplit('_').next().unwrap_or(name);
     let suffixed = last.len() < name.len();
-    matches!(last, "more" | "extras" | "rest" | "other" | "misc")
-        || (suffixed && matches!(last, "second" | "a" | "b"))
+    matches!(last, "more" | "extras" | "other" | "misc")
+        || (suffixed && matches!(last, "rest" | "second" | "a" | "b"))
         || numbered(last, "part")
         || numbered(last, "r")
 }
@@ -199,7 +199,6 @@ mod tests {
         for path in [
             "src/more.rs",
             "src/extras.rs",
-            "src/rest.rs",
             "src/registry_tests_more.rs",
             "tests/legacy_more.rs",
             "src/user_extras.rs",
@@ -235,6 +234,7 @@ mod tests {
             "src/parts.rs",
             "src/part.rs",
             "src/second.rs",
+            "src/rest.rs",
             "src/rest_api.rs",
             "src/library/others.rs",
             "src/miscount.rs",
