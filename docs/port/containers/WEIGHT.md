@@ -258,3 +258,18 @@ line: the measured size plus 5%.
 
 `doze-containers` grows on the same build, 7,940,464 → 8,044,544 B (the engine's stock telling, `engine/stock.rs`, and
 the new protocol), under its line of 8,171,300 B, which does not move.
+
+### 2026-12-13: `doze-containersd` on darwin/arm64 6,243,300 → 6,573,100 B (a stack's container is stopped through its stack)
+
+Measured 6,250,496 B by CI's `macos-assets` on doze-containers#95, against main's 6,234,048 B (52fcffa, merge-queue
+run 49060044068): +16,448 B, one 16 KiB page of the Mach-O file (macOS sizes move in pages). Main had grown to within
+9,252 B of the line since 2026-12-08 (`.doze` names for every container, the stock, the SDK moves), so one page
+crosses it. The same change on x86_64 Linux (CI's `weight-containers`): 8,044,544 → 8,055,680 B (+11,136 B), under
+its line of 8,171,300 B, which does not move. No package is added (79).
+
+What it adds (`engine/stacked.rs`): the guard on Docker's stop, kill, restart and pause and on control
+`container.stop`, `container.sleep` and stopping signals of a doze stack's container, with the doze command in each
+refusal; `restart_by` and `remove_by`, so every stop records who asked (`stopped_by`); and an `Engine` event once a
+daemon has resumed. Idle cost: none; no thread, timer or loop, one label lookup on the calls named. Work that ships: a
+stack's container is never stopped behind its daemon, which never reads a deliberate stop as a crash. New line: the
+measured size plus 5%, plus 10,000 B (as on 2026-12-08).

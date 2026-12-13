@@ -7,4 +7,4 @@
 Image              10109039   # 9,627,656
 initramfs.cpio     1608000    # 1,603,072 (2026-12-13: UDP to the Mac and to .doze names, decision 0026; see WEIGHT.md)
 doze-vmm           292700     # 269,200 by CI (2026-12-08: containers reach the Mac's loopback; see WEIGHT.md)
-doze-containersd   6243300    # 5,936,496 (2026-12-08: .doze names for containers; see WEIGHT.md)
+doze-containersd   6573100    # 6,250,496 by CI (2026-12-13: a stack's container is stopped through its stack; see WEIGHT.md)
