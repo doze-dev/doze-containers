@@ -163,7 +163,7 @@ fn networks<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Value {
         out.insert(endpoint.network.clone(), json!({
             "IPAMConfig": null, "Links": null, "Aliases": if endpoint.aliases.is_empty() { Value::Null } else { json!(endpoint.aliases) },
             "MacAddress": endpoint.mac.to_string(), "DriverOpts": null, "GwPriority": endpoint.gw_priority,
-            "NetworkID": network.map(|n| n.id.clone()).unwrap_or_default(), "EndpointID": super::misc::endpoint_id(endpoint),
+            "NetworkID": network.map(|n| n.id.clone()).unwrap_or_default(), "EndpointID": super::networks::endpoint_id(endpoint),
             "Gateway": v4.map(|s| s.gateway.to_string()).unwrap_or_default(), "IPAddress": endpoint.ipv4.map(|a| a.to_string()).unwrap_or_default(),
             "IPPrefixLen": v4.map_or(0, |s| s.subnet.prefix()), "IPv6Gateway": "", "GlobalIPv6Address": endpoint.ipv6.map(|a| a.to_string()).unwrap_or_default(),
             "GlobalIPv6PrefixLen": 0, "DNSNames": if user_defined { json!(names) } else { Value::Null },

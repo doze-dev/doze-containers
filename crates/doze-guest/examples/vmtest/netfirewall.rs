@@ -1,4 +1,4 @@
-//! Networking in the VM, the part that needs the firewall: isolation, the outside, published ports, real
+//! Networking in the VM that needs the firewall: isolation, the outside, published ports, real
 //! servers by name; and what must not leak or be forged.
 
 use std::io::{Read, Write};

@@ -2,7 +2,7 @@
 //!
 //! - `fuzz-check`: every parser marked `// fuzz:parser <target>` has that fuzz target.
 //! - `lint-size`: no `.rs` file may grow past the hard line limit (and files past
-//!   the soft limit are listed, so they get split before they hurt).
+//!   the soft limit are listed, so they get split before they hurt), nor be named for its size.
 //! - `weight`: release size, package count and idle memory against `xtask/weight-limits.txt`.
 //! - `gates`: the checks before a push, in order; a pass stamps the tree for `.githooks/pre-push`.
 //! - `containers-assets`: the Doze Containers engine's kernel, initramfs, VM helper, daemon and Linux tarballs, with a

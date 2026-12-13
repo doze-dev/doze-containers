@@ -11,9 +11,10 @@ mod imagefilter;
 mod images;
 pub(crate) mod inspect;
 mod login;
-mod misc;
+mod networks;
 mod streams;
 mod system;
+mod volumes;
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -412,14 +413,14 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         | Route::VolumeCreate
         | Route::VolumePrune(_)
         | Route::VolumeRemove { .. }
-        | Route::VolumeInspect { .. }
-        | Route::NetworkList(_)
+        | Route::VolumeInspect { .. } => volumes::answer(x, routed.route),
+        Route::NetworkList(_)
         | Route::NetworkInspect { .. }
         | Route::NetworkCreate
         | Route::NetworkPrune(_)
         | Route::NetworkRemove { .. }
         | Route::NetworkConnect { .. }
-        | Route::NetworkDisconnect { .. } => misc::answer(x, routed.route),
+        | Route::NetworkDisconnect { .. } => networks::answer(x, routed.route),
         Route::Build(params) => crate::build::classic::answer(x, params),
         Route::Grpc | Route::Session => crate::build::kit::answer(x, &routed.route),
         other => containers::answer(x, other),

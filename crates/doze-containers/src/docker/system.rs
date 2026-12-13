@@ -178,7 +178,7 @@ fn df<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     let volumes: Vec<_> = all_volumes
         .iter()
         .map(|(v, users)| {
-            super::misc::volume_json(v, Some((users.len(), sizes.get(&v.name).copied())))
+            super::volumes::volume_json(v, Some((users.len(), sizes.get(&v.name).copied())))
         })
         .collect();
     let up = records

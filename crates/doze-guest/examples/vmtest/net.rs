@@ -352,12 +352,12 @@ pub(crate) fn run(images: &[Image]) {
     crate::netnames::dialled(&mut vm, &mut net, (alpine, node), &mut t);
     crate::netudp::udp(&mut vm, &mut net, (alpine, node), &mut t);
     crate::netnames::names(&mut vm, &mut net, alpine, &mut t);
-    crate::netmore::isolation(&mut vm, &mut net, alpine, &mut t);
-    crate::netmore::published(&mut vm, &mut net, alpine, &mut t);
-    crate::netmore::postgres_by_name(&mut vm, &mut net, postgres, &mut t);
+    crate::netfirewall::isolation(&mut vm, &mut net, alpine, &mut t);
+    crate::netfirewall::published(&mut vm, &mut net, alpine, &mut t);
+    crate::netfirewall::postgres_by_name(&mut vm, &mut net, postgres, &mut t);
     crate::netsec::dns_under_load(&mut vm, &mut net, alpine, node, &mut t);
     crate::netsec::forgery(&mut vm, &mut net, alpine, node, &mut t);
-    crate::netmore::nothing_leaks(&mut vm, &mut net, alpine, &mut t);
+    crate::netfirewall::nothing_leaks(&mut vm, &mut net, alpine, &mut t);
     vm.shutdown();
     t.finish();
 }

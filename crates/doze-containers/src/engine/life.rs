@@ -1,4 +1,5 @@
-//! The rest of a container's life: stop, wait, pause, rename, update, remove.
+//! A container's life once it exists: inspect and list, stop, wait, pause, rename, update and restart (making,
+//! starting and removing one are `create`, `start` and `remove`).
 
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};

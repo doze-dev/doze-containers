@@ -48,7 +48,7 @@ mod net;
 #[cfg(unix)]
 mod netbench;
 #[cfg(unix)]
-mod netmore;
+mod netfirewall;
 #[cfg(unix)]
 mod netnames;
 #[cfg(unix)]

@@ -1,5 +1,5 @@
-//! The reader's second half: the inodes of group 0, the extent trees, the root directory, `lost+found` and the
-//! journal. Adds the blocks they hold to the list of blocks in use.
+//! The reader's files: the inodes of group 0, the extent trees, the root directory, `lost+found` and the journal
+//! ([`super::reader`] reads the layout around them). Adds the blocks they hold to the list of blocks in use.
 
 use doze_ext4::Options;
 

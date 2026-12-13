@@ -75,8 +75,11 @@ booting its VM needs a real Mac; GitHub's macOS runners have no nested virtualis
 - Linux differs from macOS, and most of the engine is `cfg`-split between them. Run clippy for Linux too
   (`cargo clippy --workspace --all-targets --locked -- -D warnings` on a Linux machine or VM) when you can. CI lints and
   tests on x86_64 Linux and on arm64 macOS: a test must not assume the host architecture.
-- No `.rs` file over 450 lines (`cargo xtask lint-size`; it warns from 300). Clippy also denies functions over 70
-  lines, `unwrap`, `expect`, `panic!` and indexing outside tests, and `unsafe` is forbidden (`Cargo.toml`, `clippy.toml`).
+- No `.rs` file over 1000 lines (`cargo xtask lint-size`; it warns from 700). A file holds one concept and is named
+  for it, never split for its size: `more`, `extras`, `other`, `misc`, `*_more`, `*_rest`, `*_a`/`*_b` halves,
+  `*_part<n>`, `*_second` and `r<n>`/`*_r<n>` fail the same lint (a bare `rest`, a REST protocol, does not); merge a
+  size split back, and split only at a concept boundary. Clippy also denies functions over 70 lines, `unwrap`,
+  `expect`, `panic!` and indexing outside tests, and `unsafe` is forbidden (`Cargo.toml`, `clippy.toml`).
 - Weight is a feature. The lines in `xtask/weight-limits.txt` and `xtask/containers-asset-limits.txt` move only with a
   dated, written reason in `docs/port/containers/WEIGHT.md`.
 - A parser marked `// fuzz:parser <target>` needs that fuzz target (`cargo xtask fuzz-check`, in gates and in
