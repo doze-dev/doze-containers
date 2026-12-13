@@ -74,6 +74,7 @@ impl LinuxRuntime {
     pub(super) fn ops_call(&mut self, call: OpsCall<'_>) -> Result<Answer, Fault> {
         match call {
             OpsCall::Listening { pid } => Ok(Answer::Listening(listening(pid))),
+            OpsCall::Listeners { pid } => Ok(Answer::Listeners(listeners(pid))),
             OpsCall::Top { container } => Ok(Answer::Processes(procs::list(
                 &self.layout.cgroup(container),
             ))),
@@ -138,6 +139,20 @@ impl LinuxRuntime {
 }
 
 /// The listening TCP ports in the network namespace of `pid`, IPv4 and IPv6 together, lowest first, each once.
+/// Its `tcp` and `tcp6` tables, as its own network namespace has them (a table that cannot be read is left out).
+fn tables(pid: u32) -> Vec<String> {
+    ["tcp", "tcp6"]
+        .iter()
+        .filter_map(|t| std::fs::read_to_string(format!("/proc/{pid}/net/{t}")).ok())
+        .collect()
+}
+
+fn listeners(pid: u32) -> doze_containers_proto::guest::Listeners {
+    let tables = tables(pid);
+    let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
+    crate::webprobe::listeners(&tables, doze_containers_proto::guest::LISTENING_MOST)
+}
+
 fn listening(pid: u32) -> Vec<u16> {
     let mut ports: Vec<u16> = ["tcp", "tcp6"]
         .iter()

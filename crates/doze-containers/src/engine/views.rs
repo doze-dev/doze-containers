@@ -90,12 +90,13 @@ impl<F: Fs> Engine<F> {
                 runtime.is_some_and(|r| r.frozen),
                 runtime.and_then(|r| r.memory),
                 Self::live(&inner, &record.id),
-                runtime.and_then(|r| r.listening.as_ref().map(|(ports, _)| ports.clone())),
+                runtime.and_then(|r| r.listening.as_ref().map(|(heard, _)| heard.clone())),
             )
         };
         let phase = super::rouse::phase_of(record, waking_for.is_some(), frozen);
         let up = matches!(phase, ContainerPhase::Running | ContainerPhase::Dozing);
         let exited = phase == ContainerPhase::Exited;
+        let ended = matches!(phase, ContainerPhase::Exited | ContainerPhase::Created);
         // What it holds while it runs or is frozen, if the engine has a sample of this run that is not old: one
         // it took for something else (a `stats` stream, the load check). Nothing is asked of the agent here.
         let memory_bytes = sampled
@@ -131,9 +132,12 @@ impl<F: Fs> Engine<F> {
             waking_for,
             stopped_by: record.stopped_by.clone().filter(|_| exited),
             oom: exited.then_some(record.oom),
-            // The last list it was seen listening on: kept while it sleeps; not said once it has ended.
-            listening: listening
-                .filter(|_| !matches!(phase, ContainerPhase::Exited | ContainerPhase::Created)),
+            // The last lists it was seen listening on: kept while it sleeps; not said once it has ended.
+            loopback_only: listening
+                .as_ref()
+                .and_then(|h| h.loopback.clone())
+                .filter(|_| !ended),
+            listening: listening.map(|h| h.open).filter(|_| !ended),
         }
     }
 

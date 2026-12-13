@@ -354,6 +354,12 @@ impl Agent for FakeAgent {
             Op::Listening { .. } => Ok(Answer::Listening(
                 state.listening.clone().unwrap_or_default(),
             )),
+            Op::Listeners { .. } => {
+                Ok(Answer::Listeners(doze_containers_proto::guest::Listeners {
+                    open: state.listening.clone().unwrap_or_default(),
+                    loopback: state.loopback.clone().unwrap_or_default(),
+                }))
+            }
             _ => done(),
         }
     }
@@ -384,10 +390,16 @@ impl Agent for FakeAgent {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             kernel: "fake".into(),
-            features: if self.0.state.lock().unwrap().listening.is_some() {
-                vec![doze_containers_proto::guest::LISTENING_FEATURE.to_owned()]
-            } else {
-                Vec::new()
+            features: {
+                let state = self.0.state.lock().unwrap();
+                let mut features = Vec::new();
+                if state.listening.is_some() {
+                    features.push(doze_containers_proto::guest::LISTENING_FEATURE.to_owned());
+                }
+                if state.loopback.is_some() {
+                    features.push(doze_containers_proto::guest::LISTENERS_FEATURE.to_owned());
+                }
+                features
             },
             architectures: vec!["arm64".into()],
             cpus: 2,

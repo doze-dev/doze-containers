@@ -85,3 +85,40 @@ fn probes_go_named_ports_first_then_web_ports_then_the_rest() {
     assert_eq!(probe_order(&l, &[], 2), vec![80, 3000]);
     assert!(probe_order(&[], &[80], 16).is_empty());
 }
+
+#[test]
+fn listeners_keep_loopback_ports_in_a_list_of_their_own() {
+    // 80 on every address; 8080 (1F90) and 5173 (1435) on 127.0.0.1; 5432 on an interface and on 127.0.0.1.
+    let tcp = "  sl  local_address rem_address   st
+   0: 00000000:0050 00000000:0000 0A
+   1: 0100007F:1F90 00000000:0000 0A
+   2: 0100007F:1435 00000000:0000 0A
+   3: 020012AC:1538 00000000:0000 0A
+   4: 0100007F:1538 00000000:0000 0A
+   5: 0100007F:0016 0100007F:C350 01
+   6: 0B00007F:8D9F 00000000:0000 0A
+";
+    // 3000 (0BB8) on ::1, 9229 (240D) on ::ffff:127.0.0.1, 8080 again on ::1.
+    let tcp6 =
+        "  sl  local_address                         remote_address                        st
+   0: 00000000000000000000000001000000:0BB8 00000000000000000000000000000000:0000 0A
+   1: 0000000000000000FFFF00000100007F:240D 00000000000000000000000000000000:0000 0A
+   2: 00000000000000000000000001000000:1F90 00000000000000000000000000000000:0000 0A
+";
+    let split = listeners(&[tcp, tcp6], 64);
+    assert_eq!(split.open, vec![80, 5432]);
+    assert_eq!(split.loopback, vec![3000, 5173, 8080, 9229]);
+    // The open list is what `listening` says, table by table.
+    assert_eq!(listening(tcp), vec![80, 5432]);
+    // The agent's own listeners on 127.0.0.11 (36255 here) are in neither list.
+    assert!(!split.loopback.contains(&36255) && !split.open.contains(&36255));
+    // Each list is cut on its own.
+    let cut = listeners(&[tcp, tcp6], 1);
+    assert_eq!((cut.open, cut.loopback), (vec![80], vec![3000]));
+    // Asking twice of the same tables says the same.
+    assert_eq!(listeners(&[tcp, tcp6], 64), listeners(&[tcp, tcp6], 64));
+    assert_eq!(
+        listeners(&[], 64),
+        doze_containers_proto::guest::Listeners::default()
+    );
+}

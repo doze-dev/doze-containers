@@ -19,6 +19,7 @@ pub(super) fn is_ours(op: &Op) -> bool {
         op,
         Op::Top { .. }
             | Op::Listening { .. }
+            | Op::Listeners { .. }
             | Op::SignalProcess { .. }
             | Op::Update { .. }
             | Op::ArchiveStat { .. }
@@ -39,6 +40,10 @@ impl<R: Runtime> Agent<R> {
             Op::Listening { container } => {
                 let (pid, _) = self.running(&container)?;
                 self.runtime.ops(OpsCall::Listening { pid })
+            }
+            Op::Listeners { container } => {
+                let (pid, _) = self.running(&container)?;
+                self.runtime.ops(OpsCall::Listeners { pid })
             }
             Op::SignalProcess { stdio, signal } => self.signal_process(&stdio, signal),
             Op::Update { container, files } => {

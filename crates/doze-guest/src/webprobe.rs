@@ -7,6 +7,8 @@
 //! plain HTTP servers answer the stray bytes with an HTTP `400`, so one connection tells both apart. A port that says
 //! neither gets a plain `GET` on a second connection (a server that closes on bytes it cannot read).
 
+use doze_containers_proto::guest::Listeners;
+
 /// The user agent of the probe's `GET`, so a container's log says who asked (OrbStack's is
 /// `OrbStack-Server-Detection`).
 pub const USER_AGENT: &str = "doze-port-detection";
@@ -114,17 +116,71 @@ fn u24_len(n: usize) -> [u8; 3] {
 /// address in the kernel's byte order (127.0.0.1 is `0100007F` on the little-endian machines the guest runs on).
 #[must_use]
 pub fn listening(table: &str) -> Vec<u16> {
-    table
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let mut cols = line.split_whitespace();
-            let local = cols.nth(1)?;
-            let state = cols.nth(1)?;
-            let (addr, port) = local.rsplit_once(':')?;
-            (state == "0A" && !loopback(addr)).then(|| u16::from_str_radix(port, 16).ok())?
-        })
+    sockets(table)
+        .filter_map(|(port, at)| (at == At::Open).then_some(port))
         .collect()
+}
+
+/// The listening ports of a container's `tcp` and `tcp6` tables, split: those on every address or one of its
+/// interfaces', and those on its loopback alone (a port listened on both ways is in the first only). Each lowest
+/// first, once, at most `most`. The agent's own listeners in the container's namespace, on 127.0.0.11 (its DNS
+/// server and the road to the Mac, `linux/net/dns`), are in neither: they are doze's, not the container's.
+#[must_use]
+pub fn listeners(tables: &[&str], most: usize) -> Listeners {
+    let all: Vec<(u16, bool)> = tables
+        .iter()
+        .flat_map(|t| sockets(t))
+        .filter(|(_, at)| *at != At::Agent)
+        .map(|(port, at)| (port, at == At::Loopback))
+        .collect();
+    let mut open: Vec<u16> = all.iter().filter(|(_, lo)| !lo).map(|(p, _)| *p).collect();
+    open.sort_unstable();
+    open.dedup();
+    let mut loopback: Vec<u16> = all
+        .iter()
+        .filter(|(p, lo)| *lo && !open.contains(p))
+        .map(|(p, _)| *p)
+        .collect();
+    loopback.sort_unstable();
+    loopback.dedup();
+    open.truncate(most);
+    loopback.truncate(most);
+    Listeners { open, loopback }
+}
+
+/// Where a listening socket is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// Every address, or one of the container's interfaces.
+    Open,
+    /// Its loopback alone.
+    Loopback,
+    /// 127.0.0.11: the agent's own, in the container's namespace.
+    Agent,
+}
+
+/// The agent's own address in a container's namespace, as a table writes it.
+const AGENT: &str = "0B00007F";
+
+/// Each listening socket of a table: its port, and where it is.
+fn sockets(table: &str) -> impl Iterator<Item = (u16, At)> + '_ {
+    table.lines().skip(1).filter_map(|line| {
+        let mut cols = line.split_whitespace();
+        let local = cols.nth(1)?;
+        let state = cols.nth(1)?;
+        let (addr, port) = local.rsplit_once(':')?;
+        if state != "0A" {
+            return None;
+        }
+        let at = if addr.eq_ignore_ascii_case(AGENT) {
+            At::Agent
+        } else if loopback(addr) {
+            At::Loopback
+        } else {
+            At::Open
+        };
+        Some((u16::from_str_radix(port, 16).ok()?, at))
+    })
 }
 
 /// Whether a table's address is loopback: 127.x.y.z, `::1`, or `::ffff:127.x.y.z`.
