@@ -149,8 +149,21 @@ fn refuse_managed<F: Fs>(engine: &Arc<Engine<F>>, op: &Op) -> Result<(), Fault> 
     Ok(())
 }
 
+/// Refuses a stop, sleep or stopping signal of a doze stack's container from anyone but a stack's daemon
+/// (`engine/stacked.rs`), naming the doze command. Start, exec and removal are not refused.
+fn refuse_stacked<F: Fs>(engine: &Arc<Engine<F>>, op: &Op) -> Result<(), Fault> {
+    use crate::engine::Down;
+    match op {
+        Op::ContainerStop { container, .. } => engine.stack_guard(container, Down::Stop),
+        Op::ContainerSleep { container } => engine.stack_guard(container, Down::Sleep),
+        Op::ContainerSignal { container, signal } => engine.stack_guard_signal(container, signal),
+        _ => Ok(()),
+    }
+}
+
 fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
     refuse_managed(engine, &op)?;
+    refuse_stacked(engine, &op)?;
     Ok(match op {
         Op::EngineWake => Answer::Engine(engine.wake()?),
         Op::EngineStop { force, exit } => Answer::Engine(engine.engine_stop(force, exit)?),

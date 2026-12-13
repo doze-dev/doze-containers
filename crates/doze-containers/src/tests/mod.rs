@@ -38,6 +38,7 @@ mod ports;
 mod pushes;
 mod rm_volumes;
 mod secrets;
+mod stacked;
 mod state;
 mod stock;
 mod stream;
