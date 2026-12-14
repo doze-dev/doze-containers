@@ -131,6 +131,7 @@ impl<F: Fs> Engine<F> {
             connections: live.connections.filter(|_| up),
             waking_for,
             stopped_by: record.stopped_by.clone().filter(|_| exited),
+            killed_after_secs: record.killed_after_secs.filter(|_| exited),
             oom: exited.then_some(record.oom),
             // The last lists it was seen listening on: kept while it sleeps; not said once it has ended.
             loopback_only: listening

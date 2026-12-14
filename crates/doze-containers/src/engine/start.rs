@@ -282,6 +282,7 @@ impl<F: Fs> Engine<F> {
         record.started_ms = Some(now_ms());
         record.finished_ms = None;
         record.stopped_by = None;
+        record.killed_after_secs = None;
         record.ticket = Some(ticket.0.clone());
         if !by_policy {
             record.user_stopped = false;

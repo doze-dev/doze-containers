@@ -155,7 +155,8 @@ impl<F: Fs> Engine<F> {
             });
         }
         let (signal, default_grace) = self.stop_rule(&record);
-        let grace = Duration::from_secs(u64::from(grace_secs.unwrap_or(default_grace)));
+        let grace_secs = grace_secs.unwrap_or(default_grace);
+        let grace = Duration::from_secs(u64::from(grace_secs));
         agent.call(Op::Signal {
             container: id.clone(),
             signal,
@@ -167,6 +168,7 @@ impl<F: Fs> Engine<F> {
             !Self::is_up(r) && !Self::holds_ports(inner, &r.id)
         };
         if let Some((_, false)) = self.wait_until(&id, grace, down) {
+            self.forced(&id, grace_secs)?;
             agent.call(Op::Signal {
                 container: id.clone(),
                 signal: 9,
@@ -181,6 +183,21 @@ impl<F: Fs> Engine<F> {
             }
         }
         self.inspect(&id)
+    }
+
+    /// Notes on the record of a container a stop is about to end with SIGKILL that its process did not end within
+    /// `grace_secs` (`ContainerRecord::killed_after_secs`), before the kill, so the exit it makes is recorded with
+    /// it: a stop someone asked for then reads as stopped, not as a kill.
+    fn forced(&self, id: &str, grace_secs: u32) -> Result<(), Fault> {
+        let mut inner = self.lock();
+        let Some(mut record) = inner.store.containers.get(id).cloned() else {
+            return Ok(());
+        };
+        if !Self::is_up(&record) {
+            return Ok(());
+        }
+        record.killed_after_secs = Some(grace_secs);
+        inner.store.put_container(record, false).map_err(host)
     }
 
     /// The signal that asks this container to stop and the seconds it then gets: the request's, the image's,
