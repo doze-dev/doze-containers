@@ -75,7 +75,7 @@ fn stamp(before: Option<&str>) {
         println!("gates: not stamped (not a git checkout)");
         return;
     };
-    match crate::stamp::stamp(Path::new("."), before) {
+    match crate::stamp::stamp(Path::new("."), &crate::stamp::GATES, before) {
         Ok(line) => println!("gates: {line}"),
         Err(e) => println!("gates: not stamped: {e}"),
     }

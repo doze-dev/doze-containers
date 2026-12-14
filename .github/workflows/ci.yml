@@ -75,8 +75,8 @@ jobs:
           case "$EVENT" in
             pull_request)
               if [ "$CI_ALL" = true ]; then bun tools/ci-plan/plan.ts --full "the ci-all label"
-              else bun tools/ci-plan/plan.ts --base "$PR_BASE" --head "$PR_HEAD"; fi ;;
-            merge_group) bun tools/ci-plan/plan.ts --full "the merge queue" ;;
+              else bun tools/ci-plan/plan.ts --base "$PR_BASE" --head "$PR_HEAD" --event pull_request; fi ;;
+            merge_group) bun tools/ci-plan/plan.ts --full "the merge queue" --event merge_group ;;
             schedule) bun tools/ci-plan/plan.ts --full "the nightly run" ;;
             *) bun tools/ci-plan/plan.ts --full "a run started by hand" ;;
           esac
@@ -101,6 +101,12 @@ jobs:
           bun-version: 1.4.0
       - run: .github/ci/check.sh
 
+  # The two macOS jobs run in the nightly run, a run by hand and under the `ci-all` label, not on pull requests or in
+  # the merge queue (owner 2026-12-15, as in doze-dev/doze): GitHub's free macOS runners left merge-queue runs waiting
+  # until they were cancelled unstarted, and development happens on a Mac. The planner's switch MACOS_ON_PRS
+  # (tools/ci-plan/decide.ts, off) plans them as skipped there, and .githooks/pre-push asks for `cargo xtask
+  # mac-check`'s stamp instead, which runs these two jobs' commands on the Mac. Turn it back on before an engine release.
+  #
   # What can differ on Apple silicon: lint and tests (the daemon, its macOS VM backend, the helper's driver).
   macos-check:
     needs: plan

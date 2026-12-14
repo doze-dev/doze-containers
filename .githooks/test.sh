@@ -11,7 +11,7 @@ trap 'rm -rf "$work"' EXIT INT TERM
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
-unset DOZE_SKIP_GATES
+unset DOZE_SKIP_GATES DOZE_SKIP_MAC
 
 fail() { echo "FAIL: $1" >&2; [ ! -f "$work/out" ] || cat "$work/out" >&2; exit 1; }
 # passes NAME COMMAND...: the command succeeds. refuses NAME COMMAND...: it fails, and says to run the gates.
@@ -26,13 +26,17 @@ refuses() {
 # What a passing `cargo xtask gates` does (xtask/src/stamp.rs): the working directory's tree, from a temporary index
 # that is a copy of the real one. The copy keeps the index's time (cp -p): git reads again any file as new as its
 # index, and a copy with a new time would have it trust what the index says of a file edited since.
-gates_pass() {
+# `stamp_in FILE` writes the stamp to <git-dir>/FILE: doze-gates-ok for the gates, doze-mac-ok for `cargo xtask
+# mac-check`. Here there is no planner, so the hook cannot tell what a change needs and asks for the macOS stamp too:
+# `gates_pass` is both passing, and the macOS cases at the end stamp one at a time.
+stamp_in() {
   dir=$(git rev-parse --absolute-git-dir)
   cp -p "$dir/index" "$dir/test-index.$$" 2>/dev/null || rm -f "$dir/test-index.$$"
   tree=$(GIT_INDEX_FILE="$dir/test-index.$$" git add -A && GIT_INDEX_FILE="$dir/test-index.$$" git write-tree)
   rm -f "$dir/test-index.$$"
-  echo "$tree" >> "$dir/doze-gates-ok"
+  echo "$tree" >> "$dir/$1"
 }
+gates_pass() { stamp_in doze-gates-ok; stamp_in doze-mac-ok; }
 change() { echo "$1" >> file.txt; }
 # --no-verify: pre-commit (the format check) has nothing to check here; pre-push is not a commit hook and still runs.
 commit() { git add -A && git commit -q --no-verify -m "$1"; }
@@ -55,7 +59,8 @@ passes "gates first, then the commit of what they checked" git push -q origin ma
 
 change three; commit third
 refuses "a commit made after the last pass" git push -q origin main
-DOZE_SKIP_GATES=1 git push -q origin main >"$work/out" 2>&1 || fail "the bypass: refused"
+# Both bypasses: without a planner the macOS check is asked for too (a real docs-only push has none to ask for).
+DOZE_SKIP_GATES=1 DOZE_SKIP_MAC=1 git push -q origin main >"$work/out" 2>&1 || fail "the bypass: refused"
 grep -q "pre-push: bypassed" "$work/out" || fail "the bypass: did not say it was bypassed"
 echo "ok   DOZE_SKIP_GATES=1 pushes and says so"
 
@@ -100,4 +105,39 @@ touch -t 200101010000 same.txt
 gates_pass
 commit ninth
 passes "an edit that keeps the size, in the second the index was written" git push -q origin main
+
+# The macOS check. Without a planner the hook asks for the stamp of `cargo xtask mac-check`.
+mac_refuses() {
+  name=$1; shift
+  if "$@" >"$work/out" 2>&1; then fail "$name: let through"; fi
+  grep -q "run cargo xtask mac-check" "$work/out" || fail "$name: refused without saying what to run"
+  grep -q "DOZE_SKIP_MAC=1" "$work/out" || fail "$name: refused without naming the bypass"
+  echo "ok   $name"
+}
+change mac; commit mac
+stamp_in doze-gates-ok
+mac_refuses "the gates passed, the macOS check did not run" git push -q origin main
+DOZE_SKIP_MAC=1 git push -q origin main >"$work/out" 2>&1 || fail "the macOS bypass: refused"
+grep -q "DOZE_SKIP_MAC=1" "$work/out" || fail "the macOS bypass: did not say it was bypassed"
+echo "ok   DOZE_SKIP_MAC=1 pushes and says so"
+change mac2; commit mac2
+stamp_in doze-gates-ok
+stamp_in doze-mac-ok
+passes "the gates passed, the macOS check too" git push -q origin main
+
+# With a planner: a stand-in for tools/ci-plan/plan.ts that answers `--mac-jobs` as the file needs-mac says.
+if command -v bun > /dev/null 2>&1; then
+  mkdir -p tools/ci-plan
+  printf '%s\n' 'if (!process.argv.includes("--mac-jobs")) process.exit(2);' \
+    'if (require("node:fs").existsSync("needs-mac")) console.log("macos-check\nmacos-assets");' > tools/ci-plan/plan.ts
+  commit planner
+  stamp_in doze-gates-ok
+  passes "the planner says no macOS job would run" git push -q origin main
+  : > needs-mac; commit needs-mac
+  stamp_in doze-gates-ok
+  mac_refuses "the planner names macOS jobs" git push -q origin main
+  grep -q "macos-check macos-assets" "$work/out" || fail "the planner names macOS jobs: the refusal does not name them"
+  stamp_in doze-mac-ok
+  passes "the planner names macOS jobs, and the Mac checked them" git push -q origin main
+fi
 echo "hooks: all passed"

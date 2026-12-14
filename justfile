@@ -8,6 +8,10 @@ default:
 gates *args:
     cargo xtask gates {{args}}
 
+# CI's macOS jobs on this Mac (pull requests and the merge queue skip them). A pass stamps the tree for pre-push.
+mac-check:
+    cargo xtask mac-check
+
 # Once per clone: the hooks in .githooks (pre-commit checks the format; pre-push wants a tree that passed gates).
 hooks:
     git config core.hooksPath .githooks

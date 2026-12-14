@@ -38,6 +38,12 @@ Then, from the crates (`decide.ts`; the graph is read from the members' manifest
 | containers-kernel | the kernel's configuration changed, or the source of doze-guest (the agent in the initramfs, held to its size line there) or of a crate it is built from |
 | containers-guest-root | doze-guest or doze-ext4 is reached (its script compiles doze-guest's tests and doze-ext4's `mkdisk`), or its script changed |
 
+Last, the macOS policy (`MACOS_ON_PRS` in `decide.ts`, off since 2026-12-15): on a pull request (`--event
+pull_request`) and in the merge queue (`--event merge_group`), the two macOS jobs are skipped even when the change
+reaches them. The plan names them in `macosHeld`, and each one's reason says what it would have run. `.githooks/pre-push`
+asks `plan.ts --mac-jobs` for that list, and wants `cargo xtask mac-check`'s stamp when it is not empty. The nightly
+run, a run by hand and the `ci-all` label run them on macOS as before.
+
 "Built from" follows normal and build dependencies only: a test, an example or a dev-dependency never reaches a built
 program. "Reached" follows every kind of dependency. The kernel job's own inputs outside the crates
 (`xtask/src/containers_kernel.rs`, the size lines in `xtask/`) are under `xtask/`, which runs everything.

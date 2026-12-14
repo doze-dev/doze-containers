@@ -7,7 +7,24 @@ export type Change = {
   files: string[];
   /** Run everything whatever changed (the merge queue, the nightly run, a run by hand, the `ci-all` label). */
   full?: string;
+  /** The event CI runs for (`pull_request`, `merge_group`, `schedule`, `workflow_dispatch`); none plans as by hand. */
+  event?: string;
+  /** Whether pull requests and the merge queue run the macOS jobs (default MACOS_ON_PRS; the tests set it). */
+  macosOnPrs?: boolean;
 };
+
+/** Whether pull requests and the merge queue run the macOS jobs. Off since 2026-12-15 (the owner's call, as in
+ * doze-dev/doze): GitHub's free macOS runners left merge-queue runs waiting until they were cancelled unstarted, and
+ * development happens on a Mac. Off, a pull request and the merge queue plan them as skipped, `.githooks/pre-push`
+ * asks for `cargo xtask mac-check`'s stamp instead, and the nightly run and a run by hand still run them on macOS.
+ * Turn it back on (`true`) before an engine release. */
+export const MACOS_ON_PRS = false;
+
+/** The jobs MACOS_ON_PRS holds back. */
+export const MACOS_JOBS = ["macos-check", "macos-assets"] as const satisfies readonly Job[];
+
+/** Why a held macOS job is skipped. */
+export const MACOS_OFF = "macOS runs nightly; checked locally before push (cargo xtask mac-check, owner 2026-12-15)";
 
 export type JobPlan = { run: boolean; why: string };
 export type Plan = {
@@ -21,6 +38,9 @@ export type Plan = {
   jobs: Record<Job, JobPlan>;
   /** Files no rule placed (each one made the run full). */
   unplaced: string[];
+  /** The macOS jobs this change would run that MACOS_ON_PRS holds back on a pull request or in the merge queue: what
+   * `.githooks/pre-push` asks a Mac's local check for (`plan.ts --mac-jobs`). */
+  macosHeld: Job[];
 };
 
 export type Placed =
@@ -45,10 +65,22 @@ const list = (names: Iterable<string>) => [...names].sort().join(", ");
 
 function everything(why: string, unplaced: string[] = []): Plan {
   const jobs = Object.fromEntries(JOBS.map((j) => [j, { run: true, why }])) as Record<Job, JobPlan>;
-  return { full: true, why, source: [], tests: [], crates: [], jobs, unplaced };
+  return { full: true, why, source: [], tests: [], crates: [], jobs, unplaced, macosHeld: [] };
+}
+
+/** The macOS policy, applied last: it holds back what the plan would run, and says what that was. */
+function holdMacos(p: Plan, change: Change): Plan {
+  const held = !(change.macosOnPrs ?? MACOS_ON_PRS) && (change.event === "pull_request" || change.event === "merge_group");
+  const macosHeld = held ? MACOS_JOBS.filter((j) => p.jobs[j].run) : [];
+  for (const j of macosHeld) p.jobs[j] = { run: false, why: `${MACOS_OFF}; it would run: ${p.jobs[j].why}` };
+  return { ...p, macosHeld };
 }
 
 export function decide(ws: Workspace, change: Change): Plan {
+  return holdMacos(plan(ws, change), change);
+}
+
+function plan(ws: Workspace, change: Change): Plan {
   if (change.full) return everything(change.full);
   const source = new Set<string>();
   const tests = new Set<string>();
@@ -87,5 +119,5 @@ export function decide(ws: Workspace, change: Change): Plan {
   ) as Record<Job, JobPlan>;
   const ran = JOBS.filter((j) => jobs[j].run);
   const why = ran.length ? `the change reaches ${ran.length} of ${JOBS.length} jobs` : "only files no job reads changed (docs, notes, spikes)";
-  return { full: false, why, source: [...source].sort(), tests: [...tests].sort(), crates: [...crates].sort(), jobs, unplaced: [] };
+  return { full: false, why, source: [...source].sort(), tests: [...tests].sort(), crates: [...crates].sort(), jobs, unplaced: [], macosHeld: [] };
 }
