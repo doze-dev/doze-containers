@@ -50,6 +50,7 @@ The toolchain is pinned in `rust-toolchain.toml` (rustup installs it); `.prototo
 ```sh
 cargo xtask gates              # fmt --check, clippy --workspace --all-targets -D warnings, lint-size, docs, fuzz-check, tests
 cargo xtask gates --quick      # the same without the tests (stamps nothing)
+cargo xtask mac-check          # on a Mac: CI's macOS jobs, which pull requests and the merge queue skip
 just hooks                     # once per clone: the pre-commit and pre-push hooks (.githooks)
 bun test tools/ci-plan         # the CI planner's rules, and its assumptions about this tree
 bun tools/ci-plan/plan.ts      # what CI will run for this branch
@@ -62,6 +63,14 @@ sh spikes/e0-containers/guest-boot/test-linux.sh        # doze-guest's root test
 A full `gates` run that passes stamps the tree it checked in `<git-dir>/doze-gates-ok`. With the hooks installed,
 `pre-commit` checks the format (it never rewrites a file) and `pre-push` refuses a commit whose tree has no stamp.
 `DOZE_SKIP_GATES=1 git push` bypasses it and says so: for a docs-only push; CI still runs.
+
+Pull requests and the merge queue do not run CI's two macOS jobs (`macos-check`, `macos-assets`; owner 2026-12-15):
+GitHub's free macOS runners left merge-queue runs waiting until they were cancelled unstarted. The nightly run, a run
+by hand and the `ci-all` label still run them. In their place, `pre-push` asks for the stamp of `cargo xtask
+mac-check` (`<git-dir>/doze-mac-ok`) whenever the planner says the change would have run one of them. `mac-check` runs
+those two jobs' commands on the Mac, and stamps the tree only on macOS. `DOZE_SKIP_MAC=1 git push` bypasses it, from a
+machine that is not a Mac. The switch is `MACOS_ON_PRS` in `tools/ci-plan/decide.ts`: turn it back on before an engine
+release.
 
 Not in gates and not in CI: running the fuzz targets themselves (they need nightly and `cargo fuzz`:
 `cd crates/doze-h2/fuzz && cargo +nightly fuzz run fuzz_endpoint`; gates and CI check only that each marked parser has

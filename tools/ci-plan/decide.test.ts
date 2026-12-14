@@ -1,7 +1,7 @@
 // The planner's rules, on this repository's shape written out by hand: doze-containers is built from the policy, the
 // Docker API and ext4, and its tests use doze-guest; doze-compose stands alone.
 import { describe, expect, test } from "bun:test";
-import { decide, place } from "./decide";
+import { decide, MACOS_JOBS, MACOS_OFF, MACOS_ON_PRS, place } from "./decide";
 import { builtFrom, reached, workspace } from "./graph";
 import { DIFF } from "./plan";
 import { JOBS, type Job } from "./rules";
@@ -167,4 +167,36 @@ describe("files only some jobs read", () => {
 
 test("the diff does not follow renames: a moved file counts at its old path too", () => {
   expect(DIFF).toContain("--no-renames");
+});
+
+describe("macOS on pull requests (MACOS_ON_PRS)", () => {
+  const daemon = "crates/doze-containers/src/main.rs";
+  test("off: a pull request and the merge queue hold the macOS jobs back and say what they would have run", () => {
+    expect(MACOS_ON_PRS).toBe(false);
+    for (const event of ["pull_request", "merge_group"]) {
+      const p = decide(WS, { files: [daemon], event, full: event === "merge_group" ? "the merge queue" : undefined });
+      expect(p.macosHeld).toEqual([...MACOS_JOBS]);
+      for (const j of MACOS_JOBS) {
+        expect(p.jobs[j].run).toBe(false);
+        expect(p.jobs[j].why).toStartWith(MACOS_OFF);
+      }
+      expect(p.jobs.check.run).toBe(true);
+    }
+  });
+  test("only the macOS jobs the change would run are held", () => {
+    expect(decide(WS, { files: ["crates/doze-compose/src/lib.rs"], event: "pull_request" }).macosHeld).toEqual(["macos-check"]);
+    expect(decide(WS, { files: ["docs/x.md"], event: "pull_request" }).macosHeld).toEqual([]);
+  });
+  test("the nightly run, a run by hand and no event run them", () => {
+    for (const event of ["schedule", "workflow_dispatch", undefined]) {
+      const p = decide(WS, { files: [], full: "full", event });
+      expect(p.macosHeld).toEqual([]);
+      expect(MACOS_JOBS.every((j) => p.jobs[j].run)).toBe(true);
+    }
+  });
+  test("on: a pull request runs them again", () => {
+    const p = decide(WS, { files: [daemon], event: "pull_request", macosOnPrs: true });
+    expect(p.macosHeld).toEqual([]);
+    expect(p.jobs["macos-assets"].run).toBe(true);
+  });
 });

@@ -13,6 +13,9 @@
 //!
 //! The stamps are replaced whole (a temporary file renamed over them), under a lock, so the hook never reads half a
 //! file and two runs that pass together both keep their line.
+//!
+//! `cargo xtask mac-check` (`mac_check.rs`) stamps the same way in `<git-dir>/doze-mac-ok` ([`MAC`]), which the hook
+//! asks for when a pull request's CI leaves out macOS jobs the change would have run.
 
 use std::fs::File;
 use std::io;
@@ -20,8 +23,25 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// The stamp file's name inside the git directory (`.githooks/pre-push` reads the same one).
-const FILE: &str = "doze-gates-ok";
+/// A kind of stamp: the file in the git directory that holds its trees (`.githooks/pre-push` reads the same one), and
+/// the task that writes it, as its messages name it.
+pub(crate) struct Stamp {
+    file: &'static str,
+    task: &'static str,
+}
+
+/// `cargo xtask gates`.
+pub(crate) const GATES: Stamp = Stamp {
+    file: "doze-gates-ok",
+    task: "the gates",
+};
+/// `cargo xtask mac-check`: the macOS jobs a pull request's CI no longer runs.
+pub(crate) const MAC: Stamp = Stamp {
+    file: "doze-mac-ok",
+    task: "mac-check",
+};
+#[cfg(test)]
+const FILE: &str = GATES.file;
 /// How many trees are remembered.
 const KEEP: usize = 20;
 
@@ -114,17 +134,19 @@ fn with_tree(existing: &str, tree: &str) -> String {
     text
 }
 
-/// Records that the tree `tree` passed the gates. One run at a time reads the stamps and replaces them (a lock on
-/// `doze-gates-ok.lock`, which stays), and the replacement is a rename, so a reader sees the old stamps or the new.
-pub(crate) fn record(dir: &Path, tree: &str) -> Result<PathBuf, String> {
+/// Records that the tree `tree` passed the checks `kind` stamps for. One run at a time reads the stamps and replaces
+/// them (a lock on `<file>.lock`, which stays), and the replacement is a rename, so a reader sees the old stamps or the
+/// new.
+pub(crate) fn record(dir: &Path, kind: &Stamp, tree: &str) -> Result<PathBuf, String> {
     let git_dir = git_dir(dir)?;
-    let path = git_dir.join(FILE);
-    let lock_path = git_dir.join(format!("{FILE}.lock"));
+    let file = kind.file;
+    let path = git_dir.join(file);
+    let lock_path = git_dir.join(format!("{file}.lock"));
     let lock = File::create(&lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?;
     // Where the filesystem has no locks the rename still keeps the file whole.
     let _ = lock.lock();
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let new = own_name(&git_dir, FILE);
+    let new = own_name(&git_dir, file);
     std::fs::write(&new, with_tree(&existing, tree))
         .and_then(|()| std::fs::rename(&new, &path))
         .map_err(|e| {
@@ -140,23 +162,24 @@ fn changed(dir: &Path, before: &str, after: &str) -> Result<Vec<String>, String>
     Ok(names.lines().map(str::to_owned).collect())
 }
 
-/// After the gates passed: stamps the tree they checked. `before` is the tree when they started; if a file other than
-/// `Cargo.lock` (which cargo itself may rewrite) changed while they ran, they did not check one tree, and nothing is
-/// stamped. Returns the line to print.
-pub(crate) fn stamp(dir: &Path, before: &str) -> Result<String, String> {
+/// After the checks `kind` stamps for passed: stamps the tree they checked. `before` is the tree when they started; if
+/// a file other than `Cargo.lock` (which cargo itself may rewrite) changed while they ran, they did not check one
+/// tree, and nothing is stamped. Returns the line to print.
+pub(crate) fn stamp(dir: &Path, kind: &Stamp, before: &str) -> Result<String, String> {
+    let task = kind.task;
     let after = tree_hash(dir)?;
     let moved = changed(dir, before, &after)?;
     if moved.iter().any(|f| f != "Cargo.lock") {
         return Err(format!(
-            "files changed while the gates ran ({}): run them again",
+            "files changed while {task} ran ({}): run it again",
             moved.join(", ")
         ));
     }
-    record(dir, &after)?;
+    record(dir, kind, &after)?;
     let lock = if moved.is_empty() {
-        ""
+        String::new()
     } else {
-        " (the gates rewrote Cargo.lock: commit it too)"
+        format!(" ({task} rewrote Cargo.lock: commit it too)")
     };
     Ok(format!("tree {after} may be pushed{lock}"))
 }
@@ -273,7 +296,7 @@ mod tests {
         let dir = repo("left");
         let git_dir = git_dir(&dir).unwrap();
         let before = tree_hash(&dir).unwrap();
-        stamp(&dir, &before).unwrap();
+        stamp(&dir, &GATES, &before).unwrap();
         // From a checkout with no index yet, too.
         std::fs::remove_file(git_dir.join("index")).unwrap();
         tree_hash(&dir).unwrap();
@@ -312,7 +335,7 @@ mod tests {
             let writers: Vec<_> = (0..KEEP)
                 .map(|i| {
                     let dir = &dir;
-                    scope.spawn(move || record(dir, &hash(i)).unwrap())
+                    scope.spawn(move || record(dir, &GATES, &hash(i)).unwrap())
                 })
                 .collect();
             for writer in writers {
@@ -349,7 +372,7 @@ mod tests {
         );
         std::fs::write(linked.join("b.txt"), "b\n").unwrap();
         let before = tree_hash(&linked).unwrap();
-        assert!(stamp(&linked, &before).unwrap().contains(&before));
+        assert!(stamp(&linked, &GATES, &before).unwrap().contains(&before));
         let file = git_dir(&linked).unwrap().join(FILE);
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
@@ -365,10 +388,10 @@ mod tests {
         let dir = repo("moved");
         let before = tree_hash(&dir).unwrap();
         std::fs::write(dir.join("Cargo.lock"), "lock\n").unwrap();
-        assert!(stamp(&dir, &before).unwrap().contains("Cargo.lock"));
+        assert!(stamp(&dir, &GATES, &before).unwrap().contains("Cargo.lock"));
         let before = tree_hash(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), "edited while the tests ran\n").unwrap();
-        assert!(stamp(&dir, &before).unwrap_err().contains("a.txt"));
+        assert!(stamp(&dir, &GATES, &before).unwrap_err().contains("a.txt"));
         let stamps = std::fs::read_to_string(git_dir(&dir).unwrap().join(FILE)).unwrap();
         assert_eq!(stamps.lines().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
