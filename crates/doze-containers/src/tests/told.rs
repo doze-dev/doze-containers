@@ -255,3 +255,26 @@ fn a_wake_keeps_the_cause_it_began_with_and_its_clock_starts_at_the_wake() {
         "waking since the wake began, not since it fell asleep"
     );
 }
+
+#[test]
+fn a_stop_that_needed_sigkill_says_after_what_grace_and_a_kill_nobody_asked_for_does_not() {
+    let (_, world, engine) = up();
+    let id = on(&engine, "cron", NetworkMode::Bridge, "", Sleep::Never);
+    world.state.lock().unwrap().stubborn.push(id.clone());
+    as_client("cli", || engine.stop(&id, Some(0))).unwrap();
+    let v = view(&engine, &id);
+    assert_eq!(
+        (v.exit_code, v.stopped_by.as_deref(), v.killed_after_secs),
+        (Some(137), Some("cli"), Some(0)),
+        "dzc stop on a process that ignores SIGTERM"
+    );
+    engine.start(&id).unwrap();
+    assert_eq!(view(&engine, &id).killed_after_secs, None, "running again");
+    engine.exited(&id, None, 137, false);
+    let v = view(&engine, &id);
+    assert_eq!(
+        (v.exit_code, v.stopped_by, v.killed_after_secs),
+        (Some(137), None, None),
+        "killed, and nobody asked"
+    );
+}

@@ -150,7 +150,7 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// `not-found` for an image that is not here, `conflict` for a name that is taken, `invalid` for a request
     /// Docker would refuse, in Docker's words.
-    pub fn create(self: &Arc<Self>, spec: CreateSpec) -> Result<ContainerRecord, Fault> {
+    pub fn create(self: &Arc<Self>, mut spec: CreateSpec) -> Result<ContainerRecord, Fault> {
         let id = random_hex(32).map_err(host)?;
         let missing = || {
             fault(
@@ -160,7 +160,6 @@ impl<F: Fs> Engine<F> {
         };
         let image = images::find(&self.lock().store.images, &spec.image).cloned();
         let image = image.ok_or_else(missing)?;
-        let mut spec = spec;
         let anonymous = self.name_anonymous(&image, &mut spec.request)?;
         binds::resolve(&self.config, &mut spec.request, &spec.bind_must_exist)?;
         self.plan_for(&id, &image, &spec.request)?;
@@ -195,6 +194,7 @@ impl<F: Fs> Engine<F> {
             wakes: 0,
             last_wake: None,
             stopped_by: Default::default(),
+            killed_after_secs: None,
         };
         // An acknowledged create survives a power cut, except a `--rm` one's (gone once it ran; its flush was 8 ms
         // of every `docker run --rm`).

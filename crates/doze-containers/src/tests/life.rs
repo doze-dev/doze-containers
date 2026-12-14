@@ -141,6 +141,17 @@ fn stop_asks_then_kills_and_a_running_container_is_not_removed_without_force() {
         Some(137),
         "SIGKILL after the grace"
     );
+    let told = |name: &str| {
+        engine
+            .view(&engine.inspect(name).unwrap())
+            .killed_after_secs
+    };
+    assert_eq!(
+        told("stubborn"),
+        Some(0),
+        "the stop needed force, and says after what grace"
+    );
+    assert_eq!(told("polite"), None, "SIGTERM was enough: nothing forced");
     assert_eq!(
         engine.stop("polite", None).unwrap_err().code,
         ErrorCode::Unchanged
@@ -152,6 +163,7 @@ fn stop_asks_then_kills_and_a_running_container_is_not_removed_without_force() {
         "a container the user stopped is not restarted by `always`"
     );
     engine.start("stubborn").unwrap();
+    assert_eq!(told("stubborn"), None, "running again");
     engine.remove("stubborn", true, false).unwrap();
     assert!(!world.holds(&stubborn));
 }

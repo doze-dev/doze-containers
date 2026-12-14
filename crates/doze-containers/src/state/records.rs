@@ -174,6 +174,11 @@ pub struct ContainerRecord {
     /// name): cleared when it starts again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<String>,
+    /// The grace a stop someone asked for gave it, in seconds, when its process did not end within it and was ended
+    /// with SIGKILL (`ContainerView::killed_after_secs`): the one record that a stop needed force. Cleared when it
+    /// starts again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub killed_after_secs: Option<u32>,
 }
 
 /// One wake, kept: of the VM (in `calibration.json`) or of a container from sleep (in its record). Only the last
