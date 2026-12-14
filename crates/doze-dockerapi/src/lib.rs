@@ -29,5 +29,7 @@ mod version;
 pub use error::{ApiError, ErrorBody};
 pub use filters::Filters;
 pub use query::{MAX_TARGET_BYTES, Query, percent_decode};
-pub use route::{ENDPOINTS, Endpoint, EndpointInfo, Method, Request, Route, RouteError, Upgrade};
+pub use route::{
+    Answer, ENDPOINTS, Endpoint, EndpointInfo, Method, Request, Route, RouteError, Upgrade,
+};
 pub use version::{ApiVersion, Supported};

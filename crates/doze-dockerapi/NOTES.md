@@ -1,8 +1,30 @@
 # doze-dockerapi: what is and is not verified
 
-Nothing in this crate has been run against a real Docker client or daemon. The tests check the crate against
-itself, against `docs/port/containers/spikes/s2-api-matrix.md`, and against field names and messages typed from
-Docker's API. Compatibility is a claim for the replay of the S2 battery (S3), not for this crate.
+The crate's own tests check it against itself, against `docs/port/containers/spikes/s2-api-matrix.md`, against
+field names and messages typed from Docker's API, and against Docker's own specification (below). It has also been
+run, inside the engine, by real clients: the stock docker CLI (29.1.3 to 29.7.1), Compose (2.40.3, 5.4.0), buildx
+and Testcontainers for Go, on this project's Mac and on a Linux host, several of them side by side with Moby 29.1.3
+(`docs/port/containers/STATUS.md`: BuildKit builds, bind mounts, `docker cp` and Compose `watch`, Testcontainers
+with Ryuk, registry logins). Those runs check what the scripts in `spikes/e0-containers/` exercise, not every
+route or field. The planned replay of the whole S2 battery against the engine (spike S3 in
+`docs/port/containers/SPIKES.md`) has not been run.
+
+## Checked against Docker's specification (API 1.54, 2026-12-14)
+
+`spec/swagger.yaml` is Moby's `api/swagger.yaml` at `api/v1.54.2` (`spec/PROVENANCE.md`). `tests/spec.rs` holds
+that each of its 107 operations has a row of its own in the router, and so an answer: 63 built, 30 answered as Docker
+answers on a machine in no swarm with no plugins, 14 refused by name (`docs/port/containers/COMPATIBILITY.md`).
+The swarm answers' status and words (503, `errNoManager`, `errNoSwarm`, the cluster-volume update) and
+`/build/cancel`'s were read from Moby's source at `docker-v29.5.2`.
+
+Query parameters of built operations that the specification lists and the router does not read (none is fixed here):
+- `GET /images/json`: `identity`.
+- `GET /system/df`: `verbose` (and its body is the pre-1.52 shape, below).
+- `POST /build` (the classic builder): `extrahosts`, `cachefrom`, `memory`, `memswap`, `cpushares`,
+  `cpusetcpus`, `cpuperiod`, `cpuquota`, `shmsize`, `squash`, `outputs`.
+- Read although 1.54's specification no longer lists it: `details` on `GET /containers/{id}/logs`.
+
+Request and response bodies were not compared field by field with the specification.
 
 ## Checked against moby source (tag v28.0.0, read once, 2026-11-28)
 
@@ -44,9 +66,11 @@ Routing
 - Broken percent-escapes and non-UTF-8 after decoding are a 400. Go accepts any bytes.
 - Trailing slashes (`/networks/`) and absolute-form targets (`http://host/path`) are not routed.
 - Six routes beyond the capture are present because the CLI uses them (`GET /_ping`, `/auth`, container and
-  exec `resize`, `containers|networks|volumes/prune`, `/images/{name}/get`). Their parameters are from memory.
-  Not routed at all: `/build/cancel`, `/build/prune`, `/images/search`, `/distribution/{name}/json`, swarm,
-  plugins, secrets, configs, `/session`'s and `/grpc`'s contents.
+  exec `resize`, `containers|networks|volumes/prune`, `/images/{name}/get`). Their parameters were written from memory; their names are now checked against the
+  specification's (above).
+  Every operation of the specification is routed (above); outside it, `/grpc`, `/build/cancel` and `GET`/`POST
+  /containers/{id}/checkpoints` are. `DELETE /containers/{id}/checkpoints/{checkpoint}` is not (a pattern has one
+  parameter here): it reads as a container's removal.
 - Parameters the capture did not show (`limit`, `size`, `link`, `details`, `until`, `one-shot`, `ps_args`,
   `detachKeys`, `copyUIDGID`, `platform`, `noprune`, `shared-size`, `digests`, `buildargs`, `pull`, ...) are
   from memory. `pull` on `/build` is read as a boolean.

@@ -157,6 +157,11 @@ describe("files only some jobs read", () => {
   test("the hooks: the checks, where an xtask test runs them", () => {
     expect(ran(".githooks/pre-push")).toEqual(CHECKS);
   });
+  test("the compatibility page, its notes and its generator: the check, which runs the generator", () => {
+    expect(ran("tools/compat/generate.ts")).toEqual(["check"]);
+    expect(ran("docs/port/containers/compatibility-notes.toml", "docs/port/containers/COMPATIBILITY.md")).toEqual(["check"]);
+    expect(ran("docs/port/containers/STATUS.md")).toEqual([]);
+  });
   test("reasons add up across files", () => {
     const p = decide(WS, { files: ["crates/doze-containers/assets/kernel/run.config", "crates/doze-guest/src/main.rs", "docs/x.md"] });
     expect(p.jobs["containers-kernel"].why).toContain("the kernel's configuration changed");

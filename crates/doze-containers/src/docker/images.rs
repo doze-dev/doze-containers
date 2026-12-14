@@ -409,6 +409,13 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
         }
         Route::ImageLoad(params) => load(x, params.quiet),
         Route::ImagePush { name, params } => push(x, name, params.tag),
+        Route::DistributionInspect { name } => {
+            // as Docker: a header that does not decode is no login, not an error
+            let login =
+                super::login(&x.head).unwrap_or(doze_dockerapi::body::RegistryAuth::Anonymous);
+            let found = engine.distribution(&name, &login).map_err(api_error)?;
+            x.json(200, &found)
+        }
         _ => Err(super::not_yet(
             "this call",
             "nothing in the engine is behind it",

@@ -8,3 +8,9 @@ crates/doze-containers/assets/kernel/doze-fsnotify.patch is a change to the Linu
 kernel (it adds fs/fuse/doze_notify.c) and is licensed under the GNU General
 Public License, version 2 only (SPDX: GPL-2.0-only), as the kernel it is built
 into is. It ships only inside the engine VM's kernel image.
+
+crates/doze-dockerapi/spec/swagger.yaml is the Docker Engine API specification from the
+Moby project (https://github.com/moby/moby, api/swagger.yaml at tag api/v1.54.2),
+Copyright Docker, Inc., licensed under the Apache License, Version 2.0, and kept
+verbatim. It is read by tests and the compatibility page's generator; no program
+ships it.

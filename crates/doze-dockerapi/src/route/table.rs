@@ -1,5 +1,9 @@
 //! Every endpoint, one row each: the router and the server's scheduling decisions read the same table.
 
+use super::answer::{
+    Answer, BUILD_CANCEL, EMPTY_PLUGIN_LIST, NO_CHECKPOINTS, NO_CLUSTER_VOLUMES, NO_PLUGINS,
+    NO_SEARCH, NO_SWARM_MODE, NO_WEBSOCKET_ATTACH, NOT_A_MANAGER, NOT_IN_A_SWARM,
+};
 use super::params::{
     ArchiveParams, AttachParams, CreateParams, DfParams, EventsParams, ListParams, LogsParams,
     NetworkInspectParams, RemoveParams, ResizeParams, StatsParams, StopParams, WaitCondition,
@@ -161,6 +165,102 @@ pub enum Endpoint {
     VolumeInspect,
     /// `DELETE /volumes/{name}`.
     VolumeRemove,
+    /// `PUT /volumes/{name}`: a cluster volume's update.
+    VolumeUpdate,
+    /// `GET /containers/{id}/attach/ws`.
+    ContainerAttachWebsocket,
+    /// `GET /containers/{id}/checkpoints` (experimental in Docker, outside its specification).
+    CheckpointList,
+    /// `POST /containers/{id}/checkpoints` (experimental in Docker, outside its specification).
+    CheckpointCreate,
+    /// `POST /build/cancel` (outside Docker's specification).
+    BuildCancel,
+    /// `GET /images/search`.
+    ImageSearch,
+    /// `GET /distribution/{name}/json`.
+    DistributionInspect,
+    /// `GET /plugins`.
+    PluginList,
+    /// `GET /plugins/privileges`.
+    PluginPrivileges,
+    /// `POST /plugins/pull`.
+    PluginPull,
+    /// `POST /plugins/create`.
+    PluginCreate,
+    /// `GET /plugins/{name}/json`.
+    PluginInspect,
+    /// `POST /plugins/{name}/enable`.
+    PluginEnable,
+    /// `POST /plugins/{name}/disable`.
+    PluginDisable,
+    /// `POST /plugins/{name}/upgrade`.
+    PluginUpgrade,
+    /// `POST /plugins/{name}/push`.
+    PluginPush,
+    /// `POST /plugins/{name}/set`.
+    PluginSet,
+    /// `DELETE /plugins/{name}`.
+    PluginRemove,
+    /// `GET /swarm`.
+    SwarmInspect,
+    /// `POST /swarm/init`.
+    SwarmInit,
+    /// `POST /swarm/join`.
+    SwarmJoin,
+    /// `POST /swarm/leave`.
+    SwarmLeave,
+    /// `POST /swarm/update`.
+    SwarmUpdate,
+    /// `GET /swarm/unlockkey`.
+    SwarmUnlockKey,
+    /// `POST /swarm/unlock`.
+    SwarmUnlock,
+    /// `GET /nodes`.
+    NodeList,
+    /// `POST /nodes/{id}/update`.
+    NodeUpdate,
+    /// `GET /nodes/{id}`.
+    NodeInspect,
+    /// `DELETE /nodes/{id}`.
+    NodeRemove,
+    /// `GET /services`.
+    ServiceList,
+    /// `POST /services/create`.
+    ServiceCreate,
+    /// `GET /services/{id}/logs`.
+    ServiceLogs,
+    /// `POST /services/{id}/update`.
+    ServiceUpdate,
+    /// `GET /services/{id}`.
+    ServiceInspect,
+    /// `DELETE /services/{id}`.
+    ServiceRemove,
+    /// `GET /tasks`.
+    TaskList,
+    /// `GET /tasks/{id}/logs`.
+    TaskLogs,
+    /// `GET /tasks/{id}`.
+    TaskInspect,
+    /// `GET /secrets`.
+    SecretList,
+    /// `POST /secrets/create`.
+    SecretCreate,
+    /// `POST /secrets/{id}/update`.
+    SecretUpdate,
+    /// `GET /secrets/{id}`.
+    SecretInspect,
+    /// `DELETE /secrets/{id}`.
+    SecretRemove,
+    /// `GET /configs`.
+    ConfigList,
+    /// `POST /configs/create`.
+    ConfigCreate,
+    /// `POST /configs/{id}/update`.
+    ConfigUpdate,
+    /// `GET /configs/{id}`.
+    ConfigInspect,
+    /// `DELETE /configs/{id}`.
+    ConfigRemove,
 }
 
 type Builder = fn(String, &Query) -> Result<Route, ApiError>;
@@ -182,6 +282,8 @@ pub struct EndpointInfo {
     pub streams: bool,
     /// Whether real clients were seen calling it in the S2 capture (54 rows were).
     pub captured: bool,
+    /// Served, answered as Docker answers outside a swarm, or refused by name.
+    pub answer: Answer,
     pub(super) build: Builder,
 }
 
@@ -218,8 +320,52 @@ const fn row(
         hijack,
         streams: flags & S != 0,
         captured: flags & X == 0,
+        answer: Answer::Built,
         build,
     }
+}
+
+/// A row a handler answers as Docker does outside a swarm with no plugins; `says` is what that answer is.
+const fn docker(
+    endpoint: Endpoint,
+    method: Method,
+    pattern: &'static str,
+    says: &'static str,
+    build: Builder,
+) -> EndpointInfo {
+    let mut info = row(endpoint, method, pattern, A | X, build);
+    info.answer = Answer::AsDocker(says);
+    info
+}
+
+/// A row the router answers itself, with `answer`'s error, before reading anything else of the request.
+const fn unserved(
+    endpoint: Endpoint,
+    method: Method,
+    pattern: &'static str,
+    answer: Answer,
+) -> EndpointInfo {
+    let mut info = row(endpoint, method, pattern, A | X, nothing);
+    info.answer = answer;
+    info
+}
+
+/// The builder of a row [`super::route`] answers from its [`Answer`]: never called.
+fn nothing(_: String, _: &Query) -> Result<Route, ApiError> {
+    Err(ApiError::page_not_found())
+}
+
+const fn no_swarm(endpoint: Endpoint, method: Method, pattern: &'static str) -> EndpointInfo {
+    unserved(endpoint, method, pattern, Answer::NoSwarm(NOT_A_MANAGER))
+}
+
+const fn refused(
+    endpoint: Endpoint,
+    method: Method,
+    pattern: &'static str,
+    why: &'static str,
+) -> EndpointInfo {
+    unserved(endpoint, method, pattern, Answer::Refused(why))
 }
 
 use Endpoint as E;
@@ -291,6 +437,56 @@ pub static ENDPOINTS: &[EndpointInfo] = &[
     row(E::VolumePrune, Post, "/volumes/prune", X, |_, q| Ok(Route::VolumePrune(q.filters()?))),
     row(E::VolumeInspect, Get, "/volumes/{name}", A, |name, _| Ok(Route::VolumeInspect { name })),
     row(E::VolumeRemove, Delete, "/volumes/{name}", 0, |name, q| Ok(Route::VolumeRemove { name, force: q.flag("force") })),
+    row(E::DistributionInspect, Get, "/distribution/{name}/json", X, |name, _| Ok(Route::DistributionInspect { name })),
+    // Answered as Docker answers on one machine in no swarm, with no plugins.
+    docker(E::PluginList, Get, "/plugins", EMPTY_PLUGIN_LIST, |_, q| Ok(Route::PluginList(q.filters()?))),
+    docker(E::BuildCancel, Post, "/build/cancel", BUILD_CANCEL, |_, q| Ok(Route::BuildCancel { id: q.text("id") })),
+    unserved(E::VolumeUpdate, Put, "/volumes/{name}", Answer::NoSwarm(NO_CLUSTER_VOLUMES)),
+    unserved(E::SwarmLeave, Post, "/swarm/leave", Answer::NoSwarm(NOT_IN_A_SWARM)),
+    no_swarm(E::SwarmInspect, Get, "/swarm"),
+    no_swarm(E::SwarmUpdate, Post, "/swarm/update"),
+    no_swarm(E::SwarmUnlockKey, Get, "/swarm/unlockkey"),
+    no_swarm(E::SwarmUnlock, Post, "/swarm/unlock"),
+    no_swarm(E::NodeList, Get, "/nodes"),
+    no_swarm(E::NodeUpdate, Post, "/nodes/{id}/update"),
+    no_swarm(E::NodeInspect, Get, "/nodes/{id}"),
+    no_swarm(E::NodeRemove, Delete, "/nodes/{id}"),
+    no_swarm(E::ServiceList, Get, "/services"),
+    no_swarm(E::ServiceCreate, Post, "/services/create"),
+    no_swarm(E::ServiceLogs, Get, "/services/{id}/logs"),
+    no_swarm(E::ServiceUpdate, Post, "/services/{id}/update"),
+    no_swarm(E::ServiceInspect, Get, "/services/{id}"),
+    no_swarm(E::ServiceRemove, Delete, "/services/{id}"),
+    no_swarm(E::TaskList, Get, "/tasks"),
+    no_swarm(E::TaskLogs, Get, "/tasks/{id}/logs"),
+    no_swarm(E::TaskInspect, Get, "/tasks/{id}"),
+    no_swarm(E::SecretList, Get, "/secrets"),
+    no_swarm(E::SecretCreate, Post, "/secrets/create"),
+    no_swarm(E::SecretUpdate, Post, "/secrets/{id}/update"),
+    no_swarm(E::SecretInspect, Get, "/secrets/{id}"),
+    no_swarm(E::SecretRemove, Delete, "/secrets/{id}"),
+    no_swarm(E::ConfigList, Get, "/configs"),
+    no_swarm(E::ConfigCreate, Post, "/configs/create"),
+    no_swarm(E::ConfigUpdate, Post, "/configs/{id}/update"),
+    no_swarm(E::ConfigInspect, Get, "/configs/{id}"),
+    no_swarm(E::ConfigRemove, Delete, "/configs/{id}"),
+    // Refused by name.
+    refused(E::SwarmInit, Post, "/swarm/init", NO_SWARM_MODE),
+    refused(E::SwarmJoin, Post, "/swarm/join", NO_SWARM_MODE),
+    refused(E::PluginPrivileges, Get, "/plugins/privileges", NO_PLUGINS),
+    refused(E::PluginPull, Post, "/plugins/pull", NO_PLUGINS),
+    refused(E::PluginCreate, Post, "/plugins/create", NO_PLUGINS),
+    refused(E::PluginInspect, Get, "/plugins/{name}/json", NO_PLUGINS),
+    refused(E::PluginEnable, Post, "/plugins/{name}/enable", NO_PLUGINS),
+    refused(E::PluginDisable, Post, "/plugins/{name}/disable", NO_PLUGINS),
+    refused(E::PluginUpgrade, Post, "/plugins/{name}/upgrade", NO_PLUGINS),
+    refused(E::PluginPush, Post, "/plugins/{name}/push", NO_PLUGINS),
+    refused(E::PluginSet, Post, "/plugins/{name}/set", NO_PLUGINS),
+    refused(E::PluginRemove, Delete, "/plugins/{name}", NO_PLUGINS),
+    refused(E::ImageSearch, Get, "/images/search", NO_SEARCH),
+    refused(E::ContainerAttachWebsocket, Get, "/containers/{id}/attach/ws", NO_WEBSOCKET_ATTACH),
+    refused(E::CheckpointList, Get, "/containers/{id}/checkpoints", NO_CHECKPOINTS),
+    refused(E::CheckpointCreate, Post, "/containers/{id}/checkpoints", NO_CHECKPOINTS),
 ];
 
 impl EndpointInfo {

@@ -353,11 +353,8 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
     }
 }
 
-fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
-    login::refuse_search(&x.head)?;
-    login::refuse_unserved(&x.head)?;
-    let routed = route(&x.head.method, &x.head.target).map_err(ApiError::from)?;
-    x.version = VERSIONS.negotiate(routed.version)?;
+/// Tells the engine why it is busy, and starts the boot early for a create.
+fn told<F: Fs>(x: &Exchange<'_, F>, route: &Route) {
     let path = x.head.target.split('?').next().unwrap_or_default();
     x.engine.because(format!(
         "docker: {} {}",
@@ -365,17 +362,27 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         path.trim_start_matches("/v1.")
             .trim_start_matches(|c: char| c.is_ascii_digit())
     ));
-    if matches!(routed.route, Route::ContainerCreate(_)) {
+    if matches!(route, Route::ContainerCreate(_)) {
         // A create is followed by a start in every `docker run` and every Compose `up`: the boot begins now.
         x.engine.wake_early("docker: POST /containers/create");
     }
+}
+
+fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
+    let routed = route(&x.head.method, &x.head.target).map_err(ApiError::from)?;
+    x.version = VERSIONS.negotiate(routed.version)?;
+    told(x, &routed.route);
     match routed.route {
         Route::Ping { .. }
         | Route::Version
         | Route::Info
         | Route::SystemDf(_)
         | Route::Events(_)
-        | Route::Auth => system::answer(x, routed.route),
+        | Route::Auth
+        | Route::PluginList(_)
+        | Route::BuildCancel { .. } => system::answer(x, routed.route),
+        // Docker's 503 outside a swarm, or a refusal by name: the router's answer, sent as it is
+        Route::Unserved(error) => Err(error),
         Route::ImageCreate(_)
         | Route::ImageList(_)
         | Route::ImageInspect { .. }
@@ -386,7 +393,8 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         | Route::BuildPrune(_)
         | Route::ImagePush { .. }
         | Route::ImageGet(_)
-        | Route::ImageLoad(_) => images::answer(x, routed.route),
+        | Route::ImageLoad(_)
+        | Route::DistributionInspect { .. } => images::answer(x, routed.route),
         Route::ContainerArchiveHead { .. }
         | Route::ContainerArchiveGet { .. }
         | Route::ContainerArchivePut { .. }

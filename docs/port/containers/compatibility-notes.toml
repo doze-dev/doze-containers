@@ -1,0 +1,88 @@
+# What the compatibility page says that the code cannot: why each call that is not built is answered as it is.
+# `bun tools/compat/generate.ts` combines this with Docker's own specification (crates/doze-dockerapi/spec/swagger.yaml)
+# and what the router answers to each of its operations (crates/doze-dockerapi/spec/answers.tsv, which
+# crates/doze-dockerapi/tests/spec.rs writes from the route table) into docs/port/containers/COMPATIBILITY.md.
+#
+# Every operation that is not built must be in exactly one `[[decision]]`, every operation a decision names must exist
+# and not be built, and every row outside the specification must have a line under `[outside]`: the generator refuses
+# the notes otherwise. Operations are named `METHOD /path`, as the specification writes the path.
+
+[spec]
+file = "crates/doze-dockerapi/spec/swagger.yaml"
+tag = "api/v1.54.2"
+commit = "6cbde19f7b9f0498b4e0b26bae4b88b6c77abcbe"
+sha256 = "bf64312d8f900bf35a2319a5d617505ba56d662e92a5a67cb62da7653c55f388"
+
+# The page's sections, in order: each takes the specification's operations with these tags.
+areas = [
+  { title = "System", tags = ["System"] },
+  { title = "Containers", tags = ["Container"] },
+  { title = "Exec", tags = ["Exec"] },
+  { title = "Images and builds", tags = ["Image"] },
+  { title = "Registries (distribution)", tags = ["Distribution"] },
+  { title = "Networks", tags = ["Network"] },
+  { title = "Volumes", tags = ["Volume"] },
+  { title = "BuildKit session", tags = ["Session"] },
+  { title = "Swarm", tags = ["Swarm"] },
+  { title = "Nodes", tags = ["Node"] },
+  { title = "Services", tags = ["Service"] },
+  { title = "Tasks", tags = ["Task"] },
+  { title = "Secrets", tags = ["Secret"] },
+  { title = "Configs", tags = ["Config"] },
+  { title = "Plugins", tags = ["Plugin"] },
+]
+# Operations the specification gives no tag.
+untagged = { "GET /plugins/privileges" = "Plugin" }
+
+[global]
+differences = [
+  "API versions 1.44 to 1.54 are served (`/v1.NN/` or none). A body has one shape whatever version the client asked for: the 1.54 one. A request for a version above 1.54 is refused in Docker's words; the docker CLI negotiates down from `/_ping`'s `Api-Version`.",
+  "A path no operation has, and a known path under a method it does not take, are 404 `page not found`, as Docker answers them.",
+  "The answers Docker gives outside a swarm (503) are given before the request is read further: Docker checks some queries and bodies first (a bad `version` on `/swarm/update`, a body that is not JSON on `/services/create`), so a malformed request can get a 400 from Docker where it gets the 503 here.",
+  "Nothing that is answered as Docker answers outside a swarm, or refused, wakes the VM.",
+  "Query parameters of built operations that the engine does not read (on `/build`, `/images/json` and `/system/df`) are listed in `crates/doze-dockerapi/NOTES.md`; request and response bodies have not been compared field by field with the specification.",
+]
+
+[[decision]]
+ops = [
+  "GET /swarm", "POST /swarm/update", "GET /swarm/unlockkey", "POST /swarm/unlock", "POST /swarm/leave",
+  "GET /nodes", "GET /nodes/{id}", "DELETE /nodes/{id}", "POST /nodes/{id}/update",
+  "GET /services", "POST /services/create", "GET /services/{id}", "DELETE /services/{id}", "POST /services/{id}/update", "GET /services/{id}/logs",
+  "GET /tasks", "GET /tasks/{id}", "GET /tasks/{id}/logs",
+  "GET /secrets", "POST /secrets/create", "GET /secrets/{id}", "DELETE /secrets/{id}", "POST /secrets/{id}/update",
+  "GET /configs", "POST /configs/create", "GET /configs/{id}", "DELETE /configs/{id}", "POST /configs/{id}/update",
+]
+why = "The engine is never in a swarm, so it answers as a Docker daemon in no swarm does: 503 with Docker's own words, read from moby's source at `docker-v29.5.2` (`daemon/cluster/cluster.go`, `errNoManager`: every manager call; `daemon/cluster/errors.go`, `errNoSwarm`: `POST /swarm/leave`). `/info` and `/_ping` say `Swarm: inactive` as Docker's do. A client that probes for swarm (Compose, Testcontainers, an IDE) sees what it sees on a plain Docker engine, not an error it has never met."
+
+[[decision]]
+ops = ["PUT /volumes/{name}"]
+why = "Only cluster volumes can be updated, and Docker answers this 503 on any node that is not a swarm manager (`daemon/server/router/volume/volume_routes.go`, `putVolumesUpdate`); the engine answers the same, in Docker's words. Local volumes have nothing to update in Docker either."
+
+[[decision]]
+ops = ["POST /swarm/init", "POST /swarm/join"]
+why = "These would make this machine a swarm node, which the engine does not do: it runs containers on one machine, and `docker compose` runs several together. Refused by name (501) rather than `page not found`, which is what `docker swarm init` said before (audit 2026-12-09)."
+
+[[decision]]
+ops = ["GET /plugins"]
+why = "A daemon with no plugins answers an empty list, and the engine has none. `docker plugin ls` shows nothing, and `docker info` is unaffected."
+
+[[decision]]
+ops = [
+  "GET /plugins/privileges", "POST /plugins/pull", "POST /plugins/create", "GET /plugins/{name}/json", "DELETE /plugins/{name}",
+  "POST /plugins/{name}/enable", "POST /plugins/{name}/disable", "POST /plugins/{name}/upgrade", "POST /plugins/{name}/push", "POST /plugins/{name}/set",
+]
+why = "Managed plugins are how Docker adds volume, network, log and authorisation drivers: each is a privileged container the daemon calls. The engine's volumes, networks and logs are its own, so there is nothing to install, and an install that answered success would mislead. Refused by name (501). Inspect and remove of a plugin are refused too, though a daemon with no plugins would answer 404 for a name it lacks: the call is about plugins, and the answer says the engine has none to have."
+
+[[decision]]
+ops = ["GET /images/search"]
+why = "`docker search` asks Docker Hub's search index (`index.docker.io/v1/search`), a service of Docker's that is no part of the registry API the engine speaks (the OCI distribution API has no search). A pass-through would be small (one GET and Docker's `is-official` and `stars` filters), but it would be the one call where the engine talks to Docker's own services rather than to registries, and it would search Docker Hub alone whatever registry the person uses. Refused by name (501), as decided on 2026-12-09, with where to search instead."
+
+[[decision]]
+ops = ["GET /containers/{id}/attach/ws"]
+why = "Attach over a WebSocket is used by browser consoles; the docker CLI, Compose, the SDKs and Testcontainers attach with `POST /containers/{id}/attach` (an HTTP upgrade), which is built. A WebSocket's framing and handshake are not built. Refused by name (501), naming the call to use."
+
+[outside]
+"POST /grpc" = "BuildKit's control API over an `h2c` upgrade, which buildx calls for every build: relayed to a builder the engine manages (decision 0016). Docker routes it outside its specification."
+"POST /build/cancel" = "Docker routes it outside its specification (`daemon/server/router/build/build.go`); the legacy CLI calls it to cancel a BuildKit build it started by id. With no `id` Docker answers 400 `build ID not provided`, and for an id it is not building, 200; the engine gives both answers, which are true: no build here has an id (BuildKit builds go through `/grpc`, where cancelling is BuildKit's own, and the classic builder's is cancelled by closing its connection)."
+"GET /containers/{id}/checkpoints" = "Checkpoints are an experimental feature of Docker's (CRIU), outside its specification; a Docker daemon not in experimental mode answers 501 too. Refused by name. `DELETE /containers/{id}/checkpoints/{checkpoint}` is not routed: it reads as the removal of a container of that name, which is 404 `No such container`."
+"POST /containers/{id}/checkpoints" = "As `GET /containers/{id}/checkpoints`."
