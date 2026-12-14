@@ -1,9 +1,11 @@
 //! From a request line to a typed route.
 
+pub mod answer;
 mod params;
 mod params_image;
 mod table;
 
+pub use answer::Answer;
 pub use params::{
     ArchiveParams, AttachParams, CreateParams, DfParams, EventsParams, ListParams, LogsParams,
     NetworkInspectParams, RemoveParams, ResizeParams, StatsParams, StopParams, WaitCondition,
@@ -213,6 +215,15 @@ pub enum Route {
     VolumeRemove { name: String, force: bool },
     /// `GET /volumes/{name}`.
     VolumeInspect { name: String },
+    /// `GET /distribution/{name}/json`: what the registry holds under a name, without pulling it.
+    DistributionInspect { name: String },
+    /// `GET /plugins`: always empty.
+    PluginList(Filters),
+    /// `POST /build/cancel`; `id` is empty when the client sent none.
+    BuildCancel { id: String },
+    /// A call the router answers itself, from its row's [`Answer`]: Docker's 503 outside a swarm, or a 501
+    /// refusal by name. The server sends the error as it is.
+    Unserved(ApiError),
 }
 
 /// A routed request.
@@ -303,6 +314,13 @@ pub fn route(method: &str, target: &str) -> Result<Request, RouteError> {
                 allowed.push(info.method);
             }
             continue;
+        }
+        if let Some(error) = info.answer.error() {
+            return Ok(Request {
+                version,
+                info,
+                route: Route::Unserved(error),
+            });
         }
         let param = percent_decode(raw, false)?;
         let query = Query::parse(query)?;

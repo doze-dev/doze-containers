@@ -1,0 +1,115 @@
+# What doze-containers answers to each operation of Docker's API 1.54 (spec/swagger.yaml), then to the calls
+# Docker routes outside it. Written from src/route/table.rs by tests/spec.rs; do not edit by hand:
+# DOZE_WRITE_ANSWERS=1 cargo test -p doze-dockerapi --test spec
+# method	path	operation	class	answer
+GET	/containers/json	ContainerList	built	
+POST	/containers/create	ContainerCreate	built	
+GET	/containers/{id}/json	ContainerInspect	built	
+GET	/containers/{id}/top	ContainerTop	built	
+GET	/containers/{id}/logs	ContainerLogs	built	
+GET	/containers/{id}/changes	ContainerChanges	built	
+GET	/containers/{id}/export	ContainerExport	built	
+GET	/containers/{id}/stats	ContainerStats	built	
+POST	/containers/{id}/resize	ContainerResize	built	
+POST	/containers/{id}/start	ContainerStart	built	
+POST	/containers/{id}/stop	ContainerStop	built	
+POST	/containers/{id}/restart	ContainerRestart	built	
+POST	/containers/{id}/kill	ContainerKill	built	
+POST	/containers/{id}/update	ContainerUpdate	built	
+POST	/containers/{id}/rename	ContainerRename	built	
+POST	/containers/{id}/pause	ContainerPause	built	
+POST	/containers/{id}/unpause	ContainerUnpause	built	
+POST	/containers/{id}/attach	ContainerAttach	built	
+GET	/containers/{id}/attach/ws	ContainerAttachWebsocket	refused	501 Doze Containers does not attach over a WebSocket: attach with `POST /containers/{id}/attach`, as `docker attach` does
+POST	/containers/{id}/wait	ContainerWait	built	
+DELETE	/containers/{id}	ContainerDelete	built	
+HEAD	/containers/{id}/archive	ContainerArchiveInfo	built	
+GET	/containers/{id}/archive	ContainerArchive	built	
+PUT	/containers/{id}/archive	PutContainerArchive	built	
+POST	/containers/prune	ContainerPrune	built	
+GET	/images/json	ImageList	built	
+POST	/build	ImageBuild	built	
+POST	/build/prune	BuildPrune	built	
+POST	/images/create	ImageCreate	built	
+GET	/images/{name}/json	ImageInspect	built	
+GET	/images/{name}/history	ImageHistory	built	
+POST	/images/{name}/push	ImagePush	built	
+POST	/images/{name}/tag	ImageTag	built	
+DELETE	/images/{name}	ImageDelete	built	
+GET	/images/search	ImageSearch	refused	501 Doze Containers does not search for images: `docker search` asks Docker Hub's index, which is not part of a registry; search on the registry's own site, then `docker pull` the name
+POST	/images/prune	ImagePrune	built	
+POST	/auth	SystemAuth	built	
+GET	/info	SystemInfo	built	
+GET	/version	SystemVersion	built	
+GET	/_ping	SystemPing	built	
+HEAD	/_ping	SystemPingHead	built	
+POST	/commit	ImageCommit	built	
+GET	/events	SystemEvents	built	
+GET	/system/df	SystemDataUsage	built	
+GET	/images/{name}/get	ImageGet	built	
+GET	/images/get	ImageGetAll	built	
+POST	/images/load	ImageLoad	built	
+POST	/containers/{id}/exec	ContainerExec	built	
+POST	/exec/{id}/start	ExecStart	built	
+POST	/exec/{id}/resize	ExecResize	built	
+GET	/exec/{id}/json	ExecInspect	built	
+GET	/volumes	VolumeList	built	
+POST	/volumes/create	VolumeCreate	built	
+GET	/volumes/{name}	VolumeInspect	built	
+PUT	/volumes/{name}	VolumeUpdate	as-docker	503 volume update only valid for cluster volumes, but swarm is unavailable
+DELETE	/volumes/{name}	VolumeDelete	built	
+POST	/volumes/prune	VolumePrune	built	
+GET	/networks	NetworkList	built	
+GET	/networks/{id}	NetworkInspect	built	
+DELETE	/networks/{id}	NetworkDelete	built	
+POST	/networks/create	NetworkCreate	built	
+POST	/networks/{id}/connect	NetworkConnect	built	
+POST	/networks/{id}/disconnect	NetworkDisconnect	built	
+POST	/networks/prune	NetworkPrune	built	
+GET	/plugins	PluginList	as-docker	200 []: the list of a daemon with no plugins
+GET	/plugins/privileges	GetPluginPrivileges	refused	501 Doze Containers does not do Docker plugins: its volumes, networks and logs are its own, with nothing to plug in
+POST	/plugins/pull	PluginPull	refused	501 Doze Containers does not do Docker plugins: its volumes, networks and logs are its own, with nothing to plug in
+GET	/plugins/{name}/json	PluginInspect	refused	501 Doze Containers does not do Docker plugins: its volumes, networks and logs are its own, with nothing to plug in
+DELETE	/plugins/{name}	PluginDelete	refused	501 Doze Containers does not do Docker plugins: its volumes, networks and logs are its own, with nothing to plug in
+POST	/plugins/{name}/enable	PluginEnable	refused	501 Doze Containers does not do Docker plugins: its volumes, networks and logs are its own, with nothing to plug in
+POST	/plugins/{name}/disable	PluginDisable	refused	501 Doze Containers does not do Docker plugins: its volumes, networks and logs are its own, with nothing to plug in
+POST	/plugins/{name}/upgrade	PluginUpgrade	refused	501 Doze Containers does not do Docker plugins: its volumes, networks and logs are its own, with nothing to plug in
+POST	/plugins/create	PluginCreate	refused	501 Doze Containers does not do Docker plugins: its volumes, networks and logs are its own, with nothing to plug in
+POST	/plugins/{name}/push	PluginPush	refused	501 Doze Containers does not do Docker plugins: its volumes, networks and logs are its own, with nothing to plug in
+POST	/plugins/{name}/set	PluginSet	refused	501 Doze Containers does not do Docker plugins: its volumes, networks and logs are its own, with nothing to plug in
+GET	/nodes	NodeList	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/nodes/{id}	NodeInspect	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+DELETE	/nodes/{id}	NodeDelete	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+POST	/nodes/{id}/update	NodeUpdate	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/swarm	SwarmInspect	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+POST	/swarm/init	SwarmInit	refused	501 Doze Containers does not do swarm mode: it runs containers on this one machine, and `docker compose` runs several together
+POST	/swarm/join	SwarmJoin	refused	501 Doze Containers does not do swarm mode: it runs containers on this one machine, and `docker compose` runs several together
+POST	/swarm/leave	SwarmLeave	as-docker	503 This node is not part of a swarm
+POST	/swarm/update	SwarmUpdate	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/swarm/unlockkey	SwarmUnlockkey	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+POST	/swarm/unlock	SwarmUnlock	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/services	ServiceList	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+POST	/services/create	ServiceCreate	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/services/{id}	ServiceInspect	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+DELETE	/services/{id}	ServiceDelete	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+POST	/services/{id}/update	ServiceUpdate	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/services/{id}/logs	ServiceLogs	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/tasks	TaskList	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/tasks/{id}	TaskInspect	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/tasks/{id}/logs	TaskLogs	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/secrets	SecretList	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+POST	/secrets/create	SecretCreate	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/secrets/{id}	SecretInspect	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+DELETE	/secrets/{id}	SecretDelete	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+POST	/secrets/{id}/update	SecretUpdate	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/configs	ConfigList	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+POST	/configs/create	ConfigCreate	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/configs/{id}	ConfigInspect	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+DELETE	/configs/{id}	ConfigDelete	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+POST	/configs/{id}/update	ConfigUpdate	as-docker	503 This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.
+GET	/distribution/{name}/json	DistributionInspect	built	
+POST	/session	Session	built	
+POST	/grpc	-	built	
+POST	/build/cancel	-	as-docker	400 `build ID not provided` without an `id`, otherwise 200: what Docker answers for an id it is not building, and no build here has one
+GET	/containers/{id}/checkpoints	-	refused	501 Doze Containers does not checkpoint containers (`docker checkpoint`, an experimental feature of Docker's)
+POST	/containers/{id}/checkpoints	-	refused	501 Doze Containers does not checkpoint containers (`docker checkpoint`, an experimental feature of Docker's)

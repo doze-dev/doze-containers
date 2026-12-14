@@ -1,5 +1,5 @@
-//! A build whose base image is private (`X-Registry-Config`), and `docker search`, through the Docker API on
-//! a socket.
+//! A build whose base image is private (`X-Registry-Config`), through the Docker API on a socket. (`docker
+//! search`, swarm and plugins: `unserved.rs`.)
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -17,7 +17,7 @@ use crate::testkit::{World, config, engine};
 const PASSWORD: &str = "correct horse";
 
 /// One Docker API request with a body of bytes; the whole answer as text.
-fn http(socket: &std::path::Path, head: &str, body: &[u8]) -> String {
+pub(super) fn http(socket: &std::path::Path, head: &str, body: &[u8]) -> String {
     let mut stream = UnixStream::connect(socket).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(20)))
@@ -46,8 +46,7 @@ fn context() -> Vec<u8> {
 }
 
 #[test]
-fn a_build_pulls_a_private_base_with_the_login_sent_for_its_registry_and_search_is_refused_in_words()
- {
+fn a_build_pulls_a_private_base_with_the_login_sent_for_its_registry() {
     let guarded = Guarded::new(Scheme::Bearer, PASSWORD);
     let engine = engine(&SimFs::new(), &Arc::new(World::default()), config());
     engine.set_wire(Box::new(guarded.clone()));
@@ -86,27 +85,4 @@ fn a_build_pulls_a_private_base_with_the_login_sent_for_its_registry_and_search_
     let built = http(&socket, &ours, &context());
     assert!(built.contains("Successfully tagged built:1"), "{built}");
     assert!(engine.image("built:1").is_ok());
-
-    let search = http(&socket, "GET /v1.54/images/search?term=nginx HTTP/1.1", b"");
-    assert!(search.starts_with("HTTP/1.1 501"), "{search}");
-    assert!(
-        search.contains("Doze Containers does not search for images"),
-        "{search}"
-    );
-    // Swarm and plugins: the same shape, never a bare `page not found` (audit 2026-12-09, `docker swarm init`).
-    for (call, says) in [
-        (
-            "POST /v1.54/swarm/init",
-            "on this machine, and `docker compose` runs several together",
-        ),
-        ("GET /v1.54/services", "does not do swarm mode"),
-        ("GET /secrets", "does not do swarm mode"),
-        ("GET /v1.54/plugins", "does not do Docker plugins"),
-    ] {
-        let refused = http(&socket, &format!("{call} HTTP/1.1"), b"");
-        assert!(refused.starts_with("HTTP/1.1 501"), "{call}: {refused}");
-        assert!(refused.contains(says), "{call}: {refused}");
-    }
-    let unknown = http(&socket, "GET /v1.54/nothing/here HTTP/1.1", b"");
-    assert!(unknown.contains("page not found"), "{unknown}");
 }

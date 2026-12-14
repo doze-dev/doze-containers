@@ -15,5 +15,7 @@ if [ "$platform_only" != true ]; then
   RUSTDOCFLAGS="-D warnings" step cargo doc --workspace --no-deps
   # The CI planner's rules and its assumptions about this tree, the crate graph against cargo's included.
   step bun test tools/ci-plan
+  # The Docker API compatibility page matches Docker's specification, the router's answers and its notes.
+  step bun tools/compat/generate.ts --check
 fi
 echo "::endgroup::"

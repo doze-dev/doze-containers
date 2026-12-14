@@ -44,15 +44,31 @@ pub(super) static PORTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// kernel handed to `bind(0)` was taken now and then, before the engine bound it, by another test's listener or
 /// outgoing connection, which the kernel takes from the same range ("address already in use", 1 run in 30 with
 /// 32 test threads).
+///
+/// The loopback addresses are tried as well as the wildcards: Rust sets `SO_REUSEADDR`, and with it macOS lets
+/// `0.0.0.0:p` be bound while `127.0.0.1:p` is held, so a wildcard check alone missed a listener an earlier test's
+/// engine had not yet closed ("address already in use" in macOS CI only). No port is handed out twice in one run,
+/// for the same reason.
 pub(super) fn free_port() -> u16 {
     use std::hash::BuildHasher;
+    static GIVEN: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+    let mut given = GIVEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let seed = std::collections::hash_map::RandomState::new();
     for n in 0u64..1000 {
         let port = 20_000 + u16::try_from(seed.hash_one(n) % 12_000).unwrap();
-        let free = std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()
-            && std::net::TcpListener::bind(("::", port)).is_ok()
-            && std::net::UdpSocket::bind(("0.0.0.0", port)).is_ok();
-        if free {
+        if given.contains(&port) {
+            continue;
+        }
+        let tcp = ["0.0.0.0", "::", "127.0.0.1", "::1"]
+            .iter()
+            .all(|a| std::net::TcpListener::bind((*a, port)).is_ok());
+        let udp = ["0.0.0.0", "127.0.0.1"]
+            .iter()
+            .all(|a| std::net::UdpSocket::bind((*a, port)).is_ok());
+        if tcp && udp {
+            given.push(port);
             return port;
         }
     }

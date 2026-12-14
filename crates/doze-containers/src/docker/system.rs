@@ -59,6 +59,17 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
             Ok(())
         }
         Route::Auth => super::login::auth(x),
+        // a daemon with no plugins
+        Route::PluginList(_) => x.json(200, &json!([])),
+        // Docker's words without an id, and its answer for an id it is not building: no build here has one (a
+        // BuildKit build is cancelled through `/grpc`, the classic builder's by closing its connection)
+        Route::BuildCancel { id } if id.is_empty() => {
+            Err(ApiError::bad_request("build ID not provided"))
+        }
+        Route::BuildCancel { .. } => {
+            x.send(200, Some("application/json"), b"");
+            Ok(())
+        }
         _ => Err(not_yet("this call", "nothing in the engine is behind it")),
     }
 }

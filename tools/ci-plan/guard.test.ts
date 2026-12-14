@@ -32,7 +32,7 @@ describe("the rules name what exists", () => {
     for (const c of [...BUILDS.map((b) => b.crate), ...GUEST_ROOT_CRATES]) expect(WS.dirs.has(c)).toBe(true);
   });
   test("every scoped path exists", () => {
-    for (const p of ["crates/doze-containers/assets/kernel", "crates/doze-containers/vmm", "spikes/e0-containers/guest-boot/test-linux.sh", ".githooks"]) expect(existsSync(join(root, p))).toBe(true);
+    for (const p of ["crates/doze-containers/assets/kernel", "crates/doze-containers/vmm", "spikes/e0-containers/guest-boot/test-linux.sh", ".githooks", "tools/compat/generate.ts", "docs/port/containers/compatibility-notes.toml", "docs/port/containers/COMPATIBILITY.md"]) expect(existsSync(join(root, p))).toBe(true);
     for (const r of SCOPED) for (const j of r.jobs) expect(JOBS).toContain(j);
   });
   test("the workspace's members are crates/* and xtask", () => {

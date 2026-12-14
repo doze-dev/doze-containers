@@ -25,6 +25,11 @@ export const SCOPED: { path: RegExp; jobs: Job[]; why: string }[] = [
   { path: /^crates\/doze-containers\/vmm\//, jobs: ["macos-assets"], why: "the VM helper's source" },
   { path: /^spikes\/e0-containers\/guest-boot\//, jobs: ["containers-guest-root"], why: "the guest tests' script and its folder" },
   { path: /^\.githooks\//, jobs: ["check", "macos-check"], why: "the hooks, which an xtask test runs" },
+  {
+    path: /^(tools\/compat\/|docs\/port\/containers\/(compatibility-notes\.toml|COMPATIBILITY\.md)$)/,
+    jobs: ["check"],
+    why: "the Docker API compatibility page, its notes and its generator, which check.sh runs with --check",
+  },
 ];
 
 /** Paths no CI job builds, tests or reads. */

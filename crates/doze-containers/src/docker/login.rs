@@ -35,47 +35,6 @@ pub(crate) fn build_logins(
         .collect())
 }
 
-/// `GET /images/search` (`docker search`): refused in words. It asks Docker Hub's search index, which is a
-/// service of Docker's and no part of a registry's API; the engine talks to registries only.
-pub(super) fn refuse_search(head: &Head) -> Result<(), ApiError> {
-    let path = head.target.split('?').next().unwrap_or_default();
-    if head.method != "GET" || !path.ends_with("/images/search") {
-        return Ok(());
-    }
-    Err(ApiError::NotImplemented(
-        "Doze Containers does not search for images: `docker search` asks Docker Hub's index, which is not \
-         part of a registry; search on the registry's own site, then `docker pull` the name"
-            .to_owned(),
-    ))
-}
-
-/// Swarm mode and plugins: their calls (`docker swarm init`, `docker service`, `node`, `secret`, `config`,
-/// `plugin`) are refused in the one shape every refusal has, not with a bare `page not found` (audit
-/// 2026-12-09: `docker swarm init` said only that).
-pub(super) fn refuse_unserved(head: &Head) -> Result<(), ApiError> {
-    let path = head.target.split('?').next().unwrap_or_default();
-    let path = path.strip_prefix("/v1.").map_or(path, |rest| {
-        rest.trim_start_matches(|c: char| c.is_ascii_digit())
-    });
-    let family = path
-        .trim_start_matches('/')
-        .split('/')
-        .next()
-        .unwrap_or_default();
-    let refusal = match family {
-        "swarm" | "services" | "nodes" | "tasks" | "secrets" | "configs" => {
-            "swarm mode (services, nodes, secrets, configs): it runs containers on this machine, and `docker compose` runs several together"
-        }
-        "plugins" => {
-            "Docker plugins: volumes, networks and logs are its own, with nothing to plug in"
-        }
-        _ => return Ok(()),
-    };
-    Err(ApiError::NotImplemented(format!(
-        "Doze Containers does not do {refusal}"
-    )))
-}
-
 /// The registry a login names: `serveraddress` is a host, or a URL of one (Docker's own registry is named by
 /// the URL of its old index).
 fn registry_of(address: &str) -> String {

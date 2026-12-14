@@ -29,13 +29,14 @@ engine has a release of its own (below), and `dzc` is in every file of it.
 | `crates/doze-containers` | the daemon and its test client `dzc-test` (never put on a PATH; `dzc` is the product's command, `crates/dzc`); `vmm/` the macOS VM helper (Swift); `assets/kernel/` the guest kernel's configuration and its lock; `assets/linux/` the Linux tarball's install files |
 | `crates/dzc` | `dzc`, the product's command: `doze_containers_cli::process` with `Invocation::dzc()` and this release's version. Something it lacks is a change to doze-containers-cli in doze-dev/doze and a new SDK tag, never code here |
 | `crates/doze-guest` | the agent: PID 1 in the VM and the container runtime (`seccomp/` the default profile) |
-| `crates/doze-dockerapi` | the Docker Engine API's wire contract, no server |
+| `crates/doze-dockerapi` | the Docker Engine API's wire contract, no server; `spec/` Docker's own specification (vendored, pinned) and what the router answers to each of its operations |
 | `crates/doze-ext4` | the ext4 formatter for data disks (`examples/mkdisk`) |
 | `crates/doze-h2` | HTTP/2 frames, HPACK and one connection's state, blocking and by hand, for the engine's relay of BuildKit's gRPC (`doze-containers/src/build/kit`), with the relay itself and gRPC messages read field by field; `fuzz/` its fuzz targets |
 | `crates/doze-containers-policy` | the sleep and wake state machines |
 | `crates/doze-compose` | the Compose file reader (no other crate here uses it yet) |
 | `xtask` | `gates`, `lint-size`, `fuzz-check`, `weight`, `containers-assets` (kernel, initramfs, helper, daemon), `dzc` (the command, signed on macOS) and the size lines |
 | `tools/ci-plan` | what CI runs for a change (bun/TypeScript) |
+| `tools/compat` | the generator of `docs/port/containers/COMPATIBILITY.md`, the Docker API compatibility page, from the specification, the router's answers and `docs/port/containers/compatibility-notes.toml` |
 | `.githooks` | the opt-in hooks and their test |
 | `spikes/e0-containers` | the measurements behind the design; `guest-boot/test-linux.sh` runs doze-guest's root tests |
 | `docs/port/containers` | plan, status, decisions, packaging |
@@ -54,6 +55,7 @@ cargo xtask mac-check          # on a Mac: CI's macOS jobs, which pull requests 
 just hooks                     # once per clone: the pre-commit and pre-push hooks (.githooks)
 bun test tools/ci-plan         # the CI planner's rules, and its assumptions about this tree
 bun tools/ci-plan/plan.ts      # what CI will run for this branch
+bun tools/compat/generate.ts   # the Docker API compatibility page (--check: is it current; check.sh runs that)
 cargo xtask weight doze-containers dzc                  # the daemon and dzc against xtask/weight-limits.txt (Linux)
 cargo xtask containers-assets --only helper,daemon      # macOS; `--only kernel,agent` needs Docker
 cargo xtask dzc                                         # dzc as a release carries it (signed on macOS)
