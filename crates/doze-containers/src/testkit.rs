@@ -112,6 +112,9 @@ pub struct State {
     pub released: Vec<(String, Vec<String>)>,
     /// The ports every running container listens on, as an agent with the `listening` feature says (`None`: without it).
     pub listening: Option<Vec<u16>>,
+    /// The ports every running container listens on its loopback alone, as an agent with the `listeners` feature
+    /// says (`None`: without it). Its open ports are `listening`'s.
+    pub loopback: Option<Vec<u16>>,
     /// How many `stats` requests the agent answered.
     pub stats_asked: u64,
     /// The last `start` request, as its wire JSON.

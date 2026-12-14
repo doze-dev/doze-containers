@@ -32,6 +32,13 @@ pub(in crate::agent_tests) fn fake(fake: &mut Fake, call: &OpsCall<'_>) -> Resul
             fake.call("ops_listening", pid.to_string())?;
             Ok(Answer::Listening(vec![80, 5432]))
         }
+        OpsCall::Listeners { pid } => {
+            fake.call("ops_listeners", pid.to_string())?;
+            Ok(Answer::Listeners(doze_containers_proto::guest::Listeners {
+                open: vec![80],
+                loopback: vec![5173],
+            }))
+        }
         OpsCall::Top { container } => {
             fake.call("ops_top", (*container).to_owned())?;
             assert!(

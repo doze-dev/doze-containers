@@ -77,6 +77,9 @@ pub(crate) fn greeting(
     capabilities
         .features
         .push(doze_containers_proto::guest::LISTENING_FEATURE.to_owned());
+    capabilities
+        .features
+        .push(doze_containers_proto::guest::LISTENERS_FEATURE.to_owned());
     let kernel = grounded
         .and_then(|()| probe::check(&capabilities, block_layers))
         .err();

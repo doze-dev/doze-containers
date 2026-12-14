@@ -273,3 +273,16 @@ refusal; `restart_by` and `remove_by`, so every stop records who asked (`stopped
 daemon has resumed. Idle cost: none; no thread, timer or loop, one label lookup on the calls named. Work that ships: a
 stack's container is never stopped behind its daemon, which never reads a deliberate stop as a crash. New line: the
 measured size plus 5%, plus 10,000 B (as on 2026-12-08).
+
+### 2026-12-14: `initramfs.cpio` 1,608,000 → 1,613,000 B (loopback-only listeners)
+
+The agent answers a new guest op, `listeners` (feature of the same name): a container's listening TCP ports split into
+those on its interfaces and those on its loopback alone, so a dev server on 127.0.0.1 can be said as such
+(`ContainerView::loopback_only`, doze-dev/doze#370). Its code: the op's dispatch, `webprobe::listeners` (one more pass
+over the `/proc/<pid>/net/tcp*` tables the `listening` op already reads, leaving out the agent's own 127.0.0.11), and
+the serde code for the op and its answer in doze-containers-proto. Measured on darwin/arm64 with
+`cargo xtask containers-assets --only agent`, both against doze at the same base (main 64e31f470, so the SDK's own
+drift since sdk-v0.16.0 is in both): the agent binary 1,603,280 → 1,607,456 B (+4,176 B), the cpio 1,604,096 →
+1,608,192 B (one 4 KiB step), 192 B over the line. Idle cost: none (no thread, no timer; the op runs at the looks that
+already ask `listening`, in its place, never as well). The line moves to 1,613,000 B: the measured size and about
+5,000 B; CI's `containers-kernel` gives the measured figure.

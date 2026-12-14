@@ -6,14 +6,62 @@
 //! ([`LATER`]), and then with each `stats` the engine asks anyway (the load check every 30 s while containers run,
 //! a meter while a window shows them), at most once each [`LOOK_EVERY`]. A sleeping container keeps the list from
 //! before it slept. An agent without the `listening` feature is not asked, and the views then say nothing.
+//!
+//! An agent with the `listeners` feature is asked for its loopback-only ports as well (`ContainerView::loopback_only`:
+//! a dev server on 127.0.0.1, which nothing outside the container reaches); one with `listening` alone is asked for
+//! the others, and the loopback list is then not known.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use doze_containers_proto::guest::{Answer, LISTENING_FEATURE, Op};
+use doze_containers_proto::guest::{Answer, LISTENERS_FEATURE, LISTENING_FEATURE, Listeners, Op};
 use doze_fs::fs::Fs;
 
 use super::Engine;
+
+/// What the agent last said a container listens on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Heard {
+    /// On every address or one of its interfaces': what its name and its published ports can reach.
+    pub open: Vec<u16>,
+    /// On its loopback alone; `None` from an agent that cannot say.
+    pub loopback: Option<Vec<u16>>,
+}
+
+impl Heard {
+    /// What an agent without the `listeners` feature says: the open ports alone.
+    pub(crate) fn open(open: Vec<u16>) -> Self {
+        Self {
+            open,
+            loopback: None,
+        }
+    }
+}
+
+/// Asks `agent` what `id` listens on, in the richer form it can answer; `None` when it cannot say.
+fn ask(agent: &dyn crate::agent::Agent, id: &str) -> Option<Heard> {
+    let features = agent.capabilities().features;
+    let has = |f: &str| features.iter().any(|x| x == f);
+    let container = id.to_owned();
+    if has(LISTENERS_FEATURE) {
+        let Ok(Answer::Listeners(Listeners { open, loopback })) =
+            agent.call(Op::Listeners { container })
+        else {
+            return None;
+        };
+        return Some(Heard {
+            open,
+            loopback: Some(loopback),
+        });
+    }
+    if has(LISTENING_FEATURE) {
+        let Ok(Answer::Listening(open)) = agent.call(Op::Listening { container }) else {
+            return None;
+        };
+        return Some(Heard::open(open));
+    }
+    None
+}
 
 /// The least time between two looks at one container riding on `stats`.
 pub(crate) const LOOK_EVERY: Duration = Duration::from_secs(10);
@@ -33,11 +81,10 @@ impl<F: Fs> Engine<F> {
         ids: &[String],
         now: bool,
     ) {
-        if !agent
-            .capabilities()
-            .features
+        let features = agent.capabilities().features;
+        if !features
             .iter()
-            .any(|f| f == LISTENING_FEATURE)
+            .any(|f| f == LISTENING_FEATURE || f == LISTENERS_FEATURE)
         {
             return;
         }
@@ -56,20 +103,19 @@ impl<F: Fs> Engine<F> {
                 .collect()
         };
         for id in due {
-            let Ok(Answer::Listening(ports)) = agent.call(Op::Listening {
-                container: id.clone(),
-            }) else {
+            let Some(heard) = ask(agent, &id) else {
                 continue;
             };
             let mut inner = self.lock();
             let Some(runtime) = inner.runtime.get_mut(&id) else {
                 continue;
             };
-            let changed = runtime.listening.as_ref().is_none_or(|(p, _)| *p != ports);
-            runtime.listening = Some((ports.clone(), Instant::now()));
+            let changed = runtime.listening.as_ref().is_none_or(|(h, _)| *h != heard);
+            let open = heard.open.clone();
+            runtime.listening = Some((heard, Instant::now()));
             if changed {
                 drop(inner);
-                self.listen_learned(&id, &ports);
+                self.listen_learned(&id, &open);
                 let mut inner = self.lock();
                 self.emit(&mut inner, crate::state::What::Container { id }, None);
             }

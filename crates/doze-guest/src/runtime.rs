@@ -342,6 +342,12 @@ pub enum OpsCall<'a> {
         /// Its first process, in the guest's numbering.
         pid: u32,
     },
+    /// The listening TCP ports of the running container whose first process is `pid`, split: those on its
+    /// interfaces, and those on its loopback alone. Answers `listeners`.
+    Listeners {
+        /// Its first process, in the guest's numbering.
+        pid: u32,
+    },
     /// The processes of a running container. Answers `processes`, each without its `stdio`.
     Top {
         /// The container.

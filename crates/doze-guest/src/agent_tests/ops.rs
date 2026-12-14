@@ -415,3 +415,23 @@ fn listening_is_of_a_running_container_and_asks_by_its_first_process() {
         [format!("ops_listening {first}")]
     );
 }
+
+#[test]
+fn listeners_are_of_a_running_container_and_ask_by_its_first_process() {
+    let mut agent = Agent::new(Fake::default());
+    let listeners = |c: &str| Op::Listeners {
+        container: c.to_owned(),
+    };
+    assert_eq!(code(ask(&mut agent, listeners("web"))), ErrorCode::NotFound);
+    ask(&mut agent, prepare("web")).unwrap();
+    assert_eq!(code(ask(&mut agent, listeners("web"))), ErrorCode::Conflict);
+    let first = started(ask(&mut agent, start("web", "main")));
+    let Ok(Answer::Listeners(split)) = ask(&mut agent, listeners("web")) else {
+        panic!("listeners")
+    };
+    assert_eq!((split.open, split.loopback), (vec![80], vec![5173]));
+    assert_eq!(
+        calls(&mut agent, "ops_listeners"),
+        [format!("ops_listeners {first}")]
+    );
+}
