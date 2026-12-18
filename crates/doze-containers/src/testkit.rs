@@ -412,6 +412,30 @@ pub fn eventually(what: &str, done: impl Fn() -> bool) {
 /// however loaded the machine: past it, the test fails and says what it waited for, instead of hanging.
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
+/// Ends what a client sends to a server running in this process, so the server sees the request's end.
+///
+/// A server that has read what it needs may answer and close before this runs; on macOS the shutdown then fails
+/// (ENOTCONN, "Socket is not connected": macos-check, 2026-12-17, a program that cannot run). There is nothing left to
+/// end, and the answer is read next, so that is not a failure. Any other error is.
+pub fn end_request(client: &UnixStream) {
+    match client.shutdown(std::net::Shutdown::Write) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotConnected => panic!("ending the request: {e}"),
+        _ => {}
+    }
+}
+
+#[test]
+fn a_request_to_a_server_that_has_already_closed_ends_without_a_failure() {
+    let (client, server) = UnixStream::pair().unwrap();
+    drop(server);
+    end_request(&client);
+    let (client, mut server) = UnixStream::pair().unwrap();
+    end_request(&client);
+    let mut rest = Vec::new();
+    std::io::Read::read_to_end(&mut server, &mut rest).unwrap();
+    assert!(rest.is_empty(), "the server sees the end of the request");
+}
+
 /// A thread's result, waited for at most [`PATIENCE`].
 pub fn joined<T>(thread: std::thread::JoinHandle<T>, what: &str) -> T {
     let until = std::time::Instant::now() + PATIENCE;
