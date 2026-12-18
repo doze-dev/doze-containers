@@ -60,7 +60,7 @@ fn put(engine: &Arc<Engine<SimFs>>, body: &[u8]) -> String {
     );
     (&ours).write_all(head.as_bytes()).unwrap();
     (&ours).write_all(body).unwrap();
-    ours.shutdown(std::net::Shutdown::Write).unwrap();
+    crate::testkit::end_request(&ours);
     let mut got = Vec::new();
     let _ = (&ours).read_to_end(&mut got);
     server.join().unwrap();

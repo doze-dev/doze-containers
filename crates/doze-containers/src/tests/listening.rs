@@ -88,6 +88,29 @@ fn once_it_has_ended_its_ports_are_not_said() {
     assert_eq!(ended.listening, None);
 }
 
+/// A second after a container's process starts the engine looks at what it listens on, then samples its memory, and
+/// tells everyone the container after each (`first_sample`): two container events with no Docker event beside them.
+/// Waits for both, from a subscription made before the start, so that a test that counts the events of looks of its
+/// own counts none of those.
+fn first_sample_told(
+    early: &std::sync::mpsc::Receiver<std::sync::Arc<crate::state::Happening>>,
+    id: &str,
+) {
+    let until = Instant::now() + crate::testkit::PATIENCE;
+    let mut told = 0;
+    while told < 2 {
+        let left = until.saturating_duration_since(Instant::now());
+        let heard = early
+            .recv_timeout(left)
+            .expect("the first look and the first sample were not both told");
+        if heard.docker.is_none()
+            && matches!(&heard.what, crate::state::What::Container { id: of } if of == id)
+        {
+            told += 1;
+        }
+    }
+}
+
 /// Looks at `id` now, as a start's later look does, and returns the container events it raised.
 fn look_now(engine: &std::sync::Arc<Engine<SimFs>>, id: &str) -> usize {
     let (_, live) = engine.subscribe(None);
@@ -128,10 +151,12 @@ fn a_look_that_hears_the_same_tells_no_one_and_a_change_in_either_list_is_told_o
         state.listening = Some(Vec::new());
         state.loopback = Some(vec![5173]);
     }
+    let (_, early) = engine.subscribe(None);
     let id = on(&engine, "vite", NetworkMode::Bridge, "", Sleep::Default);
     eventually("the first look", || {
         view(&engine, &id).loopback_only.is_some()
     });
+    first_sample_told(&early, &id);
     // The same answer again, twice: nothing changed, so nothing is told.
     assert_eq!(look_now(&engine, &id), 0);
     assert_eq!(look_now(&engine, &id), 0);
