@@ -272,6 +272,12 @@ impl<F: Fs> Engine<F> {
             attributes,
         };
         self.emit(&mut inner, crate::state::What::Other, Some(docker));
+        drop(inner);
+        drop(_one);
+        // It has new neighbours it may want at once, and one asleep has no name to be asked for by.
+        if connect && running {
+            self.rouse_group(&id, super::Trigger::Start);
+        }
         Ok(())
     }
 

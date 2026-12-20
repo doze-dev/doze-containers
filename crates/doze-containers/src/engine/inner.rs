@@ -106,6 +106,8 @@ pub(crate) struct Runtime {
     pub use_told: Option<Instant>,
     /// A change of its use waits to be told once [`super::sleep::USE_TOLD`] is up.
     pub use_pending: bool,
+    /// A look is due because a neighbour keeps it awake (`peers.rs`): one timer, however often it is asked.
+    pub held: bool,
     /// The TCP ports it listens on as the agent last said them, and when it was asked ([`Engine::look_listening`]).
     /// Kept while it sleeps (its last known list), and replaced at the next look of a later run.
     pub listening: Option<(super::listening::Heard, Instant)>,

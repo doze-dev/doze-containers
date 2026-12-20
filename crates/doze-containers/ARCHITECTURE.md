@@ -649,6 +649,16 @@ is said. `stop` thaws it before the stop signal. A container the user paused rea
 not sleep under a carried connection or a running exec. Restart policy `always` starts with the VM, not with the
 daemon.
 
+**Containers that share a network of their own sleep and wake together** (`engine/peers.rs`). A sleeper's process
+has ended, so it is on no network: no neighbour can resolve its name, and nothing a neighbour does can wake it. So
+for the running containers joined by user-defined networks (`docker network create`, a Compose project's), directly
+or through others: none is put to sleep while another is in use, is still within its own idle time or never sleeps;
+and a use of one (any wake trigger, a start, a restart, a `network connect`) first wakes the sleepers among the
+others, oldest first, waiting up to 10 s for each to listen where it listened before, thaws the frozen and starts
+every idle clock again. The default bridge (no names), a stack's containers and the builder are left out, and the
+engine's own commands (a health probe, `docker top`) keep and wake no one. The cost: one neighbour with no rule, or
+whose health check never lets it rest, keeps the rest of its network up.
+
 **Sleep when a client says** (`container.sleep`, `Engine::sleep_now`): a running container is put to sleep at once,
 whatever its rule, exactly as the rule would put it (no frozen stretch first). doze's stack daemon makes its
 containers with `never` and sleeps them this way when its own sleep chain decides, so a stack's container reads

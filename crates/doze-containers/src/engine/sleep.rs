@@ -58,6 +58,26 @@ impl<F: Fs> Engine<F> {
         self.timers.after(wait, move || engine.service_tick(&id));
     }
 
+    /// Looks at `id` again in `wait` milliseconds: it was due to sleep and a neighbour keeps it awake. One such
+    /// timer at a time, so that a busy neighbour does not leave a chain of them behind.
+    fn look_when_free(self: &Arc<Self>, id: &str, wait: u64) {
+        let mut inner = self.lock();
+        let Some(runtime) = inner.runtime.get_mut(id) else {
+            return;
+        };
+        if std::mem::replace(&mut runtime.held, true) {
+            return;
+        }
+        drop(inner);
+        let (engine, id) = (Arc::clone(self), id.to_owned());
+        self.timers.after(Duration::from_millis(wait), move || {
+            if let Some(runtime) = engine.lock().runtime.get_mut(&id) {
+                runtime.held = false;
+            }
+            engine.service_tick(&id);
+        });
+    }
+
     fn service_tick(self: &Arc<Self>, id: &str) {
         let lock = self.container_lock(id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -76,11 +96,23 @@ impl<F: Fs> Engine<F> {
                     .after(Duration::from_millis(500), move || engine.service_tick(&id));
                 return;
             }
+            let now = now_ms();
+            let due = inner
+                .runtime
+                .get(id)
+                .and_then(|r| r.service.as_ref())
+                .and_then(Service::deadline)
+                .is_some_and(|at| at <= now);
+            if due && let Some(until) = super::peers::held_until(&inner, id, now) {
+                drop(inner);
+                self.look_when_free(id, until.saturating_sub(now));
+                return;
+            }
             let action = inner
                 .runtime
                 .get_mut(id)
                 .and_then(|r| r.service.as_mut())
-                .and_then(|s| s.tick(now_ms()));
+                .and_then(|s| s.tick(now));
             (action, inner.agent.clone())
         };
         let Some(agent) = agent else {

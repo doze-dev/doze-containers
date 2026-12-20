@@ -7,46 +7,24 @@ use doze_fs::fs::Fs;
 use doze_runspec::{Resources, RestartPolicy};
 use serde_json::json;
 
+use super::containerfilter::ContainerFilter;
 use super::create::{labels, spec};
 use super::{Exchange, api_error, inspect, not_yet};
 use crate::state::ContainerRecord;
 
-/// Docker's `name` filter: a pattern found anywhere in the name (with its slash), `^` and `$` holding it to an end.
-fn named(patterns: &[String], name: &str) -> bool {
-    let full = format!("/{name}");
-    patterns.is_empty()
-        || patterns.iter().any(|pattern| {
-            let (at_start, rest) = pattern
-                .strip_prefix('^')
-                .map_or((false, pattern.as_str()), |r| (true, r));
-            let (at_end, rest) = rest.strip_suffix('$').map_or((false, rest), |r| (true, r));
-            let fits = |hay: &str| match (at_start, at_end) {
-                (true, true) => hay == rest,
-                (true, false) => hay.starts_with(rest),
-                (false, true) => hay.ends_with(rest),
-                (false, false) => hay.contains(rest),
-            };
-            fits(&full) || fits(name)
-        })
-}
-
-fn listed<F: Fs>(x: &Exchange<'_, F>, params: &ListParams) -> Vec<ContainerRecord> {
-    let filters = &params.filters;
-    let mut all = x.engine.list();
-    let any_status = filters.contains("status");
+fn listed<F: Fs>(
+    x: &Exchange<'_, F>,
+    params: &ListParams,
+) -> Result<Vec<ContainerRecord>, ApiError> {
+    let engine = x.engine;
+    let filter = ContainerFilter::read(engine, &params.filters)?;
+    let mut all = engine.list();
     all.retain(|c| {
-        let word = inspect::state_word(c);
-        let shown = params.all || any_status || params.limit.is_some() || matches!(word, "running" | "paused");
-        let labels = labels(c);
-        shown
-            && !crate::build::kit::is_managed(&c.request.labels)
-            && filters.exact_match("status", word)
-            && named(filters.get("name"), &c.name)
-            && (filters.get("id").is_empty() || filters.get("id").iter().any(|p| c.id.starts_with(p.as_str())))
-            && filters.match_kv_list("label", &labels)
-            && (filters.get("ancestor").is_empty() || filters.get("ancestor").iter().any(|a| *a == c.image || c.image.starts_with(&format!("{a}:"))))
-            && (filters.get("exited").is_empty() || filters.get("exited").iter().any(|code| word == "exited" && c.exit_code.map(|e| e.to_string()).as_deref() == Some(code.as_str())))
-            && (filters.get("volume").is_empty() || c.request.mounts.iter().any(|m| matches!(m, doze_runspec::Mount::Volume { name: Some(n), .. } if filters.get("volume").contains(n))))
+        let shown = params.all
+            || filter.by_status()
+            || params.limit.is_some()
+            || matches!(inspect::state_word(c), "running" | "paused");
+        shown && !crate::build::kit::is_managed(&c.request.labels) && filter.keeps(engine, c)
     });
     if let Some(limit) = params
         .limit
@@ -55,7 +33,7 @@ fn listed<F: Fs>(x: &Exchange<'_, F>, params: &ListParams) -> Vec<ContainerRecor
     {
         all.truncate(limit);
     }
-    all
+    Ok(all)
 }
 
 fn update<F: Fs>(x: &mut Exchange<'_, F>, id: &str) -> Result<(), ApiError> {
@@ -255,7 +233,7 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
     let engine = x.engine;
     match route {
         Route::ContainerList(params) => {
-            let all: Vec<_> = listed(x, &params)
+            let all: Vec<_> = listed(x, &params)?
                 .iter()
                 .map(|c| inspect::summary(engine, c))
                 .collect();

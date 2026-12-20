@@ -3,6 +3,7 @@
 //! Everything a route needs is answered from the engine's own operations; nothing here keeps state. A route the
 //! engine has nothing behind answers 501 with a sentence saying so, never a success that is not one.
 
+mod containerfilter;
 mod containers;
 mod create;
 mod files;

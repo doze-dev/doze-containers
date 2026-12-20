@@ -42,6 +42,7 @@ pub mod needs;
 pub mod net;
 mod net_ops;
 pub mod own;
+mod peers;
 mod ports;
 mod push;
 mod reclaim;

@@ -118,7 +118,7 @@ impl<F: Fs> Engine<F> {
             working_dir: None,
             tty: false,
         };
-        let exec = self.exec_create(spec)?;
+        let exec = self.exec_make(spec)?;
         let mut stream = match self.exec_start(&exec) {
             Ok(stream) => stream,
             Err(why) => {
