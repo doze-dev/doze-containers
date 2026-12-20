@@ -317,3 +317,25 @@ fn volumes_say_what_they_hold_awake_and_asleep() {
     assert_eq!(said(&mut client), (30 << 20, 30 << 20, 30 << 20));
     assert!(!world.state.lock().unwrap().vm_up, "asking woke nothing");
 }
+
+#[test]
+fn a_sleep_label_gives_the_rule_to_a_container_doze_makes_too() {
+    let (_, _world, engine) = up();
+    let labelled = |name: &str, said: &str| {
+        let mut spec = CreateSpec {
+            name: Some(name.into()),
+            image: IMAGE.into(),
+            ..CreateSpec::default()
+        };
+        spec.request
+            .labels
+            .insert(doze_containers_proto::labels::SLEEP.into(), said.into());
+        engine.create(spec)
+    };
+    assert_eq!(labelled("soon", "90").unwrap().sleep, Sleep::After(90));
+    assert_eq!(labelled("up", "never").unwrap().sleep, Sleep::Never);
+    assert_eq!(
+        labelled("odd", "soonish").unwrap_err().code,
+        ErrorCode::Invalid
+    );
+}

@@ -15,9 +15,6 @@ use crate::engine::CreateSpec;
 
 use doze_containers_proto::labels::COMPOSE_PROJECT;
 
-/// The label that gives a container a sleep rule from a Docker client: seconds of idleness, or `never`.
-pub(crate) const SLEEP_LABEL: &str = doze_containers_proto::labels::SLEEP;
-
 fn bad(e: impl std::fmt::Display) -> ApiError {
     ApiError::BadRequest(e.to_string())
 }
@@ -158,14 +155,6 @@ pub(crate) fn spec(
             });
         }
     }
-    let sleep = match config.labels.get(SLEEP_LABEL).map(String::as_str) {
-        Some("never") => Sleep::Never,
-        Some(secs) => secs
-            .parse()
-            .map(Sleep::After)
-            .map_err(|_| bad(format!("the label {SLEEP_LABEL} is seconds or `never`")))?,
-        None => Sleep::Default,
-    };
     let mut request = process(config);
     request.group_add.clone_from(&host.group_add);
     request.init = host.init;
@@ -208,7 +197,8 @@ pub(crate) fn spec(
         name,
         image: config.image.clone(),
         request,
-        sleep,
+        // Its label decides, as for every create (`Engine::create`).
+        sleep: Sleep::Default,
         stack,
         auto_remove: host.auto_remove,
         docker: Some(raw),
