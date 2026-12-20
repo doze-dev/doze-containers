@@ -2,12 +2,14 @@
 
 use std::sync::Arc;
 
+use doze_containers_proto::control::Sleep;
+use doze_containers_proto::labels::SLEEP as SLEEP_LABEL;
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_oci::ImageConfig;
 use doze_runspec::{ContainerRequest, Facts, Host, Mount, RunPlan};
 
-use super::{CreateSpec, Engine, binds, fault, host};
+use super::{CreateSpec, Engine, Inner, binds, fault, host};
 use crate::state::{ContainerRecord, ImageRecord, Phase, images};
 use crate::util::{made_up_name, now_ms, random_hex};
 
@@ -160,6 +162,7 @@ impl<F: Fs> Engine<F> {
         };
         let image = images::find(&self.lock().store.images, &spec.image).cloned();
         let image = image.ok_or_else(missing)?;
+        spec.sleep = labelled_sleep(spec.sleep, &spec.request)?;
         let anonymous = self.name_anonymous(&image, &mut spec.request)?;
         binds::resolve(&self.config, &mut spec.request, &spec.bind_must_exist)?;
         self.plan_for(&id, &image, &spec.request)?;
@@ -186,7 +189,7 @@ impl<F: Fs> Engine<F> {
             user_stopped: false,
             ticket: None,
             bound: Vec::new(),
-            anonymous_volumes: anonymous.clone(),
+            anonymous_volumes: anonymous,
             docker: spec.docker,
             layer_files: Vec::new(),
             slept_ms: None,
@@ -203,25 +206,48 @@ impl<F: Fs> Engine<F> {
             .store
             .put_container(record.clone(), durable)
             .map_err(host)?;
-        for name in &anonymous {
-            if record.auto_remove {
-                super::volumes::remember_brief(&mut inner, name);
-                continue;
-            }
-            super::volumes::remember(&mut inner, name).map_err(host)?;
-            if let Some(volume) = inner.store.volumes.get_mut(name) {
-                volume.anonymous = true;
-            }
-        }
-        for mount in &record.request.mounts {
-            if let Mount::Volume {
-                name: Some(name), ..
-            } = mount
-            {
-                super::volumes::remember(&mut inner, name).map_err(host)?;
-            }
-        }
+        remember_volumes(&mut inner, &record)?;
         self.emit_container(&mut inner, &record, "create");
         Ok(record)
     }
+}
+
+/// The volumes `record` uses, kept: its anonymous ones marked as such, or as gone with it for a `--rm` container.
+fn remember_volumes<F: Fs>(inner: &mut Inner<F>, record: &ContainerRecord) -> Result<(), Fault> {
+    for name in &record.anonymous_volumes {
+        if record.auto_remove {
+            super::volumes::remember_brief(inner, name);
+            continue;
+        }
+        super::volumes::remember(inner, name).map_err(host)?;
+        if let Some(volume) = inner.store.volumes.get_mut(name) {
+            volume.anonymous = true;
+        }
+    }
+    for mount in &record.request.mounts {
+        if let Mount::Volume {
+            name: Some(name), ..
+        } = mount
+        {
+            super::volumes::remember(inner, name).map_err(host)?;
+        }
+    }
+    Ok(())
+}
+
+/// The rule `asked` for or, when that leaves it to the engine, the one the container's label gives: seconds of
+/// idleness, or `never`. Read here, so a Docker client's create and doze's own say the same with the same label.
+fn labelled_sleep(asked: Sleep, request: &ContainerRequest) -> Result<Sleep, Fault> {
+    let (Sleep::Default, Some(said)) = (asked, request.labels.get(SLEEP_LABEL)) else {
+        return Ok(asked);
+    };
+    if said == "never" {
+        return Ok(Sleep::Never);
+    }
+    said.parse().map(Sleep::After).map_err(|_| {
+        fault(
+            ErrorCode::Invalid,
+            format!("the label {SLEEP_LABEL} is seconds or `never`"),
+        )
+    })
 }
