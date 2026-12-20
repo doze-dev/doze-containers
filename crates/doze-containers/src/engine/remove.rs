@@ -14,7 +14,7 @@ impl<F: Fs> Engine<F> {
     /// `container.remove`.
     ///
     /// # Errors
-    /// `conflict` for a running container without `force`, in Docker's words.
+    /// `conflict` for a running or sleeping container without `force`, in Docker's words.
     pub fn remove(self: &Arc<Self>, name: &str, force: bool, volumes: bool) -> Result<(), Fault> {
         self.remove_by(name, force, volumes, None)
     }
@@ -37,14 +37,18 @@ impl<F: Fs> Engine<F> {
         let Ok(record) = self.inspect(&id) else {
             return Ok(());
         };
-        if Self::is_up(&record) {
-            if !force {
-                let message = format!(
-                    "cannot remove container \"{}\": container is running: stop the container before removing or force remove",
-                    record.name
-                );
-                return Err(fault(ErrorCode::Conflict, message));
-            }
+        let up = Self::is_up(&record);
+        // A sleeper is running to Docker's clients, and wakes on its next connection: it is not removed unasked
+        // either. Its words keep "container is running", which the command line reads to suggest `rm -f`.
+        if !force && (up || record.asleep) {
+            let asleep = if record.asleep { " (asleep)" } else { "" };
+            let message = format!(
+                "cannot remove container \"{}\": container is running{asleep}: stop the container before removing or force remove",
+                record.name
+            );
+            return Err(fault(ErrorCode::Conflict, message));
+        }
+        if up {
             let mut stopping = record.clone();
             stopping.user_stopped = true;
             stopping.stopped_by = Some(super::stacked::who(by));

@@ -665,6 +665,9 @@ containers with `never` and sleeps them this way when its own sleep chain decide
 `asleep`, not `exited`, and its next `start` wakes it. `unchanged` if it is asleep already, `conflict` if it does
 not run.
 
+**A sleeper is not removed unasked** (`engine/remove.rs`). `rm` without force refuses it with a conflict, as it does a
+running container: it reads `running` to Docker's clients, and its next connection would wake it.
+
 **A sleeper's wake, as clients are told it** (`engine/rouse.rs`). What a use does depends on the phase alone:
 asleep, it is woken; waking, the use waits for the wake under way (one wake, counted once); dozing, it is thawed
 at once; running, its idle clock starts again; never started or exited, nothing is woken and the caller's own rule applies. From the moment

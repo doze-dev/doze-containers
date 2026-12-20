@@ -73,6 +73,13 @@ fn a_container_put_to_sleep_says_when_and_what_it_held_and_counts_its_wakes() {
     });
     let view = engine.view(&engine.inspect(&id).unwrap());
     assert_eq!(view.phase, ContainerPhase::Asleep);
+    let refused = engine.remove(&id, false, false).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert!(
+        refused.message.contains("container is running (asleep)"),
+        "{refused:?}"
+    );
+    assert!(engine.inspect(&id).unwrap().asleep, "left as it was");
     assert!(view.slept_at_ms.is_some_and(|at| at > 0));
     assert_eq!(
         view.last_memory_bytes,
