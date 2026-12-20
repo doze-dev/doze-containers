@@ -19,6 +19,18 @@ fn level(full: bool, disk_bytes: u64, disk_free_bytes: u64) -> Event {
 }
 
 #[test]
+fn asking_what_a_clean_would_remove_does_not_wait_for_a_pull() {
+    let (_, _, engine) = up();
+    let pull = engine.pulling.lock().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asking = engine.clone();
+    std::thread::spawn(move || tx.send(asking.reclaim_disk(true, true).map(|r| r.dry_run)));
+    let answered = rx.recv_timeout(crate::testkit::PATIENCE);
+    drop(pull);
+    assert_eq!(answered.expect("it waited for the pull"), Ok(true));
+}
+
+#[test]
 fn the_engines_mark_is_the_agents() {
     for fs in [0, 87 * MIB, 2 * GIB, 64 * GIB, 96 * GIB, 1 << 40] {
         assert_eq!(low_under(fs), doze_guest::diskgrow::low_under(fs), "{fs}");

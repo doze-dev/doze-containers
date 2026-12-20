@@ -176,6 +176,19 @@ impl<F: Fs> Engine<F> {
 
     /// The restart a policy asked for, unless the container was started, stopped or removed meanwhile.
     fn restart_by_policy(self: &Arc<Self>, id: &str, generation: u64, restarts: u32) {
+        // What it needs may have gone to sleep while it was down. Not for a timer that has been overtaken.
+        let wanted = {
+            let inner = self.lock();
+            let same = inner
+                .runtime
+                .get(id)
+                .is_some_and(|r| r.generation == generation);
+            let down = inner.store.containers.get(id);
+            same && down.is_some_and(|c| c.phase == Phase::Exited && !c.user_stopped)
+        };
+        if wanted {
+            self.rouse_group(id, super::Trigger::Start);
+        }
         let lock = self.container_lock(id);
         let _one = lock
             .lock()

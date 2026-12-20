@@ -135,6 +135,13 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// What waking it refuses.
     pub fn rouse(self: &Arc<Self>, id: &str, by: Trigger) -> Result<(), Fault> {
+        self.rouse_group(id, by);
+        self.rouse_alone(id, by)
+    }
+
+    /// [`Engine::rouse`] without the rest of its group: the engine's own use (a health probe), which must not
+    /// keep or wake anyone's neighbours.
+    pub(super) fn rouse_alone(self: &Arc<Self>, id: &str, by: Trigger) -> Result<(), Fault> {
         let phase = {
             let inner = self.lock();
             let Some(record) = inner.store.containers.get(id) else {
@@ -152,7 +159,7 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    fn touch_running(self: &Arc<Self>, id: &str) -> Result<(), Fault> {
+    pub(super) fn touch_running(self: &Arc<Self>, id: &str) -> Result<(), Fault> {
         let (frozen, agent) = {
             let mut inner = self.lock();
             let Some(runtime) = inner.runtime.get_mut(id) else {
@@ -194,7 +201,7 @@ impl<F: Fs> Engine<F> {
         self.changed.notify_all();
     }
 
-    fn wake_sleeper(self: &Arc<Self>, id: &str, by: Trigger) -> Result<(), Fault> {
+    pub(super) fn wake_sleeper(self: &Arc<Self>, id: &str, by: Trigger) -> Result<(), Fault> {
         // The wait is the caller's: it begins when the use arrives, before the container's lock is waited for.
         let began = self.clock.now();
         let lock = self.container_lock(id);

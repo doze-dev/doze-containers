@@ -39,7 +39,7 @@ impl Heard {
 }
 
 /// Asks `agent` what `id` listens on, in the richer form it can answer; `None` when it cannot say.
-fn ask(agent: &dyn crate::agent::Agent, id: &str) -> Option<Heard> {
+pub(super) fn ask(agent: &dyn crate::agent::Agent, id: &str) -> Option<Heard> {
     let features = agent.capabilities().features;
     let has = |f: &str| features.iter().any(|x| x == f);
     let container = id.to_owned();
