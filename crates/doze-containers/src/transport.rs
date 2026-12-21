@@ -158,12 +158,27 @@ impl Https {
         url: &str,
         unchecked: bool,
     ) -> Result<HttpResponse, Error> {
+        self.try_to(request, url, unchecked).map_err(|(e, _)| e)
+    }
+
+    /// [`Https::send_to`], which also says how a request that got no answer failed ([`route::Unanswered`]).
+    fn try_to(
+        &self,
+        request: &crate::remote::WireRequest<'_, '_>,
+        url: &str,
+        unchecked: bool,
+    ) -> Result<HttpResponse, (Error, route::Unanswered)> {
         use crate::remote::Body;
+        let other = |e: Error| (e, route::Unanswered::Otherwise);
         let route = route::of(self.outward(), url, unchecked);
         // Should the client ever quote the proxy it was given, its password is not repeated.
         let proxies: Vec<&str> = route.proxy.as_deref().into_iter().collect();
-        let wire = |e: ureq::Error| Error::Transport(crate::proxy::scrub(&e.to_string(), &proxies));
-        let agent = self.agent(&route)?;
+        let wire = |e: ureq::Error| {
+            let how = route::Unanswered::of(&e);
+            let said = crate::proxy::scrub(&e.to_string(), &proxies);
+            (Error::Transport(said), how)
+        };
+        let agent = self.agent(&route).map_err(other)?;
         let mut builder = ureq::http::Request::builder()
             .method(request.method)
             .uri(url);
@@ -178,7 +193,7 @@ impl Https {
         if request.body.is_some() || matches!(request.method, "POST" | "PUT" | "PATCH") {
             builder = builder.header("Content-Length", len.to_string());
         }
-        let bad = |e: ureq::http::Error| Error::Transport(e.to_string());
+        let bad = |e: ureq::http::Error| other(Error::Transport(e.to_string()));
         let response = match request.body {
             None => agent.run(builder.body(ureq::SendBody::none()).map_err(bad)?),
             Some(Body::Bytes(mut bytes)) => agent.run(
@@ -187,7 +202,7 @@ impl Https {
                     .map_err(bad)?,
             ),
             Some(Body::Source(source, _)) => {
-                let mut reader = source.open()?;
+                let mut reader = source.open().map_err(|e| other(e.into()))?;
                 agent.run(
                     builder
                         .body(ureq::SendBody::from_reader(&mut reader))
@@ -199,8 +214,12 @@ impl Https {
         Ok(answer(response))
     }
 
-    /// A request to an insecure registry: over TLS without checking the certificate, and when that connection
-    /// fails, over plain HTTP, which is remembered for the registry while this daemon runs.
+    /// A request to an insecure registry: over TLS without checking the certificate, and when the registry does
+    /// not speak TLS, over plain HTTP. Plain HTTP is tried only when the TLS connection could not be made (it
+    /// was refused, or the handshake failed: the request never left), or, for a request that may be asked twice
+    /// (`GET`, `HEAD`), when the connection was closed before any answer, which is how a plain-HTTP server meets
+    /// a TLS hello. Never after a timeout, and never after an answer began. A registry is remembered as plain
+    /// (while this daemon runs) only once it has answered over plain HTTP as a registry does.
     fn send_insecure(
         &self,
         request: &crate::remote::WireRequest<'_, '_>,
@@ -217,13 +236,18 @@ impl Https {
         if known_plain().contains(&host) {
             return self.send_to(request, &plain, false);
         }
-        let over_tls = match self.send_to(request, request.url, true) {
-            Err(Error::Transport(why)) => why,
-            other => return other,
+        use route::Unanswered;
+        let again = matches!(request.method, "GET" | "HEAD");
+        let over_tls = match self.try_to(request, request.url, true) {
+            Err((e, Unanswered::NoTls)) => e,
+            Err((e, Unanswered::Closed)) if again => e,
+            other => return other.map_err(|(e, _)| e),
         };
         match self.send_to(request, &plain, false) {
             Ok(response) => {
-                known_plain().insert(host);
+                if route::is_a_registrys(&response) {
+                    known_plain().insert(host);
+                }
                 Ok(response)
             }
             Err(e) => Err(Error::Transport(format!(

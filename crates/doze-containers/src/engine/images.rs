@@ -77,6 +77,27 @@ impl From<Fault> for Stopped {
 }
 
 impl Stopped {
+    /// Whether this machine stopped the pull, not the registry or the way to it: the engine's own refusal (a
+    /// layer's conversion, the store), or the disk's. A read from the registry that failed is an I/O error too,
+    /// so the disk's are told by their kind.
+    fn is_ours(&self) -> bool {
+        use std::io::ErrorKind as Kind;
+        match self {
+            Self::Engine(_) => true,
+            Self::Registry(doze_oci::Error::Io(e)) => matches!(
+                e.kind(),
+                Kind::StorageFull
+                    | Kind::QuotaExceeded
+                    | Kind::PermissionDenied
+                    | Kind::ReadOnlyFilesystem
+                    | Kind::NotFound
+                    | Kind::AlreadyExists
+                    | Kind::FileTooLarge
+            ),
+            Self::Registry(_) => false,
+        }
+    }
+
     fn said(self, session: &Session<'_>) -> Failed {
         match self {
             Self::Registry(e) => pull_fault(session, &e),
@@ -193,6 +214,9 @@ impl<F: Fs> Engine<F> {
                     eprintln!("pull {reference}: from the mirror {host}");
                     return Ok(image);
                 }
+                // What failed here (the disk, a layer's conversion) would fail from the next mirror and from
+                // Docker Hub too: it is the pull's failure, and nothing more is asked.
+                Err(why) if why.is_ours() => return Err(why.said(&mirrored.session)),
                 Err(why) => {
                     let why = why.said(&mirrored.session);
                     eprintln!(

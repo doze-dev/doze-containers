@@ -81,8 +81,13 @@ impl Transport for Origins {
 const HUB: &str = "https://registry-1.docker.io";
 
 fn with_mirrors(origins: Origins, mirrors: &[&str]) -> Arc<Engine<SimFs>> {
-    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
-    let engine = Engine::open(config(), fs, Arc::new(FakeVmm(world)), Box::new(origins)).unwrap();
+    on_disk(&SimFs::new(), origins, mirrors)
+}
+
+fn on_disk(fs: &SimFs, origins: Origins, mirrors: &[&str]) -> Arc<Engine<SimFs>> {
+    let world = Arc::new(World::default());
+    let vmm = Arc::new(FakeVmm(world));
+    let engine = Engine::open(config(), fs.clone(), vmm, Box::new(origins)).unwrap();
     let mirrors = mirrors.iter().map(|m| (*m).to_owned()).collect();
     engine
         .configure(Configure {
@@ -137,6 +142,23 @@ fn a_mirror_that_is_down_or_fails_falls_back_to_docker_hub() {
         "down, then not there, then Docker Hub"
     );
     assert!(engine.image("app:1").is_ok());
+}
+
+#[test]
+fn a_pull_this_machine_stops_asks_no_further_mirror() {
+    let (a, b) = ("https://a.mirror.test", "https://b.mirror.test");
+    let (origins, asked) = Origins::with_app_at(&[a, b, HUB], &[]);
+    let fs = SimFs::new();
+    let engine = on_disk(&fs, origins, &[a, b]);
+    // The disk is full: what the first mirror sends cannot be kept, and no other's could be.
+    fs.set_capacity(Some(0));
+    let why = engine.pull("app:1", None, &mut |_| {}).unwrap_err();
+    assert_eq!(order(&asked), [a], "{}", why.message);
+    // With room, the same pull is the first mirror's.
+    fs.set_capacity(None);
+    asked.lock().unwrap().clear();
+    engine.pull("app:1", None, &mut |_| {}).unwrap();
+    assert_eq!(order(&asked), [a]);
 }
 
 #[test]

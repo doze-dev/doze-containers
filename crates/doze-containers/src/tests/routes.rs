@@ -47,8 +47,12 @@ fn head(stream: &mut TcpStream) -> String {
 }
 
 fn get(https: &Https, url: &str) -> Result<(u16, String), String> {
+    ask(https, "GET", url)
+}
+
+fn ask(https: &Https, method: &'static str, url: &str) -> Result<(u16, String), String> {
     let request = WireRequest {
-        method: "GET",
+        method,
         url,
         headers: Vec::new(),
         body: None,
@@ -146,6 +150,19 @@ fn a_host_the_settings_send_directly_does_not_meet_the_proxy() {
 /// A registry that speaks plain HTTP only: a connection that begins with anything but a request (a TLS hello) is
 /// closed. Counts its connections.
 fn plain_registry() -> (u16, Arc<Mutex<u32>>) {
+    plain_server(
+        "",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nplain",
+    )
+}
+
+/// What Go's HTTP server (a registry's) says to a TLS hello before it closes the connection.
+const NOT_TLS: &str = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n400 Bad Request";
+
+/// A server that speaks plain HTTP only. A request (`GET`, `POST`) is answered with `answer`; a connection that
+/// begins with anything else (a TLS hello) is told `to_hello` (nothing, for a server that just hangs up) and
+/// closed. Counts its connections.
+fn plain_server(to_hello: &'static str, answer: &'static str) -> (u16, Arc<Mutex<u32>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let connections = Arc::new(Mutex::new(0));
@@ -155,15 +172,73 @@ fn plain_registry() -> (u16, Arc<Mutex<u32>>) {
             let Ok(mut stream) = stream else { return };
             *counted.lock().unwrap() += 1;
             let mut first = [0u8; 4];
-            if stream.read_exact(&mut first).is_ok() && &first == b"GET " {
+            if stream.read_exact(&mut first).is_ok() && (&first == b"GET " || &first == b"POST") {
                 let _ = head(&mut stream);
-                let _ = stream.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nplain",
-                );
+                let _ = stream.write_all(answer.as_bytes());
+            } else {
+                let _ = stream.write_all(to_hello.as_bytes());
             }
         }
     });
     (port, connections)
+}
+
+fn insecure_at(port: u16) -> (Https, String) {
+    let https = wire(Told {
+        insecure: vec![format!("127.0.0.1:{port}")],
+        ..Told::default()
+    });
+    (https, format!("https://127.0.0.1:{port}/v2/"))
+}
+
+const CREATED: &str = "HTTP/1.1 202 Accepted\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+
+#[test]
+fn a_request_that_cannot_be_asked_twice_goes_plain_only_when_it_never_left() {
+    // The server hung up on the hello: whether it had the request, the error does not say. A POST is not sent
+    // again; a GET is.
+    let (port, connections) = plain_server("", CREATED);
+    let (https, url) = insecure_at(port);
+    let why = ask(&https, "POST", &url).unwrap_err();
+    assert!(!why.contains("over plain HTTP"), "{why}");
+    assert_eq!(
+        *connections.lock().unwrap(),
+        1,
+        "TLS was tried, and nothing after it"
+    );
+    assert_eq!(get(&https, &url).unwrap(), (202, "ok".to_owned()));
+    assert_eq!(*connections.lock().unwrap(), 3);
+    // Known as plain now: the POST goes there straight.
+    assert_eq!(ask(&https, "POST", &url).unwrap(), (202, "ok".to_owned()));
+    assert_eq!(*connections.lock().unwrap(), 4);
+    // The server answered the hello with what is not TLS (as a registry's does): the handshake failed, the
+    // request never left, and a POST may go plain.
+    let (port, connections) = plain_server(NOT_TLS, CREATED);
+    let (https, url) = insecure_at(port);
+    assert_eq!(ask(&https, "POST", &url).unwrap(), (202, "ok".to_owned()));
+    assert_eq!(*connections.lock().unwrap(), 2);
+}
+
+#[test]
+fn plain_http_is_remembered_only_once_a_registry_answered_over_it() {
+    // Something at that port that is no registry (a 404 page): answered, and TLS is tried again next time.
+    let (port, connections) = plain_server(
+        NOT_TLS,
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnone",
+    );
+    let (https, url) = insecure_at(port);
+    assert_eq!(get(&https, &url).unwrap(), (404, "none".to_owned()));
+    assert_eq!(get(&https, &url).unwrap().0, 404);
+    assert_eq!(*connections.lock().unwrap(), 4, "TLS and plain HTTP, twice");
+    // A registry asking for a login is a registry.
+    let (port, connections) = plain_server(
+        NOT_TLS,
+        "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    );
+    let (https, url) = insecure_at(port);
+    assert_eq!(get(&https, &url).unwrap().0, 401);
+    assert_eq!(get(&https, &url).unwrap().0, 401);
+    assert_eq!(*connections.lock().unwrap(), 3, "TLS once");
 }
 
 #[test]
