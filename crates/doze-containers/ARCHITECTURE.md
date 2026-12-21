@@ -701,8 +701,14 @@ sent as `EngineView.last_wake` and `ContainerView.last_wake` (`engine.status`, `
 
 One file, `DATA/state/settings.json`, and one struct (`settings.rs`): the warm window (`engine.warm`) and everything
 `engine.configure` takes. The engine reads it once when it opens and writes it whole, durably, at each change; a
-change touches its own fields and keeps the others (one change at a time, under one lock). A file with the warm
-window alone (an older engine's) reads as it is, and fields this engine does not know are written back. A setting
+change touches its own fields and keeps the others (one change at a time, under one lock, which is held until the
+helper's next size and the way out to registries have been told it: what is in force is what was kept last). A
+file with the warm window alone (an older engine's) reads as it is, and fields this engine does not know are
+written back. The file is its owner's alone (mode 0600: it is staged in a file made so and renamed, and one an
+earlier engine left open is closed when it is read), for the proxy's password. A file that does not read is not
+just written over: each field is read on its own, one that is not what it should be (a wrong type, a proxy mode
+this engine does not know) is left unset and the rest stand, and whenever anything was passed over the file as it
+was is kept beside it as `settings.json.unreadable` and the log names the fields (never a value). A setting
 that is absent means the daemon's flag, or the engine's own choice, is in force: a kept setting wins over
 `--memory`, `--cpus` and `--warm-secs`, which are the defaults until one is set.
 
@@ -713,25 +719,28 @@ which setting and the range it may have). No event follows a change: no view a c
 
 | Setting | Checked | In force |
 |---|---|---|
-| `memory_mb`, `cpus` (macOS) | memory from 2048 MiB (what the VM's kernel starts with) to the Mac's memory, in whole 128 MiB blocks; CPUs from 1 to the Mac's cores; 0 takes the setting back | at the VM's next start. The helper is told the size to start with (`Vmm::set_size`) and notes what each VM got in `RUN/vm-size.json`, so a daemon that takes a VM over knows it. A VM that is up keeps its size: the view says `restart`, and `memory_now_mb`/`cpus_now` say what it has. What reads "the containers' memory" (the out-of-memory notice, the balloon, Docker's `info` and `stats`) reads the running VM's size |
-| the same on a Linux host | refused: there is no VM (`sized` is false) | never |
+| `memory_mb`, `cpus` (macOS) | memory from 2048 MiB (what the VM's kernel starts with) to the Mac's memory, in whole 128 MiB blocks; CPUs from 1 to the Mac's cores; 0 takes the setting back | at the VM's next start. The helper is told the size to start with (`Vmm::set_size`) and notes what each VM got in `RUN/vm-size.json`, so a daemon that takes a VM over knows it. A VM that is up keeps its size: the view says `restart`, and `memory_now_mb`/`cpus_now` say what it has (absent when no VM is up: the last one's size is not said). What reads "the containers' memory" (the out-of-memory notice, the balloon, Docker's `info` and `stats`) reads the running VM's size |
+| the same on a Linux host | refused: there is no VM (`sized` is false). 0 (taking a setting back) is accepted and keeps nothing | never |
 | `proxy` | each address is `http://[user[:password]@]host[:port]` (or `https://`); `manual` needs one; at most 256 `no_proxy` entries | for the next request to a registry (below) |
 | `mirrors` | `http(s)://host[:port]` and nothing after it; at most 16 | for the next pull of an image of Docker Hub |
 | `insecure` | `host[:port]`; at most 256 | for the next request to that registry |
-| `address_pool` | an IPv4 range from /8 to /24 inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 or 198.18.0.0/15, and not in 198.19.0.0/16 (doze's names); empty takes it back | for the next `docker network create` without a subnet of its own. Networks that exist keep theirs |
+| `address_pool` | an IPv4 range from /8 to /20 (at least sixteen networks of /24) inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 or 198.18.0.0/15, and not in 198.19.0.0/16 (doze's names); empty takes it back | for the next `docker network create` without a subnet of its own. Networks that exist keep theirs |
 
 **The proxy** (`proxy.rs`). `system` (the default) is the daemon's own `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`
 (either case) when they name a proxy, else on macOS the web and secure web proxies of System Settings as
-`scutil --proxy` prints them, with its bypass list and "exclude simple hostnames"; asked again for each download and
-kept for 5 s. `manual` is the setting's addresses (https goes through http's when it has none of its own); `off` is
-none, whatever the environment says. The setting's `no_proxy` is added in every mode: a host, a domain with a leading
-dot (every host under it, and itself), `*`, an address, or a range (`10.0.0.0/8`); this machine's own names are
-always direct. The wire (`transport.rs`, `transport/route.rs`) asks the settings before each request
+`scutil --proxy` prints them (the outer dictionary's own keys: the per-interface ones under `__SCOPED__` are not
+read), with its bypass list and "exclude simple hostnames"; asked again for each download and kept for 5 s.
+`scutil` is given 2 s and is run with no lock held: while one request asks, the others use what it said last, and
+when it does not answer, what it said last stands. `manual` is the setting's addresses (https goes through http's when it has none of its own); `off` is
+none, whatever the environment says. The setting's `no_proxy` is added in every mode: a name (itself and every
+host under it, with or without a leading dot, as Go and curl read it; a trailing dot says nothing), `*`, an
+address (itself alone), or a range (`10.0.0.0/8`); this machine's own names are always direct. The wire (`transport.rs`, `transport/route.rs`) asks the settings before each request
 (`proxy::Outward`) and keeps one `ureq` agent per route while a session is open. Requests go through the proxy by
 `CONNECT`, HTTPS and plain HTTP alike, with a login in the address sent as Basic `Proxy-Authorization`.
 
-- A password is kept in `settings.json` as given (the file is as private as the data directory) and sent to the
-  proxy. It is in no view, log line, error or event: everything that shows an address shows
+- A password is kept in `settings.json` as given (mode 0600) and sent to the proxy. A refusal never says back an
+  address with a login in it (a proxy's, a mirror's or a registry's), and an error of the HTTP client's is cleared
+  of the password as written and as sent (percent-decoded). It is in no view, log line, error or event: everything that shows an address shows
   `http://user:***@host:port` (`proxy::Address::shown`), `SettingsView::proxy` included. A view given back to
   `engine.configure` with `***` keeps the kept password when the proxy and the user are the same, and is refused
   otherwise.
@@ -749,19 +758,24 @@ always direct. The wire (`transport.rs`, `transport/route.rs`) asks the settings
 **Mirrors** (`engine/images/mirrors.rs`), as Docker's `registry-mirrors`: a pull of an image of Docker Hub asks
 each mirror in order for the manifest, pulls from the first that has it, and passes over one that is down, answers
 an error, or fails part-way (what it gave whole stays in the store). Docker Hub is last, and its error is the
-pull's. A mirror is asked without the login the client sent for Docker Hub. Pushes, logins and
+pull's. A pull this machine stopped (the disk, a layer's conversion) is not asked of the next mirror or of Docker
+Hub: it fails there. A mirror is asked without the login the client sent for Docker Hub. Pushes, logins and
 `docker manifest inspect` never ask a mirror.
 
 **Insecure registries**, as Docker's `insecure-registries`: a registry listed (`host:port`, or `host` for every
-port) is asked over HTTPS without checking its certificate, and when that connection fails, over plain HTTP at the
-same place, which is remembered while the daemon runs. This machine's own names (`localhost`, `127.0.0.1`, `::1`)
+port) is asked over HTTPS without checking its certificate, and when it does not speak TLS, over plain HTTP at the
+same place. Plain HTTP is tried only when the TLS connection was not made (refused, or the hello was answered with
+what is no TLS: the request never left), or, for a `GET` or `HEAD` alone, when the connection was closed before
+any answer; never after a timeout or once an answer began, and a request with a body is never sent twice on a
+guess. A registry is remembered as plain (while the daemon runs) once it has answered over plain HTTP as a registry
+does: a success, or the 401 that asks for a login. This machine's own names (`localhost`, `127.0.0.1`, `::1`)
 are plain HTTP as before, listed or not. Docker's `info` says both lists (`RegistryConfig`) and the proxy without
 its password.
 
 **The address range** (`settings/pool.rs`). The engine's own: Docker's pools in the VM (172.17.0.0/16 to
 172.31.0.0/16, then 192.168.0.0/16 in /20s; `address_pool_default` says 172.16.0.0/12), and 10.208.0.0/12 then
 10.224.0.0/12 on a Linux host. A kept range is cut into /16 networks when it is a /8, /20 from a /12, and /24 from
-a /16 or smaller. `SettingsView::overlaps` names the machine's own ranges (its routing table: `netstat -rn` on
+a /16 to a /20 (the smallest taken: sixteen networks). `SettingsView::overlaps` names the machine's own ranges (its routing table: `netstat -rn` on
 macOS, `/proc/net/route` on Linux, without the default route, host routes, loopback, link-local and the engine's own
 bridges) that overlap the range new networks come from or the subnet of a network that exists; looked up when the
 view is made, and empty when the table cannot be read. `--doctor` has the same as a warning (`address range`),

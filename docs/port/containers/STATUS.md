@@ -769,6 +769,15 @@ design is in `crates/doze-containers/ARCHITECTURE.md` ("Settings a person change
   through a real `CONNECT` proxy on loopback with its login as Basic, a proxy's refusal told without the password,
   an insecure registry that speaks no TLS reached over plain HTTP), and the unit tests of `proxy/`, `settings/` and
   `transport/route.rs` (the `no_proxy` rules, `scutil --proxy`, the routing table, redaction).
+- **After a review (22 Dec)**, each with its test: `settings.json` is mode 0600 and a file that does not read is
+  kept as `settings.json.unreadable`, each field read on its own (`settings.rs`, on a real disk in a temporary
+  directory); changes made at once leave in force what is kept (`tests/settings.rs`); plain HTTP for an insecure
+  registry only when TLS was not made, a POST never sent twice on a guess, and "plain" remembered only after a
+  registry's answer (`tests/routes.rs`, `transport/route.rs`); `scutil`'s nested dictionaries skipped, a bare
+  `no_proxy` name matching its subdomains, a range smaller than /20 refused, no login said back in a refusal, the
+  system's proxy asked without a lock and within 2 s (`util::said_within`, `settings/outbound.rs`), a reset of the
+  size accepted on a Linux host, no `*_now` without a running VM, and a pull this machine stopped not asked of the
+  next mirror (`tests/mirrors.rs`, with a full disk).
 - **Not checked:** on a real Mac with a VM (that the helper starts the VM with the kept size, and that a running
   VM's `vm-size.json` is read by the daemon that takes it over); against a real proxy, a real mirror or a real
   registry with a certificate that does not check out (the path without verification is `ureq`'s
