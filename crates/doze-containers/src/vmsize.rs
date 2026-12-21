@@ -34,6 +34,22 @@ pub fn mac_memory_bytes() -> Option<u64> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
+/// The machine's memory in MiB: the Mac's (`sysctl`), or a Linux host's (`/proc/meminfo`); 0 when neither answers.
+#[must_use]
+pub fn machine_memory_mb() -> u32 {
+    let bytes = if cfg!(target_os = "macos") {
+        mac_memory_bytes()
+    } else {
+        std::fs::read_to_string("/proc/meminfo").ok().and_then(|m| {
+            m.lines()
+                .find_map(|l| l.strip_prefix("MemTotal:"))
+                .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+                .map(|kib| kib << 10)
+        })
+    };
+    u32::try_from(bytes.unwrap_or(0) >> 20).unwrap_or(u32::MAX)
+}
+
 /// Every core of the Mac (the helper clamps it to what Virtualization.framework allows).
 #[must_use]
 pub fn mac_cpus() -> u32 {

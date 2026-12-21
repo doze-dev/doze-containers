@@ -32,11 +32,14 @@ pub mod host;
 pub mod hostagent;
 pub mod launchd;
 pub mod logs;
+pub mod proxy;
 #[cfg(unix)]
 pub mod readable;
 pub mod remote;
 #[cfg(unix)]
 pub mod serve;
+#[cfg(unix)]
+pub mod settings;
 pub mod state;
 #[cfg(unix)]
 pub mod streams;

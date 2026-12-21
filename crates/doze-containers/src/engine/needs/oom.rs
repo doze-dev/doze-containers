@@ -49,7 +49,7 @@ impl<F: Fs> Engine<F> {
             return;
         }
         let own = u64::try_from(record.request.resources.memory).unwrap_or(0);
-        let shared = u64::from(self.config.memory_mb) << 20;
+        let shared = u64::from(self.vm_size().memory_mb) << 20;
         let name = &record.name;
         let (limit, which, message, hint) = if own > 0 {
             (
@@ -76,8 +76,8 @@ impl<F: Fs> Engine<F> {
                     "{name} ran out of memory: all containers together may use {}, and that was used up",
                     size(shared)
                 ),
-                "stop other containers, give the engine more memory (doze-containersd --memory MB), or give it \
-                 a memory limit so it alone is stopped",
+                "stop other containers, give the engine more memory (doze containers settings memory 8g, or dzc \
+                 settings memory 8g), or give it a memory limit so it alone is stopped",
             )
         };
         let mut why = fault(ErrorCode::Host, message);

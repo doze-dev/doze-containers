@@ -99,6 +99,15 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// A session with the registry `host` at another place than its name says: `origin` (`scheme://host[:port]`),
+    /// a mirror's. What authorises goes to `origin` and nowhere else.
+    #[must_use]
+    pub fn at(wire: &'a dyn Wire, host: &str, origin: &str, login: RegistryAuth) -> Self {
+        let mut session = Self::new(wire, host, login);
+        origin.clone_into(&mut session.origin);
+        session
+    }
+
     /// The registry's host.
     #[must_use]
     pub fn host(&self) -> &str {
@@ -147,7 +156,8 @@ impl<'a> Session<'a> {
         let mut fault = Fault::new(ErrorCode::Registry, error.to_string());
         if matches!(error, Error::Transport(_)) && self.origin.starts_with("https://") {
             fault.hint = Some(
-                "the engine speaks HTTPS to every registry but this machine's own (localhost, 127.0.0.1, ::1)"
+                "the engine speaks HTTPS to every registry but this machine's own (localhost, 127.0.0.1, ::1) and \
+                 those listed as insecure in its settings"
                     .to_owned(),
             );
         }

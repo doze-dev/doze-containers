@@ -92,9 +92,10 @@ fn arch() -> (&'static str, &'static str) {
 }
 
 /// CPUs and memory the containers have: the VM's, or on a Linux host the host's.
-fn machine(config: &crate::config::Config) -> (u64, u64) {
-    if !config.hosted {
-        return (u64::from(config.cpus), u64::from(config.memory_mb) << 20);
+fn machine<F: Fs>(engine: &crate::engine::Engine<F>) -> (u64, u64) {
+    if !engine.config.hosted {
+        let size = engine.vm_size();
+        return (u64::from(size.cpus), u64::from(size.memory_mb) << 20);
     }
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
     let memory = std::fs::read_to_string("/proc/meminfo")
@@ -123,6 +124,25 @@ fn version<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     }))
 }
 
+/// Docker's `RegistryConfig`: the mirrors of Docker Hub and the registries reached without a certificate that
+/// checks out (each as an index that is not secure), beside this machine's own, which every engine reaches so.
+fn registry_config(kept: &crate::settings::Settings) -> serde_json::Value {
+    let mirrors: Vec<String> = kept.mirrors.iter().map(|m| format!("{m}/")).collect();
+    let mut indexes = serde_json::Map::new();
+    indexes.insert(
+        "docker.io".to_owned(),
+        json!({ "Name": "docker.io", "Mirrors": mirrors, "Secure": true, "Official": true }),
+    );
+    for host in &kept.insecure {
+        indexes.insert(
+            host.clone(),
+            json!({ "Name": host, "Mirrors": [], "Secure": false, "Official": false }),
+        );
+    }
+    json!({ "IndexConfigs": indexes, "InsecureRegistryCIDRs": ["127.0.0.0/8"],
+        "Mirrors": if mirrors.is_empty() { serde_json::Value::Null } else { json!(mirrors) } })
+}
+
 fn info<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     let containers = x.engine.list();
     let count = |word: &str| {
@@ -133,7 +153,12 @@ fn info<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     };
     let config = &x.engine.config;
     let name = std::env::var("HOSTNAME").unwrap_or_else(|_| "doze".to_owned());
-    let (cpus, memory) = machine(config);
+    let (cpus, memory) = machine(x.engine);
+    // The settings a person keeps (`engine.configure`), as Docker's `info` says a daemon's: a proxy's password is
+    // never part of it.
+    let (kept, proxy) = (x.engine.kept(), x.engine.outbound.in_force());
+    let shown =
+        |a: Option<&crate::proxy::Address>| a.map(crate::proxy::Address::shown).unwrap_or_default();
     let kernel_arch = if config.hosted {
         crate::host::kernel_machine()
     } else {
@@ -157,9 +182,10 @@ fn info<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         "SystemTime": rfc3339_nanos(now_nanos()), "LoggingDriver": "doze", "CgroupDriver": "cgroupfs", "CgroupVersion": "2",
         "NEventsListener": 0, "KernelVersion": kernel(config.hosted), "OperatingSystem": os, "OSVersion": "", "OSType": "linux",
         "Architecture": kernel_arch, "IndexServerAddress": "https://index.docker.io/v1/",
-        "RegistryConfig": { "IndexConfigs": {}, "InsecureRegistryCIDRs": ["127.0.0.0/8"], "Mirrors": null },
+        "RegistryConfig": registry_config(&kept),
         "NCPU": cpus, "MemTotal": memory, "GenericResources": null,
-        "DockerRootDir": config.data.display().to_string(), "HttpProxy": "", "HttpsProxy": "", "NoProxy": "", "Name": name,
+        "DockerRootDir": config.data.display().to_string(), "HttpProxy": shown(proxy.http.as_ref()), "HttpsProxy": shown(proxy.https.as_ref()),
+        "NoProxy": proxy.direct.join(","), "Name": name,
         "Labels": [], "ExperimentalBuild": false, "ServerVersion": SERVER_VERSION,
         "Runtimes": { "doze": { "path": "doze-guest" } }, "DefaultRuntime": "doze",
         "Swarm": { "NodeID": "", "NodeAddr": "", "LocalNodeState": "inactive", "ControlAvailable": false, "Error": "", "RemoteManagers": null },

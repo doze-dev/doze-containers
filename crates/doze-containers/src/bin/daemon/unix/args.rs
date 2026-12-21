@@ -60,17 +60,24 @@ fn base_config(args: &[String], home: Option<&Dirs>) -> Result<Config, String> {
             pick(&linux.2, home.map(|_| beside_me.clone())),
         )?,
     );
-    Ok(if HOSTED {
+    let mut config = if HOSTED {
         Config::hosted(&data, &run, &assets)
     } else {
-        let mut config = Config::new(&data, &run, &assets);
-        // Every core, and most of the Mac's memory as the ceiling (decision 0020).
-        if let Some(ram) = doze_containers::vmsize::mac_memory_bytes() {
-            config.memory_mb = doze_containers::vmsize::ceiling_mb(ram);
+        Config::new(&data, &run, &assets)
+    };
+    // What a memory setting may be at the most, and where the `system` proxy setting looks.
+    config.machine_memory_mb = doze_containers::vmsize::machine_memory_mb();
+    config.system_proxy = doze_containers::proxy::system::system;
+    config.machine_routes = doze_containers::settings::pool::machine;
+    if !HOSTED {
+        // Every core, and most of the Mac's memory as the ceiling (decision 0020), until a setting says another.
+        if config.machine_memory_mb > 0 {
+            config.memory_mb =
+                doze_containers::vmsize::ceiling_mb(u64::from(config.machine_memory_mb) << 20);
         }
         config.cpus = doze_containers::vmsize::mac_cpus();
-        config
-    })
+    }
+    Ok(config)
 }
 
 /// The VM's size, as told (decisions 0020 and 0021): its memory ceiling and what its kernel starts with, its CPUs,

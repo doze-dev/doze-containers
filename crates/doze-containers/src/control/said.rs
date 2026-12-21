@@ -53,4 +53,24 @@ mod tests {
         assert_eq!(said(&Op::EngineWarm { secs: Some(300) }), "engine.warm 300");
         assert_eq!(said(&Op::EngineWarm { secs: None }), "engine.warm");
     }
+
+    #[test]
+    fn a_change_of_settings_is_said_by_its_name_alone() {
+        use doze_containers_proto::control::{Configure, Proxy, ProxyMode};
+        let change = Configure {
+            memory_mb: Some(8192),
+            proxy: Some(Proxy {
+                mode: ProxyMode::Manual,
+                http: Some("http://ana:hunter2@proxy.test:3128".into()),
+                ..Proxy::default()
+            }),
+            ..Configure::default()
+        };
+        // What it sets may hold a proxy's password: none of it goes to the log.
+        assert_eq!(
+            said(&Op::EngineConfigure(Box::new(change))),
+            "engine.configure"
+        );
+        assert_eq!(said(&Op::EngineSettings), "engine.settings");
+    }
 }

@@ -6,9 +6,7 @@ use doze_containers_proto::guest::Op;
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_runspec::NetworkMode;
-use doze_runspec::net::{
-    ConnectRequest, Endpoint, IpamState, Network, NetworkRequest, default_pools,
-};
+use doze_runspec::net::{ConnectRequest, Endpoint, IpamState, Network, NetworkRequest};
 
 use super::net::{invalid, plan_of};
 use super::{Engine, Inner, fault, host};
@@ -29,15 +27,17 @@ impl<F: Fs> Engine<F> {
         }
         request.id = crate::util::random_hex(32).map_err(host)?;
         // On a Linux host: the engine's own bridge names and ranges, and none the host routes already.
-        let (pools, routes) = if self.config.hosted {
+        let routes = if self.config.hosted {
             request
                 .options
                 .entry(doze_runspec::net::OPT_BRIDGE_NAME.to_owned())
                 .or_insert_with(|| super::hosted::bridge_for(&request.id));
-            (super::hosted::host_pools(), crate::host::routes())
+            crate::host::routes()
         } else {
-            (default_pools(), Vec::new())
+            Vec::new()
         };
+        // The kept range if a person set one, else the engine's own: this network's alone, those that exist keep theirs.
+        let pools = self.pools();
         let mut inner = self.lock();
         let ipam = IpamState {
             networks: &[],

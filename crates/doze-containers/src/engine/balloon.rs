@@ -63,7 +63,7 @@ impl<F: Fs> Engine<F> {
             inner.balloon_mb = None;
             return;
         };
-        let whole = u64::from(self.config.memory_mb);
+        let whole = u64::from(self.vm_size().memory_mb);
         if !held_off {
             let used: u64 = self
                 .sample(&*agent)

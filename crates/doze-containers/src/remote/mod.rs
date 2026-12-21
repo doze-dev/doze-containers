@@ -88,6 +88,12 @@ pub trait Wire: Send + Sync {
     /// The connection failing; an HTTP error status is a response, not an error.
     fn send(&self, request: WireRequest<'_, '_>) -> Result<HttpResponse, Error>;
 
+    /// What says, before each request, which proxy it goes through and whether its registry's certificate is
+    /// checked (the engine's settings). A wire that is not a network's has no use for it.
+    fn outward(&self, settings: std::sync::Arc<dyn crate::proxy::Outward>) {
+        let _ = settings;
+    }
+
     /// A [`Session`] began: until the last one ends, what it sends may reuse the connections earlier requests
     /// opened.
     fn begin(&self) {}

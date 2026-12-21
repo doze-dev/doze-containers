@@ -21,7 +21,7 @@ use doze_fs::sim::SimFs;
 use crate::agent::{Agent, AgentEvent};
 use crate::config::Config;
 use crate::engine::Engine;
-use crate::vmm::{VmStatus, Vmm};
+use crate::vmm::{VmSize, VmStatus, Vmm};
 
 mod agent;
 mod ends;
@@ -57,6 +57,9 @@ pub struct State {
     pub powers_off_at: Option<u64>,
     /// Every balloon target the engine set, in order (`None`: all memory back).
     pub balloons: Vec<Option<u32>>,
+    /// The size the next VM starts with, and the size the one that is up (or the last one) started with.
+    pub size_next: Option<VmSize>,
+    pub size: Option<VmSize>,
     /// What the fake helper reports of the VM's memory, when set (else a footprint of 100 MB and nothing more).
     pub memory: Option<VmStatus>,
     /// Every process ends the moment it starts: its exit is sent before the answer to `start` (`true` on a fresh VM).
@@ -321,6 +324,7 @@ impl Vmm for FakeVmm {
         let existed = state.vm_up;
         if !existed {
             state.boots += 1;
+            state.size = state.size_next;
             state.shares.reset();
             state.vm_up = true;
         }
@@ -328,6 +332,12 @@ impl Vmm for FakeVmm {
     }
     fn running(&self) -> bool {
         self.0.state.lock().unwrap().vm_up
+    }
+    fn set_size(&self, size: VmSize) {
+        self.0.state.lock().unwrap().size_next = Some(size);
+    }
+    fn size(&self) -> Option<VmSize> {
+        self.0.state.lock().unwrap().size
     }
     fn connect(&self, events: Sender<AgentEvent>) -> Result<Arc<dyn Agent>, Fault> {
         let mut state = self.0.state.lock().unwrap();
@@ -379,6 +389,9 @@ pub fn config() -> Config {
     config.idle_exit_ms = Some(0);
     // The fake guest's address is no address: published ports go the `dial` road.
     config.relay_via_vm = false;
+    // A machine of a known size, whatever runs the tests: 16 GiB and 8 cores; the VM's own, 2 GiB and 4.
+    config.machine_memory_mb = 16 * 1024;
+    config.machine_cpus = 8;
     // Tests bind folders under the temporary directory, wherever this host keeps it.
     config.share_roots = std::fs::canonicalize(std::env::temp_dir())
         .into_iter()

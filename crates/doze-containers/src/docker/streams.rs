@@ -267,11 +267,11 @@ fn stats<F: Fs>(x: &mut Exchange<'_, F>, id: &str, stream: bool) -> Result<(), A
             (s.memory_bytes, s.cpu_usec.saturating_mul(1000), s.pids)
         });
         let limit = match record.request.resources.memory {
-            0 => u64::from(engine.config.memory_mb) << 20,
+            0 => u64::from(engine.vm_size().memory_mb) << 20,
             bytes => u64::try_from(bytes).unwrap_or(0),
         };
         let cpu_stats = json!({ "cpu_usage": { "total_usage": cpu, "usage_in_kernelmode": 0, "usage_in_usermode": 0 },
-            "system_cpu_usage": u64::try_from(now_nanos()).unwrap_or(0).saturating_mul(u64::from(engine.config.cpus)), "online_cpus": engine.config.cpus,
+            "system_cpu_usage": u64::try_from(now_nanos()).unwrap_or(0).saturating_mul(u64::from(engine.vm_size().cpus)), "online_cpus": engine.vm_size().cpus,
             "throttling_data": { "periods": 0, "throttled_periods": 0, "throttled_time": 0 } });
         json!({ "read": now, "preread": "0001-01-01T00:00:00Z", "name": format!("/{}", record.name), "id": record.id,
             "pids_stats": { "current": pids }, "num_procs": 0, "storage_stats": {}, "blkio_stats": {}, "networks": networks,

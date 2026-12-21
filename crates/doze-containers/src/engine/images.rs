@@ -17,6 +17,7 @@ use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
 
 mod adopt;
+mod mirrors;
 mod told;
 
 /// How long a tag resolved at its registry is taken as still resolved.
@@ -60,6 +61,28 @@ fn pull_fault(session: &Session<'_>, e: &doze_oci::Error) -> Failed {
 struct Failed {
     fault: Fault,
     refusal: Option<Refusal>,
+}
+
+/// Why one try at a pull stopped: the registry (or the way to it), told in its session's words, or the engine
+/// itself.
+enum Stopped {
+    Registry(doze_oci::Error),
+    Engine(Fault),
+}
+
+impl From<Fault> for Stopped {
+    fn from(fault: Fault) -> Self {
+        Self::Engine(fault)
+    }
+}
+
+impl Stopped {
+    fn said(self, session: &Session<'_>) -> Failed {
+        match self {
+            Self::Registry(e) => pull_fault(session, &e),
+            Self::Engine(fault) => fault.into(),
+        }
+    }
 }
 
 impl From<Fault> for Failed {
@@ -125,6 +148,7 @@ impl<F: Fs> Engine<F> {
 
     /// The daemon's way out to registries.
     pub fn set_wire(&self, wire: Box<dyn Wire>) {
+        wire.outward(Arc::clone(&self.outbound) as Arc<dyn crate::proxy::Outward>);
         let _ = self.wire.set(wire);
     }
 
@@ -150,57 +174,99 @@ impl<F: Fs> Engine<F> {
         {
             return Ok(held);
         }
+        let asked = (reference, &parsed, &platform);
+        // Docker Hub's images: each mirror in turn, then Docker Hub (`images/mirrors.rs`).
+        let mirrors = if mirrors::of_hub(&parsed) {
+            self.kept().mirrors
+        } else {
+            Vec::new()
+        };
+        for mirror in &mirrors {
+            let mirrored = mirrors::Mirrored::new(self.wire(), mirror);
+            let host = mirrored.host().to_owned();
+            if let Err(why) = mirrored.has(&parsed) {
+                eprintln!("pull {reference}: the mirror {host} is passed over: {why}");
+                continue;
+            }
+            match self.pull_through(&mirrored, asked, progress) {
+                Ok(image) => {
+                    eprintln!("pull {reference}: from the mirror {host}");
+                    return Ok(image);
+                }
+                Err(why) => {
+                    let why = why.said(&mirrored.session);
+                    eprintln!(
+                        "pull {reference}: the mirror {host} is passed over: {}",
+                        why.fault.message
+                    );
+                }
+            }
+        }
+        let session = Session::new(self.wire(), parsed.endpoint_host(), login.clone());
+        self.pull_through(&session, asked, progress)
+            .map_err(|why| why.said(&session))
+    }
+
+    /// One pull through `via` (a session with the registry, or with a mirror of it): what the store lacks is
+    /// fetched, each layer converted as it arrives, and the image recorded.
+    fn pull_through<T: doze_oci::Transport + Sync>(
+        &self,
+        via: &T,
+        (reference, parsed, platform): (&str, &Reference, &Platform),
+        progress: &mut dyn FnMut(PullEvent),
+    ) -> Result<ImageRecord, Stopped> {
         let streams = self.streams();
         let mut converter = self.converter()?;
         converter.streams = Some(&streams);
         let began = std::time::Instant::now();
-        let session = Session::new(self.wire(), parsed.endpoint_host(), login.clone());
-        let mut puller = Puller::new(&session, self.blobs()).with_tap(&streams);
-        let pulled =
-            puller.pull_parallel(&parsed, &platform, self.config.pull_workers, &mut |step| {
-                match step {
-                    Progress::Resolved { layers, bytes } => {
-                        progress(PullEvent::Resolved { layers, bytes })
-                    }
-                    Progress::Cached(digest) => {
-                        progress(PullEvent::Layer {
-                            digest: digest.clone(),
-                            state: "cached",
-                            bytes: 0,
-                        });
-                        converter.layer(&digest, progress);
-                    }
-                    Progress::Fetching(digest, bytes) => progress(PullEvent::Layer {
-                        digest,
-                        state: "fetching",
-                        bytes,
-                    }),
-                    Progress::Fetched(digest) => {
-                        progress(PullEvent::Layer {
-                            digest: digest.clone(),
-                            state: "fetched",
-                            bytes: 0,
-                        });
-                        let converting = std::time::Instant::now();
-                        converter.layer(&digest, progress);
-                        if crate::util::tracing() {
-                            crate::util::trace(
-                                format_args!(
-                                    "pull fetched and converted {}",
-                                    digest.hex().get(..12).unwrap_or_default()
-                                ),
-                                converting,
-                            );
-                        }
+        let mut puller = Puller::new(via, self.blobs()).with_tap(&streams);
+        let pulled = puller.pull_parallel(
+            parsed,
+            platform,
+            self.config.pull_workers,
+            &mut |step| match step {
+                Progress::Resolved { layers, bytes } => {
+                    progress(PullEvent::Resolved { layers, bytes })
+                }
+                Progress::Cached(digest) => {
+                    progress(PullEvent::Layer {
+                        digest: digest.clone(),
+                        state: "cached",
+                        bytes: 0,
+                    });
+                    converter.layer(&digest, progress);
+                }
+                Progress::Fetching(digest, bytes) => progress(PullEvent::Layer {
+                    digest,
+                    state: "fetching",
+                    bytes,
+                }),
+                Progress::Fetched(digest) => {
+                    progress(PullEvent::Layer {
+                        digest: digest.clone(),
+                        state: "fetched",
+                        bytes: 0,
+                    });
+                    let converting = std::time::Instant::now();
+                    converter.layer(&digest, progress);
+                    if crate::util::tracing() {
+                        crate::util::trace(
+                            format_args!(
+                                "pull fetched and converted {}",
+                                digest.hex().get(..12).unwrap_or_default()
+                            ),
+                            converting,
+                        );
                     }
                 }
-            });
-        let pulled = pulled.map_err(|e| pull_fault(&session, &e))?;
+            },
+        );
+        let pulled = pulled.map_err(Stopped::Registry)?;
         self.log_pull(reference, began, &converter);
         if let Some(why) = converter.failed {
             return Err(why.into());
         }
-        Ok(self.pulled(reference, &parsed, pulled, converter.done, (None, None))?)
+        Ok(self.pulled(reference, parsed, pulled, converter.done, (None, None))?)
     }
 
     fn log_pull(&self, reference: &str, began: std::time::Instant, converter: &Converter<'_, F>) {

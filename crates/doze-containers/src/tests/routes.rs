@@ -1,0 +1,206 @@
+//! How a request leaves under the settings, against real sockets on this machine's loopback: through a proxy by
+//! `CONNECT` with its login, and to an insecure registry over plain HTTP when it does not speak TLS. Nothing
+//! here leaves the machine.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+
+use crate::proxy::Outward;
+use crate::remote::{Wire, WireRequest};
+use crate::transport::Https;
+
+/// The settings a test gives the wire.
+#[derive(Default)]
+struct Told {
+    /// The proxy for every host but this machine's.
+    proxy: Option<String>,
+    insecure: Vec<String>,
+}
+
+impl Outward for Told {
+    fn proxy_for(&self, url: &str) -> Option<String> {
+        self.proxy.clone().filter(|_| !url.contains("127.0.0.1"))
+    }
+    fn insecure(&self, host: &str) -> bool {
+        self.insecure.iter().any(|h| h == host)
+    }
+}
+
+fn wire(told: Told) -> Https {
+    let https = Https::new();
+    https.outward(Arc::new(told));
+    https
+}
+
+/// A request's head, up to its empty line; empty when the peer sent something else or nothing.
+fn head(stream: &mut TcpStream) -> String {
+    let mut bytes = Vec::new();
+    let mut byte = [0u8; 1];
+    while !bytes.ends_with(b"\r\n\r\n") && bytes.len() < 8192 {
+        match stream.read(&mut byte) {
+            Ok(1) => bytes.push(byte[0]),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn get(https: &Https, url: &str) -> Result<(u16, String), String> {
+    let request = WireRequest {
+        method: "GET",
+        url,
+        headers: Vec::new(),
+        body: None,
+    };
+    let mut response = https.send(request).map_err(|e| e.to_string())?;
+    let mut body = String::new();
+    response.body.read_to_string(&mut body).unwrap();
+    Ok((response.status, body))
+}
+
+/// A proxy that takes one connection: it answers the `CONNECT` with `answer`, and when that is a 200, the
+/// request that comes through the tunnel itself. Every head it read is noted.
+fn proxy(answer: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let noted = Arc::clone(&heads);
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        noted.lock().unwrap().push(head(&mut stream));
+        stream.write_all(answer.as_bytes()).unwrap();
+        if answer.contains(" 200 ") {
+            noted.lock().unwrap().push(head(&mut stream));
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nthrough");
+        }
+    });
+    (port, heads)
+}
+
+#[test]
+fn a_request_goes_through_the_proxy_by_connect_with_its_login() {
+    let (port, heads) = proxy("HTTP/1.1 200 Connection established\r\n\r\n");
+    let https = wire(Told {
+        proxy: Some(format!("http://ana:p%40ss@127.0.0.1:{port}")),
+        ..Told::default()
+    });
+    // A name no resolver knows: the proxy is asked for it, this machine never looks it up.
+    let answered = get(&https, "http://registry.corp.invalid/v2/").unwrap();
+    assert_eq!(answered, (200, "through".to_owned()));
+    let heads = heads.lock().unwrap();
+    assert!(
+        heads[0].starts_with("CONNECT registry.corp.invalid:80 HTTP/1.1\r\n"),
+        "{}",
+        heads[0]
+    );
+    // Basic, of `ana:p@ss`: the login as written, decoded.
+    assert!(
+        heads[0].contains("Proxy-Authorization: Basic YW5hOnBAc3M=\r\n"),
+        "{}",
+        heads[0]
+    );
+    assert!(
+        heads[1].starts_with("GET /v2/ HTTP/1.1\r\n"),
+        "{}",
+        heads[1]
+    );
+    assert!(
+        !heads[1].contains("Proxy-Authorization"),
+        "the login is the proxy's alone: {}",
+        heads[1]
+    );
+}
+
+#[test]
+fn a_proxy_that_refuses_is_an_error_without_its_password() {
+    let (port, _) =
+        proxy("HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n");
+    let https = wire(Told {
+        proxy: Some(format!("http://ana:hunter2@127.0.0.1:{port}")),
+        ..Told::default()
+    });
+    let why = get(&https, "https://registry.corp.invalid/v2/").unwrap_err();
+    assert!(why.contains("407"), "{why}");
+    assert!(!why.contains("hunter2") && !why.contains("ana"), "{why}");
+}
+
+#[test]
+fn a_host_the_settings_send_directly_does_not_meet_the_proxy() {
+    // The proxy's port is one nothing listens at: a request that went to it would fail.
+    let dead = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let (port, connections) = plain_registry();
+    let https = wire(Told {
+        proxy: Some(format!("http://127.0.0.1:{dead}")),
+        ..Told::default()
+    });
+    let answered = get(&https, &format!("http://127.0.0.1:{port}/v2/")).unwrap();
+    assert_eq!(answered, (200, "plain".to_owned()));
+    assert_eq!(*connections.lock().unwrap(), 1);
+}
+
+/// A registry that speaks plain HTTP only: a connection that begins with anything but a request (a TLS hello) is
+/// closed. Counts its connections.
+fn plain_registry() -> (u16, Arc<Mutex<u32>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connections = Arc::new(Mutex::new(0));
+    let counted = Arc::clone(&connections);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            *counted.lock().unwrap() += 1;
+            let mut first = [0u8; 4];
+            if stream.read_exact(&mut first).is_ok() && &first == b"GET " {
+                let _ = head(&mut stream);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nplain",
+                );
+            }
+        }
+    });
+    (port, connections)
+}
+
+#[test]
+fn an_insecure_registry_that_speaks_no_tls_is_reached_over_plain_http() {
+    let (port, connections) = plain_registry();
+    let url = format!("https://127.0.0.1:{port}/v2/");
+    // Not listed: HTTPS or nothing.
+    let strict = wire(Told::default());
+    assert!(get(&strict, &url).is_err());
+    assert_eq!(*connections.lock().unwrap(), 1);
+    // Listed: TLS is tried, then plain HTTP at the same place.
+    let https = wire(Told {
+        insecure: vec![format!("127.0.0.1:{port}")],
+        ..Told::default()
+    });
+    assert_eq!(get(&https, &url).unwrap(), (200, "plain".to_owned()));
+    assert_eq!(
+        *connections.lock().unwrap(),
+        3,
+        "one try over TLS, one over plain HTTP"
+    );
+    // And remembered: the next request does not try TLS again.
+    assert_eq!(get(&https, &url).unwrap(), (200, "plain".to_owned()));
+    assert_eq!(*connections.lock().unwrap(), 4);
+}
+
+#[test]
+fn an_insecure_registry_that_is_not_there_says_both_tries() {
+    let dead = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let https = wire(Told {
+        insecure: vec![format!("127.0.0.1:{dead}")],
+        ..Told::default()
+    });
+    let why = get(&https, &format!("https://127.0.0.1:{dead}/v2/")).unwrap_err();
+    assert!(why.contains("and over plain HTTP"), "{why}");
+}

@@ -24,6 +24,7 @@ mod files;
 mod health;
 mod hosted;
 mod hostnet;
+pub(crate) use hosted::host_pools;
 pub use hosted::{HOST_BRIDGE, HOST_BRIDGE_PREFIX};
 pub mod hub;
 mod images;
@@ -52,6 +53,7 @@ mod rmi;
 mod rouse;
 pub use rouse::{CONTAINER, ENGINE, Roused, Trigger, phase_of, roused};
 mod saveload;
+mod settings;
 mod sleep;
 mod stacked;
 mod start;
@@ -151,6 +153,10 @@ pub struct Engine<F: Fs> {
     pub(crate) kit: crate::build::kit::Kit,
     /// The `.doze` names of containers with published ports (`names.rs`). Taken after `inner`, never before it.
     pub(crate) names: Mutex<names::Names>,
+    /// The settings a person changes, as kept in `settings.json` (`settings.rs`). Never taken with `inner` held.
+    pub(crate) settings: Mutex<crate::settings::Settings>,
+    /// What of them the way out to registries reads before each request.
+    pub(crate) outbound: Arc<crate::settings::outbound::Outbound>,
 }
 
 impl<F: Fs> std::fmt::Debug for Engine<F> {
@@ -219,7 +225,10 @@ impl<F: Fs> Engine<F> {
         let calibration = doze_fs::fs::read_file(&fs, &config.state().join("calibration.json"))?
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let vm = Vm::new(vm::initial(&fs, &config));
+        let kept = crate::settings::load(&fs, &config);
+        let vm = Vm::new(vm::initial(&kept, &config));
+        // The next VM starts with the kept size; one that is up keeps its own.
+        vmm.set_size(settings::size_of(&kept, &config));
         let engine = Arc::new(Self {
             fs,
             registry,
@@ -244,6 +253,8 @@ impl<F: Fs> Engine<F> {
                 &config.control_socket(),
             )),
             pulling: Mutex::new(()),
+            outbound: crate::settings::outbound::Outbound::new(config.system_proxy, &kept),
+            settings: Mutex::new(kept),
             config,
         });
         Ok(engine)

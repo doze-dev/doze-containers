@@ -96,7 +96,7 @@ impl<F: Fs> Engine<F> {
             ..Host::default()
         };
         let facts = Facts {
-            cpus: self.config.cpus,
+            cpus: self.vm_size().cpus,
             resolv_conf: b"",
             passwd_group: None,
         };
@@ -165,6 +165,7 @@ impl<F: Fs> Engine<F> {
         spec.sleep = labelled_sleep(spec.sleep, &spec.request)?;
         let anonymous = self.name_anonymous(&image, &mut spec.request)?;
         binds::resolve(&self.config, &mut spec.request, &spec.bind_must_exist)?;
+        self.give_proxy(&image, &mut spec.request);
         self.plan_for(&id, &image, &spec.request)?;
         let mut inner = self.lock();
         let name = pick_name(&inner, &id, spec.name)?;
