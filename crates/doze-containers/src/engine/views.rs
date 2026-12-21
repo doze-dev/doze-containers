@@ -130,6 +130,8 @@ impl<F: Fs> Engine<F> {
                 .filter(|_| phase == ContainerPhase::Running),
             connections: live.connections.filter(|_| up),
             waking_for,
+            // While it is stopped: `exited (1) 5m` counts from here.
+            finished_ms: record.finished_ms.filter(|_| exited),
             stopped_by: record.stopped_by.clone().filter(|_| exited),
             killed_after_secs: record.killed_after_secs.filter(|_| exited),
             oom: exited.then_some(record.oom),
