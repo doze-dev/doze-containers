@@ -6,16 +6,23 @@
 //! engine wrote (the warm window alone) reads as it is; what a newer engine wrote and this one does not know is
 //! kept and written back.
 //!
-//! The proxy's address may hold a password (`http://user:pass@proxy:3128`). It is kept here as given (the file is as
-//! private as the engine's data directory is) and leaves the engine nowhere else: [`crate::proxy::redact`] is what a view, a
-//! log line or an error shows.
+//! The proxy's address may hold a password (`http://user:pass@proxy:3128`). It is kept here as given, in a file
+//! its owner alone can read (mode 0600: made so, and a file an earlier engine left open is closed when it is
+//! read), and leaves the engine nowhere else: [`crate::proxy::redact`] is what a view, a log line or an error
+//! shows.
+//!
+//! A file that does not read is never just written over. Each field is read on its own: one that is not what it
+//! should be (a number where a list goes, a proxy mode this engine does not know) is not set, and the rest stand.
+//! Whenever anything was not read, the file as it was is kept beside it as `settings.json.unreadable` (as
+//! private), and the daemon's log names what was passed over, never its value.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use doze_containers_proto::control::Proxy;
 use doze_containers_proto::{ErrorCode, Fault};
-use doze_fs::fs::Fs;
+use doze_fs::fs::{Fs, FsFile};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
@@ -73,32 +80,162 @@ pub fn file(config: &Config) -> PathBuf {
     config.state().join("settings.json")
 }
 
-/// The settings as kept; the defaults when there is no file or it does not read as one.
-pub fn load<F: Fs>(fs: &F, config: &Config) -> Settings {
-    doze_fs::fs::read_file(fs, &file(config))
-        .ok()
-        .flatten()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+/// Where a file that did not read (all of it, or a field of it) is kept as it was.
+#[must_use]
+pub fn unreadable(config: &Config) -> PathBuf {
+    config.state().join("settings.json.unreadable")
 }
 
-/// The settings as kept, read without the engine (`--doctor`): the defaults when there are none.
+/// What stands for the whole file in the list of what was not read.
+pub const WHOLE: &str = "the whole file";
+
+type Fields = serde_json::Map<String, serde_json::Value>;
+
+/// The field `name` of `from`, taken out of it: `None` when it is not there, is `null`, or is not a `T`, and in
+/// the last case `said` (how the log names it) is added to `passed`.
+fn field<T: DeserializeOwned>(
+    from: &mut Fields,
+    name: &str,
+    said: &'static str,
+    passed: &mut Vec<&'static str>,
+) -> Option<T> {
+    let value = from.remove(name).filter(|v| !v.is_null())?;
+    let read = serde_json::from_value(value).ok();
+    if read.is_none() {
+        passed.push(said);
+    }
+    read
+}
+
+/// The proxy setting, each of its fields on its own.
+fn proxy(from: &mut Fields, passed: &mut Vec<&'static str>) -> Proxy {
+    let Some(mut given) = field::<Fields>(from, "proxy", "proxy", passed) else {
+        return Proxy::default();
+    };
+    let given = &mut given;
+    Proxy {
+        mode: field(given, "mode", "proxy.mode", passed).unwrap_or_default(),
+        http: field(given, "http", "proxy.http", passed),
+        https: field(given, "https", "proxy.https", passed),
+        no_proxy: field(given, "no_proxy", "proxy.no_proxy", passed).unwrap_or_default(),
+        containers: field(given, "containers", "proxy.containers", passed).unwrap_or_default(),
+    }
+}
+
+/// The settings `bytes` hold, and the fields that were there and not read ([`WHOLE`] alone when the bytes are not
+/// a JSON object at all). No bytes are no settings.
+#[must_use]
+pub fn lenient(bytes: &[u8]) -> (Settings, Vec<&'static str>) {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return (Settings::default(), Vec::new());
+    }
+    let Ok(serde_json::Value::Object(mut given)) = serde_json::from_slice(bytes) else {
+        return (Settings::default(), vec![WHOLE]);
+    };
+    let mut passed = Vec::new();
+    // The warm window's `null` is a value (always), so it is not read through `field`.
+    let warm_secs = given.remove("warm_secs").and_then(|v| {
+        let read = serde_json::from_value::<Option<u64>>(v).ok();
+        if read.is_none() {
+            passed.push("warm_secs");
+        }
+        read
+    });
+    let settings = Settings {
+        warm_secs,
+        memory_mb: field(&mut given, "memory_mb", "memory_mb", &mut passed),
+        cpus: field(&mut given, "cpus", "cpus", &mut passed),
+        proxy: proxy(&mut given, &mut passed),
+        mirrors: field(&mut given, "mirrors", "mirrors", &mut passed).unwrap_or_default(),
+        insecure: field(&mut given, "insecure", "insecure", &mut passed).unwrap_or_default(),
+        address_pool: field(&mut given, "address_pool", "address_pool", &mut passed),
+        other: given.into_iter().collect(),
+    };
+    (settings, passed)
+}
+
+/// The settings as kept; the engine's own choices when there is no file, and for each field that does not read
+/// (the module's note): the file as it was is then kept as [`unreadable`], and the log says so.
+pub fn load<F: Fs>(fs: &F, config: &Config) -> Settings {
+    let path = file(config);
+    let bytes = match doze_fs::fs::read_file(fs, &path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Settings::default(),
+        Err(e) => {
+            log(&format!(
+                "cannot be read ({e}): the engine's own choices are in force"
+            ));
+            return Settings::default();
+        }
+    };
+    // A file an earlier engine made open to others: it may hold a proxy's password.
+    let _ = fs.restrict_to_owner(&path);
+    let (settings, passed) = lenient(&bytes);
+    if !passed.is_empty() {
+        let aside = match write_privately(fs, &unreadable(config), &bytes) {
+            Ok(()) => "the file as it was is kept as settings.json.unreadable".to_owned(),
+            Err(e) => format!("the file as it was could not be kept beside it ({e})"),
+        };
+        log(&format!(
+            "did not read ({}): the engine's own choice is in force for each, and the next change of a \
+             setting writes the file without them; {aside}",
+            passed.join(", ")
+        ));
+    }
+    settings
+}
+
+#[allow(clippy::print_stderr)] // WHY: the daemon's log is its standard error
+fn log(what: &str) {
+    eprintln!("settings: settings.json {what}");
+}
+
+/// The settings as kept, read without the engine (`--doctor`): the defaults when there are none, and for what
+/// does not read. Nothing is written.
 #[must_use]
 pub fn read(config: &Config) -> Settings {
     std::fs::read(file(config))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .map(|bytes| lenient(&bytes).0)
         .unwrap_or_default()
 }
 
-/// Writes the settings, durably.
+/// `data` as the file at `path`, durably, and readable by its owner alone from the moment it is there: staged in
+/// a file made private, flushed, and renamed over `path` (whose own mode, if an earlier engine left it open, goes
+/// with it).
+fn write_privately<F: Fs>(fs: &F, path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut staged = path.as_os_str().to_owned();
+    staged.push(".tmp");
+    let staged = PathBuf::from(staged);
+    // One left by a write that was cut short may be open to others: made anew, it is private from the start.
+    let _ = fs.remove_file(&staged);
+    let write = || {
+        let (file, made) = fs.open_or_create_private(&staged)?;
+        if !made {
+            fs.restrict_to_owner(&staged)?;
+        }
+        file.set_len(0)?;
+        file.write_all_at(data, 0)?;
+        file.sync_data()?;
+        fs.rename(&staged, path)
+    };
+    if let Err(e) = write() {
+        let _ = fs.remove_file(&staged);
+        return Err(e);
+    }
+    match path.parent() {
+        Some(dir) => fs.sync_dir(dir),
+        None => Ok(()),
+    }
+}
+
+/// Writes the settings, durably, in a file its owner alone can read.
 ///
 /// # Errors
 /// `host` when the disk refuses: nothing is changed then.
 pub fn keep<F: Fs>(fs: &F, config: &Config, settings: &Settings) -> Result<(), Fault> {
     let bytes =
         serde_json::to_vec(settings).map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
-    doze_fs::fs::write_durably(fs, &file(config), &bytes)
+    write_privately(fs, &file(config), &bytes)
         .map_err(|e| Fault::new(ErrorCode::Host, e.to_string()))
 }
 
@@ -106,7 +243,114 @@ pub fn keep<F: Fs>(fs: &F, config: &Config, settings: &Settings) -> Result<(), F
 mod tests {
     use doze_containers_proto::control::{Proxy, ProxyMode};
 
-    use super::Settings;
+    use super::{Settings, WHOLE, lenient};
+
+    #[test]
+    fn a_field_that_does_not_read_is_passed_over_and_the_rest_stand() {
+        let text = br#"{"warm_secs":60,"memory_mb":"8g","cpus":4,"proxy":{"mode":"pac","http":"http://ana:hunter2@p:3128","no_proxy":".corp","containers":true},"mirrors":["https://mirror.test"],"insecure":{"reg.test":true},"address_pool":null,"later":1}"#;
+        let (read, passed) = lenient(text);
+        assert_eq!(
+            passed,
+            ["memory_mb", "proxy.mode", "proxy.no_proxy", "insecure"]
+        );
+        assert_eq!(
+            (read.warm_secs, read.memory_mb, read.cpus),
+            (Some(Some(60)), None, Some(4))
+        );
+        assert_eq!(
+            read.proxy,
+            Proxy {
+                mode: ProxyMode::System,
+                http: Some("http://ana:hunter2@p:3128".into()),
+                https: None,
+                no_proxy: Vec::new(),
+                containers: true,
+            },
+            "a mode this engine does not know is the default one; the address stays"
+        );
+        assert_eq!(read.mirrors, ["https://mirror.test"]);
+        assert!(read.insecure.is_empty() && read.address_pool.is_none());
+        assert!(read.other.contains_key("later"));
+        // A proxy that is not a set of fields at all is passed over whole.
+        let (read, passed) = lenient(br#"{"proxy":"http://p:3128","cpus":2}"#);
+        assert_eq!((passed, read.cpus), (vec!["proxy"], Some(2)));
+        assert_eq!(read.proxy, Proxy::default());
+        assert_eq!(lenient(br#"{"warm_secs":"5m"}"#).1, ["warm_secs"]);
+    }
+
+    #[test]
+    fn what_reads_leniently_is_what_reads_strictly_and_what_is_no_object_is_not_read() {
+        for text in [
+            "{}",
+            r#"{"warm_secs":null}"#,
+            r#"{"warm_secs":300}"#,
+            r#"{"warm_secs":60,"memory_mb":8192,"cpus":4,"proxy":{"mode":"off","https":"http://p:3128","no_proxy":[".corp"]},"mirrors":["https://mirror.test"],"insecure":["reg.test:5000"],"address_pool":"10.200.0.0/16","later":{"a":1}}"#,
+        ] {
+            let strict: Settings = serde_json::from_str(text).unwrap();
+            assert_eq!(lenient(text.as_bytes()), (strict, Vec::new()), "{text}");
+        }
+        assert_eq!(lenient(b""), (Settings::default(), Vec::new()));
+        assert_eq!(lenient(b" \n"), (Settings::default(), Vec::new()));
+        for torn in [&b"{\"warm_secs\":3"[..], b"[1]", b"null", b"\0\0\0"] {
+            assert_eq!(lenient(torn), (Settings::default(), vec![WHOLE]));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_is_its_owners_alone_and_one_that_does_not_read_is_kept_beside_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use doze_fs::fs::RealFs;
+
+        use super::{file, keep, load, unreadable};
+        let data = std::env::temp_dir().join(format!("doze-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let config = crate::config::Config::new(&data, &data.join("run"), &data.join("assets"));
+        std::fs::create_dir_all(config.state()).unwrap();
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let open = |path: &std::path::Path, text: &str| {
+            std::fs::write(path, text).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        };
+        // Made private.
+        let mut settings = Settings::default();
+        settings.proxy.http = Some("http://ana:hunter2@p:3128".into());
+        keep(&RealFs, &config, &settings).unwrap();
+        assert_eq!(mode(&file(&config)), 0o600);
+        // One an earlier engine left open, and a staging file left open by a write cut short: closed by the
+        // next write, and by reading it.
+        open(&file(&config), r#"{"warm_secs":60}"#);
+        open(&config.state().join("settings.json.tmp"), "left");
+        keep(&RealFs, &config, &settings).unwrap();
+        assert_eq!(mode(&file(&config)), 0o600);
+        assert!(!config.state().join("settings.json.tmp").exists());
+        open(&file(&config), r#"{"warm_secs":60}"#);
+        assert_eq!(load(&RealFs, &config).warm_secs, Some(Some(60)));
+        assert_eq!(mode(&file(&config)), 0o600);
+        assert!(
+            !unreadable(&config).exists(),
+            "it read: nothing is set aside"
+        );
+        // One that does not read: the engine's own choices, and the file as it was beside it, as private.
+        let torn = r#"{"proxy":{"http":"http://ana:hunter2@p:3128"},"cpus":"#;
+        open(&file(&config), torn);
+        assert_eq!(load(&RealFs, &config), Settings::default());
+        assert_eq!(std::fs::read_to_string(unreadable(&config)).unwrap(), torn);
+        assert_eq!(mode(&unreadable(&config)), 0o600);
+        assert_eq!(
+            std::fs::read_to_string(file(&config)).unwrap(),
+            torn,
+            "not written over by reading"
+        );
+        // One field of it: that field alone, and the copy again.
+        let part = r#"{"warm_secs":60,"cpus":"four"}"#;
+        open(&file(&config), part);
+        assert_eq!(load(&RealFs, &config).warm_secs, Some(Some(60)));
+        assert_eq!(std::fs::read_to_string(unreadable(&config)).unwrap(), part);
+        std::fs::remove_dir_all(&data).unwrap();
+    }
 
     #[test]
     fn the_kept_setting_tells_always_from_unset() {
