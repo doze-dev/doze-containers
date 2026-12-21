@@ -1,10 +1,11 @@
 //! Which hosts are reached directly, past the proxy: the `NO_PROXY` list.
 //!
-//! An entry is one of: `*` (every host); a host (`registry.internal`), which is that host alone; a domain with a
-//! leading dot (`.example.com`, or macOS's `*.example.com`), which is every host under it and the domain itself;
-//! an address (`10.0.0.5`); a range (`10.0.0.0/8`, or macOS's `169.254/16`), which is every address in it. A port
+//! An entry is one of: `*` (every host); a name (`example.com`, and the same with a leading dot or as macOS
+//! writes it, `.example.com`, `*.example.com`), which is that host and every host under it, as Go's and curl's
+//! clients read it; an address (`10.0.0.5`), which is itself alone; a range (`10.0.0.0/8`, or macOS's `169.254/16`), which is every address in it. A port
 //! on an entry (`host:5000`) is read and not compared: the host is direct at every port. `<local>` (how macOS's
-//! "exclude simple hostnames" is kept) is every name without a dot. This machine's own names
+//! "exclude simple hostnames" is kept) is every name without a dot. A name's last dot (`example.com.`, the
+//! root's) says nothing: it is dropped from an entry and from the host asked about. This machine's own names
 //! (`localhost`, 127.0.0.0/8, `::1`) are always direct, listed or not, as with Go's and curl's clients.
 
 use std::net::IpAddr;
@@ -25,6 +26,7 @@ fn bare(host: &str) -> String {
     };
     name.trim_start_matches('[')
         .trim_end_matches(']')
+        .trim_end_matches('.')
         .to_owned()
 }
 
@@ -88,12 +90,16 @@ pub fn is_direct(entries: &[String], host: &str) -> bool {
         if let Some(range) = range(&entry) {
             return address.is_some_and(|a| within(a, range));
         }
-        if let Some(domain) = entry.strip_prefix("*.").or_else(|| entry.strip_prefix('.')) {
-            return !domain.is_empty()
-                && address.is_none()
-                && (name == domain || name.ends_with(&format!(".{domain}")));
+        let dotted = entry.strip_prefix("*.").or_else(|| entry.strip_prefix('.'));
+        let domain = bare(dotted.unwrap_or(&entry));
+        if domain.is_empty() {
+            return false;
         }
-        !entry.is_empty() && bare(&entry) == name
+        // An address is itself alone, and is under no domain.
+        if address.is_some() || domain.parse::<IpAddr>().is_ok() {
+            return dotted.is_none() && domain == name;
+        }
+        name == domain || name.ends_with(&format!(".{domain}"))
     })
 }
 
@@ -116,17 +122,32 @@ mod tests {
     }
 
     #[test]
-    fn a_host_is_itself_alone_and_a_dotted_domain_is_all_under_it() {
+    fn a_name_is_itself_and_all_under_it_with_or_without_its_dot() {
         assert!(direct("registry.internal", "registry.internal"));
         assert!(direct("registry.internal", "Registry.Internal:5000"));
-        assert!(!direct("registry.internal", "a.registry.internal"));
+        assert!(
+            direct("registry.internal", "a.registry.internal"),
+            "as Go and curl read a bare name"
+        );
+        assert!(direct("corp.test", "git.eu.corp.test:443"));
         assert!(!direct("registry.internal", "notregistry.internal"));
+        assert!(!direct("a.registry.internal", "registry.internal"));
         assert!(direct(".example.com", "a.example.com"));
         assert!(direct(".example.com", "a.b.example.com:443"));
         assert!(direct(".example.com", "example.com"));
         assert!(!direct(".example.com", "badexample.com"));
         assert!(direct("*.corp", "git.corp"), "as macOS writes a domain");
         assert!(!direct(".", "anything.test") && !direct("", "anything.test"));
+    }
+
+    #[test]
+    fn a_names_last_dot_says_nothing() {
+        assert!(direct("example.com.", "example.com"));
+        assert!(direct("example.com", "example.com."));
+        assert!(direct("example.com.", "a.example.com.:443"));
+        assert!(direct(".example.com.", "a.example.com"));
+        assert!(!direct("example.com.", "example.org."));
+        assert!(!direct("..", "anything.test."));
     }
 
     #[test]

@@ -23,6 +23,9 @@ const PRIVATE: [&str; 5] = [
     "198.18.0.0/15",
 ];
 
+/// The longest prefix a range for networks may have: a /20 is sixteen networks of /24.
+const SMALLEST: u8 = 20;
+
 fn cidr(text: &str) -> Option<Cidr> {
     text.parse().ok()
 }
@@ -36,9 +39,18 @@ pub fn parse(text: &str) -> Result<Cidr, String> {
         format!("{text:?} is not a range: write it as an address and a prefix, like 10.200.0.0/16")
     })?;
     let range = range.network();
-    if !range.is_ipv4() || !(8..=24).contains(&range.prefix()) {
+    if !range.is_ipv4() || range.prefix() < 8 || range.prefix() > 24 {
         return Err(format!(
-            "{range} cannot be the range for networks: it must be an IPv4 range with a prefix from /8 to /24"
+            "{range} cannot be the range for networks: it must be an IPv4 range with a prefix from /8 to /{SMALLEST}"
+        ));
+    }
+    if range.prefix() > SMALLEST {
+        let holds = 1u32 << (24 - range.prefix());
+        let networks = if holds == 1 { "network" } else { "networks" };
+        return Err(format!(
+            "{range} is too small to be the range for networks: it gives {holds} {networks} of /24 and at least \
+             16 are needed (a Compose project takes one or more each), so a /{SMALLEST} or larger, like \
+             10.200.0.0/16"
         ));
     }
     if !PRIVATE
@@ -59,7 +71,7 @@ pub fn parse(text: &str) -> Result<Cidr, String> {
     Ok(range)
 }
 
-/// How a kept range is cut: networks of /16 from a range of /8, /20 from /12, /24 from /16 and smaller.
+/// How a kept range is cut: networks of /16 from a range of /8, /20 from /12, /24 from /16 to /20.
 #[must_use]
 pub fn pools(range: &Cidr) -> Vec<Pool> {
     vec![Pool {
@@ -119,11 +131,9 @@ pub struct Route {
 #[must_use]
 pub fn machine() -> Vec<Route> {
     if cfg!(target_os = "macos") {
-        let out = std::process::Command::new("/usr/sbin/netstat")
-            .args(["-rn", "-f", "inet"])
-            .stdin(std::process::Stdio::null())
-            .output();
-        out.map(|o| parse_netstat(&String::from_utf8_lossy(&o.stdout)))
+        let limit = std::time::Duration::from_secs(2);
+        crate::util::said_within("/usr/sbin/netstat", &["-rn", "-f", "inet"], limit)
+            .map(|table| parse_netstat(&table))
             .unwrap_or_default()
     } else {
         crate::host::route_table()
@@ -241,21 +251,26 @@ default            192.168.29.1       UGScg                 en0       \n\
     }
 
     #[test]
-    fn a_range_is_private_ipv4_between_8_and_24_and_off_the_names() {
+    fn a_range_is_private_ipv4_between_8_and_20_and_off_the_names() {
         assert_eq!(parse("10.200.0.0/16").unwrap(), c("10.200.0.0/16"));
         assert_eq!(parse(" 10.200.3.9/16 ").unwrap(), c("10.200.0.0/16"));
         assert_eq!(parse("100.64.0.0/10").unwrap(), c("100.64.0.0/10"));
         assert_eq!(parse("198.18.0.0/16").unwrap(), c("198.18.0.0/16"));
-        assert_eq!(parse("192.168.80.0/24").unwrap(), c("192.168.80.0/24"));
+        assert_eq!(parse("192.168.80.0/20").unwrap(), c("192.168.80.0/20"));
         for (bad, why) in [
             ("10.200.0.0", "is not a range"),
             ("ten/16", "is not a range"),
-            ("10.200.0.0/25", "from /8 to /24"),
-            ("10.0.0.0/7", "from /8 to /24"),
+            ("10.200.0.0/25", "from /8 to /20"),
+            ("10.0.0.0/7", "from /8 to /20"),
+            (
+                "10.200.0.0/21",
+                "gives 8 networks of /24 and at least 16 are needed",
+            ),
+            ("192.168.80.0/24", "gives 1 network of /24"),
             ("fd00::/16", "IPv4"),
             ("8.8.0.0/16", "is not a private range"),
             ("172.32.0.0/16", "is not a private range"),
-            ("198.19.4.0/24", "doze's names"),
+            ("198.19.0.0/20", "doze's names"),
             ("198.18.0.0/15", "doze's names"),
         ] {
             let said = parse(bad).unwrap_err();
@@ -270,7 +285,6 @@ default            192.168.29.1       UGScg                 en0       \n\
         assert_eq!(size("100.64.0.0/12"), 20);
         assert_eq!(size("10.200.0.0/16"), 24);
         assert_eq!(size("10.200.0.0/20"), 24);
-        assert_eq!(size("192.168.80.0/24"), 24);
     }
 
     #[test]

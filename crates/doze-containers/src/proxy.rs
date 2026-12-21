@@ -17,7 +17,7 @@ mod address;
 pub mod direct;
 pub mod system;
 
-pub use address::{Address, HIDDEN, redact, scrub};
+pub use address::{Address, HIDDEN, decoded, redact, scrub};
 
 /// The most entries of a `no_proxy` list kept.
 pub const MOST_DIRECT: usize = 256;
@@ -93,7 +93,7 @@ impl InForce {
 
 /// The proxy in force under `setting`, with `system` asked only when the setting says to.
 #[must_use]
-pub fn in_force(setting: &Proxy, system: fn() -> InForce) -> InForce {
+pub fn in_force(setting: &Proxy, system: impl FnOnce() -> InForce) -> InForce {
     let mut found = match setting.mode {
         ProxyMode::Off => return InForce::default(),
         ProxyMode::System => system(),

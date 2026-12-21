@@ -124,6 +124,42 @@ pub fn tracing() -> bool {
     *ON.get_or_init(|| std::env::var_os("DOZE_CONTAINERS_TRACE").is_some())
 }
 
+/// What `program` prints when run with `args`, if it ends within `limit`: for a question put to the system
+/// (`scutil`, `netstat`) on a road that must not wait on it. A program that takes longer is ended and `None` is
+/// the answer, as it is when the program cannot be run. Its exit status is not looked at.
+#[must_use]
+pub fn said_within(program: &str, args: &[&str], limit: std::time::Duration) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let (tx, said) = std::sync::mpsc::channel();
+    // Read as it is written (an answer larger than a pipe holds would stop the program), on a thread, so the
+    // wait is bounded: the thread ends when the program's output does, which ending the program brings about.
+    let reader = std::thread::Builder::new()
+        .name("said".into())
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let mut text = Vec::new();
+            let read = out.read_to_end(&mut text);
+            let _ = tx.send(read.map(|_| text));
+        });
+    let answer = match reader {
+        Ok(_) => said.recv_timeout(limit).ok().and_then(Result::ok),
+        Err(_) => None,
+    };
+    if answer.is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    answer.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Milliseconds since the Unix epoch.
 #[must_use]
 pub fn now_ms() -> u64 {
@@ -245,6 +281,24 @@ pub fn made_up_name(id: &str, attempt: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_answers_in_time_is_heard_and_one_that_does_not_is_ended() {
+        let limit = std::time::Duration::from_secs(10);
+        assert_eq!(
+            said_within("/bin/echo", &["hello"], limit).as_deref(),
+            Some("hello\n")
+        );
+        let began = std::time::Instant::now();
+        let brief = std::time::Duration::from_millis(100);
+        assert_eq!(said_within("/bin/sleep", &["30"], brief), None);
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(5),
+            "the wait is the limit, not the program's"
+        );
+        assert_eq!(said_within("/no/such/program", &[], limit), None);
+    }
 
     /// A reader that gives at most `most` bytes a read.
     struct Dribble<'a>(&'a [u8], usize);

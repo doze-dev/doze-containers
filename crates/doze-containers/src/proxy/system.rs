@@ -36,13 +36,22 @@ pub fn from_env(get: &dyn Fn(&str) -> Option<String>) -> Option<InForce> {
 fn dictionary(text: &str) -> (std::collections::BTreeMap<&str, &str>, Vec<String>) {
     let mut keys = std::collections::BTreeMap::new();
     let mut exceptions = Vec::new();
-    let mut in_exceptions = false;
+    // How deep inside a value that is itself a dictionary or an array the line is, and whether that value is
+    // the exceptions' list. Only the outer dictionary's own keys are the system's proxies: `__SCOPED__` holds a
+    // dictionary per network interface, with keys of the same names.
+    let (mut depth, mut in_exceptions) = (0usize, false);
     for line in text.lines() {
         let line = line.trim();
-        if in_exceptions {
-            if line == "}" {
-                in_exceptions = false;
-            } else if let Some((_, value)) = line.split_once(" : ") {
+        let opens = line.ends_with('{');
+        if depth > 0 {
+            if opens {
+                depth += 1;
+            } else if line == "}" {
+                depth -= 1;
+            } else if let Some((_, value)) = line
+                .split_once(" : ")
+                .filter(|_| in_exceptions && depth == 1)
+            {
                 exceptions.push(value.trim().to_owned());
             }
             continue;
@@ -50,8 +59,9 @@ fn dictionary(text: &str) -> (std::collections::BTreeMap<&str, &str>, Vec<String
         let Some((key, value)) = line.split_once(" : ") else {
             continue;
         };
-        if key.trim() == "ExceptionsList" {
-            in_exceptions = value.contains('{');
+        if opens {
+            depth = 1;
+            in_exceptions = key.trim() == "ExceptionsList";
         } else {
             keys.insert(key.trim(), value.trim());
         }
@@ -101,29 +111,28 @@ pub fn parse_scutil(text: &str) -> Option<InForce> {
 /// The entry that stands for macOS's "exclude simple hostnames": a name without a dot is reached directly.
 pub const SIMPLE: &str = "<local>";
 
-/// The system's proxy now: the environment's, else (macOS) System Settings'. Nothing when neither names one or
-/// the system does not answer.
+/// How long the system is given to say its proxies.
+const ANSWER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The system's proxy now: the environment's, else (macOS) System Settings'. No proxy when neither names one;
+/// `None` when the system did not answer in two seconds or could not be asked (what it said last then stands,
+/// `settings::outbound`).
 #[must_use]
-pub fn system() -> InForce {
+pub fn system() -> Option<InForce> {
     if let Some(found) = from_env(&|name| std::env::var(name).ok()) {
-        return found;
+        return Some(found);
     }
     if !cfg!(target_os = "macos") {
-        return InForce::default();
+        return Some(InForce::default());
     }
-    std::process::Command::new("/usr/sbin/scutil")
-        .arg("--proxy")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()
-        .and_then(|o| parse_scutil(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or_default()
+    let said = crate::util::said_within("/usr/sbin/scutil", &["--proxy"], ANSWER)?;
+    Some(parse_scutil(&said).unwrap_or_default())
 }
 
 /// No system proxy: what an engine that was told of none uses (a test's).
 #[must_use]
-pub fn none() -> InForce {
-    InForce::default()
+pub fn none() -> Option<InForce> {
+    Some(InForce::default())
 }
 
 #[cfg(test)]
@@ -158,6 +167,24 @@ mod tests {
             found.proxy_for("https://buildbox:5000/v2/").is_none(),
             "a simple hostname"
         );
+    }
+
+    #[test]
+    fn scutil_dictionaries_inside_the_dictionary_are_not_the_systems_proxies() {
+        // As a Mac with a VPN prints it: a dictionary per interface under __SCOPED__, each with keys of the same
+        // names and a list of its own.
+        let scoped = "<dictionary> {\n  ExceptionsList : <array> {\n    0 : *.local\n  }\n  HTTPEnable : 0\n  HTTPSEnable : 0\n  __SCOPED__ : <dictionary> {\n    utun4 : <dictionary> {\n      ExceptionsList : <array> {\n        0 : *.vpn.test\n      }\n      HTTPEnable : 1\n      HTTPPort : 8080\n      HTTPProxy : vpn.proxy.test\n      HTTPSEnable : 1\n      HTTPSPort : 8080\n      HTTPSProxy : vpn.proxy.test\n    }\n  }\n}\n";
+        assert_eq!(
+            parse_scutil(scoped),
+            None,
+            "the VPN's proxy is its interface's"
+        );
+        // The outer keys after such a block are still read, and its list is not the outer one's.
+        let after = "<dictionary> {\n  __SCOPED__ : <dictionary> {\n    en0 : <dictionary> {\n      ExceptionsList : <array> {\n        0 : *.scoped.test\n      }\n      HTTPEnable : 0\n    }\n  }\n  ExceptionsList : <array> {\n    0 : *.local\n  }\n  HTTPSEnable : 1\n  HTTPSPort : 3129\n  HTTPSProxy : secure.corp.test\n}\n";
+        let found = parse_scutil(after).unwrap();
+        assert_eq!(found.http, None);
+        assert_eq!(found.https.unwrap().whole(), "http://secure.corp.test:3129");
+        assert_eq!(found.direct, ["*.local"]);
     }
 
     #[test]

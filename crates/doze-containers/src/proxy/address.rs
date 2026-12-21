@@ -41,9 +41,14 @@ impl Address {
             None => ("http".to_owned(), text),
         };
         if !matches!(scheme.as_str(), "http" | "https") {
+            // What stands before `://` is not said back: in an address written wrong it may be the login.
+            let socks = if scheme.starts_with("socks") {
+                " (a SOCKS proxy is not one the engine can use)"
+            } else {
+                ""
+            };
             return Err(format!(
-                "a proxy is spoken to over http or https, not {}: {}",
-                scheme.chars().take(16).collect::<String>(),
+                "a proxy is spoken to over http or https{socks}: {}",
                 bad()
             ));
         }
@@ -141,7 +146,33 @@ pub fn redact(text: &str) -> String {
     Address::parse(text).map_or_else(|_| HIDDEN.to_owned(), |a| a.shown())
 }
 
-/// `text` without the password of any of `addresses`, should an error of the HTTP client's ever quote one.
+/// A login's part as it is sent: `%40` as `@`. What is not an escape, or does not decode to text, is as written.
+#[must_use]
+pub fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(byte) = bytes.get(at) {
+        let hex = bytes
+            .get(at + 1..at + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (byte, hex) {
+            (b'%', Some(value)) => {
+                out.push(value);
+                at += 3;
+            }
+            _ => {
+                out.push(*byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+/// `text` without the password of any of `addresses`, should an error of the HTTP client's ever quote one: as it
+/// is written in the address, and as it is sent (percent-decoded).
 #[must_use]
 pub fn scrub(text: &str, addresses: &[&str]) -> String {
     let mut out = text.to_owned();
@@ -152,6 +183,7 @@ pub fn scrub(text: &str, addresses: &[&str]) -> String {
         }) = Address::parse(address)
         {
             out = out.replace(&password, HIDDEN);
+            out = out.replace(&decoded(&password), HIDDEN);
         }
     }
     out
@@ -227,6 +259,22 @@ mod tests {
             ),
             "proxy said no to ana:***"
         );
+        // As it is sent, too: the password written `p%40ss` goes out as `p@ss`.
+        let written = ["http://ana:p%40ss%3Aword@proxy.test:3128"];
+        assert_eq!(
+            scrub("407 for ana:p@ss:word (p%40ss%3Aword)", &written),
+            "407 for ana:*** (***)"
+        );
+        assert_eq!(decoded("100%"), "100%");
+    }
+
+    #[test]
+    fn a_scheme_that_is_not_one_is_not_said_back() {
+        // A login written where the scheme goes.
+        let why = Address::parse("ana:hunter2://proxy.test:3128").unwrap_err();
+        assert!(!why.contains("hunter2") && !why.contains("ana"), "{why}");
+        let socks = Address::parse("socks5://proxy.test:1080").unwrap_err();
+        assert!(socks.contains("SOCKS"), "{socks}");
     }
 
     #[test]

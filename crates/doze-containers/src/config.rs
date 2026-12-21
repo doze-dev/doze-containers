@@ -86,7 +86,7 @@ pub struct Config {
     pub machine_cpus: u32,
     /// What the system says the proxy is, asked when the proxy setting is `system`: the daemon gives
     /// [`crate::proxy::system::system`]; an engine opened with nothing more is told of none.
-    pub system_proxy: fn() -> crate::proxy::InForce,
+    pub system_proxy: fn() -> Option<crate::proxy::InForce>,
     /// The machine's own IPv4 ranges, asked when a settings view is made (which of them the engine's address range
     /// overlaps): the daemon gives [`crate::settings::pool::machine`]; an engine opened with nothing more knows none.
     #[cfg(unix)]

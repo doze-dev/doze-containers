@@ -83,7 +83,9 @@ fn apply(
     config: &crate::config::Config,
 ) -> Result<(), Fault> {
     let mut next = kept.clone();
-    if (change.memory_mb.is_some() || change.cpus.is_some()) && config.hosted {
+    // On a Linux host there is no size to set; taking a setting back (0) asks for nothing, and is not refused.
+    let sizes = |n: Option<u32>| n.is_some_and(|n| n > 0);
+    if (sizes(change.memory_mb) || sizes(change.cpus)) && config.hosted {
         return Err(invalid(NO_VM));
     }
     if let Some(mb) = change.memory_mb {
@@ -127,8 +129,9 @@ impl<F: Fs> Engine<F> {
     }
 
     /// Changes the kept settings: `change` works on a copy, which is written to `settings.json` and only then
-    /// taken as kept and told to what reads settings (the helper's next size, the way out to registries). One
-    /// change at a time, so two that change different fields both stay.
+    /// taken as kept and told to what reads settings (the helper's next size, the way out to registries), all
+    /// under the settings' lock: one change at a time, so two that change different fields both stay, and what
+    /// is in force is what the last change kept, never an earlier one's told late.
     ///
     /// # Errors
     /// `change`'s own refusal, or `host` when the file cannot be written: nothing has changed then.
@@ -143,9 +146,11 @@ impl<F: Fs> Engine<F> {
             keep(&self.fs, &self.config, &next)?;
             *kept = next.clone();
         }
-        drop(kept);
+        // Neither takes a lock that is held while settings are asked for (`Outbound` never runs a program
+        // under its own).
         self.vmm.set_size(self.size_kept(&next));
         self.outbound.set(&next);
+        drop(kept);
         Ok(next)
     }
 
@@ -233,8 +238,10 @@ impl<F: Fs> Engine<F> {
     pub fn settings_view(&self) -> SettingsView {
         let kept = self.kept();
         let config = &self.config;
+        // What the VM that is up has: with no VM up (asleep, or a Linux host) there is no "now" to say.
+        let running = !config.hosted && self.vmm.running();
         let (next, now) = (self.size_kept(&kept), self.vmm.size());
-        let now = now.filter(|_| !config.hosted);
+        let now = now.filter(|_| running);
         let own = pool::own_range(config.hosted);
         SettingsView {
             memory_mb: kept.memory_mb,
@@ -248,7 +255,7 @@ impl<F: Fs> Engine<F> {
             cpus: kept.cpus,
             cpus_host: config.machine_cpus,
             cpus_now: now.map(|s| s.cpus),
-            restart: !config.hosted && self.vmm.running() && now.is_some_and(|now| now != next),
+            restart: now.is_some_and(|now| now != next),
             sized: !config.hosted,
             proxy: crate::proxy::shown(&kept.proxy),
             proxy_now: self.outbound.in_force().https.map(|a| a.shown()),

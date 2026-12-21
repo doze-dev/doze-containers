@@ -26,6 +26,16 @@ fn host_ok(host: &str) -> bool {
     name_ok && port.is_none_or(|p| p.parse::<u16>().is_ok_and(|p| p > 0))
 }
 
+/// What a person gave, to say back in a refusal: quoted, unless it has a login in it (`user:password@host`), which
+/// is never repeated: a refusal is shown, and logged.
+fn quoted(text: &str) -> String {
+    if text.contains('@') {
+        "that address (it has a login in it)".to_owned()
+    } else {
+        format!("{text:?}")
+    }
+}
+
 /// `host` and its port, when it names one (`[::1]:5000`, `reg.test:5000`, `reg.test`).
 #[must_use]
 pub fn split_port(host: &str) -> (&str, Option<&str>) {
@@ -42,8 +52,9 @@ pub fn split_port(host: &str) -> (&str, Option<&str>) {
 pub fn mirror(text: &str) -> Result<String, String> {
     let bad = || {
         format!(
-            "{text:?} is not a mirror: a mirror is an http or https address with a host and nothing after it, \
-             like https://mirror.example.com"
+            "{} is not a mirror: a mirror is an http or https address with a host and nothing after it (no \
+             login: a mirror is asked without one), like https://mirror.example.com",
+            quoted(text)
         )
     };
     let trimmed = text.trim().trim_end_matches('/');
@@ -86,8 +97,9 @@ pub fn insecure(given: &[String]) -> Result<Vec<String>, String> {
         let one = text.trim().to_ascii_lowercase();
         if !host_ok(&one) {
             return Err(format!(
-                "{text:?} is not a registry: name it as a reference does, a host with its port if it has one, \
-                 like registry.internal:5000"
+                "{} is not a registry: name it as a reference does, a host with its port if it has one, \
+                 like registry.internal:5000",
+                quoted(text)
             ));
         }
         if !all.contains(&one) {
@@ -141,6 +153,19 @@ mod tests {
             let why = mirror(bad).unwrap_err();
             assert!(why.contains("is not a mirror"), "{bad}: {why}");
         }
+    }
+
+    #[test]
+    fn an_address_with_a_login_is_refused_without_being_said_back() {
+        let why = mirror("https://ana:hunter2@mirror.example.com").unwrap_err();
+        assert!(
+            why.contains("is not a mirror") && why.contains("no login"),
+            "{why}"
+        );
+        assert!(!why.contains("hunter2") && !why.contains("ana"), "{why}");
+        let why = insecure(&["ana:hunter2@reg.test:5000".to_owned()]).unwrap_err();
+        assert!(why.contains("is not a registry"), "{why}");
+        assert!(!why.contains("hunter2"), "{why}");
     }
 
     #[test]

@@ -42,12 +42,12 @@ fn manual(http: &str) -> Proxy {
     }
 }
 
-fn corp() -> InForce {
-    InForce {
+fn corp() -> Option<InForce> {
+    Some(InForce {
         http: Address::parse("http://proxy.corp.test:3128").ok(),
         https: Address::parse("http://ana:hunter2@proxy.corp.test:3128").ok(),
         direct: vec![".corp.test".into()],
-    }
+    })
 }
 
 #[test]
@@ -229,7 +229,11 @@ fn a_new_size_waits_for_the_vms_next_start_and_nothing_is_restarted() {
     engine.engine_stop(true, false).unwrap();
     let asleep = engine.settings_view();
     assert!(!asleep.restart, "no VM is up");
-    assert_eq!(asleep.memory_now_mb, Some(2048), "the last one's");
+    assert_eq!(
+        (asleep.memory_now_mb, asleep.cpus_now),
+        (None, None),
+        "and so no size is its: the last one's is not said"
+    );
     engine.wake().unwrap();
     let awake = engine.settings_view();
     assert_eq!((awake.memory_now_mb, awake.cpus_now), (Some(8192), Some(2)));
@@ -250,6 +254,43 @@ fn a_new_size_waits_for_the_vms_next_start_and_nothing_is_restarted() {
         })
         .unwrap();
     assert!(cleared.restart, "the engine's own size is not this VM's");
+}
+
+#[test]
+fn changes_made_at_once_leave_in_force_what_is_kept() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = open(&fs, &world, config());
+    for round in 0..20 {
+        std::thread::scope(|scope| {
+            for cpus in 1..=8u32 {
+                let engine = &engine;
+                scope.spawn(move || {
+                    let insecure = vec![format!("reg{cpus}.test")];
+                    let change = Configure {
+                        cpus: Some(cpus),
+                        insecure: Some(insecure),
+                        ..Configure::default()
+                    };
+                    engine.configure(change).unwrap();
+                });
+            }
+        });
+        let kept = engine.settings_view();
+        let cpus = kept.cpus.unwrap();
+        // The helper's next size and the way out to registries were told the change that was kept last.
+        assert_eq!(
+            world.state.lock().unwrap().size_next.map(|s| s.cpus),
+            Some(cpus),
+            "round {round}"
+        );
+        assert_eq!(kept.insecure, [format!("reg{cpus}.test")]);
+        use crate::proxy::Outward;
+        assert!(
+            engine.outbound.insecure(&format!("reg{cpus}.test")),
+            "round {round}"
+        );
+        assert!(settings_file(&fs).contains(&format!(r#""cpus":{cpus}"#)));
+    }
 }
 
 #[test]
@@ -307,12 +348,23 @@ fn on_a_linux_host_there_is_no_size_to_set() {
         },
         Configure {
             memory_mb: Some(0),
+            cpus: Some(1),
             ..Configure::default()
         },
     ] {
         let why = refused(&engine, change);
         assert!(why.contains("there is no VM on a Linux host"), "{why}");
     }
+    // Taking a size back (what "reset" sends) asks for nothing: it is not refused, and nothing is kept.
+    let reset = engine
+        .configure(Configure {
+            memory_mb: Some(0),
+            cpus: Some(0),
+            ..Configure::default()
+        })
+        .unwrap();
+    assert_eq!((reset.memory_mb, reset.cpus), (None, None));
+    assert_eq!(settings_file(&fs), "");
     // What is not a size is set as anywhere.
     let set = engine
         .configure(Configure {
@@ -339,7 +391,8 @@ fn a_new_network_comes_from_the_kept_range_and_an_old_one_keeps_its_own() {
     assert!(old.starts_with("172."), "{old}");
     for (bad, why) in [
         ("8.8.0.0/16", "is not a private range"),
-        ("10.200.0.0/28", "from /8 to /24"),
+        ("10.200.0.0/28", "from /8 to /20"),
+        ("10.200.0.0/22", "gives 4 networks of /24"),
         ("198.19.0.0/20", "doze's names"),
         ("nonsense", "is not a range"),
     ] {
