@@ -96,6 +96,45 @@ fn mac_checks(config: &Config) -> Vec<Check> {
     vec![virtualization, data]
 }
 
+/// Whether the range new networks take their addresses from (the kept setting, else the engine's own) overlaps
+/// one of the machine's own ranges: traffic to one of the two would go astray. A warning, never a failure: the
+/// engine runs, and the range is a setting (`engine.configure`'s `address_pool`). Networks that exist already are
+/// not looked at here (the engine's `engine.settings` does).
+#[must_use]
+pub fn address_range(
+    kept: Option<&str>,
+    hosted: bool,
+    machine: &[crate::settings::pool::Route],
+) -> Check {
+    use crate::settings::pool;
+    let ranges = pool::in_force(kept, hosted);
+    let said = kept.map_or_else(|| pool::own_range(hosted).to_owned(), str::to_owned);
+    let found = pool::overlaps(&ranges, machine);
+    if found.is_empty() {
+        return check(
+            "address range",
+            Found::Yes,
+            format!("{said} overlaps none of this machine's networks"),
+        );
+    }
+    let theirs: Vec<String> = found
+        .iter()
+        .map(|o| format!("{} ({})", o.subnet, o.interface))
+        .collect();
+    Check {
+        required: false,
+        ..check(
+            "address range",
+            Found::Unknown,
+            format!(
+                "{said}, where containers' networks get their addresses, overlaps this machine's {}: one of the \
+                 two may not be reached. Set another range in the engine's settings (address pool)",
+                theirs.join(", ")
+            ),
+        )
+    }
+}
+
 /// The report: `{"platform", "ok", "checks": [{name, found, required, detail}]}`.
 #[must_use]
 pub fn report(config: &Config) -> Value {
@@ -138,6 +177,11 @@ pub fn report(config: &Config) -> Value {
             doze_containers_client::dirs::MAX_SOCKET_PATH
         ),
     ));
+    checks.push(address_range(
+        crate::settings::read(config).address_pool.as_deref(),
+        config.hosted,
+        &crate::settings::pool::machine(),
+    ));
     let ok = missing(&checks).is_empty();
     json!({
         "platform": if config.hosted { "linux" } else { "macos" },
@@ -169,6 +213,28 @@ mod tests {
             filesystem_of(Path::new("/dev/null")).as_deref(),
             Some("devfs")
         );
+    }
+
+    #[test]
+    fn an_address_range_that_meets_the_machines_own_is_a_warning_not_a_failure() {
+        let machine = crate::settings::pool::parse_netstat(
+            "Destination Gateway Flags Netif\n172.17.4/24 172.17.4.1 UGSc utun4\n192.168.1 link#1 UCS en0\n",
+        );
+        let clear = address_range(Some("10.200.0.0/16"), false, &machine);
+        assert_eq!((clear.found, clear.required), (Found::Yes, true));
+        assert!(clear.detail.starts_with("10.200.0.0/16 overlaps none"));
+        let met = address_range(None, false, &machine);
+        assert_eq!((met.found, met.required), (Found::Unknown, false));
+        assert!(
+            met.detail.contains("172.17.4.0/24 (utun4)"),
+            "{}",
+            met.detail
+        );
+        assert!(
+            !met.detail.contains("192.168.1.0"),
+            "the fallback range is not held against it"
+        );
+        assert!(missing(&[met]).is_empty(), "it fails nothing");
     }
 
     #[test]
