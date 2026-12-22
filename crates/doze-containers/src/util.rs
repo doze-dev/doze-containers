@@ -126,7 +126,9 @@ pub fn tracing() -> bool {
 
 /// What `program` prints when run with `args`, if it ends within `limit`: for a question put to the system
 /// (`scutil`, `netstat`) on a road that must not wait on it. A program that takes longer is ended and `None` is
-/// the answer, as it is when the program cannot be run. Its exit status is not looked at.
+/// the answer, as it is when the program cannot be run or ends with a failure: a program that failed has not
+/// answered, whatever it printed, and "nothing printed" must not be read as "nothing there" (a failed
+/// `scutil --proxy` read as "no proxy" and sent requests out directly).
 #[must_use]
 pub fn said_within(program: &str, args: &[&str], limit: std::time::Duration) -> Option<String> {
     use std::process::{Command, Stdio};
@@ -156,8 +158,10 @@ pub fn said_within(program: &str, args: &[&str], limit: std::time::Duration) -> 
     if answer.is_none() {
         let _ = child.kill();
     }
-    let _ = child.wait();
-    answer.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    let ended_well = child.wait().is_ok_and(|status| status.success());
+    answer
+        .filter(|_| ended_well)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Milliseconds since the Unix epoch.
@@ -298,6 +302,8 @@ mod tests {
             "the wait is the limit, not the program's"
         );
         assert_eq!(said_within("/no/such/program", &[], limit), None);
+        let failed = said_within("/bin/sh", &["-c", "echo half; exit 3"], limit);
+        assert_eq!(failed, None, "a program that failed has not answered");
     }
 
     /// A reader that gives at most `most` bytes a read.
