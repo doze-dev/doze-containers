@@ -175,6 +175,34 @@ impl<F: Fs> std::fmt::Debug for Engine<F> {
     }
 }
 
+/// The default bridge in the network state takes its record's id when it has no full one of its own.
+fn give_bridge_its_id<F: Fs>(store: &mut Store<F>) -> io::Result<()> {
+    let bridge_id = store
+        .networks
+        .get("bridge")
+        .map(|n| n.id.clone())
+        .unwrap_or_default();
+    let networks = &mut store.net.state.networks;
+    let Some(bridge) = networks
+        .iter_mut()
+        .find(|n| n.is_default_bridge() && n.id.len() != 64)
+    else {
+        return Ok(());
+    };
+    bridge.id = bridge_id;
+    store.save_net(true)
+}
+
+/// A write of the engine's state whose failure does not fail what was being done (an exit is recorded whatever
+/// the disk says): it is said in the daemon's log. Memory then holds the change and the disk does not, and
+/// without a word a daemon that comes back reads the older state with nothing to say why.
+#[allow(clippy::print_stderr)] // WHY: the daemon's log is its standard error
+pub(crate) fn written(result: std::io::Result<()>, what: &str) {
+    if let Err(e) = result {
+        eprintln!("state: {what} could not be written ({e}): memory holds it, the disk does not");
+    }
+}
+
 /// A disk error as a fault.
 pub(crate) fn host(e: impl std::fmt::Display) -> Fault {
     Fault::new(ErrorCode::Host, e.to_string())
@@ -214,21 +242,7 @@ impl<F: Fs> Engine<F> {
         {
             store.save_net(true)?;
         }
-        let bridge_id = store
-            .networks
-            .get("bridge")
-            .map(|n| n.id.clone())
-            .unwrap_or_default();
-        if let Some(bridge) = store
-            .net
-            .state
-            .networks
-            .iter_mut()
-            .find(|n| n.is_default_bridge() && n.id.len() != 64)
-        {
-            bridge.id = bridge_id;
-            store.save_net(true)?;
-        }
+        give_bridge_its_id(&mut store)?;
         let logs = Logs::open(fs.clone(), &config.logs(), config.log_bytes)?;
         let calibration = doze_fs::fs::read_file(&fs, &config.state().join("calibration.json"))?
             .and_then(|b| serde_json::from_slice(&b).ok())

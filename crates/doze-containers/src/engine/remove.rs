@@ -222,7 +222,7 @@ impl<F: Fs> Engine<F> {
                 }
             }
             if written {
-                let _ = inner.store.save_volumes();
+                super::written(inner.store.save_volumes(), "the volumes");
             }
         }
     }
@@ -245,6 +245,6 @@ impl<F: Fs> Engine<F> {
                 volumes: item.volumes.clone(),
             });
         }
-        let _ = self.lock().store.save_garbage();
+        super::written(self.lock().store.save_garbage(), "the layers to release");
     }
 }

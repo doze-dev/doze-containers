@@ -16,7 +16,7 @@ impl<F: Fs> Engine<F> {
         inner.guest_nets.clear();
         inner.policy_sent = None;
         inner.uplink = None;
-        let _ = inner.store.save_net(false);
+        crate::engine::written(inner.store.save_net(false), "the networks");
     }
 
     /// Which bridges the agent has, asked of it.

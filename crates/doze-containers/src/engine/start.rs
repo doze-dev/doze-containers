@@ -132,7 +132,10 @@ impl<F: Fs> Engine<F> {
             .ok_or_else(|| fault(ErrorCode::NotFound, format!("No such container: {id}")))?;
         record.error.clone_from(&why.message);
         record.exit_code = Some(i32::from(why.exit_code.unwrap_or(125)));
-        let _ = inner.store.put_container(record.clone(), false);
+        super::written(
+            inner.store.put_container(record.clone(), false),
+            "a container's start",
+        );
         self.changed.notify_all();
         drop(inner);
         // Whoever attached before the start is let go, as Docker lets them go; a `--rm` container that never ran

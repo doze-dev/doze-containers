@@ -188,7 +188,10 @@ impl<F: Fs> Engine<F> {
         record.asleep = false;
         record.started_ms = record.started_ms.or(Some(now_ms()));
         let tty = record.request.tty;
-        let _ = inner.store.put_container(record.clone(), false);
+        super::written(
+            inner.store.put_container(record.clone(), false),
+            "an adopted container's record",
+        );
         let runtime = inner.runtime.entry(id.clone()).or_default();
         runtime.generation += 1;
         runtime.ticket = Some(first.stdio.clone());

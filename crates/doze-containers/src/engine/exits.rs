@@ -70,7 +70,10 @@ impl<F: Fs> Engine<F> {
             record.oom = oom;
             record.finished_ms = Some(now_ms());
         }
-        let _ = inner.store.put_container(record.clone(), false);
+        super::written(
+            inner.store.put_container(record.clone(), false),
+            "a container's exit",
+        );
         if !slept {
             self.announce_exit(&mut inner, &record);
         }
@@ -206,7 +209,10 @@ impl<F: Fs> Engine<F> {
                 return;
             }
             record.restart_count = restarts;
-            let _ = inner.store.put_container(record, false);
+            super::written(
+                inner.store.put_container(record, false),
+                "a container's record",
+            );
         }
         let _ = self.start_locked(id, true);
     }

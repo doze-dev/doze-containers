@@ -369,7 +369,7 @@ impl<F: Fs> Engine<F> {
             inner.store.net.state.disconnect(id, network);
         }
         let plan = plan_of(&inner, id, &record.request)?;
-        let _ = inner.store.save_net(false);
+        super::written(inner.store.save_net(false), "the networks");
         let (routes, hosts, resolv_conf) = (
             plan.routes.clone(),
             plan.hosts.clone(),
