@@ -330,3 +330,36 @@ fn a_linux_host_shares_nothing_and_still_names_a_source_that_is_gone() {
     );
     assert!(!std::path::Path::new(&goes).exists(), "not made again");
 }
+
+fn polls(engine: &Arc<Engine<SimFs>>, over: std::time::Duration) -> u64 {
+    let before = crate::testkit::wakes::of(engine, "file-poll");
+    std::thread::sleep(over);
+    crate::testkit::wakes::of(engine, "file-poll") - before
+}
+
+/// The poller of bound folders looks once a second only while there is a VM and a small tree to look at. With
+/// the VM stopped, or the last bound folder gone, it waits to be told and wakes for nothing (it used to wake
+/// every second for the daemon's life: 2 or 3 wakes in each of the 2.5 s below).
+#[test]
+fn the_poller_of_bound_folders_waits_on_no_timer_with_no_vm_and_with_nothing_bound() {
+    let (_fs, _world, engine) = up();
+    let dirs = Dirs::new("poller");
+    let one = dirs.dir("one");
+    let id = bound(&engine, "first", std::slice::from_ref(&one));
+    engine.start(&id).unwrap();
+    let over = std::time::Duration::from_millis(2500);
+    assert!(polls(&engine, over) >= 1, "awake and bound: it looks");
+
+    engine.stop(&id, Some(1)).unwrap();
+    engine.stop_vm("the test".into()).unwrap();
+    let _ = polls(&engine, std::time::Duration::from_millis(1100));
+    assert_eq!(polls(&engine, over), 0, "no VM: nothing to tell");
+
+    // A VM again: it is told, and looks.
+    engine.start(&id).unwrap();
+    assert!(polls(&engine, over) >= 2, "awake again: it looks again");
+
+    engine.remove(&id, true, false).unwrap();
+    let _ = polls(&engine, std::time::Duration::from_millis(1100));
+    assert_eq!(polls(&engine, over), 0, "nothing bound: nothing to look at");
+}

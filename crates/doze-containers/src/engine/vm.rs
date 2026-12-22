@@ -88,6 +88,7 @@ impl<F: Fs> Engine<F> {
                 inner.vm.came_up(now_ms());
                 inner.slept_because = None;
                 inner.agent = Some(Arc::clone(agent));
+                self.tell_poller();
                 inner.vm_since_ms = Some(now_ms());
                 self.woke(&mut inner, began);
                 self.need_over(&mut inner, super::needs::WAKE_FAILED, "");
