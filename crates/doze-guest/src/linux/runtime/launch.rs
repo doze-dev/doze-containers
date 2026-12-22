@@ -232,10 +232,13 @@ impl LinuxRuntime {
         if let Err(fault) = verdict(&report) {
             // The output threads end with the child; nobody will ever attach.
             stream.forget();
-            // Its network was attached before it reported, and nothing else lets go of it: an exit is only
-            // cleaned up after for a process that started. Left held, the namespace and its interface would
-            // stay on the bridge with an address the engine has already given back.
-            self.net.ended(&container);
+            // A network this launch attached is let go of, and nothing else would: an exit is only cleaned up
+            // after for a process that started. Left held, the namespace and its interface would stay on the
+            // bridge with an address the engine has already given back. An exec comes this way too, with no
+            // network of its own: the one it failed in belongs to a container that is running, and stays.
+            if net.is_some() {
+                self.net.ended(&container);
+            }
             return Err(fault);
         }
         self.streams.insert(ticket.to_owned(), stream);

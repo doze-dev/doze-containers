@@ -329,3 +329,63 @@ fn a_start_that_fails_leaves_no_interface_on_its_network() {
     agent.call(Op::NetworkRemove { name: "n".into() }).unwrap();
     agent.shutdown();
 }
+
+/// An exec that cannot be run (`docker exec c bash` in an image without bash, a health check whose program is
+/// missing) fails by the same road as a failed start, with no network of its own. The running container's
+/// network is not its to end: its DNS server, its address for connections and its counters stay.
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn an_exec_that_fails_leaves_the_running_containers_network_held() {
+    use doze_containers_proto::guest::NetworkSpec;
+    use doze_runspec::net::{Cidr, Interface, Mac, NetPlan};
+    let mut agent = Agent::start("failed-exec-net");
+    let bridge = "dzt-exec";
+    let spec = NetworkSpec {
+        name: "n".into(),
+        bridge: bridge.into(),
+        addresses: vec![Cidr::new("10.252.0.1".parse().unwrap(), 24).unwrap()],
+        mtu: 1500,
+        inter_container: true,
+    };
+    agent.call(Op::NetworkCreate(spec)).unwrap();
+    let net = NetPlan {
+        interfaces: vec![Interface {
+            name: "eth0".into(),
+            network: "n".into(),
+            bridge: bridge.into(),
+            mac: Mac::from_random([1, 2, 3, 4, 5, 7]),
+            mtu: 1500,
+            addresses: vec![Cidr::new("10.252.0.2".parse().unwrap(), 24).unwrap()],
+        }],
+        ..NetPlan::default()
+    };
+    let plan = agent
+        .spec("c", &request("while :; do sleep 0.05; done"))
+        .with_net(net);
+    agent.prepare("c");
+    let stdio = agent.ticket();
+    agent.client.start("c", plan, &stdio).unwrap();
+    assert!(
+        agent.stats("c").rx_bytes.is_some(),
+        "a running container on a network has counters"
+    );
+
+    let missing = ContainerRequest {
+        command: Some(vec!["nosuch".into()]),
+        ..Default::default()
+    };
+    let fault = agent.exec("c", &missing).unwrap_err();
+    assert_eq!(fault.exit_code, Some(127), "{}", fault.message);
+
+    assert!(
+        agent.stats("c").rx_bytes.is_some(),
+        "the failed exec took the container's network away"
+    );
+    assert_eq!(links_on(bridge).len(), 1, "its interface is on the bridge");
+
+    agent.signal("c", 9, true);
+    let _ = agent.wait(&stdio);
+    agent.release("c");
+    agent.call(Op::NetworkRemove { name: "n".into() }).unwrap();
+    agent.shutdown();
+}
