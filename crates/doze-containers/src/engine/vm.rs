@@ -88,7 +88,6 @@ impl<F: Fs> Engine<F> {
                 inner.vm.came_up(now_ms());
                 inner.slept_because = None;
                 inner.agent = Some(Arc::clone(agent));
-                self.tell_poller();
                 inner.vm_since_ms = Some(now_ms());
                 self.woke(&mut inner, began);
                 self.need_over(&mut inner, super::needs::WAKE_FAILED, "");
@@ -112,6 +111,11 @@ impl<F: Fs> Engine<F> {
         // Whoever waits for the VM to be up (a meter that sleeps while it sleeps) looks again.
         self.changed.notify_all();
         drop(inner);
+        // After the engine's lock is let go: the poller's lock is held across the registration of watched
+        // folders, which can be slow, and a wake that waited for it here held the whole engine.
+        if booted.is_ok() {
+            self.tell_poller();
+        }
         self.schedule_vm_tick();
         booted
     }

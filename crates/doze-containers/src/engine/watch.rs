@@ -103,7 +103,8 @@ impl<F: Fs> Engine<F> {
         watch.watched.clone()
     }
 
-    /// A VM has come up: the poller, which waits while there is none, looks again.
+    /// A VM has come up: the poller, which waits while there is none, looks again. Never called with the engine's
+    /// lock held: `rewatch` holds this one's across a slow registration.
     pub(crate) fn tell_poller(&self) {
         let watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
         watch.gate.tell();
