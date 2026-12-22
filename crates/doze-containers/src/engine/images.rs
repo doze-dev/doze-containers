@@ -21,6 +21,36 @@ mod mirrors;
 mod told;
 
 /// How long a tag resolved at its registry is taken as still resolved.
+/// Where a layer of a pull is. Each front door says every step in its own words, and a new step does not
+/// compile until each has words for it (as strings, an unknown one was shown as "Pull complete").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerStep {
+    /// The store has it already: nothing is fetched.
+    Cached,
+    /// Its download began.
+    Fetching,
+    /// Its download ended and matched its digest.
+    Fetched,
+    /// It is being converted to the form a container mounts.
+    Converting,
+    /// It is ready.
+    Done,
+}
+
+impl LayerStep {
+    /// The step's word in the control protocol.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cached => "cached",
+            Self::Fetching => "fetching",
+            Self::Fetched => "fetched",
+            Self::Converting => "converting",
+            Self::Done => "done",
+        }
+    }
+}
+
 const MANIFEST_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A step of a pull.
@@ -33,12 +63,12 @@ pub enum PullEvent {
         /// Bytes to fetch in all.
         bytes: u64,
     },
-    /// A layer moved on: `cached`, `fetching`, `fetched`, `converting` or `done`.
+    /// A layer moved on.
     Layer {
         /// The layer's blob.
         digest: Digest,
         /// Where it is.
-        state: &'static str,
+        state: LayerStep,
         /// Its size, when the step knows it.
         bytes: u64,
     },
@@ -296,20 +326,20 @@ impl<F: Fs> Engine<F> {
                 Progress::Cached(digest) => {
                     progress(PullEvent::Layer {
                         digest: digest.clone(),
-                        state: "cached",
+                        state: LayerStep::Cached,
                         bytes: 0,
                     });
                     converter.layer(&digest, progress);
                 }
                 Progress::Fetching(digest, bytes) => progress(PullEvent::Layer {
                     digest,
-                    state: "fetching",
+                    state: LayerStep::Fetching,
                     bytes,
                 }),
                 Progress::Fetched(digest) => {
                     progress(PullEvent::Layer {
                         digest: digest.clone(),
-                        state: "fetched",
+                        state: LayerStep::Fetched,
                         bytes: 0,
                     });
                     let converting = std::time::Instant::now();

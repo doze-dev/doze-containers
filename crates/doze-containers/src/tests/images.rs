@@ -49,8 +49,8 @@ fn an_interrupted_pull_resumes_from_the_blobs_and_conversions_it_finished() {
         "only the manifest is asked for again: {asked:?}"
     );
     assert!(
-        steps.iter().any(|s| s.contains("cached"))
-            && !steps.iter().any(|s| s.contains("converting")),
+        steps.iter().any(|s| s.contains("Cached"))
+            && !steps.iter().any(|s| s.contains("Converting")),
         "{steps:?}"
     );
     assert_eq!(second.image(IMAGE).unwrap().layers, image.layers);

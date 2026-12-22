@@ -11,6 +11,7 @@ mod gone;
 pub mod http;
 mod imagefilter;
 mod images;
+pub(crate) use images::line as pull_line;
 pub(crate) mod inspect;
 mod login;
 mod networks;

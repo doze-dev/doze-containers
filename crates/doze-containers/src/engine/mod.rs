@@ -93,7 +93,7 @@ use crate::vmm::Vmm;
 
 pub use exec::{ExecView, HangsUp};
 pub use hub::Hub;
-pub use images::PullEvent;
+pub use images::{LayerStep, PullEvent};
 pub use inner::Calibration;
 pub(crate) use inner::{ExecState, Inner, Runtime};
 pub use push::PushEvent;

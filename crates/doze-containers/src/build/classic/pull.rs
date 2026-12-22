@@ -5,28 +5,9 @@ use doze_fs::fs::Fs;
 use doze_oci::{Platform, Reference};
 
 use super::builder::{Builder, Failure, Step};
-use crate::engine::PullEvent;
 use crate::state::ImageRecord;
 
-fn line(event: &PullEvent) -> Option<ProgressMessage> {
-    let PullEvent::Layer {
-        digest,
-        state,
-        bytes,
-    } = event
-    else {
-        return None;
-    };
-    let id = digest.hex().get(..12).unwrap_or_default().to_owned();
-    let total = i64::try_from(*bytes).unwrap_or(0);
-    Some(match *state {
-        "cached" => ProgressMessage::layer_status(&id, "Already exists"),
-        "fetching" => ProgressMessage::layer_progress(&id, "Downloading", 0, total),
-        "fetched" => ProgressMessage::layer_status(&id, "Download complete"),
-        "converting" => ProgressMessage::layer_progress(&id, "Extracting", 0, total),
-        _ => ProgressMessage::layer_status(&id, "Pull complete"),
-    })
-}
+use crate::docker::pull_line as line;
 
 /// Pulls `reference` for `platform`, telling the client as `docker pull` would.
 pub(crate) fn pull<F: Fs>(

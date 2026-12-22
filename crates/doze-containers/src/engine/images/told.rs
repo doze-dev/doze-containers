@@ -25,7 +25,7 @@ impl PullEvent {
                 bytes,
             } => PullProgress::Layer {
                 digest: digest.clone(),
-                state: (*state).to_owned(),
+                state: state.as_str().to_owned(),
                 done_bytes: *bytes,
                 reference,
             },

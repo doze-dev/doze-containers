@@ -8,13 +8,15 @@ use doze_fs::fs::Fs;
 use serde_json::{Value, json};
 
 use super::{Exchange, api_error, inspect};
-use crate::engine::PullEvent;
+use crate::engine::{LayerStep, PullEvent};
 
 fn short(digest: &doze_oci::Digest) -> String {
     digest.hex().get(..12).unwrap_or_default().to_owned()
 }
 
-fn line(event: &PullEvent) -> Option<ProgressMessage> {
+/// A layer's step of a pull as Docker's progress line; a pull's other events have none. The one wording, for
+/// `docker pull` and for a classic build's `FROM`.
+pub(crate) fn line(event: &PullEvent) -> Option<ProgressMessage> {
     let PullEvent::Layer {
         digest,
         state,
@@ -26,11 +28,11 @@ fn line(event: &PullEvent) -> Option<ProgressMessage> {
     let id = short(digest);
     let total = i64::try_from(*bytes).unwrap_or(0);
     Some(match *state {
-        "cached" => ProgressMessage::layer_status(&id, "Already exists"),
-        "fetching" => ProgressMessage::layer_progress(&id, "Downloading", 0, total),
-        "fetched" => ProgressMessage::layer_status(&id, "Download complete"),
-        "converting" => ProgressMessage::layer_progress(&id, "Extracting", 0, total),
-        _ => ProgressMessage::layer_status(&id, "Pull complete"),
+        LayerStep::Cached => ProgressMessage::layer_status(&id, "Already exists"),
+        LayerStep::Fetching => ProgressMessage::layer_progress(&id, "Downloading", 0, total),
+        LayerStep::Fetched => ProgressMessage::layer_status(&id, "Download complete"),
+        LayerStep::Converting => ProgressMessage::layer_progress(&id, "Extracting", 0, total),
+        LayerStep::Done => ProgressMessage::layer_status(&id, "Pull complete"),
     })
 }
 
