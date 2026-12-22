@@ -225,3 +225,37 @@ fn a_volume_nothing_uses_says_when_the_last_container_that_mounted_it_stopped() 
         "a new volume of an old name was never used"
     );
 }
+
+/// `docker stats` opens one stream per container, and each asked the agent about every container: 20 shown
+/// were 20 requests and 400 container samples a second. Askers of one container each now share one answer.
+#[test]
+fn askers_of_one_container_each_share_one_answer_of_the_agent() {
+    let (_, world, engine) = up();
+    let ids: Vec<String> = (0..5)
+        .map(|n| {
+            on(
+                &engine,
+                &format!("c{n}"),
+                NetworkMode::Bridge,
+                "",
+                Sleep::Default,
+            )
+        })
+        .collect();
+    let asked = || world.state.lock().unwrap().stats_asked;
+    // Each start is followed, a second on, by one sample of the engine's own: let those pass first.
+    eventually("every first sample", || {
+        ids.iter()
+            .all(|id| view(&engine, id).memory_bytes.is_some())
+    });
+    std::thread::sleep(Duration::from_millis(1200));
+    let before = asked();
+    for id in &ids {
+        assert!(engine.stats(id).is_some());
+    }
+    assert_eq!(asked() - before, 1, "one request for the five of them");
+    // The next tick of a client that samples every second asks again.
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(engine.stats(&ids[0]).is_some());
+    assert_eq!(asked() - before, 2);
+}

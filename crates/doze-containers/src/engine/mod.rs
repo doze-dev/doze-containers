@@ -148,6 +148,8 @@ pub struct Engine<F: Fs> {
     /// What times a wake and its stages.
     pub clock: clock::Clock,
     pub(crate) pulling: Mutex<()>,
+    /// The agent's last answer about every container, for askers of one container each (`views.rs`).
+    pub(crate) shared_stats: Mutex<views::SharedStats>,
     /// FSEvents on the shared directories, told to the agent.
     pub(crate) watch: Mutex<watch::Watch>,
     /// The builder BuildKit builds are relayed to (`build/kit`).
@@ -247,6 +249,7 @@ impl<F: Fs> Engine<F> {
             waking: Mutex::new(()),
             stages: Mutex::new(Vec::new()),
             clock: clock::Clock::default(),
+            shared_stats: Mutex::new(None),
             watch: Mutex::new(watch::Watch::default()),
             kit: crate::build::kit::Kit::default(),
             names: Mutex::new(names::Names::new(

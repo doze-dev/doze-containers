@@ -22,6 +22,13 @@ struct Live {
     connections: Option<u32>,
 }
 
+/// The agent's last answer about every container, and when it came.
+pub(crate) type SharedStats = Option<(std::time::Instant, Vec<ContainerStats>)>;
+
+/// How long one answer serves those who ask about one container each: within one tick of a client that samples
+/// every second, so each of its streams still gets a new sample at every tick.
+const STATS_SHARED: std::time::Duration = std::time::Duration::from_millis(500);
+
 impl<F: Fs> Engine<F> {
     /// One `stats` of the agent, and each container's memory kept from it as last sampled. Every `stats` the
     /// engine asks goes through here, so the list can show memory without asking for one of its own.
@@ -190,7 +197,27 @@ impl<F: Fs> Engine<F> {
     /// What a running container uses right now, asked of the agent; `None` when the VM sleeps or it does not run.
     #[must_use]
     pub fn stats(self: &std::sync::Arc<Self>, id: &str) -> Option<ContainerStats> {
-        self.stats_all()?.into_iter().find(|s| s.container == id)
+        // One asker per container (`docker stats` opens a stream for each): they share one answer of the agent,
+        // which is about all of them. The lock is held while the agent is asked, so those that come meanwhile
+        // wait for that answer and do not ask for another. Before, 20 containers shown were 400 container
+        // samples a second in the guest.
+        let mut shared = self
+            .shared_stats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let fresh = shared
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < STATS_SHARED);
+        let all = match fresh {
+            Some((_, all)) => all.clone(),
+            None => {
+                *shared = None;
+                let all = self.stats_all()?;
+                *shared = Some((std::time::Instant::now(), all.clone()));
+                all
+            }
+        };
+        all.into_iter().find(|s| s.container == id)
     }
 
     /// What every running container uses, asked of the agent in one request; `None` while the VM sleeps (nothing
