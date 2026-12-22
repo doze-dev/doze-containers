@@ -36,6 +36,7 @@ fn what_the_list_calls_dangling_is_what_the_prune_takes() {
         let mut inner = engine.lock();
         let image = inner.store.images.first_mut().unwrap();
         image.references = vec![format!("docker.io/library/committed@{}", image.digest)];
+        image.origin = Some(crate::state::COMMITTED.to_owned());
         image.digest.to_string()
     };
     let socket = listening(&engine, "dangling");
@@ -54,19 +55,21 @@ fn what_the_list_calls_dangling_is_what_the_prune_takes() {
 #[test]
 fn an_image_known_by_digest_is_dangling_to_neither() {
     let (_fs, _world, engine) = up();
-    let digest = {
-        let mut inner = engine.lock();
-        let image = inner.store.images.first_mut().unwrap();
-        image.references = vec![format!("registry.test/app@{}", image.top)];
-        image.digest.to_string()
-    };
     let socket = listening(&engine, "bydigest");
-
-    let listed = ask(&socket, "GET", &format!("/images/json?filters={DANGLING}"));
-    assert!(!listed.contains(&digest), "{listed}");
-    let pruned = ask(&socket, "POST", "/images/prune");
-    assert!(!pruned.contains(&digest), "{pruned}");
-    assert_eq!(engine.images().len(), 1, "{IMAGE} stays");
+    // The second: a real repository that is called what the engine calls an image loaded with no name.
+    for repository in ["registry.test/app", "docker.io/library/loaded"] {
+        let digest = {
+            let mut inner = engine.lock();
+            let image = inner.store.images.first_mut().unwrap();
+            image.references = vec![format!("{repository}@{}", image.top)];
+            image.digest.to_string()
+        };
+        let listed = ask(&socket, "GET", &format!("/images/json?filters={DANGLING}"));
+        assert!(!listed.contains(&digest), "{repository}: {listed}");
+        let pruned = ask(&socket, "POST", "/images/prune");
+        assert!(!pruned.contains(&digest), "{repository}: {pruned}");
+        assert_eq!(engine.images().len(), 1, "{repository}: {IMAGE} stays");
+    }
 }
 
 /// What a prune listed and then found gone (a `--rm` container that exited by itself) or in use is passed over;

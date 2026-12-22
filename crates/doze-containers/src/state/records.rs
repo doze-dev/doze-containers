@@ -87,10 +87,13 @@ impl ImageRecord {
     /// Whether no client named it: no reference at all, or only the engine's own names for an unnamed commit or
     /// load. The one meaning of "dangling", for the list's filter and for the prune alike (they disagreed: the
     /// prune asked for no stored reference, so it never took an unnamed commit or load that the list called
-    /// dangling). An image pulled by digest has a reference a client gave and is not dangling, as in Docker.
+    /// dangling). An image pulled by digest has a reference a client gave and is not dangling, as in Docker:
+    /// also one pulled from a repository that happens to be called `loaded` or `committed`, whose reference
+    /// reads like the engine's own. Only an image that came by a load or a commit can have the engine's name.
     #[must_use]
     pub fn is_dangling(&self) -> bool {
-        self.references.iter().all(|r| unnamed(r))
+        let own = matches!(self.origin.as_deref(), Some(COMMITTED | LOADED));
+        self.references.iter().all(|r| own && unnamed(r))
     }
 
     /// Bytes on disk for its layers, downloaded and converted.
