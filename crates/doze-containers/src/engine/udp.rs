@@ -95,9 +95,20 @@ impl<F: Fs> Engine<F> {
             // timer (a published UDP port used to wake once a second for as long as it existed, VM asleep or
             // not). `Bound::close` wakes it with a datagram of its own.
             let _ = socket.set_read_timeout(next_expiry(&sessions));
-            let received = match buf.get_mut(2..) {
-                Some(room) => socket.recv_from(room),
-                None => break,
+            // The wait itself asks for no address. `Bound::close` also shuts the socket down, which is what wakes
+            // this thread on a Linux host, and a receive that a shutdown ends comes back with no datagram and no
+            // sender: `recv_from` then reads an address the kernel never wrote, and std panics on one that
+            // happens to look like IPv4 but is too short (the daemon aborts on a panic). So the thread waits in
+            // `peek`, looks at `closed` (set before the shutdown), and only then takes the datagram that is
+            // there with its sender.
+            let waited = socket.peek(&mut [0u8; 1]);
+            if closed.load(Ordering::Relaxed) {
+                break;
+            }
+            let received = match (waited, buf.get_mut(2..)) {
+                (Ok(_), Some(room)) => socket.recv_from(room),
+                (Err(e), Some(_)) => Err(e),
+                (_, None) => break,
             };
             #[cfg(test)]
             if received.is_err() {
