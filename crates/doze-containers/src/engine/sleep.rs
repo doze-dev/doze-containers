@@ -37,25 +37,47 @@ impl<F: Fs> Engine<F> {
         let _ = service.activity(now_ms());
         let _ = service.started(now_ms());
         runtime.service = Some(service);
+        // A timer of an earlier run is not this run's.
+        runtime.service_timer = None;
         runtime.frozen = false;
         drop(inner);
         self.schedule_service(id);
     }
 
+    /// Sets the timer for `id`'s sleep policy, at the policy's next deadline. One timer per container, whoever
+    /// asks and however often (every connection that ends asks): one that is already set to fire at or before
+    /// the deadline is left to do it, since it sets the next when it fires. Without that, each ended connection
+    /// left a timer that re-armed itself for as long as the container stayed up.
     pub(super) fn schedule_service(self: &Arc<Self>, id: &str) {
-        let deadline = self
-            .lock()
-            .runtime
-            .get(id)
-            .and_then(|r| r.service.as_ref())
-            .and_then(Service::deadline);
-        let Some(at) = deadline else {
-            return;
+        let at = {
+            let mut inner = self.lock();
+            let Some(runtime) = inner.runtime.get_mut(id) else {
+                return;
+            };
+            let Some(at) = runtime.service.as_ref().and_then(Service::deadline) else {
+                return;
+            };
+            if runtime.service_timer.is_some_and(|set| set <= at) {
+                return;
+            }
+            runtime.service_timer = Some(at);
+            at
         };
         let engine = Arc::clone(self);
         let id = id.to_owned();
         let wait = Duration::from_millis(at.saturating_sub(now_ms()) + 1);
-        self.timers.after(wait, move || engine.service_tick(&id));
+        self.timers.after(wait, move || {
+            // A timer that was replaced by an earlier one, or whose run has ended, is not the one that is set.
+            let ours = {
+                let mut inner = engine.lock();
+                let runtime = inner.runtime.get_mut(&id);
+                let timer = runtime.map(|r| &mut r.service_timer);
+                timer.is_some_and(|set| *set == Some(at) && set.take().is_some())
+            };
+            if ours {
+                engine.service_tick(&id);
+            }
+        });
     }
 
     /// Looks at `id` again in `wait` milliseconds: it was due to sleep and a neighbour keeps it awake. One such
@@ -86,14 +108,15 @@ impl<F: Fs> Engine<F> {
             // In use right now (a connection being carried, an exec running): that is activity, whatever the clock says.
             let exec = inner.execs.values().any(|e| e.container == id && e.running);
             let used = inner.runtime.get_mut(id).filter(|r| r.carrying > 0 || exec);
-            if let Some(service) = used.and_then(|r| r.service.as_mut()) {
+            if let Some(runtime) = used
+                && let Some(service) = runtime.service.as_mut()
+            {
                 // Not a tick at all: a rule of "after 0 s" would otherwise send it to sleep under the connection.
+                // And no timer: nothing is due while it is in use, and the end of that use (a connection's, a
+                // session's, an exec's) starts the idle clock and sets the timer (`touch_service`). A database
+                // behind a connection pool is in use for hours; looking twice a second cost a thread each time.
                 let _ = service.activity(now_ms());
-                drop(inner);
-                let engine = Arc::clone(self);
-                let id = id.to_owned();
-                self.timers
-                    .after(Duration::from_millis(500), move || engine.service_tick(&id));
+                runtime.used_when_due = true;
                 return;
             }
             let now = now_ms();
@@ -273,15 +296,32 @@ impl<F: Fs> Engine<F> {
 
     /// A use of a running container has ended: its idle clock starts from now.
     pub(crate) fn touch_service(self: &Arc<Self>, id: &str) {
-        if let Some(service) = self
-            .lock()
-            .runtime
-            .get_mut(id)
-            .and_then(|r| r.service.as_mut())
-        {
-            let _ = service.activity(now_ms());
+        if let Some(runtime) = self.lock().runtime.get_mut(id) {
+            runtime.used_when_due = false;
+            if let Some(service) = runtime.service.as_mut() {
+                let _ = service.activity(now_ms());
+            }
         }
         self.tell_use(id);
+        self.schedule_service(id);
+    }
+
+    /// An exec in a container has ended. If the sleep policy's timer found the container in use and stood down,
+    /// its idle time starts now and the timer is set again; otherwise nothing changes (a health probe every few
+    /// seconds must not keep a container from ever sleeping).
+    pub(crate) fn exec_ended(self: &Arc<Self>, id: &str) {
+        {
+            let mut inner = self.lock();
+            let Some(runtime) = inner.runtime.get_mut(id) else {
+                return;
+            };
+            if !std::mem::take(&mut runtime.used_when_due) {
+                return;
+            }
+            if let Some(service) = runtime.service.as_mut() {
+                let _ = service.activity(now_ms());
+            }
+        }
         self.schedule_service(id);
     }
 

@@ -229,6 +229,7 @@ impl<F: Fs> Engine<F> {
             return false;
         };
         let (id, container) = (id.clone(), state.container.clone());
+        let owner = container.clone();
         let was_running = std::mem::take(&mut state.running);
         state.exit_code = Some(code);
         if was_running {
@@ -272,6 +273,9 @@ impl<F: Fs> Engine<F> {
         }
         self.changed.notify_all();
         drop(inner);
+        if was_running {
+            self.exec_ended(&owner);
+        }
         self.schedule_vm_tick();
         true
     }

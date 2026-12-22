@@ -35,6 +35,8 @@ impl Ord for Entry {
 pub struct Timers {
     queue: Mutex<(BinaryHeap<Reverse<Entry>>, u64)>,
     changed: Condvar,
+    /// How many tasks have been run, each on a thread of its own: what the engine's timers have cost so far.
+    run: std::sync::atomic::AtomicU64,
 }
 
 impl std::fmt::Debug for Timers {
@@ -54,6 +56,12 @@ impl Timers {
             .stack_size(128 * 1024)
             .spawn(move || runner.run());
         timers
+    }
+
+    /// How many tasks this queue has run since it started.
+    #[must_use]
+    pub fn tasks_run(&self) -> u64 {
+        self.run.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Runs `task` on a thread of its own after `delay`.
@@ -88,6 +96,7 @@ impl Timers {
                 continue;
             }
             if let Some(Reverse(entry)) = queue.0.pop() {
+                self.run.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let _ = std::thread::Builder::new()
                     .name("timer-task".into())
                     .stack_size(512 * 1024)

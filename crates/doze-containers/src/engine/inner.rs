@@ -82,6 +82,11 @@ pub(crate) struct Runtime {
     pub health: Option<Health>,
     /// Its sleep policy, when it sleeps.
     pub service: Option<Service>,
+    /// When the one timer set for its sleep policy fires (milliseconds since the epoch); `None`: none is set.
+    /// A timer that fires and is not this one does nothing ([`Engine::schedule_service`]).
+    pub service_timer: Option<u64>,
+    /// Its sleep policy's timer found it in use and set no other: the end of that use starts its idle time.
+    pub used_when_due: bool,
     /// Frozen by the sleep policy (not by the user's `pause`).
     pub frozen: bool,
     /// Connections being carried to its published ports right now: it does not sleep under them.

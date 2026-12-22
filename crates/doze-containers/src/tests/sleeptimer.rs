@@ -1,0 +1,98 @@
+//! The sleep policy's timer: one per container, and none while the container is in use.
+//!
+//! A container with a sleep rule that was in use when its idle time ran out was looked at again every 500 ms, on
+//! a new thread each time, for as long as the use lasted; and every connection that ended set one more such
+//! timer, which then lived until the container slept. The counts here are of the engine's timer tasks, each of
+//! which is a thread started.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use doze_containers_proto::control::{Exec, Sleep};
+use doze_fs::sim::SimFs;
+use doze_runspec::NetworkMode;
+
+use super::net::{on, up};
+use crate::engine::Engine;
+use crate::testkit::PATIENCE;
+
+fn asleep(engine: &Engine<SimFs>, id: &str) -> bool {
+    engine.inspect(id).unwrap().asleep
+}
+
+fn until(what: &str, done: impl Fn() -> bool) {
+    let from = Instant::now();
+    while !done() {
+        assert!(from.elapsed() < PATIENCE, "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn held(engine: &Arc<Engine<SimFs>>, id: &str, connections: u32) {
+    engine.lock().runtime.get_mut(id).unwrap().carrying = connections;
+}
+
+/// A database behind a connection pool: one connection held open, and short ones (a health check) coming and
+/// going beside it. Before: every short connection left a timer chain firing twice a second, so the count below
+/// grew with every connection (measured on the old code by this test: 85 tasks in 3 s after 20 connections).
+/// Now the held connection means no timer at all.
+#[test]
+fn a_container_in_use_costs_no_timers_however_many_connections_end() {
+    let (_, _, engine) = up();
+    let id = on(&engine, "db", NetworkMode::Bridge, "", Sleep::After(1));
+    held(&engine, &id, 1);
+    for _ in 0..20 {
+        engine.touch_service(&id);
+    }
+    let before = engine.timers.tasks_run();
+    std::thread::sleep(Duration::from_millis(3000));
+    let ran = engine.timers.tasks_run() - before;
+    println!("timer tasks in 3 s, in use, after 20 ended connections: {ran}");
+    assert!(!asleep(&engine, &id), "it is in use");
+    // What is left is not the policy's: the first sample and the looks at what it listens on, once each per
+    // start, and one tick that found it in use.
+    assert!(ran <= 6, "{ran} timer tasks while in use");
+
+    // The held connection ends: the idle time runs from then, and it sleeps.
+    held(&engine, &id, 0);
+    engine.touch_service(&id);
+    assert!(
+        !asleep(&engine, &id),
+        "not at once: its idle time starts now"
+    );
+    until("it sleeps once nothing uses it", || asleep(&engine, &id));
+}
+
+/// With no 500 ms look, the end of an exec must set the timer again, or a container that was idle but for a
+/// long exec would never be looked at again. Its idle time starts when the exec ends.
+#[test]
+fn a_container_held_awake_by_an_exec_sleeps_after_the_exec_ends() {
+    let (_, _, engine) = up();
+    let id = on(&engine, "db", NetworkMode::Bridge, "", Sleep::After(1));
+    let spec = Exec {
+        container: id.clone(),
+        argv: vec!["sleep".into(), "600".into()],
+        env: Vec::new(),
+        user: None,
+        working_dir: None,
+        tty: false,
+    };
+    let exec = engine.exec_create(spec).unwrap();
+    let _stream = engine.exec_start(&exec).unwrap();
+    let ticket = engine.lock().execs[&exec].ticket.clone();
+
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(!asleep(&engine, &id), "an exec runs in it");
+    let before = engine.timers.tasks_run();
+    std::thread::sleep(Duration::from_millis(1500));
+    let ran = engine.timers.tasks_run() - before;
+    println!("timer tasks in 1.5 s while an exec holds it awake: {ran}");
+    assert!(ran <= 1, "{ran} timer tasks while an exec runs");
+
+    assert!(engine.exec_exited(&ticket, 0));
+    assert!(
+        !asleep(&engine, &id),
+        "not at once: its idle time starts now"
+    );
+    until("it sleeps once the exec has ended", || asleep(&engine, &id));
+}
