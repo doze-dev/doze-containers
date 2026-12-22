@@ -299,6 +299,24 @@ impl<F: Fs> Engine<F> {
         done(&inner)
     }
 
+    /// Waits on the engine's condition until `done`, however long that is. Whatever makes `done` true must tell
+    /// the condition ([`Engine::wake_waiters`], or any change of state that does).
+    pub(crate) fn wait_while_not(&self, done: impl Fn(&super::Inner<F>) -> bool) {
+        let inner = self.lock();
+        drop(
+            self.changed
+                .wait_while(inner, |i| !done(i))
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
+    /// Wakes everything that waits on the engine's condition, for a change that is not in the engine's state.
+    pub(crate) fn wake_waiters(&self) {
+        // Under the lock, so that a waiter between its check and its sleep is not missed.
+        let _inner = self.lock();
+        self.changed.notify_all();
+    }
+
     /// `stop` of a container that sleeps: nothing runs, so it only has to be called stopped.
     pub(crate) fn stop_sleeper(
         &self,

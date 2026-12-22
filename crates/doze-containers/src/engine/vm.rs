@@ -108,6 +108,8 @@ impl<F: Fs> Engine<F> {
             }
         }
         self.emit(&mut inner, What::Engine, None);
+        // Whoever waits for the VM to be up (a meter that sleeps while it sleeps) looks again.
+        self.changed.notify_all();
         drop(inner);
         self.schedule_vm_tick();
         booted

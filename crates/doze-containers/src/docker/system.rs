@@ -1,7 +1,8 @@
 //! `_ping`, `version`, `info`, `system/df`, `events`.
 
 use std::io::Write;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::mpsc::RecvTimeoutError;
 
 use doze_dockerapi::events::{EventFilter, EventMessage};
 use doze_dockerapi::parse::{Timestamp, parse_timestamp};
@@ -9,7 +10,6 @@ use doze_dockerapi::{ApiError, Route};
 use doze_fs::fs::Fs;
 use serde_json::json;
 
-use super::http::peer_gone;
 use super::{Exchange, VERSIONS, inspect, not_yet};
 use crate::state::Happening;
 use crate::util::{now_nanos, rfc3339_nanos};
@@ -285,8 +285,12 @@ fn message(happening: &Happening) -> Option<EventMessage> {
 }
 
 fn events<F: Fs>(x: &mut Exchange<'_, F>, filter: &EventFilter, replay: bool) {
-    let (past, live) = x.engine.subscribe(replay.then_some(0));
+    let (past, live, number) = x.engine.subscribe_numbered(replay.then_some(0));
+    let engine = Arc::clone(x.engine);
     x.stream("application/json", |out, probe| {
+        // A client that goes ends the subscription, which ends the `recv` below: nothing here wakes to look.
+        let ender = Arc::clone(&engine);
+        let _watch = super::gone::when_gone(probe, move || ender.unsubscribe(number));
         for event in past
             .iter()
             .filter_map(message)
@@ -300,19 +304,25 @@ fn events<F: Fs>(x: &mut Exchange<'_, F>, filter: &EventFilter, replay: bool) {
             if filter.ended(now) {
                 return Ok(());
             }
-            match live.recv_timeout(Duration::from_millis(250)) {
+            // With `until`, the one wake is at that time; without, none until something happens.
+            let next = match filter.ends_in(now) {
+                Some(left) => live.recv_timeout(left),
+                None => live.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            #[cfg(test)]
+            crate::testkit::wakes::woke(&engine, "docker events");
+            match next {
                 Ok(happening) => {
                     if let Some(event) = message(&happening).filter(|e| filter.matches(e)) {
                         out.write_all(&event.to_line())?;
                         out.flush()?;
                     }
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if peer_gone(probe) {
-                        return Err(std::io::ErrorKind::BrokenPipe.into());
-                    }
+                Err(RecvTimeoutError::Timeout) => {}
+                // The subscription was ended: the client has gone.
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             }
         }
     });

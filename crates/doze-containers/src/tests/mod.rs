@@ -22,6 +22,7 @@ mod filters;
 mod framed;
 mod holds;
 mod http;
+mod idle;
 mod images;
 mod late;
 mod life;

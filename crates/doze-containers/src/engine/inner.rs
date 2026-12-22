@@ -142,7 +142,10 @@ pub(crate) struct Inner<F: Fs> {
     pub tickets: HashMap<String, Ticket>,
     /// Containers the agent holds a prepared root for.
     pub held: HashSet<String>,
-    pub subscribers: Vec<Sender<Arc<Happening>>>,
+    /// Everyone listening to events, each under the number its subscription got.
+    pub subscribers: Vec<(u64, Sender<Arc<Happening>>)>,
+    /// The number of the last subscription.
+    pub subscribed: u64,
     pub configs: HashMap<String, Arc<ImageConfig>>,
     /// Clients connected, and things in flight that are nobody's connection (a pull, a start).
     pub busy: u32,
@@ -259,6 +262,7 @@ impl<F: Fs> Inner<F> {
             tickets: HashMap::new(),
             held: HashSet::new(),
             subscribers: Vec::new(),
+            subscribed: 0,
             configs: HashMap::new(),
             busy: 0,
             last_use_ms: crate::util::now_ms(),

@@ -28,6 +28,7 @@ mod ends;
 pub mod guarded;
 pub mod registry;
 pub mod shares;
+pub mod wakes;
 
 pub use ends::read_to_end;
 

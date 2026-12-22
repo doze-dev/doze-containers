@@ -6,16 +6,18 @@
 //! A connection whose hello carries a ticket is not a request connection at all: after the engine's hello it is
 //! the bytes the ticket stands for.
 
+mod cancel;
 mod ops;
 mod said;
 mod told;
 
 pub(crate) use told::event_of;
 
+use cancel::Cancel;
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use doze_containers_proto::control::{Answer, Frame, FrameBody, Greeting, Hello, Op, Request};
@@ -42,7 +44,7 @@ impl Out {
     }
 }
 
-type Cancels = Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>;
+type Cancels = Arc<Mutex<HashMap<u64, Arc<Cancel>>>>;
 
 /// The engine's hello: its protocol and version, and no client name (as the stack daemon's).
 fn our_hello() -> Greeting {
@@ -201,12 +203,13 @@ fn requests<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, mut reader: impl BufRead,
             }
         };
         if let Op::Cancel { target } = request.op {
-            if let Some(flag) = cancels
+            let cancel = cancels
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(&target)
-            {
-                flag.store(true, Ordering::Relaxed);
+                .cloned();
+            if let Some(cancel) = cancel {
+                cancel.cancel();
             }
             continue;
         }
@@ -214,12 +217,14 @@ fn requests<F: Fs>(engine: &Arc<Engine<F>>, out: &Out, mut reader: impl BufRead,
     }
     // The connection is gone: everything it had in flight is cancelled.
     meters.ended();
-    for flag in cancels
+    let open: Vec<Arc<Cancel>> = cancels
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .values()
-    {
-        flag.store(true, Ordering::Relaxed);
+        .cloned()
+        .collect();
+    for cancel in open {
+        cancel.cancel();
     }
 }
 
@@ -239,7 +244,7 @@ fn dispatch<F: Fs>(
         out.frame(request.id, body);
         return;
     }
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled = Arc::new(Cancel::default());
     cancels
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

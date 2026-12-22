@@ -327,7 +327,7 @@ impl<F: Fs> Engine<F> {
         let event = Arc::new(event);
         inner
             .subscribers
-            .retain(|tx| tx.send(Arc::clone(&event)).is_ok());
+            .retain(|(_, tx)| tx.send(Arc::clone(&event)).is_ok());
         if stock::touches(event.docker.as_ref()) {
             self.retell(inner);
         }
@@ -371,13 +371,30 @@ impl<F: Fs> Engine<F> {
 
     /// Everything that happens from now on, and what the log still holds from `since` on.
     pub fn subscribe(&self, since: Option<u64>) -> (Vec<Happening>, Receiver<Arc<Happening>>) {
+        let (past, live, _) = self.subscribe_numbered(since);
+        (past, live)
+    }
+
+    /// [`Engine::subscribe`], with the subscription's number: what [`Engine::unsubscribe`] ends it by. A reader
+    /// that blocks in `recv` with no timeout is ended that way, from another thread.
+    pub fn subscribe_numbered(
+        &self,
+        since: Option<u64>,
+    ) -> (Vec<Happening>, Receiver<Arc<Happening>>, u64) {
         let (tx, rx) = channel();
         let mut inner = self.lock();
         let past = since
             .map(|s| inner.store.events.since(s))
             .unwrap_or_default();
-        inner.subscribers.push(tx);
-        (past, rx)
+        inner.subscribed += 1;
+        let number = inner.subscribed;
+        inner.subscribers.push((number, tx));
+        (past, rx, number)
+    }
+
+    /// Ends a subscription: its receiver reads what was already sent and then finds the channel closed.
+    pub fn unsubscribe(&self, number: u64) {
+        self.lock().subscribers.retain(|(n, _)| *n != number);
     }
 
     /// The id of the container a client names: its id, its name (with or without Docker's slash), or a prefix
