@@ -150,6 +150,10 @@ pub struct Engine<F: Fs> {
     pub(crate) pulling: Mutex<()>,
     /// The agent's last answer about every container, for askers of one container each (`views.rs`).
     pub(crate) shared_stats: Mutex<views::SharedStats>,
+    /// Held from a change of the set of shared folders until the helper's device shows it: the helper's set is
+    /// replaced whole, so two changes that each sent "the whole set" in the other order took a folder away from
+    /// under a container (`binds.rs`). Taken before `inner`, never with it held.
+    pub(crate) binds_sync: Mutex<()>,
     /// FSEvents on the shared directories, told to the agent.
     pub(crate) watch: Mutex<watch::Watch>,
     /// The builder BuildKit builds are relayed to (`build/kit`).
@@ -251,6 +255,7 @@ impl<F: Fs> Engine<F> {
             stages: Mutex::new(Vec::new()),
             clock: clock::Clock::default(),
             shared_stats: Mutex::new(None),
+            binds_sync: Mutex::new(()),
             watch: Mutex::new(watch::Watch::default()),
             kit: crate::build::kit::Kit::default(),
             names: Mutex::new(names::Names::new(

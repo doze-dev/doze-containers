@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use doze_containers_proto::guest::{Op, ShareSpec};
 use doze_containers_proto::{ErrorCode, Fault};
@@ -176,6 +176,11 @@ impl<F: Fs> Engine<F> {
             });
             return missing.map_or(Ok(()), Err);
         }
+        // One change of the set at a time, from reading it to the device showing it (`Engine::binds_sync`).
+        let _one = self
+            .binds_sync
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut new: Vec<(String, String)> = Vec::new();
         for mount in &request.mounts {
             let Mount::Bind { source, .. } = mount else {
@@ -210,10 +215,15 @@ impl<F: Fs> Engine<F> {
                 device_set(&inner.shares)
             };
             if let Err(why) = self.add_shares(agent, &dirs, &new) {
-                let mut inner = self.lock();
-                for (dir, _) in &new {
-                    inner.shares.remove(dir);
-                }
+                let dirs = {
+                    let mut inner = self.lock();
+                    for (dir, _) in &new {
+                        inner.shares.remove(dir);
+                    }
+                    device_set(&inner.shares)
+                };
+                // The device may show what was just taken back: it is made the engine's set again.
+                let _ = self.vmm.set_binds(&dirs);
                 return Err(why);
             }
         }
@@ -263,6 +273,11 @@ impl<F: Fs> Engine<F> {
 
     /// After a container is removed: shares that no remaining container binds from are taken away.
     pub(crate) fn unshare_unused(self: &Arc<Self>) {
+        // One change of the set at a time, from reading it to the device showing it (`Engine::binds_sync`).
+        let _one = self
+            .binds_sync
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let (unused, agent) = {
             let inner = self.lock();
             let sources: Vec<String> = inner

@@ -363,3 +363,38 @@ fn the_poller_of_bound_folders_waits_on_no_timer_with_no_vm_and_with_nothing_bou
     let _ = polls(&engine, std::time::Duration::from_millis(1100));
     assert_eq!(polls(&engine, over), 0, "nothing bound: nothing to look at");
 }
+
+/// Every cold `compose up` starts several services at once, each binding its own folder. The helper's set is
+/// replaced whole, and each start computed "the whole set" under the lock and sent it after letting go: sent in
+/// the other order, the later set left a folder out from under a container that had just bound it, with no
+/// error. A change of the set is now one at a time, from reading it to the device showing it.
+#[test]
+fn starts_at_once_that_bind_different_folders_all_keep_theirs() {
+    let (_fs, world, engine) = up();
+    let dirs = Dirs::new("at-once");
+    for round in 0..6 {
+        let ids: Vec<String> = (0..8)
+            .map(|n| {
+                let dir = dirs.dir(&format!("r{round}-{n}"));
+                bound(
+                    &engine,
+                    &format!("c{round}-{n}"),
+                    std::slice::from_ref(&dir),
+                )
+            })
+            .collect();
+        let starts: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let (engine, id) = (Arc::clone(&engine), id.clone());
+                std::thread::spawn(move || engine.start(&id).map(|_| ()))
+            })
+            .collect();
+        for start in starts {
+            start.join().unwrap().unwrap();
+        }
+        let (shown, lost) = device(&world);
+        assert!(lost.is_empty(), "round {round}: a set left out {lost:?}");
+        assert_eq!(shown.len(), 8 * (round + 1), "every folder is shown");
+    }
+}
