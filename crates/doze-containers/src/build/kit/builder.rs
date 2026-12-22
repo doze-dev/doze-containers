@@ -87,6 +87,10 @@ pub fn config(
     }
     for mirror in &reach.mirrors {
         let (scheme, at) = mirror.split_once("://").unwrap_or(("https", mirror));
+        // The engine's own registry is asked first already, and has its table above.
+        if at == local {
+            continue;
+        }
         let hub = hosts.entry("docker.io".to_owned()).or_default();
         hub.mirrors.push(at.to_owned());
         if scheme == "http" {
@@ -96,6 +100,8 @@ pub fn config(
     for host in &reach.insecure {
         hosts.entry(host.clone()).or_default().insecure = true;
     }
+    // Its table is written above, once: TOML takes each once, and the builder would not start on two.
+    hosts.remove(&local);
     for (name, host) in &hosts {
         text.push_str(&table(name, host));
     }
@@ -445,6 +451,24 @@ mod tests {
     /// A build's `FROM` an image the engine does not hold is fetched by BuildKit itself, which was told nothing
     /// of the person's mirrors or insecure registries: `docker pull nginx` went to the mirror and `FROM nginx` to
     /// Docker Hub, and `FROM registry.internal:5000/base` failed on a certificate a pull does not check.
+    #[test]
+    fn the_engines_own_registry_has_one_table_whatever_the_settings_name() {
+        let reach = Reach {
+            mirrors: vec!["http://127.0.0.1:15000".into()],
+            insecure: vec!["127.0.0.1:15000".into()],
+        };
+        let text = config(1_000_000, &["docker.io".to_owned()], None, &reach);
+        assert_eq!(
+            text.matches("[registry.\"127.0.0.1:15000\"]").count(),
+            1,
+            "TOML takes a table once: {text}"
+        );
+        assert!(
+            text.contains("[registry.\"docker.io\"]\n  mirrors = [\"127.0.0.1:15000\"]\n"),
+            "and it is asked once: {text}"
+        );
+    }
+
     #[test]
     fn the_configuration_reaches_registries_as_a_pull_does() {
         let reach = Reach {
