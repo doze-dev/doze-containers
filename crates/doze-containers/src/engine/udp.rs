@@ -34,6 +34,23 @@ struct Session {
 
 type Sessions = HashMap<SocketAddr, Session>;
 
+/// How long until the first of `sessions` has been idle for [`IDLE`]: the longest the serving loop may wait
+/// for a datagram before it must look. `None` with no session: it waits for as long as none comes.
+fn next_expiry(sessions: &Sessions) -> Option<Duration> {
+    let idle = |s: &Session| {
+        s.last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .elapsed()
+    };
+    let soonest = sessions
+        .values()
+        .map(|s| IDLE.saturating_sub(idle(s)))
+        .min()?;
+    // A wait of nothing is refused by the socket; a session that is due is looked at in a moment.
+    Some(soonest.max(Duration::from_millis(10)))
+}
+
 /// A socket for `address`; an IPv6 one takes IPv6 only, as Docker's does beside its IPv4 one.
 pub(super) fn bind(address: SocketAddr) -> io::Result<UdpSocket> {
     let socket = socket2::Socket::new(
@@ -69,11 +86,23 @@ impl<F: Fs> Engine<F> {
         socket: &UdpSocket,
         closed: &AtomicBool,
     ) {
-        let _ = socket.set_read_timeout(Some(Duration::from_secs(1)));
         let mut sessions = Sessions::new();
-        let mut buf = vec![0u8; 65_536];
+        // Two bytes in front for the length the guest's stream is framed with: a datagram is received behind
+        // them and sent on from the same buffer.
+        let mut buf = vec![0u8; 65_536 + 2];
         while !closed.load(Ordering::Relaxed) {
-            let received = socket.recv_from(&mut buf);
+            // The wait is for a datagram, and ends by itself only to expire a session: with none there is no
+            // timer (a published UDP port used to wake once a second for as long as it existed, VM asleep or
+            // not). `Bound::close` wakes it with a datagram of its own.
+            let _ = socket.set_read_timeout(next_expiry(&sessions));
+            let received = match buf.get_mut(2..) {
+                Some(room) => socket.recv_from(room),
+                None => break,
+            };
+            #[cfg(test)]
+            if received.is_err() {
+                crate::testkit::wakes::woke(self, "udp");
+            }
             sessions.retain(|_, s| {
                 let live = s
                     .last
@@ -103,10 +132,12 @@ impl<F: Fs> Engine<F> {
                 }
             };
             *session.last.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
-            let mut frame = Vec::with_capacity(n + 2);
-            frame.extend_from_slice(&u16::try_from(n).unwrap_or(u16::MAX).to_be_bytes());
-            frame.extend_from_slice(buf.get(..n).unwrap_or_default());
-            if session.to_guest.write_all(&frame).is_err() {
+            let length = u16::try_from(n).unwrap_or(u16::MAX).to_be_bytes();
+            if let Some(front) = buf.get_mut(..2) {
+                front.copy_from_slice(&length);
+            }
+            let frame = buf.get(..n + 2).unwrap_or_default();
+            if session.to_guest.write_all(frame).is_err() {
                 sessions.remove(&peer);
             }
         }
