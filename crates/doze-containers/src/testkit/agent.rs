@@ -204,7 +204,7 @@ impl Agent for FakeAgent {
             Op::Freeze { container } | Op::Thaw { container } => {
                 let frozen = state.calls.last().is_some_and(|c| c == "freeze");
                 // As the real agent: a freeze of what is frozen, and a thaw of what is not, is refused.
-                let is = state.held.get(&container).and_then(|h| h.state.clone());
+                let is = state.held.get(&container).and_then(|h| h.state);
                 if is.is_some_and(|is| (is == ContainerState::Paused) == frozen) {
                     let state = if frozen {
                         "already paused"

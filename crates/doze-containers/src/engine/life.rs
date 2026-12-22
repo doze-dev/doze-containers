@@ -126,25 +126,7 @@ impl<F: Fs> Engine<F> {
                 "the container is already stopped",
             ));
         }
-        // On the record as it is now: it may have ended by itself since it was read.
-        let stopping = self.change(&id, false, |record, runtime| {
-            if !Self::is_up(record) {
-                return false;
-            }
-            record.user_stopped = true;
-            record.stopped_by = by;
-            if let Some(runtime) = runtime {
-                runtime.stopping = true;
-            }
-            true
-        })?;
-        let Some(stopping) = stopping else {
-            return Err(fault(
-                ErrorCode::Unchanged,
-                "the container is already stopped",
-            ));
-        };
-        record = stopping;
+        record = self.mark_stopping(&id, by)?;
         let Some(agent) = self.lock().agent.clone() else {
             self.exited(&id, None, 255, false);
             return self.inspect(&id);
@@ -274,6 +256,23 @@ impl<F: Fs> Engine<F> {
                 return Err(fault(ErrorCode::Cancelled, "the client went away"));
             }
         }
+    }
+
+    /// Notes that `id` is being stopped, and by whom, on its record as it is now: it may have ended by itself
+    /// since the stop read it, and is then `unchanged`.
+    fn mark_stopping(&self, id: &str, by: Option<String>) -> Result<ContainerRecord, Fault> {
+        let stopping = self.change(id, false, |record, runtime| {
+            if !Self::is_up(record) {
+                return false;
+            }
+            record.user_stopped = true;
+            record.stopped_by = by;
+            if let Some(runtime) = runtime {
+                runtime.stopping = true;
+            }
+            true
+        })?;
+        stopping.ok_or_else(|| fault(ErrorCode::Unchanged, "the container is already stopped"))
     }
 
     /// `pause` and `unpause`: the container's cgroup is frozen or thawed.
