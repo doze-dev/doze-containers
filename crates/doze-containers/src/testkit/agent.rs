@@ -100,6 +100,18 @@ impl FakeAgent {
 }
 
 impl Agent for FakeAgent {
+    /// As the real link: the request goes on, and its answer is dropped when it comes too late.
+    fn call_within(&self, op: Op, patience: std::time::Duration) -> Result<Answer, Fault> {
+        let (done, answered) = std::sync::mpsc::channel();
+        let agent = Self(Arc::clone(&self.0));
+        std::thread::spawn(move || {
+            let _ = done.send(agent.call(op));
+        });
+        answered
+            .recv_timeout(patience)
+            .unwrap_or_else(|_| Err(crate::agent::unanswered(patience)))
+    }
+
     // WHY: the fake agent answers every request of the guest protocol in one match, read top to bottom.
     #[allow(clippy::too_many_lines)]
     fn call(&self, op: Op) -> Result<Answer, Fault> {

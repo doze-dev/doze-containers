@@ -27,6 +27,15 @@ pub(crate) use rule::asked_for;
 /// The device the helper shows bound directories through.
 pub(crate) const TAG: &str = "doze-binds";
 
+/// How long the agent has to answer a share request. One change of the set is made at a time
+/// ([`Engine::binds_sync`]), so an agent that has stopped answering would hold every later start with a bind
+/// and every removal behind the first: the change gives up, takes back what it did, and lets the next one in.
+const AGENT_PATIENCE: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(300)
+} else {
+    std::time::Duration::from_secs(20)
+};
+
 /// The directories shared through the bind device: the host directory, its name in the device.
 pub(crate) type Shares = BTreeMap<String, String>;
 
@@ -246,7 +255,7 @@ impl<F: Fs> Engine<F> {
                 name: Some(name.clone()),
                 read_only: false,
             };
-            match agent.call(Op::ShareAdd(spec)) {
+            match agent.call_within(Op::ShareAdd(spec), AGENT_PATIENCE) {
                 Ok(_) => {}
                 Err(f) if f.code == ErrorCode::Unchanged => {}
                 Err(f) => return Err(f),
@@ -307,9 +316,16 @@ impl<F: Fs> Engine<F> {
         }
         if let Some(agent) = &agent {
             for dir in &unused {
-                let _ = agent.call(Op::ShareRemove {
-                    host_path: dir.clone(),
-                });
+                // An agent that does not answer is not asked for the rest: each would wait as long again.
+                let removed = agent.call_within(
+                    Op::ShareRemove {
+                        host_path: dir.clone(),
+                    },
+                    AGENT_PATIENCE,
+                );
+                if removed.is_err_and(|f| f.message.contains("did not answer")) {
+                    break;
+                }
             }
         }
         let dirs = {

@@ -398,3 +398,40 @@ fn starts_at_once_that_bind_different_folders_all_keep_theirs() {
         assert_eq!(shown.len(), 8 * (round + 1), "every folder is shown");
     }
 }
+
+/// One change of the shared-folder set is made at a time. An agent that stops answering a share request must
+/// not hold every later start and removal behind it: the request has a deadline, the start that made it fails
+/// and takes its share back, and the next one goes ahead.
+#[test]
+fn an_agent_that_does_not_answer_a_share_request_holds_nobody_else() {
+    let (_fs, world, engine) = up();
+    let dirs = Dirs::new("deaf-agent");
+    let (first, second) = (dirs.dir("first"), dirs.dir("second"));
+    let stuck = bound(&engine, "stuck", std::slice::from_ref(&first));
+    let next = bound(&engine, "next", std::slice::from_ref(&second));
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    world.state.lock().unwrap().at_call = Some((
+        "share-add",
+        Box::new(move || {
+            let _ = released.recv_timeout(std::time::Duration::from_secs(20));
+        }),
+    ));
+
+    let began = std::time::Instant::now();
+    let refused = engine.start(&stuck).unwrap_err();
+    assert!(
+        refused.message.contains("did not answer"),
+        "{}",
+        refused.message
+    );
+    assert!(began.elapsed() < std::time::Duration::from_secs(5));
+
+    engine.start(&next).unwrap();
+    let (shown, _) = device(&world);
+    assert_eq!(
+        shown,
+        [second],
+        "the share that was not answered is taken back"
+    );
+    drop(release);
+}
