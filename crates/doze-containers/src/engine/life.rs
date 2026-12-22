@@ -329,12 +329,20 @@ impl<F: Fs> Engine<F> {
         let Some(changed) = changed else {
             return Err(not_running(&record));
         };
-        let mut inner = self.lock();
-        self.emit_container(
-            &mut inner,
-            &changed,
-            if pause { "pause" } else { "unpause" },
-        );
+        {
+            let mut inner = self.lock();
+            self.emit_container(
+                &mut inner,
+                &changed,
+                if pause { "pause" } else { "unpause" },
+            );
+        }
+        // Its sleep rule ran on while it was paused, and came to nothing (a paused container is not put to
+        // sleep): the idle time starts again here, or no timer would be left and it would stay up, idle, until
+        // its next use.
+        if !pause {
+            self.touch_service(&id);
+        }
         Ok(())
     }
 

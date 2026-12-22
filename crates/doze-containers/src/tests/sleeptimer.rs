@@ -161,3 +161,44 @@ fn a_container_that_ends_as_it_is_put_to_sleep_reads_exited_not_asleep() {
     assert!(!record.asleep, "an ended container is not asleep");
     assert_eq!(record.exit_code, Some(3));
 }
+
+/// The whole road of that window, by the rule's own timer: the policy has decided to stop the container when
+/// a connection reaches it. It is left awake, and when that connection ends its idle time runs again and it
+/// sleeps. (The policy has counted it stopped by then; the use counts it awake again.)
+#[test]
+fn a_container_left_awake_for_a_late_connection_sleeps_once_that_ends() {
+    let (_, world, engine) = up();
+    let id = on(&engine, "db", NetworkMode::Bridge, "", Sleep::After(1));
+    let (user, used) = (Arc::clone(&engine), id.clone());
+    world.state.lock().unwrap().at_call = Some(("stats", Box::new(move || held(&user, &used, 1))));
+    until("the rule came to stop it and found it in use", || {
+        world.state.lock().unwrap().at_call.is_none()
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!asleep(&engine, &id), "a connection is being carried to it");
+
+    held(&engine, &id, 0);
+    engine.touch_service(&id);
+    until("idle again, it sleeps", || asleep(&engine, &id));
+}
+
+/// A paused container is not put to sleep, and its rule's timer runs out while it is paused. Unpaused, its idle
+/// time starts again: without that no timer was left, and an idle container stayed up until its next use.
+#[test]
+fn a_container_unpaused_after_its_idle_time_ran_out_sleeps_when_idle_again() {
+    let (_, world, engine) = up();
+    let id = on(&engine, "pg", NetworkMode::Bridge, "", Sleep::After(1));
+    engine.pause(&id, true).unwrap();
+    // Longer than the whole of its rule: frozen once idle, and due to sleep after that.
+    std::thread::sleep(Duration::from_millis(3500));
+    assert!(
+        world.running().contains(&id),
+        "paused, it is not put to sleep"
+    );
+    assert!(!asleep(&engine, &id));
+
+    engine.pause(&id, false).unwrap();
+    until("idle again, it is put to sleep", || {
+        asleep(&engine, &id) && !world.running().contains(&id)
+    });
+}

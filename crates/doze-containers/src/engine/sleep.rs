@@ -29,6 +29,15 @@ pub(crate) enum Asked {
     ByAClient,
 }
 
+/// A use of a container whose process is up: its idle time starts now. The policy may have counted it stopped
+/// already (its timer ran out and the engine then left the container up: in use by then, or paused); a use
+/// alone would leave it "starting" for ever, with no deadline, and the container up for good. Its process is
+/// there, so it is awake.
+fn used_now(service: &mut Service, now: u64) {
+    let _ = service.activity(now);
+    let _ = service.started(now);
+}
+
 /// Whether a container is in use right now: a connection is being carried to it, or an exec runs in it.
 fn in_use<F: Fs>(inner: &super::Inner<F>, id: &str) -> bool {
     let carried = inner.runtime.get(id).is_some_and(|r| r.carrying > 0);
@@ -277,7 +286,7 @@ impl<F: Fs> Engine<F> {
             }
             if asked == Asked::ByItsRule && in_use(inner, id) {
                 if let Some(service) = inner.runtime.get_mut(id).and_then(|r| r.service.as_mut()) {
-                    let _ = service.activity(now_ms());
+                    used_now(service, now_ms());
                 }
                 return false;
             }
@@ -355,7 +364,7 @@ impl<F: Fs> Engine<F> {
         if let Some(runtime) = self.lock().runtime.get_mut(id) {
             runtime.used_when_due = false;
             if let Some(service) = runtime.service.as_mut() {
-                let _ = service.activity(now_ms());
+                used_now(service, now_ms());
             }
         }
         self.tell_use(id);
@@ -377,7 +386,7 @@ impl<F: Fs> Engine<F> {
                 return;
             }
             if let Some(service) = runtime.service.as_mut() {
-                let _ = service.activity(now_ms());
+                used_now(service, now_ms());
             }
         }
         self.schedule_service(id);
