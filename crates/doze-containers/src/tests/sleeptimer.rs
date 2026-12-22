@@ -96,3 +96,47 @@ fn a_container_held_awake_by_an_exec_sleeps_after_the_exec_ends() {
     );
     until("it sleeps once the exec has ended", || asleep(&engine, &id));
 }
+
+/// The tick decides to freeze under the engine's lock and asks the agent outside it. A connection accepted in
+/// between saw "not frozen", thawed nothing, and talked to a frozen process. The freeze is taken back when the
+/// container is found in use once the agent has answered.
+#[test]
+fn a_freeze_that_lands_under_a_connection_is_taken_back_at_once() {
+    let (_, world, engine) = up();
+    let id = on(&engine, "db", NetworkMode::Bridge, "", Sleep::After(3600));
+    let agent = engine.agent().unwrap();
+    held(&engine, &id, 1);
+
+    engine.freeze_idle(&id, &agent);
+
+    assert!(
+        !engine.lock().runtime[&id].frozen,
+        "it does not read dozing"
+    );
+    let calls = world.state.lock().unwrap().calls.clone();
+    let last: Vec<&str> = calls
+        .iter()
+        .rev()
+        .take(2)
+        .rev()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(last, ["freeze", "thaw"], "{calls:?}");
+}
+
+/// The same window before a stop: the rule does not stop a container that is in use by the time it would be
+/// marked asleep. A client that asks for the sleep is obeyed.
+#[test]
+fn the_rule_does_not_stop_a_container_a_connection_reached_first() {
+    use crate::engine::sleep::Asked;
+    let (_, _, engine) = up();
+    let id = on(&engine, "db", NetworkMode::Bridge, "", Sleep::After(3600));
+    let agent = engine.agent().unwrap();
+    held(&engine, &id, 1);
+
+    engine.put_to_sleep(&id, &agent, Asked::ByItsRule).unwrap();
+    assert!(!asleep(&engine, &id), "a connection is being carried to it");
+
+    engine.put_to_sleep(&id, &agent, Asked::ByAClient).unwrap();
+    assert!(asleep(&engine, &id));
+}

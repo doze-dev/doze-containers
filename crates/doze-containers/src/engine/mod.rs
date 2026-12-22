@@ -54,7 +54,7 @@ mod rouse;
 pub use rouse::{CONTAINER, ENGINE, Roused, Trigger, phase_of, roused};
 mod saveload;
 mod settings;
-mod sleep;
+pub(crate) mod sleep;
 mod stacked;
 mod start;
 pub(crate) use stacked::Down;
