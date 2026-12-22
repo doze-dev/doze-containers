@@ -18,7 +18,9 @@ mod route;
 
 /// HTTPS and plain HTTP with `ureq`.
 ///
-/// The trust store is loaded once, at the first request, and kept. The agents, and with them their pools of idle
+/// The trust store is loaded at the first request and kept until a request fails on a certificate: it is then
+/// read again for the next agent, so a CA the person installs after a failed pull (a proxy that re-signs TLS, a
+/// private registry's) is seen by the next pull and not only by the next daemon. The agents, and with them their pools of idle
 /// connections, live only while a registry session is open ([`crate::remote::Wire::begin`]): ureq lets an idle
 /// connection go only when the pool is next used, so an agent kept for the daemon's life held every connection of
 /// the last pull (up to ten, each with 256 KiB of buffers and its TLS state) until the next one.
@@ -30,7 +32,7 @@ mod route;
 pub struct Https {
     /// The program that reads the trust store for this one (`roots`), if any.
     roots_from: Option<std::path::PathBuf>,
-    roots: std::sync::OnceLock<ureq::tls::RootCerts>,
+    roots: std::sync::Mutex<Option<ureq::tls::RootCerts>>,
     /// The agents while sessions are open, each with its route, and how many sessions are.
     live: std::sync::Mutex<(Vec<(route::Route, ureq::Agent)>, usize)>,
     /// The engine's settings, once it has given them.
@@ -63,7 +65,7 @@ impl Https {
     pub fn new() -> Self {
         Self {
             roots_from: None,
-            roots: std::sync::OnceLock::new(),
+            roots: std::sync::Mutex::new(None),
             live: std::sync::Mutex::new((Vec::new(), 0)),
             outward: std::sync::OnceLock::new(),
             plain: std::sync::Mutex::new(std::collections::BTreeSet::new()),
@@ -111,11 +113,26 @@ impl Https {
         Ok(agent)
     }
 
-    /// The trust roots, read once.
-    fn roots(&self) -> &ureq::tls::RootCerts {
-        self.roots.get_or_init(|| {
+    /// The trust roots: read if they are not held, and held from then on.
+    fn roots(&self) -> ureq::tls::RootCerts {
+        let mut held = self
+            .roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        held.get_or_insert_with(|| {
             ureq::tls::RootCerts::new_with_certs(&roots::load(self.roots_from.as_deref()))
         })
+        .clone()
+    }
+
+    /// A request failed on a certificate: the roots held may be older than the trust store. They are read again
+    /// for the next agent, and the agents made from them are not handed out again.
+    fn forget_roots(&self) {
+        *self
+            .roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.live().0.clear();
     }
 
     fn build(&self, route: &route::Route) -> Result<ureq::Agent, Error> {
@@ -125,7 +142,7 @@ impl Https {
             .unversioned_rustls_crypto_provider(std::sync::Arc::new(
                 rustls::crypto::ring::default_provider(),
             ))
-            .root_certs(roots.clone())
+            .root_certs(roots)
             .disable_verification(route.unchecked)
             .build();
         // The proxy is the route's or none: ureq's own reading of the environment is not used (the engine's
@@ -218,7 +235,12 @@ impl Https {
                 )
             }
         }
-        .map_err(wire)?;
+        .map_err(|e| {
+            if !unchecked && route::certificate(&e) {
+                self.forget_roots();
+            }
+            wire(e)
+        })?;
         Ok(answer(response))
     }
 

@@ -68,6 +68,19 @@ pub(super) enum Unanswered {
     Otherwise,
 }
 
+/// Whether `error` is a certificate that did not check out (an unknown issuer, most often): what a trust store
+/// read before a CA was installed says of a server that CA signed.
+pub(super) fn certificate(error: &ureq::Error) -> bool {
+    let tls = match error {
+        ureq::Error::Rustls(e) => Some(e),
+        ureq::Error::Io(e) => e
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<rustls::Error>()),
+        _ => None,
+    };
+    matches!(tls, Some(rustls::Error::InvalidCertificate(_)))
+}
+
 impl Unanswered {
     /// What `error` (of a request sent with the certificate unchecked) was.
     pub(super) fn of(error: &ureq::Error) -> Self {
@@ -165,6 +178,21 @@ pub(super) fn proxy(whole: &str) -> Result<ureq::Proxy, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A certificate that does not check out is what makes the transport read the trust store again; a
+    /// connection that was refused, or a TLS that broke otherwise, is not.
+    #[test]
+    fn only_a_certificate_that_did_not_check_out_is_a_reason_to_read_the_trust_store_again() {
+        let unknown = rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+        assert!(certificate(&ureq::Error::Rustls(unknown.clone())));
+        let through_io = std::io::Error::other(unknown);
+        assert!(certificate(&ureq::Error::Io(through_io)));
+        assert!(!certificate(&ureq::Error::ConnectionFailed));
+        let alert = rustls::Error::AlertReceived(rustls::AlertDescription::HandshakeFailure);
+        assert!(!certificate(&ureq::Error::Rustls(alert)));
+        let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+        assert!(!certificate(&ureq::Error::Io(refused)));
+    }
 
     #[test]
     fn a_url_gives_its_host_and_its_plain_twin() {
