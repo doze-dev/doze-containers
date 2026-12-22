@@ -446,3 +446,21 @@ fn a_container_the_last_daemon_had_frozen_as_idle_is_thawed_and_not_called_pause
     assert_eq!(thaws(&world), 1, "only the one the policy froze is thawed");
     assert!(!engine.lock().runtime[&dozing].frozen);
 }
+
+/// A container's name is claimed where its published ports are opened. The daemon that came back did that only
+/// for containers with a published port, so one started without `-p` kept running with no name, and a sleeper
+/// reached only by its name could no longer be woken by a connection.
+#[test]
+fn a_daemon_that_comes_back_makes_a_container_with_no_published_port_reachable_too() {
+    let (fs, world, engine) = up();
+    let runs = watched(&engine, "runs");
+    let sleeps = watched(&engine, "sleeps");
+    engine.sleep_now(&sleeps).unwrap();
+    assert!(engine.lock().listeners.contains_key(&runs));
+
+    let engine = replaced(&fs, &world, engine);
+
+    let inner = engine.lock();
+    assert!(inner.listeners.contains_key(&runs), "what runs");
+    assert!(inner.listeners.contains_key(&sleeps), "what sleeps");
+}

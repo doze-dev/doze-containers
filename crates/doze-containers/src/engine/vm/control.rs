@@ -219,16 +219,12 @@ impl<F: Fs> Engine<F> {
     }
 
     fn resume_state(self: &Arc<Self>) {
-        // Sleeping containers are running to their clients: their published ports are listened on again, and a
-        // connection wakes them. A `--rm` container whose daemon died before it could be removed is removed.
+        // Sleeping containers are running to their clients: their published ports are listened on again and
+        // their names claimed (one that publishes no port has its name all the same), and a connection wakes them. A `--rm` container whose daemon died before it could be removed is removed.
         let (sleepers, finished): (Vec<_>, Vec<_>) = {
             let inner = self.lock();
             let all = inner.store.containers.values();
-            let sleepers = all
-                .clone()
-                .filter(|c| c.asleep && !c.bound.is_empty())
-                .cloned()
-                .collect();
+            let sleepers = all.clone().filter(|c| c.asleep).cloned().collect();
             (
                 sleepers,
                 all.filter(|c| c.auto_remove && c.phase == Phase::Exited)
