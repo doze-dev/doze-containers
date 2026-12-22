@@ -28,6 +28,8 @@ pub(super) fn is_quick(op: &Op) -> bool {
             | Op::VolumeCreate { .. }
             | Op::VolumeList
             | Op::DiskUsage
+            | Op::EngineSettings
+            | Op::EngineConfigure(_)
     )
 }
 
@@ -90,6 +92,8 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
             engine.refresh_disk();
             Answer::Disk(engine.disk())
         }
+        Op::EngineSettings => Answer::Settings(Box::new(engine.settings_view())),
+        Op::EngineConfigure(change) => Answer::Settings(Box::new(engine.configure(*change)?)),
         other => {
             return Err(Fault::new(
                 ErrorCode::Internal,

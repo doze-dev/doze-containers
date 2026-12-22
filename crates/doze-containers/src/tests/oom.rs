@@ -95,7 +95,13 @@ fn a_kill_with_no_limit_of_its_own_names_the_engines_memory_and_ends_with_a_bett
         "{}",
         need.fault.message
     );
-    assert!(need.fault.hint.as_deref().unwrap().contains("--memory"));
+    let hint = need.fault.hint.as_deref().unwrap();
+    assert!(
+        hint.contains("doze containers settings memory 8g")
+            && hint.contains("dzc settings memory 8g"),
+        "the setting a person can reach, by both commands: {hint}"
+    );
+    assert!(!hint.contains("doze-containersd"), "{hint}");
     // Started again by somebody: over. Killed again: said again. Ends another way: over.
     engine.start(&id).unwrap();
     eventually("taken back by the start", || engine.needs().is_empty());

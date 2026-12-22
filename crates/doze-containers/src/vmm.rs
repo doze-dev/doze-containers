@@ -8,6 +8,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -60,8 +61,27 @@ impl VmStatus {
     }
 }
 
+/// How big a VM is: its memory ceiling and its CPUs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct VmSize {
+    /// The most memory all containers together may use, in MiB.
+    pub memory_mb: u32,
+    /// The guest's CPUs.
+    pub cpus: u32,
+}
+
 /// The VM's process, as the engine drives it.
 pub trait Vmm: Send + Sync {
+    /// The size the next VM is started with (a setting changed, or the engine opened). A VM that is up keeps the
+    /// size it was started with.
+    fn set_size(&self, size: VmSize) {
+        let _ = size;
+    }
+    /// The size of the VM that is up, or that the last one had; `None` when there has been none (since the
+    /// machine started), or it was started by an engine that did not note it.
+    fn size(&self) -> Option<VmSize> {
+        None
+    }
     /// Makes sure a VM is running: finds one that is, or starts one. Returns `true` if it was already running
     /// (so the agent may hold containers this daemon has not heard of).
     ///
@@ -106,7 +126,15 @@ pub trait Vmm: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct Helper {
     config: Config,
+    /// The size the next VM is started with: memory in MiB, CPUs.
+    next: Arc<(AtomicU32, AtomicU32)>,
+    /// The size the VM that is up (or the last one) was started with; zeros until it is known.
+    started: Arc<(AtomicU32, AtomicU32)>,
 }
+
+/// Where the size a VM was started with is noted, in the run directory: gone with the VM at a restart of the
+/// machine, and read by a daemon that takes a running VM over.
+const SIZE_FILE: &str = "vm-size.json";
 
 fn wake(what: impl std::fmt::Display) -> Fault {
     Fault::new(ErrorCode::WakeFailed, what.to_string())
@@ -118,6 +146,43 @@ impl Helper {
     pub fn new(config: &Config) -> Self {
         Self {
             config: config.clone(),
+            next: Arc::new((
+                AtomicU32::new(config.memory_mb),
+                AtomicU32::new(config.cpus),
+            )),
+            started: Arc::new((AtomicU32::new(0), AtomicU32::new(0))),
+        }
+    }
+
+    fn note_started(&self, size: VmSize) {
+        self.started.0.store(size.memory_mb, Ordering::Relaxed);
+        self.started.1.store(size.cpus, Ordering::Relaxed);
+    }
+
+    /// The helper's arguments for the size the VM about to be started gets, which is noted in the run directory before the VM is there: a size
+    /// without a VM is "the last one's", a VM without its size is unknown.
+    fn size_to_start(&self) -> [String; 8] {
+        let size = self.next_size();
+        if let Ok(bytes) = serde_json::to_vec(&size) {
+            let _ = std::fs::write(self.path(SIZE_FILE), bytes);
+        }
+        self.note_started(size);
+        [
+            "--memory".to_owned(),
+            size.memory_mb.to_string(),
+            "--boot-memory".to_owned(),
+            self.config.boot_memory_mb.to_string(),
+            "--cpus".to_owned(),
+            size.cpus.to_string(),
+            "--boot-cpus".to_owned(),
+            self.config.boot_cpus.to_string(),
+        ]
+    }
+
+    fn next_size(&self) -> VmSize {
+        VmSize {
+            memory_mb: self.next.0.load(Ordering::Relaxed),
+            cpus: self.next.1.load(Ordering::Relaxed),
         }
     }
 
@@ -230,14 +295,7 @@ impl Helper {
             .arg(data)
             .arg("--layers")
             .arg(self.config.layers())
-            .arg("--memory")
-            .arg(self.config.memory_mb.to_string())
-            .arg("--boot-memory")
-            .arg(self.config.boot_memory_mb.to_string())
-            .arg("--cpus")
-            .arg(self.config.cpus.to_string())
-            .arg("--boot-cpus")
-            .arg(self.config.boot_cpus.to_string());
+            .args(self.size_to_start());
         if !self.config.net {
             command.arg("--no-net");
         } else if let Some(hint) = self.uplink_hint() {
@@ -279,6 +337,26 @@ impl Helper {
 }
 
 impl Vmm for Helper {
+    fn set_size(&self, size: VmSize) {
+        self.next.0.store(size.memory_mb, Ordering::Relaxed);
+        self.next.1.store(size.cpus, Ordering::Relaxed);
+    }
+
+    fn size(&self) -> Option<VmSize> {
+        let known = VmSize {
+            memory_mb: self.started.0.load(Ordering::Relaxed),
+            cpus: self.started.1.load(Ordering::Relaxed),
+        };
+        if known.cpus > 0 {
+            return Some(known);
+        }
+        // A VM a daemon before this one started: its note is read once.
+        let noted: VmSize =
+            serde_json::from_slice(&std::fs::read(self.path(SIZE_FILE)).ok()?).ok()?;
+        self.note_started(noted);
+        Some(noted)
+    }
+
     fn ensure(&self) -> Result<bool, Fault> {
         std::fs::create_dir_all(&self.config.run).map_err(wake)?;
         std::fs::create_dir_all(self.config.layers()).map_err(wake)?;
@@ -390,6 +468,6 @@ impl Vmm for Helper {
     }
 
     fn balloon(&self, target_mb: Option<u32>) {
-        let _ = self.admin(&serde_json::json!({"op": "balloon", "target_mb": target_mb.unwrap_or(self.config.memory_mb)}));
+        let _ = self.admin(&serde_json::json!({"op": "balloon", "target_mb": target_mb.unwrap_or_else(|| self.size().map_or(self.config.memory_mb, |s| s.memory_mb))}));
     }
 }

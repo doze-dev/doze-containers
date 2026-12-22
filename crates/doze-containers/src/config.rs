@@ -79,6 +79,18 @@ pub struct Config {
     /// Doze's home, whose `.doze` registry the engine claims its containers' names in (`<name>.containers.doze`,
     /// `engine/names.rs`); `None`: no names (Linux, a test, `--no-names`).
     pub names_home: Option<PathBuf>,
+    /// The machine's memory in MiB, asked once when the daemon starts: the most a memory setting may be. 0: not
+    /// known (no setting is refused for being over it).
+    pub machine_memory_mb: u32,
+    /// The machine's cores: the most a CPU setting may be.
+    pub machine_cpus: u32,
+    /// What the system says the proxy is, asked when the proxy setting is `system`: the daemon gives
+    /// [`crate::proxy::system::system`]; an engine opened with nothing more is told of none.
+    pub system_proxy: fn() -> Option<crate::proxy::InForce>,
+    /// The machine's own IPv4 ranges, asked when a settings view is made (which of them the engine's address range
+    /// overlaps): the daemon gives [`crate::settings::pool::machine`]; an engine opened with nothing more knows none.
+    #[cfg(unix)]
+    pub machine_routes: fn() -> Vec<crate::settings::pool::Route>,
 }
 
 impl Config {
@@ -114,6 +126,11 @@ impl Config {
             own_dirs: Vec::new(),
             builder: crate::build::kit::Settings::default(),
             names_home: None,
+            machine_memory_mb: 0,
+            machine_cpus: crate::vmsize::mac_cpus(),
+            system_proxy: crate::proxy::system::none,
+            #[cfg(unix)]
+            machine_routes: Vec::new,
         }
     }
 

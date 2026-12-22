@@ -23,6 +23,12 @@
 //! error. The engine's own registry is reached only by its builder, inside the VM: nothing of it listens on the
 //! host (`--registry-port` was removed on 2026-12-11).
 //!
+//! `--memory`, `--cpus` and `--warm-secs` are the defaults until a person keeps a setting (`engine.configure`,
+//! `engine.warm`; `DATA/state/settings.json`), which then wins: a daemon started with `--memory 4096` on an engine
+//! whose kept memory is 8192 starts its VM with 8192. Without `--memory` and `--cpus` the VM is sized from the Mac
+//! (decision 0020). The proxy, the mirrors of Docker Hub, the insecure registries and the range networks take their
+//! addresses from have no flags: they are settings only.
+//!
 //! A container with published ports gets a `.doze` name (`web.containers.doze`) in the registry of Doze's home, or
 //! of `--names-home DIR`; `--no-names` (or `DOZE_ZONE=off`) gives none. Not on Linux.
 //!

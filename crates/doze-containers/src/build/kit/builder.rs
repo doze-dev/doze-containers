@@ -172,13 +172,16 @@ impl<F: Fs> Engine<F> {
                 }
             }
         }
+        // The proxy in force when the builder is made (it is made again at every start).
+        let mut env = vec![format!(
+            "DOZE_BUILDKITD_TOML={}",
+            config(settings.cache_keep_bytes, &mirrored, router)
+        )];
+        env.extend(self.builder_proxy_env());
         let request = ContainerRequest {
             entrypoint: Some(command(self.config.hosted, settings.rootless)),
             command: Some(Vec::new()),
-            env: vec![format!(
-                "DOZE_BUILDKITD_TOML={}",
-                config(settings.cache_keep_bytes, &mirrored, router)
-            )],
+            env,
             labels: BTreeMap::from([
                 (MANAGED_LABEL.to_owned(), "builder".to_owned()),
                 ("dev.doze.buildkit".to_owned(), image::VERSION.to_owned()),

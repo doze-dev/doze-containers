@@ -29,6 +29,7 @@ mod listening;
 mod login;
 mod logs;
 mod memory;
+mod mirrors;
 #[cfg(target_os = "macos")]
 mod names;
 mod needs;
@@ -39,7 +40,10 @@ mod peers;
 mod ports;
 mod pushes;
 mod rm_volumes;
+#[cfg(feature = "tls")]
+mod routes;
 mod secrets;
+mod settings;
 mod stacked;
 mod state;
 mod stock;

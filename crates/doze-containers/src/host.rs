@@ -70,6 +70,15 @@ pub fn is_ours(interface: &str) -> bool {
 /// eight hexadecimal digits in the machine's byte order.
 #[must_use]
 pub fn parse_routes(table: &str) -> Vec<Cidr> {
+    parse_route_table(table)
+        .into_iter()
+        .map(|(_, cidr)| cidr)
+        .collect()
+}
+
+/// [`parse_routes`], each with the interface it goes out of.
+#[must_use]
+pub fn parse_route_table(table: &str) -> Vec<(String, Cidr)> {
     // The kernel prints each `__be32` as a number in the machine's own byte order: its bytes are the address.
     let hex = |text: &str| u32::from_str_radix(text, 16).ok();
     let mut all = Vec::new();
@@ -87,10 +96,16 @@ pub fn parse_routes(table: &str) -> Vec<Cidr> {
         }
         let prefix = u8::try_from(mask.count_ones()).unwrap_or(32);
         if let Some(cidr) = Cidr::new(IpAddr::from(dest.to_ne_bytes()), prefix) {
-            all.push(cidr);
+            all.push(((*iface).to_owned(), cidr));
         }
     }
     all
+}
+
+/// The IPv4 routing table with interfaces (`/proc/net/route`), the engine's own bridges left out.
+#[must_use]
+pub fn route_table() -> Vec<(String, Cidr)> {
+    parse_route_table(&read("/proc/net/route"))
 }
 
 /// Docker's resolvers when the host has none a container can use.

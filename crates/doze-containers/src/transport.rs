@@ -13,21 +13,37 @@ use doze_oci::{Error, HttpRequest, HttpResponse, Transport};
 
 #[cfg(feature = "tls")]
 pub mod roots;
+#[cfg(feature = "tls")]
+mod route;
 
 /// HTTPS and plain HTTP with `ureq`.
 ///
-/// The trust store is loaded once, at the first request, and kept. The agent, and with it its pool of idle
-/// connections, lives only while a registry session is open ([`crate::remote::Wire::begin`]): ureq lets an idle
+/// The trust store is loaded once, at the first request, and kept. The agents, and with them their pools of idle
+/// connections, live only while a registry session is open ([`crate::remote::Wire::begin`]): ureq lets an idle
 /// connection go only when the pool is next used, so an agent kept for the daemon's life held every connection of
 /// the last pull (up to ten, each with 256 KiB of buffers and its TLS state) until the next one.
+///
+/// Each request is routed by the engine's settings of that moment (`route`): through the proxy in force or past
+/// it, and for a registry listed as insecure without checking its certificate, or over plain HTTP when it does not
+/// speak TLS. There is one agent per route in use, almost always one.
 #[cfg(feature = "tls")]
-#[derive(Debug)]
 pub struct Https {
     /// The program that reads the trust store for this one (`roots`), if any.
     roots_from: Option<std::path::PathBuf>,
     roots: std::sync::OnceLock<ureq::tls::RootCerts>,
-    /// The agent while sessions are open, and how many are.
-    live: std::sync::Mutex<(Option<ureq::Agent>, usize)>,
+    /// The agents while sessions are open, each with its route, and how many sessions are.
+    live: std::sync::Mutex<(Vec<(route::Route, ureq::Agent)>, usize)>,
+    /// The engine's settings, once it has given them.
+    outward: std::sync::OnceLock<std::sync::Arc<dyn crate::proxy::Outward>>,
+    /// The insecure registries that answered over plain HTTP and not over TLS: asked in plain HTTP from then on.
+    plain: std::sync::Mutex<std::collections::BTreeSet<String>>,
+}
+
+#[cfg(feature = "tls")]
+impl std::fmt::Debug for Https {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Https").finish_non_exhaustive()
+    }
 }
 
 #[cfg(feature = "tls")]
@@ -38,6 +54,9 @@ impl Default for Https {
 }
 
 #[cfg(feature = "tls")]
+type Live<'a> = std::sync::MutexGuard<'a, (Vec<(route::Route, ureq::Agent)>, usize)>;
+
+#[cfg(feature = "tls")]
 impl Https {
     /// A transport whose agent (and the trust store it loads, the slow part) is built at the first request.
     #[must_use]
@@ -45,7 +64,9 @@ impl Https {
         Self {
             roots_from: None,
             roots: std::sync::OnceLock::new(),
-            live: std::sync::Mutex::new((None, 0)),
+            live: std::sync::Mutex::new((Vec::new(), 0)),
+            outward: std::sync::OnceLock::new(),
+            plain: std::sync::Mutex::new(std::collections::BTreeSet::new()),
         }
     }
 
@@ -61,29 +82,33 @@ impl Https {
     /// Whether an agent (and its pool of connections) is kept.
     #[cfg(test)]
     pub(crate) fn holds_agent(&self) -> bool {
-        self.live().0.is_some()
+        !self.live().0.is_empty()
     }
 
-    fn live(&self) -> std::sync::MutexGuard<'_, (Option<ureq::Agent>, usize)> {
+    fn live(&self) -> Live<'_> {
         self.live
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The open sessions' agent, or one for a request outside any session (it is not kept).
-    fn agent(&self) -> ureq::Agent {
-        let mut live = self.live();
-        if let Some(agent) = &live.0 {
-            return agent.clone();
-        }
-        let agent = self.build();
-        if live.1 > 0 {
-            live.0 = Some(agent.clone());
-        }
-        agent
+    fn outward(&self) -> Option<&dyn crate::proxy::Outward> {
+        self.outward.get().map(|o| &**o)
     }
 
-    fn build(&self) -> ureq::Agent {
+    /// The open sessions' agent for `route`, or one for a request outside any session (it is not kept).
+    fn agent(&self, route: &route::Route) -> Result<ureq::Agent, Error> {
+        let mut live = self.live();
+        if let Some((_, agent)) = live.0.iter().find(|(r, _)| r == route) {
+            return Ok(agent.clone());
+        }
+        let agent = self.build(route)?;
+        if live.1 > 0 {
+            live.0.push((route.clone(), agent.clone()));
+        }
+        Ok(agent)
+    }
+
+    fn build(&self, route: &route::Route) -> Result<ureq::Agent, Error> {
         use ureq::tls::{RootCerts, TlsConfig};
         let roots = self
             .roots
@@ -93,9 +118,14 @@ impl Https {
                 rustls::crypto::ring::default_provider(),
             ))
             .root_certs(roots.clone())
+            .disable_verification(route.unchecked)
             .build();
+        // The proxy is the route's or none: ureq's own reading of the environment is not used (the engine's
+        // settings read it, `proxy::system`), so `off` is off whatever the environment says.
+        let proxy = route.proxy.as_deref().map(route::proxy).transpose()?;
         let config = ureq::Agent::config_builder()
             .tls_config(tls)
+            .proxy(proxy)
             .http_status_as_error(false)
             .max_redirects(0)
             .max_redirects_will_error(false)
@@ -113,70 +143,45 @@ impl Https {
             .output_buffer_size(32 * 1024)
             .build();
         // The system's resolver and its order; the race (bounded by `timeout_connect` above) opens the
-        // connection.
-        ureq::Agent::with_parts(
+        // connection, to the registry or to the proxy.
+        Ok(ureq::Agent::with_parts(
             config,
             doze_dial::connector(CONNECT),
             ureq::unversioned::resolver::DefaultResolver::default(),
-        )
-    }
-}
-
-/// The longest a connection may take to open across all of a host's addresses: the race's ceiling, and the agent's
-/// `timeout_connect` (which bounds the race whenever ureq hands it on).
-#[cfg(feature = "tls")]
-const CONNECT: std::time::Duration = std::time::Duration::from_secs(20);
-
-#[cfg(feature = "tls")]
-impl Transport for Https {
-    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, Error> {
-        let mut builder = self.agent().get(&request.url);
-        for (name, value) in &request.headers {
-            builder = builder.header(name.as_str(), value.as_str());
-        }
-        let response = builder
-            .call()
-            .map_err(|e| Error::Transport(e.to_string()))?;
-        let status = response.status().as_u16();
-        let headers = response
-            .headers()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.as_str().to_owned(),
-                    value.to_str().unwrap_or_default().to_owned(),
-                )
-            })
-            .collect();
-        Ok(HttpResponse {
-            status,
-            headers,
-            body: Box::new(StallGuard::new(response.into_body().into_reader(), STALL)),
-        })
-    }
-}
-
-#[cfg(feature = "tls")]
-impl crate::remote::Wire for Https {
-    fn begin(&self) {
-        self.live().1 += 1;
+        ))
     }
 
-    fn end(&self) {
-        let mut live = self.live();
-        live.1 = live.1.saturating_sub(1);
-        if live.1 == 0 {
-            // The agent's last clone is this one or a response body still being read: its pool goes with it.
-            live.0 = None;
-        }
+    /// Sends `request` to `url` (its own, or its plain-HTTP twin) on the route the settings give it.
+    fn send_to(
+        &self,
+        request: &crate::remote::WireRequest<'_, '_>,
+        url: &str,
+        unchecked: bool,
+    ) -> Result<HttpResponse, Error> {
+        self.try_to(request, url, unchecked).map_err(|(e, _)| e)
     }
 
-    fn send(&self, request: crate::remote::WireRequest<'_, '_>) -> Result<HttpResponse, Error> {
+    /// [`Https::send_to`], which also says how a request that got no answer failed ([`route::Unanswered`]).
+    fn try_to(
+        &self,
+        request: &crate::remote::WireRequest<'_, '_>,
+        url: &str,
+        unchecked: bool,
+    ) -> Result<HttpResponse, (Error, route::Unanswered)> {
         use crate::remote::Body;
-        let wire = |e: ureq::Error| Error::Transport(e.to_string());
+        let other = |e: Error| (e, route::Unanswered::Otherwise);
+        let route = route::of(self.outward(), url, unchecked);
+        // Should the client ever quote the proxy it was given, its password is not repeated.
+        let proxies: Vec<&str> = route.proxy.as_deref().into_iter().collect();
+        let wire = |e: ureq::Error| {
+            let how = route::Unanswered::of(&e);
+            let said = crate::proxy::scrub(&e.to_string(), &proxies);
+            (Error::Transport(said), how)
+        };
+        let agent = self.agent(&route).map_err(other)?;
         let mut builder = ureq::http::Request::builder()
             .method(request.method)
-            .uri(request.url);
+            .uri(url);
         for (name, value) in &request.headers {
             builder = builder.header(name.as_str(), value.as_str());
         }
@@ -188,19 +193,17 @@ impl crate::remote::Wire for Https {
         if request.body.is_some() || matches!(request.method, "POST" | "PUT" | "PATCH") {
             builder = builder.header("Content-Length", len.to_string());
         }
-        let bad = |e: ureq::http::Error| Error::Transport(e.to_string());
+        let bad = |e: ureq::http::Error| other(Error::Transport(e.to_string()));
         let response = match request.body {
-            None => self
-                .agent()
-                .run(builder.body(ureq::SendBody::none()).map_err(bad)?),
-            Some(Body::Bytes(mut bytes)) => self.agent().run(
+            None => agent.run(builder.body(ureq::SendBody::none()).map_err(bad)?),
+            Some(Body::Bytes(mut bytes)) => agent.run(
                 builder
                     .body(ureq::SendBody::from_reader(&mut bytes))
                     .map_err(bad)?,
             ),
             Some(Body::Source(source, _)) => {
-                let mut reader = source.open()?;
-                self.agent().run(
+                let mut reader = source.open().map_err(|e| other(e.into()))?;
+                agent.run(
                     builder
                         .body(ureq::SendBody::from_reader(&mut reader))
                         .map_err(bad)?,
@@ -208,22 +211,118 @@ impl crate::remote::Wire for Https {
             }
         }
         .map_err(wire)?;
-        let status = response.status().as_u16();
-        let headers = response
-            .headers()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.as_str().to_owned(),
-                    value.to_str().unwrap_or_default().to_owned(),
-                )
-            })
-            .collect();
-        Ok(HttpResponse {
-            status,
-            headers,
-            body: Box::new(StallGuard::new(response.into_body().into_reader(), STALL)),
+        Ok(answer(response))
+    }
+
+    /// A request to an insecure registry: over TLS without checking the certificate, and when the registry does
+    /// not speak TLS, over plain HTTP. Plain HTTP is tried only when the TLS connection could not be made (it
+    /// was refused, or the handshake failed: the request never left), or, for a request that may be asked twice
+    /// (`GET`, `HEAD`), when the connection was closed before any answer, which is how a plain-HTTP server meets
+    /// a TLS hello. Never after a timeout, and never after an answer began. A registry is remembered as plain
+    /// (while this daemon runs) only once it has answered over plain HTTP as a registry does.
+    fn send_insecure(
+        &self,
+        request: &crate::remote::WireRequest<'_, '_>,
+    ) -> Result<HttpResponse, Error> {
+        let host = route::host_of(request.url).to_owned();
+        let Some(plain) = route::as_plain(request.url) else {
+            return self.send_to(request, request.url, true);
+        };
+        let known_plain = || {
+            self.plain
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if known_plain().contains(&host) {
+            return self.send_to(request, &plain, false);
+        }
+        use route::Unanswered;
+        let again = matches!(request.method, "GET" | "HEAD");
+        let over_tls = match self.try_to(request, request.url, true) {
+            Err((e, Unanswered::NoTls)) => e,
+            Err((e, Unanswered::Closed)) if again => e,
+            other => return other.map_err(|(e, _)| e),
+        };
+        match self.send_to(request, &plain, false) {
+            Ok(response) => {
+                if route::is_a_registrys(&response) {
+                    known_plain().insert(host);
+                }
+                Ok(response)
+            }
+            Err(e) => Err(Error::Transport(format!(
+                "{over_tls}; and over plain HTTP: {e}"
+            ))),
+        }
+    }
+}
+
+/// ureq's response as the engine's: its status, its headers and its body behind the stall guard.
+#[cfg(feature = "tls")]
+fn answer(response: ureq::http::Response<ureq::Body>) -> HttpResponse {
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                value.to_str().unwrap_or_default().to_owned(),
+            )
         })
+        .collect();
+    HttpResponse {
+        status,
+        headers,
+        body: Box::new(StallGuard::new(response.into_body().into_reader(), STALL)),
+    }
+}
+
+/// The longest a connection may take to open across all of a host's addresses: the race's ceiling, and the agent's
+/// `timeout_connect` (which bounds the race whenever ureq hands it on).
+#[cfg(feature = "tls")]
+const CONNECT: std::time::Duration = std::time::Duration::from_secs(20);
+
+#[cfg(feature = "tls")]
+impl Transport for Https {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, Error> {
+        crate::remote::Wire::send(
+            self,
+            crate::remote::WireRequest {
+                method: "GET",
+                url: &request.url,
+                headers: request.headers.clone(),
+                body: None,
+            },
+        )
+    }
+}
+
+#[cfg(feature = "tls")]
+impl crate::remote::Wire for Https {
+    fn outward(&self, settings: std::sync::Arc<dyn crate::proxy::Outward>) {
+        let _ = self.outward.set(settings);
+    }
+
+    fn begin(&self) {
+        self.live().1 += 1;
+    }
+
+    fn end(&self) {
+        let mut live = self.live();
+        live.1 = live.1.saturating_sub(1);
+        if live.1 == 0 {
+            // Each agent's last clone is this one or a response body still being read: its pool goes with it.
+            live.0.clear();
+        }
+    }
+
+    fn send(&self, request: crate::remote::WireRequest<'_, '_>) -> Result<HttpResponse, Error> {
+        if route::insecure(self.outward(), request.url) {
+            self.send_insecure(&request)
+        } else {
+            self.send_to(&request, request.url, false)
+        }
     }
 }
 

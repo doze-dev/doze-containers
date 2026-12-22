@@ -754,6 +754,36 @@ Not checked: a grow past 16 TiB (needs `meta_bg` the kernel turns on itself, and
 disk has); the Mac's own disk filling under a disk that grew into it (the device is set again at each boot from
 what is free then); the hint's words in the app (the client shows `fault.hint`).
 
+## Settings a person changes (22 Dec)
+
+`engine.settings` and `engine.configure`: the VM's memory and CPUs, the proxy, mirrors of Docker Hub, insecure
+registries and the range networks take their addresses from, kept in `settings.json` beside the warm window. The
+design is in `crates/doze-containers/ARCHITECTURE.md` ("Settings a person changes").
+
+- **Checked** by the crate's tests, with no VM and no network beyond this machine's loopback:
+  `tests/settings.rs` (kept across a restart, the warm window and the settings do not drop each other, an older
+  file loads, each refusal and that it changes nothing, a size waits for the VM's next start and nothing is
+  restarted, a Linux host refuses a size, a new network comes from the kept range and an old one keeps its own, the
+  overlaps named, a proxy's password in no view, containers given the proxy, both ops over the control socket),
+  `tests/mirrors.rs` (the order mirrors are asked in and the fall back to Docker Hub), `tests/routes.rs` (a request
+  through a real `CONNECT` proxy on loopback with its login as Basic, a proxy's refusal told without the password,
+  an insecure registry that speaks no TLS reached over plain HTTP), and the unit tests of `proxy/`, `settings/` and
+  `transport/route.rs` (the `no_proxy` rules, `scutil --proxy`, the routing table, redaction).
+- **After a review (22 Dec)**, each with its test: `settings.json` is mode 0600 and a file that does not read is
+  kept as `settings.json.unreadable`, each field read on its own (`settings.rs`, on a real disk in a temporary
+  directory); changes made at once leave in force what is kept (`tests/settings.rs`); plain HTTP for an insecure
+  registry only when TLS was not made, a POST never sent twice on a guess, and "plain" remembered only after a
+  registry's answer (`tests/routes.rs`, `transport/route.rs`); `scutil`'s nested dictionaries skipped, a bare
+  `no_proxy` name matching its subdomains, a range smaller than /20 refused, no login said back in a refusal, the
+  system's proxy asked without a lock and within 2 s (`util::said_within`, `settings/outbound.rs`), a reset of the
+  size accepted on a Linux host, no `*_now` without a running VM, and a pull this machine stopped not asked of the
+  next mirror (`tests/mirrors.rs`, with a full disk).
+- **Not checked:** on a real Mac with a VM (that the helper starts the VM with the kept size, and that a running
+  VM's `vm-size.json` is read by the daemon that takes it over); against a real proxy, a real mirror or a real
+  registry with a certificate that does not check out (the path without verification is `ureq`'s
+  `disable_verification`, which no test here reaches: it needs a TLS server); the BuildKit builder with the proxy's
+  variables; `scutil` and `netstat` beyond the outputs recorded in the tests.
+
 ## Not built yet
 
 | Piece | State |
