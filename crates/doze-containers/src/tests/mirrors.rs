@@ -179,3 +179,51 @@ fn another_registrys_images_ask_no_mirror() {
     let _ = engine.pull("ghcr.io/library/app:1", None, &mut |_| {});
     assert_eq!(order(&asked), ["https://ghcr.io"]);
 }
+
+/// A mirror that does not answer (a company's mirror, from outside its network) is not asked again by the next
+/// pull: each asking waited out the whole connection attempt, under the lock all image work waits on. One that
+/// answers "no such image" is asked every time.
+#[test]
+fn a_mirror_that_did_not_answer_is_left_unasked_for_a_while() {
+    let (a, b) = ("https://a.mirror.test", "https://b.mirror.test");
+    let (origins, asked) = Origins::with_app_at(&[HUB], &[a]);
+    let engine = with_mirrors(origins, &[a, b]);
+    engine.pull("library/app:1", None, &mut |_| {}).unwrap();
+    let to = |origin: &str| {
+        let asked = asked.lock().unwrap();
+        asked.iter().filter(|u| u.starts_with(origin)).count()
+    };
+    assert_eq!((to(a), to(b)), (1, 1));
+
+    // The next pull that asks (the first is forgotten: a pull within the minute asks nobody).
+    engine.lock().asked.clear();
+    engine.pull("library/app:1", None, &mut |_| {}).unwrap();
+    assert_eq!(to(a), 1, "it did not answer a moment ago");
+    assert_eq!(to(b), 2, "it answered, if only 404: asked again");
+
+    // After the while, it is asked again.
+    let long_ago = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(121))
+        .unwrap();
+    engine.lock().silent_mirrors.insert(a.to_owned(), long_ago);
+    engine.lock().asked.clear();
+    engine.pull("library/app:1", None, &mut |_| {}).unwrap();
+    assert_eq!(to(a), 2);
+}
+
+/// "Asked at its registry a moment ago" spares the registry a second question. An image that came by a load, a
+/// build or a commit was never asked for, and used to count as asked: `docker pull` of its name then answered
+/// with the local image for a minute.
+#[test]
+fn only_a_pull_that_asked_counts_as_asked() {
+    let (origins, _asked) = Origins::with_app_at(&[HUB], &[]);
+    let engine = with_mirrors(origins, &[]);
+    let pulled = engine.pull("library/app:1", None, &mut |_| {}).unwrap();
+    assert_eq!(engine.lock().asked.len(), 1, "the pull asked");
+    engine.lock().asked.clear();
+
+    engine
+        .adopt_image("registry.test/loaded:1", &pulled.top, "loaded")
+        .unwrap();
+    assert!(engine.lock().asked.is_empty(), "a load asked nobody");
+}

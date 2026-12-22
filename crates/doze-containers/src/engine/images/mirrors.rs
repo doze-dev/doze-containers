@@ -2,8 +2,11 @@
 //! person set, in order, before Docker Hub itself.
 //!
 //! A mirror is asked for the manifest first. One that does not have it, answers with an error or does not answer
-//! is passed over, and the next is asked; so is one that had the manifest and then failed part-way (what it gave
-//! whole stays in the store, so the next does not fetch it again). Docker Hub is the last, and its error is the
+//! is passed over, and the next is asked; so is one that had the manifest and then failed part-way, unless what
+//! failed was this machine's (the disk, a layer's conversion), which is the pull's failure (what a mirror gave
+//! whole stays in the store, so the next does not fetch it again). A mirror that did not answer at all is not
+//! asked again for [`SILENT_FOR`]: a company's mirror on a laptop that has left its network cost every pull
+//! the whole wait for a connection, under the lock all image work waits on. Docker Hub is the last, and its error is the
 //! pull's. Only pulls: a push, a login and `docker manifest inspect` go to Docker Hub. The login a client sent
 //! for Docker Hub is not sent to a mirror: a mirror is asked without one.
 
@@ -16,6 +19,18 @@ use crate::settings::registries::{HUB_HOST, HUB_ORIGIN, split_port};
 /// What a manifest request says it takes, as the puller's own does.
 const ACCEPT: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, \
                       application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+
+/// How long a mirror that did not answer is left unasked. One that answered, with whatever status, is asked
+/// again by the next pull.
+pub(super) const SILENT_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Why a mirror is passed over.
+pub(super) struct Passed {
+    /// In a few words, for the log.
+    pub(super) why: String,
+    /// It did not answer at all (no connection, no response), as against answering that it has no such image.
+    pub(super) silent: bool,
+}
 
 /// Whether `reference` is an image of Docker Hub: the only ones a mirror stands in for.
 pub(super) fn of_hub(reference: &Reference) -> bool {
@@ -56,8 +71,8 @@ impl<'a> Mirrored<'a> {
     /// Whether the mirror has the manifest `reference` names.
     ///
     /// # Errors
-    /// Why not, in a few words: it did not answer, or what it answered.
-    pub(super) fn has(&self, reference: &Reference) -> Result<(), String> {
+    /// Why not: it did not answer, or what it answered.
+    pub(super) fn has(&self, reference: &Reference) -> Result<(), Passed> {
         let url = format!(
             "{HUB_ORIGIN}/v2/{}/manifests/{}",
             reference.repository(),
@@ -69,8 +84,14 @@ impl<'a> Mirrored<'a> {
         };
         match self.send(&request) {
             Ok(response) if response.status == 200 => Ok(()),
-            Ok(response) => Err(format!("it answered {}", response.status)),
-            Err(e) => Err(e.to_string()),
+            Ok(response) => Err(Passed {
+                why: format!("it answered {}", response.status),
+                silent: false,
+            }),
+            Err(e) => Err(Passed {
+                why: e.to_string(),
+                silent: true,
+            }),
         }
     }
 }

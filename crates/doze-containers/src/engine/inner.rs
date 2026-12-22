@@ -162,8 +162,10 @@ pub(crate) struct Inner<F: Fs> {
     pub departed: HashMap<String, i32>,
     /// Each volume's size as the agent last measured it.
     pub volume_sizes: HashMap<String, u64>,
-    /// When each reference was last resolved at its registry.
+    /// When each reference was last resolved at its registry: written by a pull that asked, and by nothing else.
     pub asked: HashMap<String, Instant>,
+    /// The mirrors that did not answer, and when: not asked again for a while (`images/mirrors.rs`).
+    pub silent_mirrors: HashMap<String, Instant>,
     /// Why the next wake happens, said by whoever is about to ask for the VM.
     pub wake_cause: Option<String>,
     /// The control client that said it ([`crate::asker`]), if one did.
@@ -277,6 +279,7 @@ impl<F: Fs> Inner<F> {
             departed: HashMap::new(),
             volume_sizes: HashMap::new(),
             asked: HashMap::new(),
+            silent_mirrors: HashMap::new(),
             wake_cause: None,
             wake_client: None,
             own: super::own::Own::default(),
