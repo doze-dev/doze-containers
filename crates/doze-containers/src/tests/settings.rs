@@ -735,6 +735,11 @@ fn the_proxys_password_reaches_the_process_and_is_never_in_the_containers_record
         assert!(!text.contains("proxy.corp.test"), "{what}: {text}");
     }
 
+    // The setting is asked at each start: turned off, a container made while it was on gets the proxy no more.
+    set_proxy(&engine, Proxy::default());
+    let env = started_env(&engine, &world, &id);
+    assert!(env.is_empty(), "the setting is off now: {env:?}");
+
     // The proxy changes: the same container, started again, has the new one.
     let other = Proxy {
         containers: true,

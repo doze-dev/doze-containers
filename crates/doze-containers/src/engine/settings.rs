@@ -216,17 +216,33 @@ impl<F: Fs> Engine<F> {
     /// What a container's process is started from: its request as recorded, and the proxy variables its record
     /// names, with the values of the proxy in force now. The one place the proxy's address, which may hold a
     /// password, meets a container; every start, exec and probe plans from this and not from the record.
+    ///
+    /// Its CPU limits are brought within the VM it starts in, which may have fewer CPUs than when it was made
+    /// (`cpufit.rs`): a container that exists keeps starting.
     pub(crate) fn request_to_run(&self, record: &ContainerRecord) -> ContainerRequest {
+        self.request_to_run_noting(record).0
+    }
+
+    /// [`Engine::request_to_run`], and what had to be changed of the container's CPU limits, in words for its
+    /// log.
+    pub(crate) fn request_to_run_noting(
+        &self,
+        record: &ContainerRecord,
+    ) -> (ContainerRequest, Option<String>) {
         let mut request = record.request.clone();
-        if record.proxy_env.is_empty() {
-            return request;
+        let fitted = super::cpufit::fit(&mut request.resources, self.vm_size().cpus);
+        // The setting is asked now as well as when the container was made: turned off since, the proxy is no
+        // longer given (the engine's own builder gets it whatever the setting says of containers).
+        let given = labels::is_managed(&request.labels) || self.kept().proxy.containers;
+        if record.proxy_env.is_empty() || !given {
+            return (request, fitted);
         }
         for (name, value) in self.proxy_env_now() {
             if record.proxy_env.contains(&name) {
                 request.env.push(format!("{name}={value}"));
             }
         }
-        request
+        (request, fitted)
     }
 
     /// The ranges the machine's own are held against: where new networks come from, and every network there is.

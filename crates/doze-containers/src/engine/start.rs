@@ -74,7 +74,9 @@ impl<F: Fs> Engine<F> {
                 format!("the image of {} is gone", record.name),
             )
         })?;
-        let plan = self.plan_for(id, &image, &self.request_to_run(&record))?;
+        let (request, fitted) = self.request_to_run_noting(&record);
+        let plan = self.plan_for(id, &image, &request)?;
+        self.say_fitted(id, fitted);
         let health = plan.process.health.clone();
         // Counted before the wake, so the wake knows a start waits on it (its stages run on into the start's).
         // And the VM is held from here, before the agent is taken: the warm window does not end under a start in
@@ -400,6 +402,21 @@ impl<F: Fs> Engine<F> {
                 ErrorCode::Protocol,
                 format!("`start` answered {other:?}"),
             )),
+        }
+    }
+
+    /// Says in the container's own log that its CPU limits were brought within the VM, once for each container
+    /// while this daemon lives (a sleeper is started at every wake).
+    fn say_fitted(&self, id: &str, fitted: Option<String>) {
+        let Some(said) = fitted else {
+            return;
+        };
+        if !self.lock().cpu_fit_said.insert(id.to_owned()) {
+            return;
+        }
+        if let Ok(log) = self.logs.of(id) {
+            let at = u64::try_from(crate::util::now_nanos()).unwrap_or(u64::MAX);
+            let _ = log.write(2, said.as_bytes(), at);
         }
     }
 

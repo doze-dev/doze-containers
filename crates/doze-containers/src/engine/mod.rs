@@ -13,6 +13,7 @@ mod clean;
 pub mod clock;
 mod commit;
 mod convert;
+mod cpufit;
 mod create;
 mod distribution;
 #[cfg(test)]

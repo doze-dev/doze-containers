@@ -164,6 +164,8 @@ pub(crate) struct Inner<F: Fs> {
     pub volume_sizes: HashMap<String, u64>,
     /// When each reference was last resolved at its registry: written by a pull that asked, and by nothing else.
     pub asked: HashMap<String, Instant>,
+    /// The containers told, in their log, that their CPU limits were brought within the VM (`cpufit.rs`).
+    pub cpu_fit_said: std::collections::HashSet<String>,
     /// The loads that are reading their archive from a client: while there is one, no blob is collected.
     pub loads_reading: usize,
     /// A collection of blobs was passed over for a load: the last load to end makes it.
@@ -283,6 +285,7 @@ impl<F: Fs> Inner<F> {
             departed: HashMap::new(),
             volume_sizes: HashMap::new(),
             asked: HashMap::new(),
+            cpu_fit_said: std::collections::HashSet::new(),
             loads_reading: 0,
             blobs_owed: false,
             silent_mirrors: HashMap::new(),
