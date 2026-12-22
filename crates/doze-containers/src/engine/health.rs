@@ -150,7 +150,12 @@ impl<F: Fs> Engine<F> {
             (_, Ok(closer), _) => closer.close(),
             _ => {}
         }
-        self.lock().execs.remove(&exec);
+        // One that has ended is forgotten. One that still runs is kept: it holds the VM and counts as a use of
+        // its container until the agent reports its exit, and that report must find it (forgotten here, its
+        // hold on the VM was never given back and the idle time it stood in the way of never started again).
+        if code.is_some() {
+            self.lock().execs.remove(&exec);
+        }
         let raw = raw.lock().unwrap_or_else(PoisonError::into_inner).clone();
         // Docker's frames: 8 bytes of header before each piece of output.
         let (mut output, mut rest) = (Vec::new(), raw.as_slice());

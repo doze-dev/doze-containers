@@ -202,3 +202,31 @@ fn a_container_unpaused_after_its_idle_time_ran_out_sleeps_when_idle_again() {
         asleep(&engine, &id) && !world.running().contains(&id)
     });
 }
+
+/// A command whose output is collected (a health probe) and that is still running when its time is up. It
+/// runs on, so it goes on holding the VM and its container awake, and when it ends at last both are let go:
+/// forgotten at the timeout, its hold on the VM was kept for good.
+#[test]
+fn a_probe_that_outlives_its_time_gives_the_vm_back_when_it_ends() {
+    let (_, _, engine) = up();
+    let id = on(&engine, "db", NetworkMode::Bridge, "", Sleep::Default);
+    let holds = |engine: &Engine<SimFs>| engine.lock().vm.holds();
+    let before = holds(&engine);
+
+    let (code, _) = engine
+        .capture(&id, vec!["slow".into()], Duration::from_millis(200))
+        .unwrap();
+    assert_eq!(code, None, "still running when its time was up");
+    assert_eq!(holds(&engine), before + 1, "it runs: it holds the VM");
+
+    let ticket = {
+        let inner = engine.lock();
+        let running = inner.execs.values().find(|e| e.running);
+        running
+            .expect("the report of its exit must find it")
+            .ticket
+            .clone()
+    };
+    assert!(engine.exec_exited(&ticket, 0));
+    assert_eq!(holds(&engine), before, "ended, it has let go");
+}
