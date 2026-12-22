@@ -49,13 +49,16 @@ impl<F: Fs> Engine<F> {
             return Err(fault(ErrorCode::Conflict, message));
         }
         if up {
-            let mut stopping = record.clone();
-            stopping.user_stopped = true;
-            stopping.stopped_by = Some(super::stacked::who(by));
-            self.lock()
-                .store
-                .put_container(stopping, false)
-                .map_err(host)?;
+            // On the record as it is now; one that has ended by itself since is left as its exit wrote it.
+            let by = Some(super::stacked::who(by));
+            self.change(&id, false, |record, _| {
+                if !Self::is_up(record) {
+                    return false;
+                }
+                record.user_stopped = true;
+                record.stopped_by = by;
+                true
+            })?;
             // The guard must not outlive this line: the wait below takes the lock again.
             let agent = self.lock().agent.clone();
             if let Some(agent) = agent {

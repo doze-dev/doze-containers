@@ -140,3 +140,24 @@ fn the_rule_does_not_stop_a_container_a_connection_reached_first() {
     engine.put_to_sleep(&id, &agent, Asked::ByAClient).unwrap();
     assert!(asleep(&engine, &id));
 }
+
+/// A process that ends by itself while its container is being put to sleep (during the agent's `stats` round
+/// trip): its exit is written, and must stay written. The record read before the round trip used to be stored
+/// over it as running and asleep, with no listeners: nothing could wake the container again.
+#[test]
+fn a_container_that_ends_as_it_is_put_to_sleep_reads_exited_not_asleep() {
+    let (_, world, engine) = up();
+    let id = on(&engine, "job", NetworkMode::Bridge, "", Sleep::After(3600));
+    let (ender, ended) = (Arc::clone(&engine), id.clone());
+    world.state.lock().unwrap().at_call = Some((
+        "stats",
+        Box::new(move || ender.exited(&ended, None, 3, false)),
+    ));
+
+    let _ = engine.sleep_now(&id);
+
+    let record = engine.inspect(&id).unwrap();
+    assert_eq!(record.phase, crate::state::Phase::Exited);
+    assert!(!record.asleep, "an ended container is not asleep");
+    assert_eq!(record.exit_code, Some(3));
+}

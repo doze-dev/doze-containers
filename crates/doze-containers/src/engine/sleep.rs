@@ -252,21 +252,19 @@ impl<F: Fs> Engine<F> {
         agent: &Arc<dyn crate::agent::Agent>,
         asked: Asked,
     ) -> Result<(), Fault> {
-        let mut record = self.inspect(id)?;
+        let record = self.inspect(id)?;
         if record.phase != Phase::Running || record.asleep {
             return Ok(());
         }
         // What it holds now is what sleeping it gives back (`doze top`'s saving line): one `stats` of the agent,
         // taken before the process is asked to end.
-        if let Ok(Answer::Stats(all)) = agent.call(Op::Stats) {
-            record.last_memory_bytes = all
+        let held = match agent.call(Op::Stats) {
+            Ok(Answer::Stats(all)) => all
                 .iter()
                 .find(|s| s.container == id)
-                .map(|s| s.memory_bytes)
-                .or(record.last_memory_bytes);
-        }
-        record.asleep = true;
-        record.slept_ms = Some(now_ms());
+                .map(|s| s.memory_bytes),
+            _ => None,
+        };
         {
             let mut inner = self.lock();
             if asked == Asked::ByItsRule && in_use(&inner, id) {
@@ -275,18 +273,29 @@ impl<F: Fs> Engine<F> {
                 }
                 return Ok(());
             }
-            record.bound = inner
-                .runtime
-                .get(id)
-                .map(|r| r.bound.clone())
-                .unwrap_or_default();
-            inner
-                .store
-                .put_container(record.clone(), true)
-                .map_err(host)?;
-            if let Some(runtime) = inner.runtime.get_mut(id) {
-                runtime.frozen = false;
+        }
+        // On the record as it is now: a process that ended by itself while the agent was asked has had its exit
+        // written, and is not put to sleep over it.
+        let slept = self.change(id, true, |record, runtime| {
+            if record.phase != Phase::Running || record.asleep {
+                return false;
             }
+            record.last_memory_bytes = held.or(record.last_memory_bytes);
+            record.asleep = true;
+            record.slept_ms = Some(now_ms());
+            if let Some(runtime) = runtime {
+                record.bound.clone_from(&runtime.bound);
+                runtime.frozen = false;
+            } else {
+                record.bound.clear();
+            }
+            true
+        })?;
+        let Some(record) = slept else {
+            return Ok(());
+        };
+        {
+            let mut inner = self.lock();
             self.emit_container(&mut inner, &record, "sleep");
         }
         let _ = agent.call(Op::Thaw {

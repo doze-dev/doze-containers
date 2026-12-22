@@ -126,18 +126,25 @@ impl<F: Fs> Engine<F> {
                 "the container is already stopped",
             ));
         }
-        record.user_stopped = true;
-        record.stopped_by = by;
-        {
-            let mut inner = self.lock();
-            inner
-                .store
-                .put_container(record.clone(), false)
-                .map_err(host)?;
-            if let Some(runtime) = inner.runtime.get_mut(&id) {
+        // On the record as it is now: it may have ended by itself since it was read.
+        let stopping = self.change(&id, false, |record, runtime| {
+            if !Self::is_up(record) {
+                return false;
+            }
+            record.user_stopped = true;
+            record.stopped_by = by;
+            if let Some(runtime) = runtime {
                 runtime.stopping = true;
             }
-        }
+            true
+        })?;
+        let Some(stopping) = stopping else {
+            return Err(fault(
+                ErrorCode::Unchanged,
+                "the container is already stopped",
+            ));
+        };
+        record = stopping;
         let Some(agent) = self.lock().agent.clone() else {
             self.exited(&id, None, 255, false);
             return self.inspect(&id);
@@ -277,7 +284,7 @@ impl<F: Fs> Engine<F> {
         let id = self.resolve(name)?;
         let lock = self.container_lock(&id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut record = self.inspect(&id)?;
+        let record = self.inspect(&id)?;
         let wrong = match (pause, record.phase, record.asleep) {
             (true, Phase::Running, false) | (false, Phase::Paused, false) => None,
             (true, Phase::Paused, false) => Some(format!("Container {id} is already paused")),
@@ -308,17 +315,27 @@ impl<F: Fs> Engine<F> {
             Err(f) if f.code == ErrorCode::Unchanged => {}
             Err(f) => return Err(f),
         }
-        record.phase = if pause { Phase::Paused } else { Phase::Running };
+        // On the record as it is now: its process may have ended while the agent was asked.
+        let changed = self.change(&id, false, |record, runtime| {
+            if !Self::is_up(record) {
+                return false;
+            }
+            record.phase = if pause { Phase::Paused } else { Phase::Running };
+            // The freeze is the user's from here, and so is the thaw: it does not read `dozing`.
+            if let Some(runtime) = runtime {
+                runtime.frozen = false;
+            }
+            true
+        })?;
+        let Some(changed) = changed else {
+            return Err(not_running(&record));
+        };
         let mut inner = self.lock();
-        // The freeze is the user's from here, and so is the thaw: it does not read `dozing`.
-        if let Some(runtime) = inner.runtime.get_mut(&id) {
-            runtime.frozen = false;
-        }
-        inner
-            .store
-            .put_container(record.clone(), false)
-            .map_err(host)?;
-        self.emit_container(&mut inner, &record, if pause { "pause" } else { "unpause" });
+        self.emit_container(
+            &mut inner,
+            &changed,
+            if pause { "pause" } else { "unpause" },
+        );
         Ok(())
     }
 
