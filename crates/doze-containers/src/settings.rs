@@ -12,7 +12,9 @@
 //! environment of the processes started in them; it is written nowhere else (a container's record keeps the
 //! variables' names alone): [`crate::proxy::redact`] is what a view, a log line or an error shows.
 //!
-//! A file that does not read is never just written over. Each field is read on its own: one that is not what it
+//! A file that does not read is never just written over: one that parses badly is kept beside it first, and
+//! while the file cannot be read at all (an I/O error, not its absence) no change is written ([`keep`]), since
+//! the engine then holds its own choices and not the person's. Each field is read on its own: one that is not what it
 //! should be (a number where a list goes, a proxy mode this engine does not know) is not set, and the rest stand.
 //! Whenever anything was not read, the file as it was is kept beside it as `settings.json.unreadable` (as
 //! private), and the daemon's log names what was passed over, never its value.
@@ -108,6 +110,23 @@ fn field<T: DeserializeOwned>(
     read
 }
 
+/// A list of the file, each entry as `checked` keeps it. The file may have been written by hand: an entry
+/// that `engine.configure` would refuse (a mirror with a login in it, which would be used and logged) is left
+/// out, and `name` is added to `passed`.
+fn listed(
+    from: &mut Fields,
+    name: &'static str,
+    passed: &mut Vec<&'static str>,
+    checked: impl Fn(&String) -> Option<String>,
+) -> Vec<String> {
+    let given: Vec<String> = field(from, name, name, passed).unwrap_or_default();
+    let kept: Vec<String> = given.iter().filter_map(checked).collect();
+    if kept.len() != given.len() {
+        passed.push(name);
+    }
+    kept
+}
+
 /// The proxy setting, each of its fields on its own.
 fn proxy(from: &mut Fields, passed: &mut Vec<&'static str>) -> Proxy {
     let Some(mut given) = field::<Fields>(from, "proxy", "proxy", passed) else {
@@ -147,8 +166,12 @@ pub fn lenient(bytes: &[u8]) -> (Settings, Vec<&'static str>) {
         memory_mb: field(&mut given, "memory_mb", "memory_mb", &mut passed),
         cpus: field(&mut given, "cpus", "cpus", &mut passed),
         proxy: proxy(&mut given, &mut passed),
-        mirrors: field(&mut given, "mirrors", "mirrors", &mut passed).unwrap_or_default(),
-        insecure: field(&mut given, "insecure", "insecure", &mut passed).unwrap_or_default(),
+        mirrors: listed(&mut given, "mirrors", &mut passed, |m| {
+            registries::mirror(m).ok()
+        }),
+        insecure: listed(&mut given, "insecure", &mut passed, |host| {
+            registries::insecure(std::slice::from_ref(host)).ok()?.pop()
+        }),
         address_pool: field(&mut given, "address_pool", "address_pool", &mut passed),
         other: given.into_iter().collect(),
     };
@@ -232,8 +255,15 @@ fn write_privately<F: Fs>(fs: &F, path: &Path, data: &[u8]) -> std::io::Result<(
 /// Writes the settings, durably, in a file its owner alone can read.
 ///
 /// # Errors
-/// `host` when the disk refuses: nothing is changed then.
+/// `host` when the disk refuses, or when the file that is there cannot be read: what the engine holds then is
+/// not what the file says, and writing it would lose the person's proxy and mirrors. Nothing is changed.
 pub fn keep<F: Fs>(fs: &F, config: &Config, settings: &Settings) -> Result<(), Fault> {
+    if let Err(e) = doze_fs::fs::read_file(fs, &file(config)) {
+        let message = format!(
+            "settings.json cannot be read ({e}), so it is not written over: the setting is not changed"
+        );
+        return Err(Fault::new(ErrorCode::Host, message));
+    }
     let bytes =
         serde_json::to_vec(settings).map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()))?;
     write_privately(fs, &file(config), &bytes)
@@ -244,7 +274,43 @@ pub fn keep<F: Fs>(fs: &F, config: &Config, settings: &Settings) -> Result<(), F
 mod tests {
     use doze_containers_proto::control::{Proxy, ProxyMode};
 
-    use super::{Settings, WHOLE, lenient};
+    use super::{Settings, WHOLE, keep, lenient};
+
+    /// A mirror written into the file by hand with a login in it would be used, and its host part logged with
+    /// the login: the file's lists go through the same check as `engine.configure`'s.
+    #[test]
+    fn a_list_entry_that_configure_would_refuse_is_not_taken_from_the_file() {
+        let text = br#"{"mirrors":["https://ana:hunter2@mirror.test","HTTPS://Mirror.Test/"],"insecure":["Reg.Test:5000","not a host"]}"#;
+        let (read, passed) = lenient(text);
+        assert_eq!(read.mirrors, ["https://mirror.test"]);
+        assert_eq!(read.insecure, ["reg.test:5000"]);
+        assert_eq!(passed, ["mirrors", "insecure"]);
+    }
+
+    /// A file that is there and cannot be read (an I/O error) left the engine with its own choices, and the
+    /// next change wrote those over the person's proxy and mirrors.
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written_over() {
+        use doze_fs::fs::Fs;
+        use doze_fs::sim::{Failure, Op, SimFs};
+        let (fs, config) = (SimFs::new(), crate::testkit::config());
+        fs.create_dir_all(&config.state()).unwrap();
+        let theirs = Settings {
+            mirrors: vec!["https://mirror.test".into()],
+            ..Settings::default()
+        };
+        keep(&fs, &config, &theirs).unwrap();
+        let before = fs.contents(&super::file(&config)).unwrap();
+
+        fs.fail(Op::Read, 1, Failure::Io);
+        let refused = keep(&fs, &config, &Settings::default()).unwrap_err();
+        assert_eq!(refused.code, doze_containers_proto::ErrorCode::Host);
+        assert_eq!(fs.contents(&super::file(&config)).unwrap(), before);
+
+        // It reads again: a change is kept.
+        keep(&fs, &config, &Settings::default()).unwrap();
+        assert_ne!(fs.contents(&super::file(&config)).unwrap(), before);
+    }
 
     #[test]
     fn a_field_that_does_not_read_is_passed_over_and_the_rest_stand() {
