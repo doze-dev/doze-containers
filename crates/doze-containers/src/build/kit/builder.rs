@@ -172,12 +172,12 @@ impl<F: Fs> Engine<F> {
                 }
             }
         }
-        // The proxy in force when the builder is made (it is made again at every start).
-        let mut env = vec![format!(
+        // The builder is given the proxy in force at each start, by its record's names (`Engine::proxy_names`):
+        // the address, which may hold a password, is not written into its request.
+        let env = vec![format!(
             "DOZE_BUILDKITD_TOML={}",
             config(settings.cache_keep_bytes, &mirrored, router)
         )];
-        env.extend(self.builder_proxy_env());
         let request = ContainerRequest {
             entrypoint: Some(command(self.config.hosted, settings.rootless)),
             command: Some(Vec::new()),

@@ -443,6 +443,15 @@ pub(crate) fn state_word_for_tests(record: &crate::state::ContainerRecord) -> &'
     inspect::state_word(record)
 }
 
+/// What `GET /containers/<id>/json` answers for a record, for tests of what an inspect shows.
+#[cfg(test)]
+pub(crate) fn inspect_for_tests<F: Fs>(
+    engine: &Engine<F>,
+    record: &crate::state::ContainerRecord,
+) -> serde_json::Value {
+    inspect::container(engine, record)
+}
+
 /// Whether a request's body is read by its handler as a stream: an archive put into a container, an image archive,
 /// a build context.
 fn streams_body(head: &Head) -> bool {

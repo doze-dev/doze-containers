@@ -253,7 +253,7 @@ impl<F: Fs> Engine<F> {
             .cloned();
         let image =
             image.ok_or_else(|| fault(ErrorCode::NotFound, "the container's image is gone"))?;
-        let plan = self.plan_for(id, &image, &record.request)?;
+        let plan = self.plan_for(id, &image, &self.request_to_run(&record))?;
         let running = self.pid_of(id) != 0;
         let Some(agent) = self.lock().agent.clone().filter(|_| running) else {
             return Ok(Vec::new());

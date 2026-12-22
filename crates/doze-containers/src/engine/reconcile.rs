@@ -124,7 +124,8 @@ impl<F: Fs> Engine<F> {
             .iter()
             .find(|i| i.digest == record.image_digest)
             .cloned()?;
-        let plan = self.plan_for(&record.id, &image, &record.request).ok()?;
+        let request = self.request_to_run(record);
+        let plan = self.plan_for(&record.id, &image, &request).ok()?;
         plan.process.health
     }
 

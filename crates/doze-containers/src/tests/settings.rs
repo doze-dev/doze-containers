@@ -586,7 +586,7 @@ fn a_proxys_password_is_kept_and_never_shown() {
     assert_eq!(view.proxy_now, None);
 }
 
-fn env_of(engine: &Arc<Engine<SimFs>>, name: &str, own: &[&str]) -> Vec<String> {
+fn made_with(engine: &Arc<Engine<SimFs>>, name: &str, own: &[&str]) -> String {
     let request = ContainerRequest {
         env: own.iter().map(|e| (*e).to_owned()).collect(),
         ..ContainerRequest::default()
@@ -597,7 +597,37 @@ fn env_of(engine: &Arc<Engine<SimFs>>, name: &str, own: &[&str]) -> Vec<String> 
         request,
         ..CreateSpec::default()
     };
-    engine.create(spec).unwrap().request.env
+    engine.create(spec).unwrap().id
+}
+
+/// The proxy variables (and the container's own) that the process of `id` is started with, as the agent is told.
+fn started_env(engine: &Arc<Engine<SimFs>>, world: &World, name: &str) -> Vec<String> {
+    let id = &engine.resolve(name).unwrap();
+    engine.start(id).unwrap();
+    let start = world.state.lock().unwrap().last_start.clone().unwrap();
+    let env = start["plan"]["process"]["env"].as_array().unwrap().clone();
+    world.exit(id, 0);
+    crate::testkit::eventually("it has ended", || {
+        engine.inspect(id).unwrap().phase == crate::state::Phase::Exited
+    });
+    env.iter()
+        .map(|e| e.as_str().unwrap().to_owned())
+        .filter(|e| e.to_ascii_lowercase().contains("proxy"))
+        .collect()
+}
+
+fn env_of(engine: &Arc<Engine<SimFs>>, world: &World, name: &str, own: &[&str]) -> Vec<String> {
+    let id = made_with(engine, name, own);
+    started_env(engine, world, &id)
+}
+
+fn set_proxy(engine: &Arc<Engine<SimFs>>, proxy: Proxy) {
+    engine
+        .configure(Configure {
+            proxy: Some(proxy),
+            ..Configure::default()
+        })
+        .unwrap();
 }
 
 #[test]
@@ -613,66 +643,108 @@ fn new_containers_get_the_proxy_in_force_when_the_setting_says_so() {
         "the system's, as the default mode says"
     );
     assert!(
-        env_of(&engine, "before", &[]).is_empty(),
+        env_of(&engine, &world, "before", &[]).is_empty(),
         "not unless asked"
     );
     let to_containers = Proxy {
         containers: true,
         ..Proxy::default()
     };
-    engine
-        .configure(Configure {
-            proxy: Some(to_containers),
-            ..Configure::default()
-        })
-        .unwrap();
-    let env = env_of(&engine, "after", &["HTTPS_PROXY=http://mine:1", "no_proxy"]);
+    set_proxy(&engine, to_containers);
+    let own = ["HTTPS_PROXY=http://mine:1", "no_proxy"];
+    let mut env = env_of(&engine, &world, "after", &own);
+    env.sort();
     assert_eq!(
         env,
         [
             "HTTPS_PROXY=http://mine:1",
-            "no_proxy",
             "HTTP_PROXY=http://proxy.corp.test:3128",
+            "NO_PROXY=localhost,127.0.0.1,.corp.test",
             "http_proxy=http://proxy.corp.test:3128",
             "https_proxy=http://ana:hunter2@proxy.corp.test:3128",
-            "NO_PROXY=localhost,127.0.0.1,.corp.test",
         ],
-        "each unless the container sets its own"
+        "each unless the container sets its own (its bare `no_proxy` is a variable with no value: not given)"
     );
-    assert!(env_of(&engine, "before-2", &[]).len() == 6);
-    // A container made before keeps what it was made with.
-    assert!(engine.inspect("before").unwrap().request.env.is_empty());
+    assert!(env_of(&engine, &world, "before-2", &[]).len() == 6);
+    // A container made before the setting is not given it at a later start.
+    assert!(started_env(&engine, &world, "before").is_empty());
     // A proxy on this Mac's loopback is named as a container reaches the Mac.
     let local = Proxy {
         containers: true,
         ..manual("http://127.0.0.1:3128")
     };
-    engine
-        .configure(Configure {
-            proxy: Some(local),
-            ..Configure::default()
-        })
-        .unwrap();
-    assert_eq!(
-        env_of(&engine, "local", &[])[0],
-        "HTTP_PROXY=http://host.docker.internal:3128"
+    set_proxy(&engine, local);
+    assert!(
+        env_of(&engine, &world, "local", &[])
+            .contains(&"HTTP_PROXY=http://host.docker.internal:3128".to_owned())
     );
     // And the builder is given the proxy whether or not containers are.
     let quiet = Proxy {
         containers: false,
         ..manual("http://proxy.test:3128")
     };
-    engine
-        .configure(Configure {
-            proxy: Some(quiet),
-            ..Configure::default()
-        })
-        .unwrap();
-    assert!(env_of(&engine, "quiet", &[]).is_empty());
+    set_proxy(&engine, quiet);
+    assert!(env_of(&engine, &world, "quiet", &[]).is_empty());
+    let image = engine.images().remove(0);
+    let builder = ContainerRequest {
+        labels: [(
+            doze_containers_proto::labels::MANAGED.to_owned(),
+            "builder".to_owned(),
+        )]
+        .into(),
+        ..ContainerRequest::default()
+    };
+    assert_eq!(engine.proxy_names(&image, &builder).len(), 6);
+}
+
+/// The proxy's address may hold a password, which is kept in the settings file alone. A container that is given
+/// the proxy has the variables in its process's environment and nowhere that is stored or shown: not in its
+/// record on the disk, and not in what `inspect` answers. So a password that changes reaches every container
+/// at its next start.
+#[test]
+fn the_proxys_password_reaches_the_process_and_is_never_in_the_containers_record() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let mut settings = config();
+    settings.system_proxy = corp;
+    let engine = open(&fs, &world, settings);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let to_containers = Proxy {
+        containers: true,
+        ..Proxy::default()
+    };
+    set_proxy(&engine, to_containers);
+
+    let id = made_with(&engine, "web", &[]);
+    let env = started_env(&engine, &world, &id);
     assert!(
-        engine
-            .builder_proxy_env()
-            .contains(&"HTTPS_PROXY=http://proxy.test:3128".to_owned())
+        env.contains(&"HTTPS_PROXY=http://ana:hunter2@proxy.corp.test:3128".to_owned()),
+        "the process logs in to the proxy: {env:?}"
+    );
+    let record = engine.inspect(&id).unwrap();
+    assert_eq!(record.proxy_env.len(), 6, "the names are kept");
+    let stored = format!("/data/state/containers/{id}.json");
+    let on_disk = doze_fs::fs::read_file(&fs, std::path::Path::new(&stored));
+    let on_disk = String::from_utf8(on_disk.unwrap().unwrap()).unwrap();
+    assert!(on_disk.contains("HTTPS_PROXY"), "{on_disk}");
+    let shown = crate::docker::inspect_for_tests(&engine, &record).to_string();
+    for (what, text) in [("the record", &on_disk), ("inspect", &shown)] {
+        assert!(
+            !text.contains("hunter2"),
+            "{what} holds the password: {text}"
+        );
+        assert!(!text.contains("proxy.corp.test"), "{what}: {text}");
+    }
+
+    // The proxy changes: the same container, started again, has the new one.
+    let other = Proxy {
+        containers: true,
+        ..manual("http://bo:secret2@other.test:8080")
+    };
+    set_proxy(&engine, other);
+    let env = started_env(&engine, &world, &id);
+    assert!(
+        env.contains(&"HTTPS_PROXY=http://bo:secret2@other.test:8080".to_owned()),
+        "{env:?}"
     );
 }
 

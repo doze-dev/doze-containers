@@ -151,6 +151,11 @@ pub struct ContainerRecord {
     /// The anonymous volumes made for it, removed with it when asked.
     #[serde(default)]
     pub anonymous_volumes: Vec<String>,
+    /// The names of the proxy variables the engine gives it at each start (`HTTP_PROXY` and the rest). Only the
+    /// names: a proxy's address may hold a password, which is kept in the settings file and nowhere else, so the
+    /// values are those of the proxy in force when the process starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proxy_env: Vec<String>,
     /// What a Docker client sent at create, kept so `inspect` can give back fields the engine has no use for.
     #[serde(default)]
     pub docker: Option<serde_json::Value>,

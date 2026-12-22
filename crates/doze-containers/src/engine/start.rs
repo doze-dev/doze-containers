@@ -74,7 +74,7 @@ impl<F: Fs> Engine<F> {
                 format!("the image of {} is gone", record.name),
             )
         })?;
-        let plan = self.plan_for(id, &image, &record.request)?;
+        let plan = self.plan_for(id, &image, &self.request_to_run(&record))?;
         let health = plan.process.health.clone();
         // Counted before the wake, so the wake knows a start waits on it (its stages run on into the start's).
         // And the VM is held from here, before the agent is taken: the warm window does not end under a start in

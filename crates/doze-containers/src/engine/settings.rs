@@ -24,7 +24,7 @@ use doze_runspec::net::{Cidr, Pool};
 
 use super::{Engine, fault};
 use crate::settings::{Settings, keep, pool, registries};
-use crate::state::ImageRecord;
+use crate::state::{ContainerRecord, ImageRecord};
 use crate::vmm::VmSize;
 use crate::vmsize::BOOT_MB;
 
@@ -179,45 +179,54 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    /// The variables a new container is given for the proxy, when the setting says containers get it: none when
-    /// it does not, or no proxy is in force. A proxy on this Mac's loopback is named as a container reaches the
-    /// Mac (`host.docker.internal`).
-    pub(crate) fn proxy_env(&self) -> Vec<(String, String)> {
-        if !self.kept().proxy.containers {
-            return Vec::new();
-        }
+    /// The proxy's variables as a container is given them, in force now: none with no proxy. A proxy on this
+    /// Mac's loopback is named as a container reaches the Mac (`host.docker.internal`). Password and all: this
+    /// goes to a process that starts, never into a record, a view or a log.
+    fn proxy_env_now(&self) -> Vec<(String, String)> {
         let alias = (!self.config.hosted).then_some("host.docker.internal");
         self.outbound.in_force().env(alias)
     }
 
-    /// Gives a new container the proxy's variables ([`Engine::proxy_env`]), each unless the request or its image
-    /// sets that variable already. Not the engine's own builder, which is given the proxy where it is made.
-    pub(crate) fn give_proxy(&self, image: &ImageRecord, request: &mut ContainerRequest) {
-        let env = self.proxy_env();
-        if env.is_empty() || labels::is_managed(&request.labels) {
-            return;
+    /// The names of the proxy variables a new container is to be given at each start: those of the proxy in
+    /// force, when the setting says containers get it, each unless the request or its image sets that variable
+    /// already. The engine's own builder (BuildKit fetches what the engine does not hold itself) is given every
+    /// one whenever a proxy is in force, whatever the setting says of containers.
+    pub(crate) fn proxy_names(
+        &self,
+        image: &ImageRecord,
+        request: &ContainerRequest,
+    ) -> Vec<String> {
+        let own = labels::is_managed(&request.labels);
+        if !own && !self.kept().proxy.containers {
+            return Vec::new();
         }
         let of_image = self.image_config(image).ok();
         let sets = |list: &[String], name: &str| {
             list.iter()
                 .any(|e| e.split_once('=').map_or(e.as_str(), |(n, _)| n) == name)
         };
-        for (name, value) in env {
-            let image_sets = of_image
-                .as_ref()
-                .is_some_and(|c| sets(&c.config.env, &name));
-            if !image_sets && !sets(&request.env, &name) {
+        let image_sets = |name: &str| of_image.as_ref().is_some_and(|c| sets(&c.config.env, name));
+        self.proxy_env_now()
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| !image_sets(name) && !sets(&request.env, name))
+            .collect()
+    }
+
+    /// What a container's process is started from: its request as recorded, and the proxy variables its record
+    /// names, with the values of the proxy in force now. The one place the proxy's address, which may hold a
+    /// password, meets a container; every start, exec and probe plans from this and not from the record.
+    pub(crate) fn request_to_run(&self, record: &ContainerRecord) -> ContainerRequest {
+        let mut request = record.request.clone();
+        if record.proxy_env.is_empty() {
+            return request;
+        }
+        for (name, value) in self.proxy_env_now() {
+            if record.proxy_env.contains(&name) {
                 request.env.push(format!("{name}={value}"));
             }
         }
-    }
-
-    /// The proxy's variables for the engine's builder (BuildKit fetches what the engine does not hold itself):
-    /// whenever a proxy is in force, whether or not containers are given it.
-    pub(crate) fn builder_proxy_env(&self) -> Vec<String> {
-        let alias = (!self.config.hosted).then_some("host.docker.internal");
-        let env = self.outbound.in_force().env(alias);
-        env.into_iter().map(|(n, v)| format!("{n}={v}")).collect()
+        request
     }
 
     /// The ranges the machine's own are held against: where new networks come from, and every network there is.

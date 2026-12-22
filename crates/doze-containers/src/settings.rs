@@ -8,8 +8,9 @@
 //!
 //! The proxy's address may hold a password (`http://user:pass@proxy:3128`). It is kept here as given, in a file
 //! its owner alone can read (mode 0600: made so, and a file an earlier engine left open is closed when it is
-//! read), and leaves the engine nowhere else: [`crate::proxy::redact`] is what a view, a log line or an error
-//! shows.
+//! read). It leaves the engine on the wire to the proxy and, when containers are given the proxy, in the
+//! environment of the processes started in them; it is written nowhere else (a container's record keeps the
+//! variables' names alone): [`crate::proxy::redact`] is what a view, a log line or an error shows.
 //!
 //! A file that does not read is never just written over. Each field is read on its own: one that is not what it
 //! should be (a number where a list goes, a proxy mode this engine does not know) is not set, and the rest stand.

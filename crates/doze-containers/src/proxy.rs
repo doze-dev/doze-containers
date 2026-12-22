@@ -8,8 +8,10 @@
 //!
 //! The setting's own `no_proxy` list is added to the system's in every mode. HTTPS (and, with this HTTP client,
 //! plain HTTP too) goes through the proxy by `CONNECT`; a login in the address is sent as Basic
-//! `Proxy-Authorization`. A password is on the wire and in the settings file and nowhere else:
-//! [`Address::shown`] is what everything that shows a proxy uses.
+//! `Proxy-Authorization`. A password is on the wire, in the settings file, and in the environment of a process the
+//! engine starts in a container that is given the proxy (`Engine::request_to_run`). It is not in a container's
+//! record, which keeps only the variables' names, nor in `inspect`: [`Address::shown`] is what everything that
+//! shows a proxy uses.
 
 use doze_containers_proto::control::{Proxy, ProxyMode};
 
@@ -54,7 +56,8 @@ impl InForce {
     }
 
     /// The six variables a container is given: `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and their lower-case
-    /// spellings, password and all (the container's programs must log in too). With `host_alias`, a proxy on
+    /// spellings, password and all (the container's programs must log in too): for the process that starts, not
+    /// for anything that is stored or shown. With `host_alias`, a proxy on
     /// this machine's loopback is named as a container reaches this machine. Empty when no proxy is in force.
     #[must_use]
     pub fn env(&self, host_alias: Option<&str>) -> Vec<(String, String)> {

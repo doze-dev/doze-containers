@@ -161,7 +161,7 @@ impl<F: Fs> Engine<F> {
             .find(|i| i.digest == record.image_digest)
             .cloned()
             .ok_or_else(|| fault(ErrorCode::NotFound, "the container's image is gone"))?;
-        let mut request = record.request.clone();
+        let mut request = self.request_to_run(&record);
         request.command = Some(state.spec.argv.clone());
         request.entrypoint = Some(Vec::new());
         request.env.extend(state.spec.env.iter().cloned());
