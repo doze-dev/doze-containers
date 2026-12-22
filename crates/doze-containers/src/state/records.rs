@@ -67,7 +67,32 @@ pub struct ImageRecord {
     pub origin: Option<String>,
 }
 
+/// The name an image committed with no name is kept under (`committed@<digest>`): the engine's own, not one a
+/// client gave or sees as a name.
+pub const COMMITTED: &str = "committed";
+/// The name an image loaded with no name is kept under (`loaded@<digest>`).
+pub const LOADED: &str = "loaded";
+
+/// Whether a stored reference is one of the engine's own names for an image nobody named.
+fn unnamed(reference: &str) -> bool {
+    let Some((repository, _digest)) = reference.split_once('@') else {
+        return false;
+    };
+    [COMMITTED, LOADED]
+        .iter()
+        .any(|own| repository == *own || repository.ends_with(&format!("/library/{own}")))
+}
+
 impl ImageRecord {
+    /// Whether no client named it: no reference at all, or only the engine's own names for an unnamed commit or
+    /// load. The one meaning of "dangling", for the list's filter and for the prune alike (they disagreed: the
+    /// prune asked for no stored reference, so it never took an unnamed commit or load that the list called
+    /// dangling). An image pulled by digest has a reference a client gave and is not dangling, as in Docker.
+    #[must_use]
+    pub fn is_dangling(&self) -> bool {
+        self.references.iter().all(|r| unnamed(r))
+    }
+
     /// Bytes on disk for its layers, downloaded and converted.
     #[must_use]
     pub fn bytes(&self) -> u64 {

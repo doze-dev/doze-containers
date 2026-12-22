@@ -443,6 +443,18 @@ pub(crate) fn state_word_for_tests(record: &crate::state::ContainerRecord) -> &'
     inspect::state_word(record)
 }
 
+/// One removal of a prune. A prune lists and then removes, one thing at a time, and what it listed may have
+/// gone by itself (a `--rm` container that exited) or come into use since: that one is passed over (`None`) and
+/// the prune goes on. It used to answer the whole prune with that refusal, after deleting part of the list and
+/// with no word of what went. Any other failure is still the prune's.
+pub(crate) fn pruned<T>(removed: Result<T, Fault>) -> Result<Option<T>, ApiError> {
+    match removed {
+        Ok(done) => Ok(Some(done)),
+        Err(f) if matches!(f.code, ErrorCode::NotFound | ErrorCode::Conflict) => Ok(None),
+        Err(f) => Err(api_error(f)),
+    }
+}
+
 /// What `GET /containers/<id>/json` answers for a record, for tests of what an inspect shows.
 #[cfg(test)]
 pub(crate) fn inspect_for_tests<F: Fs>(

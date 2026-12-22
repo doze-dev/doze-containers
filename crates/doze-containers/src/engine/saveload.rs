@@ -189,7 +189,7 @@ impl<F: Fs> Engine<F> {
                 .and_then(|a| a.get("io.containerd.image.name"))
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            let name = name.unwrap_or_else(|| format!("loaded@{digest}"));
+            let name = name.unwrap_or_else(|| format!("{}@{digest}", crate::state::LOADED));
             self.adopt_image(&name, &digest, "loaded")?;
             loaded.push(name);
         }
@@ -239,7 +239,7 @@ impl<F: Fs> Engine<F> {
             let first = tags
                 .first()
                 .cloned()
-                .unwrap_or_else(|| format!("loaded@{digest}"));
+                .unwrap_or_else(|| format!("{}@{digest}", crate::state::LOADED));
             self.adopt_image(&first, &digest, "loaded")?;
             for other in tags.iter().skip(1) {
                 self.tag(&first, other)?;

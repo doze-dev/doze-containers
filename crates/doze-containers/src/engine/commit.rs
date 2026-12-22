@@ -257,7 +257,7 @@ impl<F: Fs> Engine<F> {
         let name = spec
             .reference
             .clone()
-            .unwrap_or_else(|| format!("committed@{manifest_digest}"));
+            .unwrap_or_else(|| format!("{}@{manifest_digest}", crate::state::COMMITTED));
         self.adopt_image(&name, &manifest_digest, "committed")?;
         Ok(config_digest)
     }

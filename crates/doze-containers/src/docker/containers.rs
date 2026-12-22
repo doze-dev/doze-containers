@@ -257,12 +257,12 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
                 .filter(|c| !crate::build::kit::is_managed(&c.request.labels))
                 .filter(|c| !crate::engine::stacks_own(&c.request.labels))
                 .collect();
+            let mut ids = Vec::new();
             for container in &stopped {
-                engine
-                    .remove(&container.id, false, true)
-                    .map_err(api_error)?;
+                if super::pruned(engine.remove(&container.id, false, true))?.is_some() {
+                    ids.push(container.id.clone());
+                }
             }
-            let ids: Vec<_> = stopped.iter().map(|c| c.id.clone()).collect();
             x.json(
                 200,
                 &json!({ "ContainersDeleted": ids, "SpaceReclaimed": 0 }),

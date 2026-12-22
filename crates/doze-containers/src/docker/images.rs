@@ -148,7 +148,7 @@ fn list<F: Fs>(
         .filter(|i| intermediate_too || !crate::build::classic::only_intermediate(i))
         .filter(|i| {
             let tags = inspect::names(i).0;
-            filter.dangling().is_none_or(|d| d == tags.is_empty())
+            filter.dangling().is_none_or(|d| d == i.is_dangling())
                 && filter.keeps(&tags, &labels_of(engine, i), i.pulled_ms)
         })
         .map(|i| inspect::image_summary(engine, i))
@@ -220,10 +220,11 @@ fn prune<F: Fs>(
             &labels_of(engine, &image),
             image.pulled_ms,
         );
-        if !used.contains(&image.digest) && (all || image.references.is_empty()) && keeps {
-            let done = engine
-                .remove_image(&image.digest.to_string(), false)
-                .map_err(api_error)?;
+        if !used.contains(&image.digest) && (all || image.is_dangling()) && keeps {
+            let removed = engine.remove_image(&image.digest.to_string(), false);
+            let Some(done) = super::pruned(removed)? else {
+                continue;
+            };
             deleted.extend(done.into_iter().map(|(gone, what)| {
                 if gone {
                     json!({ "Deleted": what })

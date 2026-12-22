@@ -39,6 +39,7 @@ mod oom;
 mod orderings;
 mod peers;
 mod ports;
+mod prune;
 mod pushes;
 mod rm_volumes;
 #[cfg(feature = "tls")]
