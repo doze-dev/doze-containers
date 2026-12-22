@@ -295,7 +295,7 @@ impl<F: Fs> Engine<F> {
             if https { " (https)" } else { "" }
         );
         if https {
-            names.tls_routes(id);
+            names.move_routes_to_tls(id);
         }
         (port, https)
     }

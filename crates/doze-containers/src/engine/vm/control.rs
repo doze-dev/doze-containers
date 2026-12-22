@@ -210,7 +210,7 @@ impl<F: Fs> Engine<F> {
     /// one said may have changed with it: containers it ran and this one found gone are exited).
     pub fn resume(self: &Arc<Self>) {
         self.resume_state();
-        self.resumed();
+        self.mark_resumed();
         {
             let mut inner = self.lock();
             self.emit(&mut inner, crate::state::What::Engine, None);

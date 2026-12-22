@@ -304,7 +304,7 @@ impl<F: Fs> Engine<F> {
     }
 
     /// `resume` has ended: requests are served.
-    pub(crate) fn resumed(&self) {
+    pub(crate) fn mark_resumed(&self) {
         self.resumed
             .store(true, std::sync::atomic::Ordering::Release);
         let _inner = self.lock();
