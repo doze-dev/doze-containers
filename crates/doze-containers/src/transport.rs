@@ -97,6 +97,9 @@ impl Https {
 
     /// The open sessions' agent for `route`, or one for a request outside any session (it is not kept).
     fn agent(&self, route: &route::Route) -> Result<ureq::Agent, Error> {
+        // The trust store is read (a child program, up to 20 s the first time) before the lock over the agents
+        // is taken: every other worker, and the begin and end of every session, wait on that lock.
+        let _ = self.roots();
         let mut live = self.live();
         if let Some((_, agent)) = live.0.iter().find(|(r, _)| r == route) {
             return Ok(agent.clone());
@@ -108,11 +111,16 @@ impl Https {
         Ok(agent)
     }
 
+    /// The trust roots, read once.
+    fn roots(&self) -> &ureq::tls::RootCerts {
+        self.roots.get_or_init(|| {
+            ureq::tls::RootCerts::new_with_certs(&roots::load(self.roots_from.as_deref()))
+        })
+    }
+
     fn build(&self, route: &route::Route) -> Result<ureq::Agent, Error> {
-        use ureq::tls::{RootCerts, TlsConfig};
-        let roots = self
-            .roots
-            .get_or_init(|| RootCerts::new_with_certs(&roots::load(self.roots_from.as_deref())));
+        use ureq::tls::TlsConfig;
+        let roots = self.roots();
         let tls = TlsConfig::builder()
             .unversioned_rustls_crypto_provider(std::sync::Arc::new(
                 rustls::crypto::ring::default_provider(),
