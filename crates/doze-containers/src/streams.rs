@@ -69,8 +69,17 @@ pub fn send_logs<F: Fs>(
         log.read(&mut position, &mut buffer, 1 << 20)?;
         if buffer.is_empty() {
             out.flush()?;
-            if !options.follow || gone() || !log.wait(position, Duration::from_millis(250)) {
+            if !options.follow || gone() {
                 return Ok(());
+            }
+            if !log.wait(position, Duration::from_millis(250)) {
+                // Its process has ended and all of it was read. A container that only sleeps is running to its
+                // clients, and its next process writes to this log: the follower stays for it, as it stays
+                // while the container is frozen. One that has stopped is done.
+                if !engine.inspect(id).is_ok_and(|record| record.asleep) {
+                    return Ok(());
+                }
+                log.wait_begun(Duration::from_millis(250));
             }
             continue;
         }

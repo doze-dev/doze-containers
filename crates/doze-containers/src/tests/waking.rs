@@ -354,3 +354,61 @@ fn a_cold_wake_is_kept_for_the_vm_and_for_the_container_across_daemons() {
     assert_eq!(later.last_wake(), Some(of_vm));
     assert_eq!(later.inspect(&id).unwrap().last_wake, Some(of_container));
 }
+
+/// Bytes a follower was sent, shared with the test.
+#[derive(Clone, Default)]
+struct Sent(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Sent {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A sleeper is running to its clients, and `docker logs -f` of a running container does not end. It used to
+/// end the moment the sleep stopped the process, and after the wake nobody was following.
+#[test]
+fn a_follower_of_the_log_stays_through_a_sleep_and_reads_what_the_wake_writes() {
+    let (_, world, engine) = up();
+    let id = sleeper(&engine, &world, "pg", "");
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sent = Sent::default();
+    let follower = {
+        let (engine, id, gone, mut out) = (
+            Arc::clone(&engine),
+            id.clone(),
+            Arc::clone(&gone),
+            sent.clone(),
+        );
+        std::thread::spawn(move || {
+            let options = crate::streams::LogOptions {
+                follow: true,
+                framed: false,
+                ..crate::streams::LogOptions::default()
+            };
+            let left = || gone.load(std::sync::atomic::Ordering::Relaxed);
+            crate::streams::send_logs(&engine, &id, &options, &mut out, &left)
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert!(!follower.is_finished(), "asleep is not ended");
+
+    engine.rouse(&id, Trigger::Exec { tty: false }).unwrap();
+    world.output(&id, 1, b"after the wake\n");
+    eventually("the follower reads what the new process writes", || {
+        String::from_utf8_lossy(&sent.0.lock().unwrap()).contains("after the wake")
+    });
+
+    // And a container that is stopped ends its follower.
+    engine.stop(&id, Some(1)).unwrap();
+    eventually("the follower of a stopped container is done", || {
+        follower.is_finished()
+    });
+    gone.store(true, std::sync::atomic::Ordering::Relaxed);
+    follower.join().unwrap().unwrap();
+}

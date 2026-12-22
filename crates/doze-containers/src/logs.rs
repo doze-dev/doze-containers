@@ -317,6 +317,16 @@ impl<F: Fs> ContainerLog<F> {
         inner.live || has_more(&inner)
     }
 
+    /// Waits until a process writes to the log again ([`ContainerLog::begin`]), for at most `patience`: a
+    /// follower of a container that sleeps waits here for its wake.
+    pub fn wait_begun(&self, patience: Duration) {
+        let inner = self.lock();
+        let _ = self
+            .changed
+            .wait_timeout_while(inner, patience, |i| !i.live)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
     /// Bytes this log holds on disk.
     #[must_use]
     pub fn bytes(&self) -> u64 {
