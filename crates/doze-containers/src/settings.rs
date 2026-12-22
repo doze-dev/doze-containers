@@ -34,8 +34,9 @@ pub mod outbound;
 pub mod pool;
 pub mod registries;
 
-/// What `settings.json` holds.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// What `settings.json` holds. Its `Debug` shows the proxy's addresses without their password: one
+/// `{settings:?}` in a log line, or a failed `assert_eq!`, must not print it.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Settings {
     /// The warm window in seconds; `null` for "always". Absent: the daemon's flag.
     #[serde(
@@ -65,6 +66,26 @@ pub struct Settings {
     /// What another version of the engine keeps here: written back as it was read.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
+}
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let shown = |address: &Option<String>| address.as_deref().map(crate::proxy::redact);
+        f.debug_struct("Settings")
+            .field("warm_secs", &self.warm_secs)
+            .field("memory_mb", &self.memory_mb)
+            .field("cpus", &self.cpus)
+            .field("proxy.mode", &self.proxy.mode)
+            .field("proxy.http", &shown(&self.proxy.http))
+            .field("proxy.https", &shown(&self.proxy.https))
+            .field("proxy.no_proxy", &self.proxy.no_proxy)
+            .field("proxy.containers", &self.proxy.containers)
+            .field("mirrors", &self.mirrors)
+            .field("insecure", &self.insecure)
+            .field("address_pool", &self.address_pool)
+            .field("other", &self.other.keys())
+            .finish()
+    }
 }
 
 /// A field that is there is kept, `null` included (serde reads a `null` as absent otherwise).
@@ -275,6 +296,22 @@ mod tests {
     use doze_containers_proto::control::{Proxy, ProxyMode};
 
     use super::{Settings, WHOLE, keep, lenient};
+
+    #[test]
+    fn a_proxys_password_is_not_in_what_debug_prints() {
+        let settings = Settings {
+            proxy: Proxy {
+                mode: ProxyMode::Manual,
+                http: Some("http://ana:hunter2@proxy.test:3128".into()),
+                https: Some("http://ana:hunter2@proxy.test:3128".into()),
+                ..Proxy::default()
+            },
+            ..Settings::default()
+        };
+        let printed = format!("{settings:?}");
+        assert!(!printed.contains("hunter2"), "{printed}");
+        assert!(printed.contains("proxy.test"), "{printed}");
+    }
 
     /// A mirror written into the file by hand with a login in it would be used, and its host part logged with
     /// the login: the file's lists go through the same check as `engine.configure`'s.

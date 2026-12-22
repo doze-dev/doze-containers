@@ -11,12 +11,22 @@ use doze_oci::Error;
 use crate::proxy::{Address, Outward, decoded};
 
 /// See the module's note.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub(super) struct Route {
-    /// The proxy, whole. Its `Debug` is never printed: a route is only compared.
+    /// The proxy, whole, password and all: `Debug` shows it without.
     pub(super) proxy: Option<String>,
     /// The certificate is not checked.
     pub(super) unchecked: bool,
+}
+
+impl std::fmt::Debug for Route {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let proxy = self.proxy.as_deref().map(crate::proxy::redact);
+        f.debug_struct("Route")
+            .field("proxy", &proxy)
+            .field("unchecked", &self.unchecked)
+            .finish()
+    }
 }
 
 /// `host[:port]` of a URL.
