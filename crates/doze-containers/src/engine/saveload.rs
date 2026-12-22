@@ -63,13 +63,14 @@ impl<F: Fs> Drop for Reading<'_, F> {
         let _one = self.0.writing();
         let mut inner = self.0.lock();
         inner.loads_reading = inner.loads_reading.saturating_sub(1);
-        if inner.loads_reading == 0 && std::mem::take(&mut inner.blobs_owed) {
-            if let Err(why) = self.0.collect(&mut inner) {
-                eprintln!(
-                    "images: the blobs nothing names were not collected: {}",
-                    why.message
-                );
-            }
+        if inner.loads_reading == 0
+            && std::mem::take(&mut inner.blobs_owed)
+            && let Err(why) = self.0.collect(&mut inner)
+        {
+            eprintln!(
+                "images: the blobs nothing names were not collected: {}",
+                why.message
+            );
         }
     }
 }
