@@ -51,6 +51,8 @@ struct Inner<F: Fs> {
     partial: [(Vec<u8>, u64); 2],
     /// A process is writing; when false a follower has nothing more to wait for.
     live: bool,
+    /// How many times the followers were told to look ([`ContainerLog::nudge`]).
+    nudges: u64,
 }
 
 /// One container's log.
@@ -112,6 +114,7 @@ impl<F: Fs> ContainerLog<F> {
                 has_previous,
                 partial: [(Vec::new(), 0), (Vec::new(), 0)],
                 live: false,
+                nudges: 0,
             }),
             changed: Condvar::new(),
         })
@@ -317,14 +320,30 @@ impl<F: Fs> ContainerLog<F> {
         inner.live || has_more(&inner)
     }
 
-    /// Waits until a process writes to the log again ([`ContainerLog::begin`]), for at most `patience`: a
-    /// follower of a container that sleeps waits here for its wake.
-    pub fn wait_begun(&self, patience: Duration) {
+    /// Waits until a process writes to the log again ([`ContainerLog::begin`]) or somebody says to look
+    /// ([`ContainerLog::nudge`]) after `nudges` was read, for at most `patience`: a follower of a container that
+    /// sleeps waits here.
+    pub fn wait_begun(&self, nudges: u64, patience: Duration) {
         let inner = self.lock();
         let _ = self
             .changed
-            .wait_timeout_while(inner, patience, |i| !i.live)
+            .wait_timeout_while(inner, patience, |i| !i.live && i.nudges == nudges)
             .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// How many times the followers were told to look, for [`ContainerLog::wait_begun`].
+    #[must_use]
+    pub fn nudges(&self) -> u64 {
+        self.lock().nudges
+    }
+
+    /// Tells the followers that wait for a process to look now: their container has ended while it slept, or
+    /// a client of theirs has left.
+    pub fn nudge(&self) {
+        let mut inner = self.lock();
+        inner.nudges = inner.nudges.wrapping_add(1);
+        drop(inner);
+        self.changed.notify_all();
     }
 
     /// Bytes this log holds on disk.

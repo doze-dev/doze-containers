@@ -332,6 +332,11 @@ fn byte_stream<F: Fs>(
                 ..LogOptions::default()
             };
             let probe = to_client.try_clone();
+            // A follower that waits on a sleeping container is told when its client leaves.
+            let waiting = follow.then(|| engine.log(&container).ok()).flatten();
+            let _watch = waiting.zip(probe.as_ref().ok()).and_then(|(log, probe)| {
+                crate::docker::gone::when_gone(probe, move || log.nudge())
+            });
             let gone = move || probe.as_ref().is_ok_and(crate::docker::http::peer_gone);
             let _ = send_logs(engine, &container, &options, &mut to_client, &gone);
         }

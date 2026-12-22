@@ -8,7 +8,7 @@ use std::time::Duration;
 use doze_fs::fs::Fs;
 
 use crate::agent::Duplex;
-use crate::engine::{Engine, Hub};
+use crate::engine::{Engine, Following, Hub};
 use crate::logs::records;
 use crate::util::rfc3339_nanos;
 
@@ -48,6 +48,10 @@ impl Default for LogOptions {
     }
 }
 
+/// How long a follower of a sleeping container waits before it looks by itself. Everything it waits for wakes
+/// it; this is for a client whose leaving nobody could watch.
+const WHILE_ASLEEP: Duration = Duration::from_secs(60);
+
 /// Sends a container's log. `gone` is asked while following: when it says the client has left, this ends.
 ///
 /// # Errors
@@ -66,6 +70,8 @@ pub fn send_logs<F: Fs>(
     };
     let (mut buffer, mut batch) = (Vec::new(), Vec::new());
     loop {
+        // Read before anything is looked at: a word to look that comes after this is not slept through.
+        let nudges = log.nudges();
         log.read(&mut position, &mut buffer, 1 << 20)?;
         if buffer.is_empty() {
             out.flush()?;
@@ -73,13 +79,16 @@ pub fn send_logs<F: Fs>(
                 return Ok(());
             }
             if !log.wait(position, Duration::from_millis(250)) {
-                // Its process has ended and all of it was read. A container that only sleeps is running to its
-                // clients, and its next process writes to this log: the follower stays for it, as it stays
-                // while the container is frozen. One that has stopped is done.
-                if !engine.inspect(id).is_ok_and(|record| record.asleep) {
-                    return Ok(());
+                // Its process has ended and all of it was read. What the follower does next is read from one
+                // place, the container's record ([`Engine::log_goes_on`]).
+                match engine.log_goes_on(id) {
+                    Following::Ended => return Ok(()),
+                    // Asleep: it waits on the log itself, with no timer worth the name, for the next process
+                    // to write, for the container's end, or for its client to leave (each wakes it).
+                    Following::Asleep => log.wait_begun(nudges, WHILE_ASLEEP),
+                    // A moment between two states (waking, or an exit not yet recorded): it looks again.
+                    Following::Between => log.wait_begun(nudges, Duration::from_millis(50)),
                 }
-                log.wait_begun(Duration::from_millis(250));
             }
             continue;
         }

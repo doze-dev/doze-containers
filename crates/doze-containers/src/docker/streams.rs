@@ -52,7 +52,15 @@ fn logs<F: Fs>(x: &mut Exchange<'_, F>, id: &str, params: &LogsParams) -> Result
     let engine = x.engine;
     x.stream(
         if record.request.tty { RAW } else { MULTIPLEXED },
-        |out, probe| send_logs(engine, &record.id, &options, out, &|| peer_gone(probe)),
+        |out, probe| {
+            // A follower that waits on a sleeping container is told when its client leaves.
+            let waiting = options
+                .follow
+                .then(|| engine.log(&record.id).ok())
+                .flatten();
+            let _watch = waiting.and_then(|log| super::gone::when_gone(probe, move || log.nudge()));
+            send_logs(engine, &record.id, &options, out, &|| peer_gone(probe))
+        },
     );
     Ok(())
 }

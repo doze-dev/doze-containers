@@ -193,6 +193,17 @@ fn give_bridge_its_id<F: Fs>(store: &mut Store<F>) -> io::Result<()> {
     store.save_net(true)
 }
 
+/// What a follower of a log does when the log's process has ended ([`Engine::log_goes_on`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Following {
+    /// The container has stopped: the follower is done.
+    Ended,
+    /// The container sleeps: the follower waits for its next process.
+    Asleep,
+    /// The container is up and its output is not carried yet, or its exit is not recorded yet.
+    Between,
+}
+
 /// A write of the engine's state whose failure does not fail what was being done (an exit is recorded whatever
 /// the disk says): it is said in the daemon's log. Memory then holds the change and the disk does not, and
 /// without a word a daemon that comes back reads the older state with nothing to say why.

@@ -139,6 +139,10 @@ impl<F: Fs> Engine<F> {
         self.close_ports(id);
         self.net_leave(id);
         self.needs_gone(&mut self.lock(), id);
+        // A follower of the log of a container that slept waits for a process that will not come.
+        if let Ok(log) = self.logs.of(id) {
+            log.nudge();
+        }
         let _ = self.logs.remove(id);
         let mut inner = self.lock();
         Self::note_volumes_used(&mut inner, id);

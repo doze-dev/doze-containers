@@ -7,7 +7,7 @@ mod containerfilter;
 mod containers;
 mod create;
 mod files;
-mod gone;
+pub(crate) mod gone;
 pub mod http;
 mod imagefilter;
 mod images;

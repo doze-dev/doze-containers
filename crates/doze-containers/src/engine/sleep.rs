@@ -421,6 +421,10 @@ impl<F: Fs> Engine<F> {
         by: Option<String>,
     ) -> Result<ContainerRecord, Fault> {
         self.close_ports(&record.id);
+        // Whoever follows its log waits for a process that will not come.
+        if let Ok(log) = self.logs.of(&record.id) {
+            log.nudge();
+        }
         record.stopped_by = by;
         record.asleep = false;
         record.slept_ms = None;

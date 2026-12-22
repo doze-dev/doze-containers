@@ -178,6 +178,22 @@ impl<F: Fs> Engine<F> {
         self.logs.of(id)
     }
 
+    /// What a follower of a container's log does once the log's process has ended and all of it was read. A
+    /// sleeper is running to its clients, and its next process writes to the same log: its follower stays, as
+    /// it stays while the container is frozen. The record alone says so, and it covers the wake too: a wake
+    /// calls the container running before the new process's output is carried, and a follower that looked in
+    /// that gap used to leave as if the container had stopped.
+    #[must_use]
+    pub fn log_goes_on(&self, id: &str) -> super::Following {
+        use super::Following;
+        let inner = self.lock();
+        match inner.store.containers.get(id) {
+            Some(record) if record.asleep => Following::Asleep,
+            Some(record) if Self::is_up(record) => Following::Between,
+            _ => Following::Ended,
+        }
+    }
+
     /// A container's hub, for an attachment.
     #[must_use]
     pub fn hub_of(&self, id: &str) -> std::sync::Arc<super::Hub> {

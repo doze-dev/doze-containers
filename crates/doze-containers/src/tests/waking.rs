@@ -14,7 +14,7 @@ use doze_runspec::NetworkMode;
 use super::net::{on, up};
 use super::ports::{PORTS, ask, free_port};
 use crate::control::event_of;
-use crate::engine::{CreateSpec, Engine, Roused, Trigger, roused};
+use crate::engine::{CreateSpec, Engine, Following, Roused, Trigger, roused};
 use crate::state::{Happening, What};
 use crate::testkit::{World, config, engine as open, eventually, joined};
 
@@ -355,6 +355,30 @@ fn a_cold_wake_is_kept_for_the_vm_and_for_the_container_across_daemons() {
     assert_eq!(later.inspect(&id).unwrap().last_wake, Some(of_container));
 }
 
+/// While its container sleeps a follower waits on the log, not on a clock: the VM is asleep and nothing of the
+/// engine's may tick for it. What it waits for wakes it: here, the sleeper being stopped.
+#[test]
+fn a_follower_of_a_sleeper_looks_at_nothing_until_it_is_told() {
+    let (_, world, engine) = up();
+    let id = sleeper(&engine, &world, "quiet", "");
+    let log = engine.log(&id).unwrap();
+    let seen = log.nudges();
+    let began = std::time::Instant::now();
+    let waiter = {
+        let log = Arc::clone(&log);
+        std::thread::spawn(move || log.wait_begun(seen, Duration::from_secs(20)))
+    };
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!waiter.is_finished(), "nothing happened: it still waits");
+    engine.stop(&id, Some(1)).unwrap();
+    waiter.join().unwrap();
+    assert!(
+        began.elapsed() < Duration::from_secs(10),
+        "the stop told it"
+    );
+    assert_eq!(log.nudges(), seen + 1);
+}
+
 /// Bytes a follower was sent, shared with the test.
 #[derive(Clone, Default)]
 struct Sent(Arc<std::sync::Mutex<Vec<u8>>>);
@@ -397,18 +421,23 @@ fn a_follower_of_the_log_stays_through_a_sleep_and_reads_what_the_wake_writes() 
     };
     std::thread::sleep(std::time::Duration::from_millis(700));
     assert!(!follower.is_finished(), "asleep is not ended");
+    assert_eq!(engine.log_goes_on(&id), Following::Asleep);
 
     engine.rouse(&id, Trigger::Exec { tty: false }).unwrap();
     world.output(&id, 1, b"after the wake\n");
     eventually("the follower reads what the new process writes", || {
         String::from_utf8_lossy(&sent.0.lock().unwrap()).contains("after the wake")
     });
+    // Up, whatever the log says of its process: a follower that looks while a wake is still on its way to
+    // carrying output (the record says running first) stays.
+    assert_eq!(engine.log_goes_on(&id), Following::Between);
 
     // And a container that is stopped ends its follower.
     engine.stop(&id, Some(1)).unwrap();
     eventually("the follower of a stopped container is done", || {
         follower.is_finished()
     });
+    assert_eq!(engine.log_goes_on(&id), Following::Ended);
     gone.store(true, std::sync::atomic::Ordering::Relaxed);
     follower.join().unwrap().unwrap();
 }
