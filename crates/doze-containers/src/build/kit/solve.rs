@@ -199,7 +199,7 @@ pub fn field(number: u32, bytes: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn exporter(kind: &[u8], attrs: &[(&[u8], &[u8])]) -> Vec<u8> {
@@ -209,7 +209,7 @@ mod tests {
     }
 
     /// What buildx's docker driver sends for `docker build -t web -t web:v2 --pull .`.
-    fn cli_request() -> Vec<u8> {
+    pub(crate) fn cli_request() -> Vec<u8> {
         let mut out = field(1, b"ref-1");
         out.extend(field(2, b"\x0a\x03llb"));
         out.extend(field(3, b"moby"));

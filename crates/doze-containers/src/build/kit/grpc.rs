@@ -193,13 +193,33 @@ impl<F: Fs> Tap for Solves<'_, F> {
             .remove(&stream);
         let pending = self.streams().remove(&stream);
         if let Some(pending) = pending {
-            let mut kit = self.engine.kit.lock();
-            if let Some(pushed) = pending.pulling {
-                kit.pulling.remove(&pushed);
-            }
-            if let Some(pushed) = pending.pushed {
-                kit.pending.remove(&pushed);
-            }
+            self.forget(pending);
+        }
+    }
+}
+
+impl<F: Fs> Solves<'_, F> {
+    /// Takes out of the engine-wide builder state what one Solve put there.
+    fn forget(&self, pending: Pending) {
+        let mut kit = self.engine.kit.lock();
+        if let Some(pushed) = pending.pulling {
+            kit.pulling.remove(&pushed);
+        }
+        if let Some(pushed) = pending.pushed {
+            kit.pending.remove(&pushed);
+        }
+    }
+}
+
+/// A connection can end with Solves still open: a client killed without a reset, a lost socket, a builder or a
+/// VM that died mid-build. The relay tells no stream's end then, so whatever those Solves put in the
+/// engine-wide state goes with the connection. Left there, one `--pull` entry would keep the mirror of local
+/// images answering 404 to every later build until the daemon was replaced.
+impl<F: Fs> Drop for Solves<'_, F> {
+    fn drop(&mut self) {
+        let open: Vec<Pending> = self.streams().drain().map(|(_, pending)| pending).collect();
+        for pending in open {
+            self.forget(pending);
         }
     }
 }
@@ -243,4 +263,48 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, client: Hijacked, builder: &Arc<Lat
         &solves,
     );
     close_client();
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::Arc;
+
+    use doze_fs::sim::SimFs;
+    use doze_h2::grpc::Message;
+    use doze_h2::relay::Tap;
+
+    use super::{Later, Mutex, Solves};
+    use crate::testkit::{World, config, engine};
+
+    /// A `docker build --pull` whose connection ends with its Solve still open (the client was killed and sent
+    /// no reset) leaves nothing in the engine-wide state: the mirror of local images answers the next build.
+    #[test]
+    fn a_pull_build_whose_connection_ends_mid_stream_does_not_keep_the_mirror_off() {
+        let engine = engine(&SimFs::new(), &Arc::new(World::default()), config());
+        let builder = Later::new();
+        let solves = Solves {
+            engine: &engine,
+            streams: Mutex::default(),
+            statuses: Mutex::default(),
+            builder: &builder,
+        };
+        let solve = Message {
+            compressed: false,
+            bytes: crate::build::kit::solve::tests::cli_request(),
+        };
+        let _ = solves.request(1, solve);
+        {
+            let kit = engine.kit.lock();
+            assert_eq!((kit.pulling.len(), kit.pending.len()), (1, 1));
+        }
+
+        // The relay returns without having told this stream's end, and `serve` lets go of the tap.
+        drop(solves);
+
+        let kit = engine.kit.lock();
+        assert!(kit.pulling.is_empty(), "the --pull flag went with it");
+        assert!(kit.pending.is_empty(), "and the build's names");
+    }
 }
