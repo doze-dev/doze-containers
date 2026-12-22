@@ -1,6 +1,6 @@
 //! The engine's own registry as the builder reaches it: `doze-oci-registry` over the engine's blob store, served
 //! on each connection the agent relays from the builder's `127.0.0.1:`[`super::REGISTRY_PORT`]. Nothing listens
-//! on the host: the loopback listener (`--registry-port`) was removed on 2026-12-11.
+//! on the host: there is no loopback listener and no `--registry-port`.
 //!
 //! One store, two ways in. A blob the engine pulled is a blob the registry can serve, and a layer the builder
 //! pushes is a layer the engine can run from: nothing is copied either way. A push of what the engine has copies
