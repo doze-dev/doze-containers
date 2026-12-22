@@ -8,7 +8,7 @@
 use doze_containers_proto::Fault;
 use doze_fs::fs::Fs;
 
-use super::{Engine, Runtime, host};
+use super::{Engine, Inner, Runtime, host};
 use crate::state::ContainerRecord;
 
 impl<F: Fs> Engine<F> {
@@ -26,11 +26,27 @@ impl<F: Fs> Engine<F> {
         durable: bool,
         change: impl FnOnce(&mut ContainerRecord, Option<&mut Runtime>) -> bool,
     ) -> Result<Option<ContainerRecord>, Fault> {
+        self.change_seeing(id, durable, |inner, record| {
+            change(record, inner.runtime.get_mut(id))
+        })
+    }
+
+    /// [`Engine::change`] for a change that is decided by more of the engine's state than the container's own
+    /// run (what else uses it): `change` is given all of it, under the same hold of the lock.
+    ///
+    /// # Errors
+    /// As [`Engine::change`].
+    pub(crate) fn change_seeing(
+        &self,
+        id: &str,
+        durable: bool,
+        change: impl FnOnce(&mut Inner<F>, &mut ContainerRecord) -> bool,
+    ) -> Result<Option<ContainerRecord>, Fault> {
         let mut inner = self.lock();
         let Some(mut record) = inner.store.containers.get(id).cloned() else {
             return Ok(None);
         };
-        if !change(&mut record, inner.runtime.get_mut(id)) {
+        if !change(&mut inner, &mut record) {
             return Ok(None);
         }
         inner

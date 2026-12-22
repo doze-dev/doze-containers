@@ -267,25 +267,24 @@ impl<F: Fs> Engine<F> {
                 .map(|s| s.memory_bytes),
             _ => None,
         };
-        {
-            let mut inner = self.lock();
-            if asked == Asked::ByItsRule && in_use(&inner, id) {
+        // On the record as it is now: a process that ended by itself while the agent was asked has had its exit
+        // written, and is not put to sleep over it. And in the same hold of the lock as the look at what uses
+        // it: a connection accepted between that look and the record would be carried into a process that is
+        // then told to end.
+        let slept = self.change_seeing(id, true, |inner, record| {
+            if record.phase != Phase::Running || record.asleep {
+                return false;
+            }
+            if asked == Asked::ByItsRule && in_use(inner, id) {
                 if let Some(service) = inner.runtime.get_mut(id).and_then(|r| r.service.as_mut()) {
                     let _ = service.activity(now_ms());
                 }
-                return Ok(());
-            }
-        }
-        // On the record as it is now: a process that ended by itself while the agent was asked has had its exit
-        // written, and is not put to sleep over it.
-        let slept = self.change(id, true, |record, runtime| {
-            if record.phase != Phase::Running || record.asleep {
                 return false;
             }
             record.last_memory_bytes = held.or(record.last_memory_bytes);
             record.asleep = true;
             record.slept_ms = Some(now_ms());
-            if let Some(runtime) = runtime {
+            if let Some(runtime) = inner.runtime.get_mut(id) {
                 record.bound.clone_from(&runtime.bound);
                 runtime.frozen = false;
             } else {
@@ -364,8 +363,10 @@ impl<F: Fs> Engine<F> {
     }
 
     /// An exec in a container has ended. If the sleep policy's timer found the container in use and stood down,
-    /// its idle time starts now and the timer is set again; otherwise nothing changes (a health probe every few
-    /// seconds must not keep a container from ever sleeping).
+    /// its idle time starts now and the timer is set again; otherwise nothing changes: an exec that began and
+    /// ended between two looks of the timer is not use. (A health probe that happens to be running at the very
+    /// moment the timer looks does put the sleep off by one idle time; a probe every few seconds mostly does
+    /// not.)
     pub(crate) fn exec_ended(self: &Arc<Self>, id: &str) {
         {
             let mut inner = self.lock();
