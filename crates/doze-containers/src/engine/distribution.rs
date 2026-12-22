@@ -10,7 +10,7 @@ use std::io::Read;
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_dockerapi::body::RegistryAuth;
 use doze_fs::fs::Fs;
-use doze_oci::{Algorithm, Digest, HttpResponse, Reference};
+use doze_oci::{Digest, HttpResponse, Reference, Verifier};
 use serde_json::{Map, Value, json};
 
 use super::push::refused;
@@ -65,7 +65,10 @@ impl<F: Fs> Engine<F> {
         let bytes = read_capped(&mut response, doze_oci::MAX_MANIFEST_BYTES)?;
         let digest = match reference.digest() {
             Some(pinned) => {
-                if pinned.algorithm() == Algorithm::Sha256 && Digest::of(&bytes) != *pinned {
+                // With the digest's own algorithm, as a pull checks it: a `sha512` pin is a pin too.
+                let mut hasher = Verifier::new(pinned.algorithm());
+                hasher.update(&bytes);
+                if hasher.finish() != *pinned {
                     return Err(fault(
                         ErrorCode::Registry,
                         format!("the registry's manifest for {name} does not match its digest"),
