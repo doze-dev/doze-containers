@@ -154,7 +154,8 @@ pub struct Engine<F: Fs> {
     pub(crate) watch: Mutex<watch::Watch>,
     /// The builder BuildKit builds are relayed to (`build/kit`).
     pub(crate) kit: crate::build::kit::Kit,
-    /// The `.doze` names of containers with published ports (`names.rs`). Taken after `inner`, never before it.
+    /// The `.doze` names of every named container, published ports or not (`names.rs`). Taken after `inner`,
+    /// never before it.
     pub(crate) names: Mutex<names::Names>,
     /// The settings a person changes, as kept in `settings.json` (`settings.rs`). Never taken with `inner` held.
     pub(crate) settings: Mutex<crate::settings::Settings>,

@@ -110,7 +110,7 @@ impl<F: Fs> Exchange<'_, F> {
         self.send(status, None, b"");
     }
 
-    /// Answers with headers only and then whatever `extra` headers say (a ping).
+    /// Answers with `extra` headers after the standard ones, and `body` (a ping's "OK", an archive's stat).
     pub(crate) fn headers(&mut self, status: u16, extra: Vec<(&'static str, String)>, body: &[u8]) {
         let mut headers = standard_headers(self.version);
         headers.extend(extra);
@@ -438,7 +438,8 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     }
 }
 
-/// Docker's word for a container's state, for the tests of decision D11.
+/// Docker's word for a container's state, for the tests of "a sleeping container is `running` to Docker's
+/// clients" (`docs/port/containers/UX.md`, row D11 of its decisions table).
 #[cfg(test)]
 pub(crate) fn state_word_for_tests(record: &crate::state::ContainerRecord) -> &'static str {
     inspect::state_word(record)

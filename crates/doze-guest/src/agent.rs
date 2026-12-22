@@ -229,7 +229,7 @@ impl<R: Runtime> Agent<R> {
             }
             // A held container's processes, limits and files.
             op if ops::is_ours(&op) => self.container_op(op),
-            // Everything else is about volumes or networks.
+            // The data disk's volumes, and its trim.
             op @ (Op::VolumeCreate { .. }
             | Op::VolumeRemove { .. }
             | Op::VolumePrune { .. }
@@ -433,7 +433,7 @@ impl<R: Runtime> Agent<R> {
 
 /// The requests about volumes, and `list`: the parts of the rules that are not a container's life.
 impl<R: Runtime> Agent<R> {
-    /// The four volume requests.
+    /// The volume requests, and `trim`.
     fn volume_op(&mut self, op: Op) -> Result<Answer, Fault> {
         match op {
             Op::VolumeCreate {

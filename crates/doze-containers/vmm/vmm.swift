@@ -1,7 +1,7 @@
 // doze-vmm: the process that owns one Virtualization.framework VM for the Doze Containers engine.
 //
 //   doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--boot-memory MB]
-//            [--cpus N] [--boot-cpus N] [--no-net]
+//            [--cpus N] [--boot-cpus N] [--no-net] [--uplink ADDRESS/PREFIX,ROUTER]
 //
 // One process per VM. The engine daemon starts it and may then exit: this process and the VM stay, and the next
 // daemon finds them by the sockets in DIR.
@@ -21,6 +21,9 @@
 //                                                           time unless told otherwise: how a daemon that exits
 //                                                           leaves a warm VM to sleep on time with nobody watching;
 //                                                           `stopping` says a deadline had fired already
+//                             {"op":"heartbeat","every_ms":N,"request":"stream"|"connect"|"none"} -> no answer:
+//                                                           how often and how the VM is kept out of macOS's
+//                                                           deeper idle (below), for the measurements
 //   DIR/vsock.sock          vsock connections handed over whole: a client writes "PORT COUNT\n" lines; for each
 //                           of the COUNT connections to the guest's PORT it reads `k` and the connection's
 //                           number (8 bytes, big-endian) with its descriptor (SCM_RIGHTS), or `x` alone (it
@@ -32,7 +35,8 @@
 //
 // Two vsock ports the guest connects to, and this process serves itself: 10243, the VM's names asked of the Mac's
 // resolver (dns.swift, decision 0017), and 10244, containers' connections to the Mac's loopback (hostloop.swift,
-// decision 0022). Neither is a socket on the Mac.
+// decision 0022). Neither is a socket on the Mac. One more port this process connects to by itself: 10241, the
+// agent's stream port, for the heartbeat (a stream hello the agent refuses and closes).
 //
 // --memory is the VM's ceiling; with --boot-memory under it the kernel is started with that much (`mem=`) and the
 // agent adds the rest as containers need it (decision 0020). --cpus is clamped to what the framework allows; with
@@ -103,8 +107,6 @@ let loader = VZLinuxBootLoader(kernelURL: URL(fileURLWithPath: kernel))
 loader.initialRamdiskURL = URL(fileURLWithPath: initrd)
 // DOZE_VMM_CMDLINE_EXTRA: kernel options added for an experiment (spikes/e0-containers/engine/cold.py).
 let cmdlineExtra = ProcessInfo.processInfo.environment["DOZE_VMM_CMDLINE_EXTRA"].map { " " + $0 } ?? ""
-// swiotlb=noforce: the VM's virtio devices address all of memory, so the kernel's bounce buffer is never used and
-// need not be set up (kernel booted to agent ready 186 -> 175 ms median of 10, cold run 304 -> 271 ms, load ~3).
 // One Ethernet address for this data disk's VM, boot after boot (kept beside the disk): the Mac's DHCP server then
 // gives the same IP address every time (a new random Ethernet address each boot got a new IP address each boot).
 let macPath = (data as NSString).deletingLastPathComponent + "/mac"
@@ -127,6 +129,8 @@ if !macIsNew, let h = options["--uplink"], h.count <= 40, h.allSatisfy({ "012345
 let memLimit = bootMemory.map { " mem=\($0 >> 20)M" } ?? ""
 // The CPUs the kernel brings up: all of them unless told fewer.
 let cpuLimit = Int(options["--boot-cpus"] ?? "").flatMap { $0 >= 1 && $0 < cfg.cpuCount ? " maxcpus=\($0)" : nil } ?? ""
+// swiotlb=noforce: the VM's virtio devices address all of memory, so the kernel's bounce buffer is never used and
+// need not be set up (kernel booted to agent ready 186 -> 175 ms median of 10, cold run 304 -> 271 ms, load ~3).
 loader.commandLine = "console=hvc0 rdinit=/init quiet swiotlb=noforce" + uplinkHint + memLimit + cpuLimit + cmdlineExtra
 cfg.bootLoader = loader
 let consoleLog = open(run + "/console.log", O_CREAT | O_WRONLY | O_TRUNC, 0o600)

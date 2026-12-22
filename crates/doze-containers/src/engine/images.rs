@@ -516,7 +516,7 @@ impl<F: Fs> Engine<F> {
             .ok_or_else(|| fault(ErrorCode::NotFound, format!("No such image: {name}")))
     }
 
-    /// An image's config, by any of its names.
+    /// An image's config, read from the blob store.
     ///
     /// # Errors
     /// `not-found`, or the blob store refuses.

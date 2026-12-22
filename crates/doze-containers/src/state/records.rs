@@ -143,7 +143,7 @@ pub struct ContainerRecord {
     pub created_ms: u64,
     /// Where it is.
     pub phase: Phase,
-    /// Stopped by the engine for being idle; to clients it is still running (decision D11).
+    /// Stopped by the engine for being idle; to clients it is still running (`UX.md`, row D11).
     #[serde(default)]
     pub asleep: bool,
     /// How its process last ended.

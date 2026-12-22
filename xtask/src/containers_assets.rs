@@ -397,7 +397,7 @@ mod tests {
                 .parts,
             ["kernel", "agent", "helper", "daemon"]
         );
-        // The Linux tarball alone (release.yml's linux-packages): no part of the VM's set.
+        // The Linux tarball alone (engine-release.yml's linux-packages): no part of the VM's set.
         let linux_only = parse(&args(&["--only", "", "--linux", "aarch64"])).unwrap();
         assert!(linux_only.parts.is_empty());
         assert_eq!(linux_only.linux, ["aarch64"]);

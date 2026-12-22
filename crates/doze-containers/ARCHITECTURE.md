@@ -7,9 +7,10 @@ working notes it was built from are in [notes/HISTORY.md](notes/HISTORY.md) and
 [../doze-guest/notes/HISTORY.md](../doze-guest/notes/HISTORY.md). `RUN` is the run directory (`--run`), `DATA` the
 data directory (`--data`).
 
-The engine is standalone. Nothing outside the containers crates depends on it, and it is not wired into the doze
-CLI, the doze daemon, the app or doze-aws yet (they will link `doze-containers-client`, never the engine). No Docker
-engine, containerd or runc is involved.
+The engine is a program of its own. doze (its CLI, its daemon and its app) and doze-cloud reach it over its control
+socket through `doze-containers-client`, which is the SDK's; nothing links the engine, and doze bundles a pinned
+release of it. On its own it ships as doze-containers, with the command `dzc`. No Docker engine, containerd or runc
+is involved.
 
 **Directories.** `--data`, `--run`, `--assets` (or `DOZE_CONTAINERS_*`), else on macOS under Doze's home (`--home`
 or `DOZE_HOME`): DATA `<home>/containers/data` (it must be on APFS: the data disk is a sparse file; checked at
@@ -24,7 +25,7 @@ bytes, the assets beside the daemon, the log `<home>/containers/logs/engine.log`
 | `doze-containersd` | The engine. State, blob store, image pulls and conversion, logs, timers, the sleep and wake policy, the control protocol and the Docker Engine API. Threads and blocking I/O, no async runtime | Started by the first client (`dzc-test`) or by socket activation (`--inherit` takes the listening socket on standard input; `--launchd`, macOS, takes the one launchd holds for the job's `Sockets` entry `Listener`; the job and its plist are doze's SDK's, `doze_containers_client::launchd`, installed by `dzc install` or `doze containers install`; PACKAGING.md section 4). Exits after 30 s idle (`--idle-exit-secs`), but stays while any port is published |
 | `doze-vmm` (macOS only) | A Swift helper that owns one VM through Virtualization.framework (`vmm/vmm.swift`). Holds `RUN/vmm.lock` while it lives | Outlives the daemon. A daemon that exits hands it the VM's sleep deadline; at the deadline the helper asks the agent to shut down. A daemon that starts finds it by its lock and takes the VM over |
 | `doze-guest` | The agent and the container runtime: PID 1 in the VM, or `doze-guest --host` as the daemon's root child on a Linux host. Namespaces, cgroup v2, overlayfs over EROFS, seccomp, the device filter, networking, volumes, exec, file copy. All `unsafe` is in `doze-guest/src/sys/` | As long as the VM, or until the engine stops it on a host |
-| `dzc-test` | The test client for the control protocol (`src/bin/dzc-test/`), on the light client crate `doze-containers-client` that Doze links. `dzc-test launch -- docker ...` starts the daemon and sets `DOCKER_HOST`. Not the product's command, which is `dzc` and is not built here; on Linux it is installed beside the daemon, off the PATH, because the install's own scripts stop the engine with it | One command |
+| `dzc-test` | The test client for the control protocol (`src/bin/dzc-test/`), on the light client crate `doze-containers-client` that Doze links. `dzc-test launch -- docker ...` starts the daemon and sets `DOCKER_HOST`. Not the product's command, which is `dzc` (`crates/dzc`, a main of a few lines over doze's `doze-containers-cli`); on Linux it is installed beside the daemon, off the PATH, because the install's own scripts stop the engine with it | One command |
 
 The daemon's modules:
 
