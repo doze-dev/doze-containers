@@ -86,7 +86,7 @@ use doze_runspec::ContainerRequest;
 
 use crate::config::Config;
 use crate::logs::Logs;
-use crate::state::images::{clear_staging, settle};
+use crate::state::images::{Collect, clear_staging, settle};
 use crate::state::{ContainerRecord, DockerEvent, Happening, Store, What};
 use crate::util::now_nanos;
 use crate::vmm::Vmm;
@@ -234,7 +234,7 @@ impl<F: Fs> Engine<F> {
         let blobs = registry.blobs();
         doze_fs::fs::create_dirs_durably(&fs, &config.layers())?;
         clear_staging(&fs, &config.layers())?;
-        settle(&mut store, blobs, &config.layers(), None)?;
+        settle(&mut store, blobs, &config.layers(), Collect::Nothing)?;
         volumes::default_networks(&mut store)?;
         // On a Linux host the default bridge is moved off Docker's name and range, once.
         if config.hosted

@@ -141,12 +141,23 @@ pub struct Settled {
     pub bytes: u64,
 }
 
+/// What [`settle`] throws away of what no image uses.
+#[derive(Clone, Copy, Debug)]
+pub enum Collect<'a> {
+    /// Nothing: the open of the store.
+    Nothing,
+    /// Converted layers and directory indexes, and no blob: somebody is writing blobs that no image names yet.
+    Layers,
+    /// Those, and every blob that neither an image nor one of these links of the registry names.
+    All(&'a BTreeSet<String>),
+}
+
 /// Makes the images, the blob store and the layers directory agree, and throws away what nothing uses.
 ///
 /// An image is kept only if every blob and every converted layer of it is there (a power cut cannot leave one
 /// that is not, given the order of writes; a person with `rm` can). A converted layer, a directory index or a
-/// blob that no kept image names is removed, unless `keep_blobs` says otherwise: an interrupted pull's blobs
-/// are what the next pull resumes from, so the open of the store keeps them and `image.remove` does not.
+/// blob that no kept image names is removed, as far as `collect` says: an interrupted pull's blobs are what the
+/// next pull resumes from, so the open of the store keeps them and `image.remove` does not.
 ///
 /// # Errors
 /// The disk refuses.
@@ -154,7 +165,7 @@ pub fn settle<F: Fs>(
     state: &mut Store<F>,
     blobs: &BlobStore<F>,
     layers: &Path,
-    collect: Option<&BTreeSet<String>>,
+    collect: Collect<'_>,
 ) -> io::Result<Settled> {
     let fs = state.fs().clone();
     let mut done = Settled::default();
@@ -177,9 +188,9 @@ pub fn settle<F: Fs>(
     if state.images.len() != before {
         state.save_images()?;
     }
-    let Some(linked) = collect else {
+    if matches!(collect, Collect::Nothing) {
         return Ok(done);
-    };
+    }
     // A layer file stays while an image names it, or a container record does (the guest may have it mounted).
     let used: BTreeSet<String> = state
         .images
@@ -202,6 +213,9 @@ pub fn settle<F: Fs>(
     if !done.layers_removed.is_empty() {
         fs.sync_dir(layers)?;
     }
+    let Collect::All(linked) = collect else {
+        return Ok(done);
+    };
     let used: BTreeSet<&Digest> = state.images.iter().flat_map(blobs_of).collect();
     for (digest, bytes) in blobs.list().map_err(io::Error::other)? {
         if !used.contains(&digest) && !linked.contains(&digest.to_string()) {

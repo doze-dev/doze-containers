@@ -9,7 +9,7 @@ use doze_oci::{Digest, Reference};
 
 use super::{Engine, Inner, fault, host};
 use crate::build::classic::{is_intermediate, only_intermediate};
-use crate::state::images::{find, same_id, settle};
+use crate::state::images::{Collect, find, same_id, settle};
 use crate::state::{DockerEvent, ImageRecord, What};
 
 /// What `docker builder prune` asked for: see [`Engine::prune_build_cache`].
@@ -326,15 +326,30 @@ impl<F: Fs> Engine<F> {
         for image in gone {
             inner.configs.remove(&image.config.to_string());
         }
-        settle(
-            &mut inner.store,
-            self.blobs(),
-            &self.config.layers(),
-            Some(&Self::registry_links(&self.fs, &self.config.store())),
-        )
-        .map_err(host)?;
+        // A load that is still reading its archive has written blobs that no image names yet: they stay, and
+        // the load collects what is owed when it ends (`Engine::load`).
+        if inner.loads_reading > 0 {
+            inner.blobs_owed = true;
+            settle(
+                &mut inner.store,
+                self.blobs(),
+                &self.config.layers(),
+                Collect::Layers,
+            )
+            .map_err(host)?;
+        } else {
+            self.collect(inner)?;
+        }
         let configs: Vec<String> = gone.iter().map(|i| i.config.to_string()).collect();
         crate::build::classic::forget_cached(&self.fs, &self.config.state(), &configs);
+        Ok(())
+    }
+
+    /// Throws away every converted layer and every blob that nothing names.
+    pub(super) fn collect(&self, inner: &mut Inner<F>) -> Result<(), Fault> {
+        let links = Self::registry_links(&self.fs, &self.config.store());
+        let all = Collect::All(&links);
+        settle(&mut inner.store, self.blobs(), &self.config.layers(), all).map_err(host)?;
         Ok(())
     }
 

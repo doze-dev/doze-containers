@@ -164,6 +164,10 @@ pub(crate) struct Inner<F: Fs> {
     pub volume_sizes: HashMap<String, u64>,
     /// When each reference was last resolved at its registry: written by a pull that asked, and by nothing else.
     pub asked: HashMap<String, Instant>,
+    /// The loads that are reading their archive from a client: while there is one, no blob is collected.
+    pub loads_reading: usize,
+    /// A collection of blobs was passed over for a load: the last load to end makes it.
+    pub blobs_owed: bool,
     /// The mirrors that did not answer, and when: not asked again for a while (`images/mirrors.rs`).
     pub silent_mirrors: HashMap<String, Instant>,
     /// Why the next wake happens, said by whoever is about to ask for the VM.
@@ -279,6 +283,8 @@ impl<F: Fs> Inner<F> {
             departed: HashMap::new(),
             volume_sizes: HashMap::new(),
             asked: HashMap::new(),
+            loads_reading: 0,
+            blobs_owed: false,
             silent_mirrors: HashMap::new(),
             wake_cause: None,
             wake_client: None,

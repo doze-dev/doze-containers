@@ -45,6 +45,35 @@ fn entry(out: &mut dyn Write, name: &str, size: u64, body: &mut dyn Read) -> io:
     out.write_all(&vec![0u8; usize::try_from(pad).unwrap_or(0)])
 }
 
+/// A load that is reading its archive. When the last one ends, a collection of blobs that a removal passed
+/// over for it is made (the blobs of a load that failed with it).
+struct Reading<'a, F: Fs>(&'a Engine<F>);
+
+impl<'a, F: Fs> Reading<'a, F> {
+    fn begin(engine: &'a Engine<F>) -> Self {
+        engine.lock().loads_reading += 1;
+        Self(engine)
+    }
+}
+
+impl<F: Fs> Drop for Reading<'_, F> {
+    #[allow(clippy::print_stderr)] // WHY: a collection that failed is said in the daemon's log; the next one makes it
+    fn drop(&mut self) {
+        // The image lock first, as every collector takes it: a pull's blobs are not collected either.
+        let _one = self.0.writing();
+        let mut inner = self.0.lock();
+        inner.loads_reading = inner.loads_reading.saturating_sub(1);
+        if inner.loads_reading == 0 && std::mem::take(&mut inner.blobs_owed) {
+            if let Err(why) = self.0.collect(&mut inner) {
+                eprintln!(
+                    "images: the blobs nothing names were not collected: {}",
+                    why.message
+                );
+            }
+        }
+    }
+}
+
 impl<F: Fs> Engine<F> {
     /// Writes the named images as one archive to `out`.
     ///
@@ -116,8 +145,10 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// An archive that is not one of the two layouts, or a blob that is not its digest.
     pub fn load(&self, archive: &mut dyn Read) -> Result<Vec<String>, Fault> {
-        // From the first blob to the last image's record: nothing collects the blobs between.
-        let held = self.writing();
+        // The archive comes from a client at the client's pace, with no bound: nothing may wait on that. So
+        // while it is read no lock is held, and a removal that runs meanwhile leaves every blob where it is
+        // (`Inner::loads_reading`). The image lock is taken only once the archive is in the store.
+        let _reading = Reading::begin(self);
         let mut small: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let mut stored: BTreeMap<String, Digest> = BTreeMap::new();
         let limits = LayerLimits {
@@ -160,6 +191,8 @@ impl<F: Fs> Engine<F> {
                 format!("the archive could not be read: {e}"),
             )
         })?;
+        // From here to the last image's record nothing collects: the blobs are named as images.
+        let held = self.writing();
         match small.get("index.json") {
             Some(index) => self.load_oci(&held, index),
             None => self.load_legacy(&held, &small, &stored),
