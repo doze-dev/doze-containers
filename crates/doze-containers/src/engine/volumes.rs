@@ -36,8 +36,10 @@ pub(crate) fn default_networks<F: Fs>(store: &mut Store<F>) -> io::Result<()> {
     store.save_networks()
 }
 
-/// Records a volume a container's request names, if it is not known yet.
-pub(crate) fn remember<F: Fs>(inner: &mut Inner<F>, name: &str) -> io::Result<()> {
+/// Records a volume a container's request names, if it is not known yet; `anonymous`: one made for the
+/// container, which goes with it when asked. Said here, before the one save: set afterwards it was in memory
+/// only, and the next daemon read the volume as a named one that `rm -v` must keep.
+pub(crate) fn remember<F: Fs>(inner: &mut Inner<F>, name: &str, anonymous: bool) -> io::Result<()> {
     if inner.store.volumes.contains_key(name) {
         return Ok(());
     }
@@ -45,7 +47,7 @@ pub(crate) fn remember<F: Fs>(inner: &mut Inner<F>, name: &str) -> io::Result<()
         name: name.to_owned(),
         labels: BTreeMap::new(),
         options: BTreeMap::new(),
-        anonymous: false,
+        anonymous,
         created_ms: now_ms(),
         in_guest: false,
         ephemeral: false,
@@ -280,7 +282,7 @@ impl<F: Fs> Engine<F> {
                 Err(f) => return Err(f),
             }
             let mut inner = self.lock();
-            remember(&mut inner, name).map_err(host)?;
+            remember(&mut inner, name, anonymous).map_err(host)?;
             let ephemeral = inner.store.volumes.get_mut(name).is_some_and(|volume| {
                 volume.in_guest = true;
                 volume.ephemeral

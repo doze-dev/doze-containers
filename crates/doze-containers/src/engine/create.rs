@@ -221,17 +221,14 @@ fn remember_volumes<F: Fs>(inner: &mut Inner<F>, record: &ContainerRecord) -> Re
             super::volumes::remember_brief(inner, name);
             continue;
         }
-        super::volumes::remember(inner, name).map_err(host)?;
-        if let Some(volume) = inner.store.volumes.get_mut(name) {
-            volume.anonymous = true;
-        }
+        super::volumes::remember(inner, name, true).map_err(host)?;
     }
     for mount in &record.request.mounts {
         if let Mount::Volume {
             name: Some(name), ..
         } = mount
         {
-            super::volumes::remember(inner, name).map_err(host)?;
+            super::volumes::remember(inner, name, false).map_err(host)?;
         }
     }
     Ok(())
