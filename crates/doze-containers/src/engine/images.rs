@@ -17,6 +17,7 @@ use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
 
 mod adopt;
+pub(crate) use adopt::Writing;
 mod mirrors;
 mod told;
 

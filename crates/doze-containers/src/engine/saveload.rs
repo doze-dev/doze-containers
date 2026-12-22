@@ -10,6 +10,7 @@ use doze_fs::fs::Fs;
 use doze_oci::{Digest, LayerKind, LayerLimits, Reference};
 use serde_json::{Value, json};
 
+use super::images::Writing;
 use super::{Engine, fault, host};
 
 /// The largest small file of an archive (a manifest, an index) that is read into memory.
@@ -115,6 +116,8 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// An archive that is not one of the two layouts, or a blob that is not its digest.
     pub fn load(&self, archive: &mut dyn Read) -> Result<Vec<String>, Fault> {
+        // From the first blob to the last image's record: nothing collects the blobs between.
+        let held = self.writing();
         let mut small: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let mut stored: BTreeMap<String, Digest> = BTreeMap::new();
         let limits = LayerLimits {
@@ -158,12 +161,12 @@ impl<F: Fs> Engine<F> {
             )
         })?;
         match small.get("index.json") {
-            Some(index) => self.load_oci(index),
-            None => self.load_legacy(&small, &stored),
+            Some(index) => self.load_oci(&held, index),
+            None => self.load_legacy(&held, &small, &stored),
         }
     }
 
-    fn load_oci(&self, index: &[u8]) -> Result<Vec<String>, Fault> {
+    fn load_oci(&self, held: &Writing<'_>, index: &[u8]) -> Result<Vec<String>, Fault> {
         let index: Value = serde_json::from_slice(index)
             .map_err(|e| fault(ErrorCode::Invalid, format!("index.json: {e}")))?;
         let mut loaded = Vec::new();
@@ -190,7 +193,7 @@ impl<F: Fs> Engine<F> {
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             let name = name.unwrap_or_else(|| format!("{}@{digest}", crate::state::LOADED));
-            self.adopt_image(&name, &digest, "loaded")?;
+            self.adopt_written(held, &name, &digest, (None, "loaded"))?;
             loaded.push(name);
         }
         Ok(loaded)
@@ -199,6 +202,7 @@ impl<F: Fs> Engine<F> {
     /// The older layout: `manifest.json` names a config file and layer tars, which become a manifest made here.
     fn load_legacy(
         &self,
+        held: &Writing<'_>,
         small: &BTreeMap<String, Vec<u8>>,
         stored: &BTreeMap<String, Digest>,
     ) -> Result<Vec<String>, Fault> {
@@ -240,7 +244,7 @@ impl<F: Fs> Engine<F> {
                 .first()
                 .cloned()
                 .unwrap_or_else(|| format!("{}@{digest}", crate::state::LOADED));
-            self.adopt_image(&first, &digest, "loaded")?;
+            self.adopt_written(held, &first, &digest, (None, "loaded"))?;
             for other in tags.iter().skip(1) {
                 self.tag(&first, other)?;
             }
