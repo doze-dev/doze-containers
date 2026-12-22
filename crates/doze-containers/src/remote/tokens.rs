@@ -95,8 +95,6 @@ impl Session<'_> {
             .or(parsed.access_token)
             .filter(|t| !t.is_empty())
             .ok_or_else(|| self.no_token())?;
-        let lasts =
-            Duration::from_secs(parsed.expires_in.unwrap_or(DEFAULT_SECS).max(DEFAULT_SECS));
         let value = format!("Bearer {token}");
         let mut held = self.held();
         held.serial += 1;
@@ -105,7 +103,7 @@ impl Session<'_> {
         held.tokens.push(Token {
             key: key.to_owned(),
             value: value.clone(),
-            expires: Instant::now() + lasts.saturating_sub(MARGIN),
+            expires: expiry(Instant::now(), parsed.expires_in),
             serial,
         });
         if self.offline {
@@ -184,5 +182,50 @@ impl Session<'_> {
             headers,
             body: Some(Body::Bytes(form.as_bytes())),
         })
+    }
+}
+
+/// The longest a token is kept, whatever its service says: a day. A service's `expires_in` is a number from
+/// outside with no ceiling of its own.
+const LONGEST_SECS: u64 = 24 * 60 * 60;
+
+/// When a token got at `now` stops being used: what its service said (a minute if it said nothing or less, a
+/// day if it said more), less the margin. Never a panic: a time that cannot be represented is `now`, so the
+/// token is asked for again at its next use.
+fn expiry(now: Instant, expires_in: Option<u64>) -> Instant {
+    let secs = expires_in
+        .unwrap_or(DEFAULT_SECS)
+        .clamp(DEFAULT_SECS, LONGEST_SECS);
+    now.checked_add(Duration::from_secs(secs).saturating_sub(MARGIN))
+        .unwrap_or(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{DEFAULT_SECS, LONGEST_SECS, MARGIN, expiry};
+
+    /// A token service is whatever a registry's challenge names. One that answers an `expires_in` near the top
+    /// of 64 bits used to overflow `Instant + Duration`, which panics, and a release daemon aborts on a panic.
+    #[test]
+    fn a_token_that_claims_to_last_for_ever_is_kept_a_day_and_nothing_overflows() {
+        let now = Instant::now();
+        let day = Duration::from_secs(LONGEST_SECS).saturating_sub(MARGIN);
+        for claimed in [
+            u64::MAX,
+            u64::MAX - 1,
+            u64::from(u32::MAX),
+            LONGEST_SECS + 1,
+        ] {
+            assert_eq!(expiry(now, Some(claimed)) - now, day, "{claimed}");
+        }
+        let least = Duration::from_secs(DEFAULT_SECS).saturating_sub(MARGIN);
+        assert_eq!(expiry(now, None) - now, least);
+        assert_eq!(expiry(now, Some(0)) - now, least);
+        assert_eq!(
+            expiry(now, Some(300)) - now,
+            Duration::from_secs(300).saturating_sub(MARGIN)
+        );
     }
 }
