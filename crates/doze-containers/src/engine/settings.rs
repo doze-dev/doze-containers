@@ -234,6 +234,17 @@ impl<F: Fs> Engine<F> {
         ranges
     }
 
+    /// The CPUs the engine decides for this machine when no count is kept: the daemon's own choice (its flag, or
+    /// four fifths of the cores), and on a Linux host, where there is no VM, the machine's.
+    #[must_use]
+    pub fn cpus_auto(&self) -> u32 {
+        if self.config.hosted {
+            self.config.machine_cpus
+        } else {
+            self.config.cpus
+        }
+    }
+
     /// `engine.settings`: every setting, as kept and as in force. Wakes nothing.
     pub fn settings_view(&self) -> SettingsView {
         let kept = self.kept();

@@ -256,6 +256,51 @@ fn a_new_size_waits_for_the_vms_next_start_and_nothing_is_restarted() {
     assert!(cleared.restart, "the engine's own size is not this VM's");
 }
 
+/// With no count kept the VM starts with the engine's own choice, four fifths of the machine's cores; a kept
+/// count is used as it is, up to every core; and a count handed back (0) is the engine's choice again.
+#[test]
+fn a_vm_with_no_cpu_count_kept_gets_four_fifths_of_the_cores() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let mut machine = config();
+    machine.machine_cpus = 10;
+    machine.size_to_machine();
+    let engine = open(&fs, &world, machine);
+    assert_eq!(engine.cpus_auto(), 8);
+    let started = |engine: &Arc<Engine<SimFs>>| {
+        engine.engine_stop(true, false).unwrap();
+        engine.wake().unwrap();
+        (engine.vm_size().cpus, engine.settings_view())
+    };
+
+    engine.wake().unwrap();
+    let view = engine.settings_view();
+    assert_eq!(
+        (engine.vm_size().cpus, view.cpus, view.cpus_now),
+        (8, None, Some(8))
+    );
+    assert!(!view.restart, "the VM has the engine's own count");
+
+    let cpus = |n| Configure {
+        cpus: Some(n),
+        ..Configure::default()
+    };
+    assert!(engine.configure(cpus(10)).unwrap().restart);
+    let (now, view) = started(&engine);
+    assert_eq!(
+        (now, view.cpus),
+        (10, Some(10)),
+        "every core may still be set"
+    );
+    engine.configure(cpus(3)).unwrap();
+    assert_eq!(started(&engine).0, 3, "a kept count is used as it is");
+
+    let back = engine.configure(cpus(0)).unwrap();
+    assert!(back.restart, "this VM has 3, the engine's own count is 8");
+    let (now, view) = started(&engine);
+    assert_eq!((now, view.cpus, view.restart), (8, None, false));
+    assert!(refused(&engine, cpus(11)).contains("from 1 to 10"));
+}
+
 #[test]
 fn changes_made_at_once_leave_in_force_what_is_kept() {
     let (fs, world) = (SimFs::new(), Arc::new(World::default()));

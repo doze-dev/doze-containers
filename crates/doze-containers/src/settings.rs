@@ -44,7 +44,7 @@ pub struct Settings {
     /// The VM's memory ceiling in MiB. Absent: the daemon's flag, or its size for this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u32>,
-    /// The VM's CPUs. Absent: the daemon's flag, or every core.
+    /// The VM's CPUs. Absent: the daemon's flag, or four fifths of the cores ([`crate::vmsize::auto_cpus`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpus: Option<u32>,
     /// The proxy downloads go through.

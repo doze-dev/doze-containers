@@ -1,5 +1,5 @@
-//! How big the VM is on this Mac, unless told (decision 0020): every core, and a memory ceiling of most of the Mac's
-//! memory, of which the kernel starts with [`BOOT_MB`] and is given the rest as containers need it (the agent's
+//! How big the VM is on this Mac, unless told (decision 0020): four fifths of the cores, and a memory ceiling of most
+//! of the Mac's memory, of which the kernel starts with [`BOOT_MB`] and is given the rest as containers need it (the agent's
 //! `memgrow`). A vCPU with nothing to run costs the Mac nothing; memory the guest has not touched costs nothing either,
 //! and memory it was never given costs not even its `struct page`.
 
@@ -22,6 +22,17 @@ pub fn ceiling_mb(ram_bytes: u64) -> u32 {
     let keep = (ram_mb / 4).max(MAC_KEEPS_MB);
     let ceiling = ram_mb.saturating_sub(keep) / 128 * 128;
     u32::try_from(ceiling).unwrap_or(u32::MAX).max(BOOT_MB)
+}
+
+/// The CPUs the engine gives its VM on a machine with `machine` cores when no count is kept: four fifths of them,
+/// rounded down, and never less than 1 (18 cores give 14, 8 give 6, 2 give 1). The fifth left is for macOS and
+/// the person's own programs under a container that uses every CPU it has. A count a person sets may still be
+/// anything from 1 to every core.
+#[must_use]
+pub fn auto_cpus(machine: u32) -> u32 {
+    u32::try_from(u64::from(machine) * 4 / 5)
+        .unwrap_or(machine)
+        .max(1)
 }
 
 /// The Mac's memory (`sysctl hw.memsize`), asked once when the daemon starts; `None` if it does not answer.
@@ -50,7 +61,8 @@ pub fn machine_memory_mb() -> u32 {
     u32::try_from(bytes.unwrap_or(0) >> 20).unwrap_or(u32::MAX)
 }
 
-/// Every core of the Mac (the helper clamps it to what Virtualization.framework allows).
+/// Every core of the Mac: the most a person may set (the helper clamps it to what Virtualization.framework allows).
+/// What the engine chooses by itself is [`auto_cpus`] of this.
 #[must_use]
 pub fn mac_cpus() -> u32 {
     std::thread::available_parallelism().map_or(4, |n| u32::try_from(n.get()).unwrap_or(4))
@@ -58,7 +70,15 @@ pub fn mac_cpus() -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{BOOT_MB, ceiling_mb};
+    use super::{BOOT_MB, auto_cpus, ceiling_mb};
+
+    #[test]
+    fn the_engines_own_cpu_count_is_four_fifths_of_the_cores_and_never_none() {
+        for (machine, auto) in [(18, 14), (8, 6), (4, 3), (2, 1), (1, 1), (10, 8), (0, 1)] {
+            assert_eq!(auto_cpus(machine), auto, "{machine} cores");
+        }
+        assert_eq!(auto_cpus(u32::MAX), 3_435_973_836, "no overflow");
+    }
 
     #[test]
     fn the_ceiling_leaves_macos_a_quarter_and_never_less_than_4_gib() {

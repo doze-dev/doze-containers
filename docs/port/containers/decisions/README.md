@@ -26,7 +26,7 @@ while building and stands until the owner says otherwise.
 | [0017](0017-the-vms-names-resolved-by-the-mac.md) | The VM's names are resolved by the Mac, over vsock | coordinator, 7 Dec |
 | [0018](0018-the-vms-uplink-from-its-first-moment.md) | The VM's uplink from its first moment: a kept Ethernet address and the last lease on the command line | for the owner to confirm |
 | [0019](0019-udp-ports-wake-and-hold-the-first-datagram.md) | A sleeping container's UDP port stays held, wakes it, and delivers the datagram that woke it | for the owner to confirm |
-| [0020](0020-memory-and-cpus-on-demand.md) | Memory and CPUs on demand: a high ceiling, memory added in blocks as containers need it, every core | built; the way memory grows for the owner to confirm |
+| [0020](0020-memory-and-cpus-on-demand.md) | Memory and CPUs on demand: a high ceiling, memory added in blocks as containers need it, four fifths of the cores unless set (changed 2026-12-23) | built; the way memory grows for the owner to confirm |
 | [0021](0021-the-data-disk-grows.md) | The data disk grows while the VM runs, and says when it is nearly full | built |
 | [0022](0022-the-macs-loopback-from-a-container.md) | A container reaches the Mac's loopback through `host.docker.internal`, carried by the helper | coordinator, 8 Dec |
 | [0023](0023-a-name-for-every-container.md) | Every container has a `.doze` name, its own ports reached through the engine; the web port found at the first connection; label names by the zone's rule; an exact index | coordinator, 8 Dec |

@@ -236,7 +236,8 @@ holding the agent, and these devices:
 | network | Virtualization.framework's NAT; the agent runs DHCP. The VM keeps one Ethernet address (`DATA/vm/mac`), so the Mac gives it the same IP address each boot. The last lease is kept (`state/uplink.json`), used by the engine at once on later boots, and put on the VM's interface from its first moment (`doze-vmm --uplink`, the kernel's `doze.uplink=`, the agent's `uplink/hint.rs`): a container started before the Mac's DHCP answer has a way out (decision 0018) |
 | vsock, balloon, entropy, console | |
 
-The VM gets every core (its kernel brings up 4 and the agent the rest while containers wait for a CPU) and a memory
+The VM gets four fifths of the Mac's cores unless a count is set (rounded down, at least 1; its kernel brings up 4 and
+the agent the rest while containers wait for a CPU) and a memory
 ceiling of most of the Mac's; its kernel starts with 2 GiB and the agent adds the
 rest in 128 MiB blocks as containers need it (decision 0020; `--memory`, `--boot-memory`, `--cpus`). Measurements
 before 8 Dec were made with 2 GiB and 4 CPUs. The helper also starts a write-out of

@@ -93,7 +93,7 @@ is sometimes the larger of its two.
 |---|---|---|
 | Version | Colima 0.10.3, Lima 2.2.0 (Homebrew) | engine 0.1.2 (commit `743e53ed`), the set Doze Preview.app ships |
 | VM | Virtualization.framework (`vz`), virtiofs, Docker 29.5.2 in Ubuntu 24.04.4 (kernel 6.8.0-117) | Virtualization.framework through `doze-vmm`, doze's own agent as PID 1 (kernel 6.18.58) |
-| Size, defaults | 2 CPUs, 2 GiB, 100 GiB disk (Colima's defaults: a profile made with no flags) | a ceiling of every core (18) and most of the Mac's memory (27 GiB); it boots with 4 CPUs and 2 GiB and grows on demand |
+| Size, defaults | 2 CPUs, 2 GiB, 100 GiB disk (Colima's defaults: a profile made with no flags) | a ceiling of four fifths of the cores (14 of 18; every core at the time of this comparison) and most of the Mac's memory (27 GiB); it boots with 4 CPUs and 2 GiB and grows on demand |
 | Size, matched | the same | `--cpus 2 --memory 2048`: Colima's size |
 | Docker client | 29.7.1, the same binary for both | |
 

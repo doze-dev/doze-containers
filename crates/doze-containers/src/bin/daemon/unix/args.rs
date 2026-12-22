@@ -70,12 +70,9 @@ fn base_config(args: &[String], home: Option<&Dirs>) -> Result<Config, String> {
     config.system_proxy = doze_containers::proxy::system::system;
     config.machine_routes = doze_containers::settings::pool::machine;
     if !HOSTED {
-        // Every core, and most of the Mac's memory as the ceiling (decision 0020), until a setting says another.
-        if config.machine_memory_mb > 0 {
-            config.memory_mb =
-                doze_containers::vmsize::ceiling_mb(u64::from(config.machine_memory_mb) << 20);
-        }
-        config.cpus = doze_containers::vmsize::mac_cpus();
+        // Four fifths of the cores, and most of the Mac's memory as the ceiling (decision 0020), until a flag or a
+        // setting says another.
+        config.size_to_machine();
     }
     Ok(config)
 }
