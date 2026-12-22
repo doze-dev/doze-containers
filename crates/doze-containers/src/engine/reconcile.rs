@@ -10,7 +10,7 @@ use doze_fs::fs::Fs;
 use super::vm::LOST;
 use super::{Engine, fault};
 use crate::agent::Agent;
-use crate::state::Phase;
+use crate::state::{ContainerRecord, Phase};
 use crate::util::now_ms;
 
 impl<F: Fs> Engine<F> {
@@ -58,7 +58,7 @@ impl<F: Fs> Engine<F> {
         }
         let stale: Vec<String> = {
             let inner = self.lock();
-            let alive = |c: &&crate::state::ContainerRecord| {
+            let alive = |c: &&ContainerRecord| {
                 matches!(c.phase, Phase::Running | Phase::Paused)
                     && !c.asleep
                     && !running.contains(&c.id)
@@ -115,7 +115,38 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    /// Takes up a container the agent says is running: its stream is connected again and it holds the VM.
+    /// The health check a container's image and request give it, as a start would work it out.
+    fn health_config(&self, record: &ContainerRecord) -> Option<doze_runspec::HealthConfig> {
+        let image = self
+            .lock()
+            .store
+            .images
+            .iter()
+            .find(|i| i.digest == record.image_digest)
+            .cloned()?;
+        let plan = self.plan_for(&record.id, &image, &record.request).ok()?;
+        plan.process.health
+    }
+
+    /// Whether an adopted container is paused: only if the agent holds it frozen and its user paused it. One the
+    /// agent holds frozen that its record calls running was frozen by the sleep policy of the daemon before;
+    /// that policy's clock is gone with it, so it is thawed and its idle time starts again. If the thaw is
+    /// refused it reads paused, which is what it is.
+    fn adopted_paused(agent: &Arc<dyn Agent>, listing: &Listing, was: Phase) -> bool {
+        if listing.state != ContainerState::Paused {
+            return false;
+        }
+        if was == Phase::Paused {
+            return true;
+        }
+        let thaw = Op::Thaw {
+            container: listing.container.clone(),
+        };
+        agent.call(thaw).is_err()
+    }
+
+    /// Takes up a container the agent says is running: its stream is connected again, it holds the VM, and its
+    /// health check and sleep rule begin again as after a start.
     fn adopt(self: &Arc<Self>, agent: &Arc<dyn Agent>, listing: &Listing) -> bool {
         if !matches!(
             listing.state,
@@ -127,15 +158,23 @@ impl<F: Fs> Engine<F> {
             return false;
         };
         let id = listing.container.clone();
+        let known = {
+            let inner = self.lock();
+            let already = inner.runtime.get(&id).is_some_and(|r| r.ticket.is_some());
+            inner.store.containers.get(&id).map(|c| (c.phase, already))
+        };
+        let Some((was, already)) = known else {
+            return false;
+        };
+        if already {
+            return true;
+        }
+        let paused = Self::adopted_paused(agent, listing, was);
         let mut inner = self.lock();
         let Some(mut record) = inner.store.containers.get(&id).cloned() else {
             return false;
         };
-        let already = inner.runtime.get(&id).is_some_and(|r| r.ticket.is_some());
-        if already {
-            return true;
-        }
-        record.phase = if listing.state == ContainerState::Paused {
+        record.phase = if paused {
             Phase::Paused
         } else {
             Phase::Running
@@ -148,15 +187,17 @@ impl<F: Fs> Engine<F> {
         record.asleep = false;
         record.started_ms = record.started_ms.or(Some(now_ms()));
         let tty = record.request.tty;
-        let _ = inner.store.put_container(record, false);
+        let _ = inner.store.put_container(record.clone(), false);
         let runtime = inner.runtime.entry(id.clone()).or_default();
         runtime.generation += 1;
         runtime.ticket = Some(first.stdio.clone());
         runtime.pid = first.pid;
         runtime.started = Some(Instant::now());
+        let generation = runtime.generation;
         let _ = inner.vm.hold(now_ms());
         drop(inner);
         self.spawn_pump(agent, &id, &first.stdio, tty);
+        self.begin_watching(&id, generation, self.health_config(&record));
         true
     }
 }

@@ -242,9 +242,7 @@ impl<F: Fs> Engine<F> {
     ) -> Result<ContainerRecord, Fault> {
         let id = record.id.as_str();
         self.spawn_pump(agent, id, ticket, record.request.tty);
-        self.begin_health(id, generation, health);
-        self.begin_service(id);
-        self.first_sample(id, generation);
+        self.begin_watching(id, generation, health);
         let early = self.lock().early_exits.remove(&ticket.0);
         if let Some((code, oom)) = early {
             // On a thread of its own, as an exit from the agent is: this start holds the container's lock, and
@@ -257,6 +255,20 @@ impl<F: Fs> Engine<F> {
                 .spawn(move || engine.exited(&owner, Some(&ticket), code, oom));
         }
         Ok(record.clone())
+    }
+
+    /// What every running process gets from the daemon that watches it, whether that daemon started it or found
+    /// it running: its health check and its sleep rule begun, and its first sample asked for. These live in
+    /// memory only, so a daemon that takes a container over must begin them again or it has none.
+    pub(crate) fn begin_watching(
+        self: &Arc<Self>,
+        id: &str,
+        generation: u64,
+        health: Option<doze_runspec::HealthConfig>,
+    ) {
+        self.begin_health(id, generation, health);
+        self.begin_service(id);
+        self.first_sample(id, generation);
     }
 
     /// A process runs: the record says so and the start is announced. The start's hold on the VM is the

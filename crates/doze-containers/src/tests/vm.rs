@@ -362,3 +362,87 @@ fn engine_stop_with_exit_on_an_asleep_vm_asks_the_daemon_to_exit() {
         "and nothing woke it to stop it"
     );
 }
+
+/// A running container with a sleep rule an hour away and a health check, as a labelled sleeper has them.
+fn watched(engine: &Arc<Engine<SimFs>>, name: &str) -> String {
+    let healthcheck = doze_runspec::HealthOverride {
+        test: vec!["CMD".into(), "true".into()],
+        interval: 3_600_000_000_000,
+        ..doze_runspec::HealthOverride::default()
+    };
+    let spec = CreateSpec {
+        name: Some(name.to_owned()),
+        image: IMAGE.to_owned(),
+        request: ContainerRequest {
+            healthcheck: Some(healthcheck),
+            ..ContainerRequest::default()
+        },
+        sleep: doze_containers_proto::control::Sleep::After(3600),
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    engine.start(&id).unwrap();
+    id
+}
+
+/// The daemon goes away and another comes to the same VM and data.
+fn replaced(fs: &SimFs, world: &Arc<World>, engine: Arc<Engine<SimFs>>) -> Arc<Engine<SimFs>> {
+    engine.hand_over();
+    crate::agent::Agent::close(&*engine.agent().unwrap());
+    drop(engine);
+    let engine = crate::testkit::engine(&fs.process_restart(), world, config());
+    engine.resume();
+    engine
+}
+
+/// A sleep rule and a health check live in the daemon's memory: the daemon that takes a running container over
+/// begins both again, or the container never sleeps and `docker inspect` shows no health until its next start.
+#[test]
+fn a_daemon_that_comes_back_begins_the_sleep_rule_and_health_check_of_what_runs() {
+    let (fs, world, engine) = up();
+    let id = watched(&engine, "pg");
+    assert!(engine.health_of(&id).is_some());
+
+    let engine = replaced(&fs, &world, engine);
+
+    assert_eq!(phase(&engine, &id), Phase::Running);
+    assert!(
+        engine.health_of(&id).is_some(),
+        "an adopted container keeps its health check"
+    );
+    let inner = engine.lock();
+    let service = inner.runtime[&id].service.as_ref();
+    assert!(
+        service.is_some_and(|s| s.deadline().is_some()),
+        "an adopted container's idle clock runs"
+    );
+}
+
+/// The daemon died while its sleep policy held a container frozen: the next daemon does not take that for a
+/// pause by the user (which nothing but `unpause` would end). It thaws it and starts its idle time again.
+#[test]
+fn a_container_the_last_daemon_had_frozen_as_idle_is_thawed_and_not_called_paused() {
+    let (fs, world, engine) = up();
+    let dozing = watched(&engine, "dozing");
+    let paused = watched(&engine, "paused");
+    let agent = engine.agent().unwrap();
+    engine.freeze_idle(&dozing, &agent);
+    engine.pause(&paused, true).unwrap();
+    drop(agent);
+    world.state.lock().unwrap().calls.clear();
+
+    let engine = replaced(&fs, &world, engine);
+
+    assert_eq!(phase(&engine, &dozing), Phase::Running);
+    assert_eq!(
+        phase(&engine, &paused),
+        Phase::Paused,
+        "a user's pause stays"
+    );
+    let thaws = |world: &World| {
+        let state = world.state.lock().unwrap();
+        state.calls.iter().filter(|c| *c == "thaw").count()
+    };
+    assert_eq!(thaws(&world), 1, "only the one the policy froze is thawed");
+    assert!(!engine.lock().runtime[&dozing].frozen);
+}
