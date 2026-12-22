@@ -13,6 +13,18 @@ use super::{Engine, Inner, fault, host};
 use crate::state::ContainerRecord;
 use crate::util::now_ms;
 
+/// The containers asleep on `network`, by name. A sleeper has left its networks (it holds no endpoint) but is
+/// running to its clients and joins them again when a connection wakes it: a network taken from under it left
+/// it unable to wake ("network not found").
+fn sleepers<F: Fs>(inner: &super::Inner<F>, network: &str) -> Vec<String> {
+    let on = |c: &&crate::state::ContainerRecord| {
+        let first = matches!(&c.request.network_mode, NetworkMode::Named(n) if n == network);
+        c.asleep && (first || c.request.extra_networks.iter().any(|n| n == network))
+    };
+    let containers = inner.store.containers.values();
+    containers.filter(on).map(|c| c.name.clone()).collect()
+}
+
 impl<F: Fs> Engine<F> {
     /// `docker network create`. The VM is not woken: the bridge is made when a container first needs it.
     ///
@@ -104,6 +116,15 @@ impl<F: Fs> Engine<F> {
                     "error while removing network: network {} has active endpoints ({})",
                     network.name,
                     on.join(", ")
+                );
+                return Err(fault(ErrorCode::Conflict, message));
+            }
+            let asleep = sleepers(&inner, &network.name);
+            if !asleep.is_empty() {
+                let message = format!(
+                    "error while removing network: network {} is in use by sleeping containers ({})",
+                    network.name,
+                    asleep.join(", ")
                 );
                 return Err(fault(ErrorCode::Conflict, message));
             }

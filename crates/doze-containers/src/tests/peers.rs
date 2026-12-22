@@ -144,3 +144,24 @@ fn the_engines_own_commands_and_a_stacks_containers_are_left_alone() {
     engine.rouse(&app, USE).unwrap();
     assert!(asleep(&engine, &db), "its stack says when it wakes");
 }
+
+/// A sleeper holds no endpoint, so `docker network rm` let its network go; the next connection could not wake
+/// it ("network shop not found"). `compose down` of one project while another's container sleeps on a shared
+/// network is how it happens.
+#[test]
+fn a_network_is_not_removed_from_under_a_container_asleep_on_it() {
+    let (_, _, engine) = up();
+    let shop = network(&engine, "shop");
+    let db = on(&engine, "db", shop, "", Sleep::After(3600));
+    engine.sleep_now(&db).unwrap();
+
+    let refused = engine.network_remove("shop").unwrap_err();
+    assert_eq!(refused.code, doze_containers_proto::ErrorCode::Conflict);
+    assert!(refused.message.contains("db"), "{}", refused.message);
+    engine.rouse(&db, USE).unwrap();
+    assert!(!asleep(&engine, &db), "it wakes on its network");
+
+    engine.stop(&db, Some(1)).unwrap();
+    engine.remove(&db, false, false).unwrap();
+    engine.network_remove("shop").unwrap();
+}
