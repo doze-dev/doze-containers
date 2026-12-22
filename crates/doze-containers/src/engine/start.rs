@@ -308,6 +308,9 @@ impl<F: Fs> Engine<F> {
         runtime.started = Some(Instant::now());
         // A sample of an earlier run is not this one's.
         runtime.memory = None;
+        // What the last run listened on is not what this one does, and its listeners at the container's name
+        // closed with it: an answer equal to the old one must still open them again.
+        runtime.listening = None;
         let generation = runtime.generation;
         inner.touched = true;
         inner
