@@ -286,3 +286,35 @@ drift since sdk-v0.16.0 is in both): the agent binary 1,603,280 → 1,607,456 B 
 1,608,192 B (one 4 KiB step), 192 B over the line. Idle cost: none (no thread, no timer; the op runs at the looks that
 already ask `listening`, in its place, never as well). The line moves to 1,613,000 B: the measured size and about
 5,000 B; CI's `containers-kernel` gives the measured figure.
+
+### 2026-12-22: `dzc` on x86_64 Linux 3,013,000 → 3,495,000 B, `doze-containers` 8,171,300 → 8,719,000 B (the settings a person changes; the SDK moves to sdk-v0.19.0)
+
+Measured by CI's `weight-containers` on doze-containers#108 against main (1318b8c, run 50697456658):
+
+| | main (sdk-v0.18.0) | #108 (sdk-v0.19.0) | change | packages |
+|---|---|---|---|---|
+| `dzc` | 2,899,736 | 3,328,560 | +428,824 B | 87, unchanged |
+| `doze-containers` | 8,130,480 | 8,303,776 | +173,296 B | 79, unchanged |
+
+`dzc` is doze's doze-containers-cli behind a main, so it carries everything the commands and the live view gained
+between the two tags: the live view's new look and its panels, log search with next and previous, the warm time, the
+settings screen and `settings`, `names`, the keys on a container's details, the view reconnecting by itself. Where it
+went, by crate (`cargo bloat --release -p dzc --crates` on darwin/arm64, `.text`, main → #108):
+
+| crate | main | #108 | change |
+|---|---|---|---|
+| doze_containers_tui | 194.5 KiB | 320.3 KiB | +125.8 KiB |
+| doze_containers_cli | 441.3 KiB | 498.6 KiB | +57.3 KiB |
+| doze_containers_view | 188.6 KiB | 244.6 KiB | +56.0 KiB |
+| std | 502.0 KiB | 534.6 KiB | +32.6 KiB |
+| doze_containers_proto | 129.7 KiB | 148.8 KiB | +19.1 KiB |
+| serde_core | 115.2 KiB | 123.1 KiB | +7.9 KiB |
+| serde_json | 89.1 KiB | 77.4 KiB | −11.7 KiB |
+
+No crate is new to the tree and no dependency grew: it is the product's own code. `doze-containers` grows by what the
+daemon now does itself: reading the system's proxy and a typed one, CONNECT through it, mirrors and insecure registries
+on a pull, the address range and its overlaps, `engine.settings` and `engine.configure`, and the kept VM size. Idle
+cost: none in either (no thread, timer or loop; the settings are read when a VM starts, a pull begins or someone asks).
+Work that ships: a person who hits the memory limit, sits behind a proxy or meets a VPN on the default range has a way
+out, from the command, the live view and the app. On darwin/arm64 the daemon measures 6,467,872 B unsigned on this
+change, under `doze-containersd`'s line of 6,573,100 B, which does not move. New lines: CI's measured size plus 5%.

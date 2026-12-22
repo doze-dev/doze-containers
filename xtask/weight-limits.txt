@@ -9,7 +9,9 @@
 # root only and this job does not; its idle memory (7.9 MB with the VM asleep, PLAN §4.2's line is 20 MB) is weighed on
 # macOS by doze's packaging/darwin/engine-smoke.sh (doze-dev/doze), on the bundled engine. The macOS programs, kernel and initramfs have their lines
 # in xtask/containers-asset-limits.txt.
-doze-containers 8171300 80 0
+# 2026-12-22, with the settings a person changes (proxy, mirrors, addresses, the VM's size): 8,303,776 B (CI), the line
+# that plus 5% (WEIGHT.md).
+doze-containers 8719000 80 0
 #
 # dzc (crates/dzc: doze-containers' command, a main over doze's doze-containers-cli with its live view), 2026-12-08:
 # 2,327,360 B and 87 packages on x86_64 Linux (CI's weight-containers); the line is that plus 5%
@@ -17,4 +19,6 @@ doze-containers 8171300 80 0
 # no idle server here (its live view's memory and CPU are measured on macOS, WEIGHT.md). 2026-12-11, on sdk-v0.11.0 (the
 # containers' own verbs and addresses): 2,709,824 B and 87 packages (CI), the line that plus 5% (WEIGHT.md). 2026-12-13,
 # on sdk-v0.16.0 (the stock's events, used_by, owner): 2,869,528 B and 87 packages (CI), the line that plus 5% (WEIGHT.md).
-dzc 3013000 92 0
+# 2026-12-22, on sdk-v0.19.0 (the live view's look, log search, settings, names): 3,328,560 B and 87 packages (CI), the line
+# that plus 5% (WEIGHT.md).
+dzc 3495000 92 0
