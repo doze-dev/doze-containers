@@ -292,7 +292,7 @@ impl<F: Fs> Engine<F> {
             .agent
             .clone()
             .ok_or_else(|| not_running(&record))?;
-        agent.call(if pause {
+        let asked = agent.call(if pause {
             Op::Freeze {
                 container: id.clone(),
             }
@@ -300,7 +300,14 @@ impl<F: Fs> Engine<F> {
             Op::Thaw {
                 container: id.clone(),
             }
-        })?;
+        });
+        match asked {
+            Ok(_) => {}
+            // It is so already: the sleep policy froze it before this pause (it reads `dozing`), and the agent
+            // refuses a second freeze. The freeze that holds becomes the user's, below.
+            Err(f) if f.code == ErrorCode::Unchanged => {}
+            Err(f) => return Err(f),
+        }
         record.phase = if pause { Phase::Paused } else { Phase::Running };
         let mut inner = self.lock();
         // The freeze is the user's from here, and so is the thaw: it does not read `dozing`.
