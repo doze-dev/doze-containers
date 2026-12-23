@@ -417,6 +417,43 @@ fn a_log_probe_reads_this_run_and_not_the_one_before() {
     eventually("and its own is", || is(&engine, &id, ReadyState::Ready));
 }
 
+/// Past its bound the log says why, and quotes the wanted text: that line is the engine's, and no later look takes it for
+/// the program's. The program's own, which had begun a line of its own when the engine wrote, still counts.
+#[test]
+fn a_late_log_probe_is_not_passed_by_the_engines_own_line() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    listens(&world, Duration::ZERO);
+    let port = free_port();
+    let labels = [(READY, "log:ready to accept"), (READY_WITHIN, "300ms")];
+    let id = started(&engine, spec("pg", port, Sleep::Never, &labels));
+    eventually("its stream is carried", || {
+        !world.state.lock().unwrap().streams.is_empty()
+    });
+    world.output(&id, 2, b"database system is ");
+    eventually("its bound goes by", || {
+        is(&engine, &id, ReadyState::NotReady)
+    });
+    let why = "not ready within 300 ms: the log does not have \"ready to accept\"";
+    assert_eq!(log_text(&engine, &id), format!("doze: {why}\n"));
+    for _ in 0..3 {
+        let probes = wakes::of(&engine, "ready");
+        assert_eq!(ask(port).unwrap(), b"pong", "its port listens: carried");
+        eventually("a connection asks for a look", || {
+            wakes::of(&engine, "ready") > probes
+        });
+    }
+    std::thread::sleep(MS(100));
+    assert!(is(&engine, &id, ReadyState::NotReady));
+    world.output(&id, 2, b"ready to accept connections\n");
+    eventually("a later look finds the program's line", || {
+        let _ = ask(port);
+        is(&engine, &id, ReadyState::Ready)
+    });
+}
+
 #[test]
 fn a_health_check_is_the_probe_only_when_it_is_asked_for() {
     let (_, world, engine) = up();

@@ -352,7 +352,8 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    /// Reads what the log gained since the last look; where it got to is kept for the next.
+    /// Reads what the log gained since the last look; where it got to is kept for the next. The engine's own lines are
+    /// passed over: the one that says a run is late quotes the text that was looked for.
     fn look_log(
         &self,
         id: &str,
@@ -370,7 +371,7 @@ impl<F: Fs> Engine<F> {
                 break;
             }
             let has = |r: crate::logs::Record<'_>| {
-                r.at_nanos >= since && String::from_utf8_lossy(r.data).contains(text)
+                !r.own && r.at_nanos >= since && String::from_utf8_lossy(r.data).contains(text)
             };
             if records(&buffer).any(has) {
                 return Ok(());
@@ -387,11 +388,11 @@ impl<F: Fs> Engine<F> {
         Err(format!("the log does not have {text:?}"))
     }
 
-    /// A line of the engine's own in a container's log (standard error).
+    /// A line of the engine's own in a container's log.
     pub(super) fn say_in_log(&self, id: &str, line: &str) {
         if let Ok(log) = self.logs.of(id) {
             let at = u64::try_from(crate::util::now_nanos()).unwrap_or(u64::MAX);
-            let _ = log.write(2, line.as_bytes(), at);
+            log.say(line, at);
         }
     }
 
