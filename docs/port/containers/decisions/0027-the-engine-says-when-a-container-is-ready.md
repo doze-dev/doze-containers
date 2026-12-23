@@ -14,8 +14,10 @@ Docker's health) each had their own idea of ready.
 
 - The engine probes from inside the VM and owns the answer (`starting`, `ready`, `not-ready` and why). Clients read
   it from the view and its events, or wait with `container.ready`; none probes a published port.
-- The default is every published TCP port listening, as the agent reads it from the container's own socket tables. It
-  connects to nothing, so no server logs a probe.
+- The default is one published TCP port listening, as the agent reads it from the container's own socket tables. It
+  connects to nothing, so no server logs a probe. One and not all: `docker run -P` publishes every port an image exposes,
+  and images expose ports they do not open. Such a container is up, and must not read as waking for two minutes.
+  `dev.doze.ready=port` asks for all of them.
 - An image's `HEALTHCHECK` is nobody's default probe, a doze stack's container included. It was written for Docker,
   which holds nothing back for it, so a broken one (a `curl` the image does not have, a wrong path) goes unnoticed for
   years: as a default it would stop a block that works. It is the probe where `dev.doze.ready=health` asks.

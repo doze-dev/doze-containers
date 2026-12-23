@@ -607,11 +607,12 @@ container's time to become ready (`doze-guest/src/linux/net/dialwait.rs`).
 **Ready** (`engine/ready.rs`, decision 0027). A run is `starting` until its probe passes, then `ready`; or
 `not-ready` once its bound has gone by, with why. The engine owns that fact: `ContainerView.ready` says it, a
 `container` event tells each change, and `container.ready` waits for it. The probe is what the label `dev.doze.ready`
-names, else every published TCP port listening inside the container:
+names, else one of its published TCP ports listening inside the container:
 
 | `dev.doze.ready` | Passes when |
 |---|---|
-| `port` (the default) | every TCP port it publishes listens, not on its loopback alone (the agent's `listeners`). None published: once it runs |
+| absent | one TCP port it publishes listens, not on its loopback alone (the agent's `listeners`). None published: once it runs |
+| `port` | every TCP port it publishes listens |
 | `health` | its health check's command exits 0, run at the probe's own pace. Never without being asked for, whoever owns the container |
 | `exec:COMMAND` | the command, run in the container, exits 0 (10 s at most for each) |
 | `http:[PORT]/PATH` | a `GET` made inside the VM answers 2xx or 3xx |

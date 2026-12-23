@@ -200,6 +200,39 @@ fn a_port_on_the_containers_loopback_alone_is_said_to_be_so() {
     assert!(why.contains("loopback only"), "{why}");
 }
 
+/// `docker run -P` of an image that exposes a port it never opens: ready by the one that listens, whose connections are
+/// carried at once, while the other's are held on their own. `port`, asked for, still wants both.
+#[test]
+fn one_dead_port_of_two_keeps_neither_the_container_nor_the_other_port_waiting() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    listens(&world, Duration::ZERO);
+    let two = |name: &str, labels: &[(&str, &str)]| {
+        let (live, dead) = (free_port(), free_port());
+        let mut spec = spec(name, live, Sleep::Never, labels);
+        let more = parse_port_spec(&format!("127.0.0.1:{dead}:9999")).unwrap();
+        spec.request.ports.extend(more);
+        (started(&engine, spec), live)
+    };
+    let (id, live) = two("any", &[]);
+    eventually("it is ready", || is(&engine, &id, ReadyState::Ready));
+    assert_eq!(ready(&engine, &id).unwrap().probe, "port 5432 or 9999");
+    assert_eq!(ask(live).unwrap(), b"pong");
+    assert_eq!(engine.hold_for(&id, 5432), 0, "carried at once");
+    assert!(engine.hold_for(&id, 9999) > 100_000, "held on its own");
+
+    let (id, live) = two("each", &[(READY, "port"), (READY_WITHIN, "300ms")]);
+    assert_eq!(ready(&engine, &id).unwrap().probe, "ports 5432 and 9999");
+    assert_eq!(ask(live).unwrap(), b"pong", "its own port listens");
+    eventually("its bound goes by", || {
+        is(&engine, &id, ReadyState::NotReady)
+    });
+    let why = ready(&engine, &id).unwrap().why.unwrap();
+    assert!(why.ends_with("port 9999 does not listen"), "{why}");
+}
+
 #[test]
 fn a_connection_to_a_sleeper_in_a_sleeping_vm_waits_for_the_program_too() {
     let _one = PORTS

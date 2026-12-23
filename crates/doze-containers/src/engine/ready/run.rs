@@ -29,7 +29,10 @@ pub(crate) enum By {
     /// Nothing: a process that runs is ready (it publishes no TCP port, or the agent cannot say what listens).
     #[default]
     Running,
-    /// Each of these ports listens, on an address its published port reaches.
+    /// One of these ports at least listens, on an address its published port reaches: what a container that names no
+    /// probe is judged by. An image often exposes a port it does not open.
+    AnyPort(Vec<u16>),
+    /// Each of these ports listens (`port`, asked for).
     Ports(Vec<u16>),
     /// The health check's command exits 0.
     Health(HealthConfig),
@@ -50,7 +53,8 @@ impl By {
     fn words(&self) -> String {
         plain(&match self {
             Self::Running => "running".to_owned(),
-            Self::Ports(ports) => ports_said(ports),
+            Self::AnyPort(ports) => ports_said(ports, "or"),
+            Self::Ports(ports) => ports_said(ports, "and"),
             Self::Health(_) => ReadyProbe::Health.words(),
             Self::Exec(argv) => ReadyProbe::Exec(argv.clone()).words(),
             Self::Http { port, path } => format!("http :{port}{path}"),
@@ -60,30 +64,39 @@ impl By {
 
     fn pace(&self) -> Pace {
         match self {
-            Self::Running | Self::Ports(_) | Self::Log { .. } => Pace::LOOK,
+            Self::Running | Self::AnyPort(_) | Self::Ports(_) | Self::Log { .. } => Pace::LOOK,
             Self::Health(_) | Self::Exec(_) | Self::Http { .. } => Pace::RUN,
         }
     }
 }
 
-/// `port 80`, `ports 80, 443`.
-fn ports_said(ports: &[u16]) -> String {
+/// `port 80`, `ports 80 and 443`, `port 80, 443 or 8080`.
+fn ports_said(ports: &[u16], joined: &str) -> String {
     let list: Vec<String> = ports.iter().map(u16::to_string).collect();
-    let noun = if ports.len() == 1 { "port" } else { "ports" };
-    format!("{noun} {}", list.join(", "))
+    let noun = if ports.len() == 1 || joined == "or" {
+        "port"
+    } else {
+        "ports"
+    };
+    match list.split_last() {
+        Some((last, before)) if !before.is_empty() => {
+            format!("{noun} {} {joined} {last}", before.join(", "))
+        }
+        _ => format!("{noun} {}", list.concat()),
+    }
 }
 
 /// Whether `port` is past the end of a list the agent cut at its most (it says the lowest): nothing is known of it.
-pub(super) fn beyond(port: u16, heard: &Heard) -> bool {
+fn beyond(port: u16, heard: &Heard) -> bool {
     heard.open.len() >= LISTENING_MOST && heard.open.last().is_some_and(|last| port > *last)
 }
 
 /// What of `ports` is not there in what the container was heard to listen on; `None`: nothing.
-pub(super) fn missing(ports: &[u16], heard: &Heard) -> Option<String> {
+fn missing(ports: &[u16], heard: &Heard) -> Option<String> {
     let absent: Vec<u16> = ports
         .iter()
         .copied()
-        .filter(|p| !heard.open.contains(p) && !beyond(*p, heard))
+        .filter(|p| !listens(*p, heard))
         .collect();
     let on_loopback = |p: &u16| heard.loopback.as_ref().is_some_and(|l| l.contains(p));
     if absent.is_empty() {
@@ -98,10 +111,33 @@ pub(super) fn missing(ports: &[u16], heard: &Heard) -> Option<String> {
         };
         return Some(format!(
             "{} {listens} on the container's loopback only (have the program listen on 0.0.0.0)",
-            ports_said(&absent)
+            ports_said(&absent, "and")
         ));
     }
-    Some(format!("{} {does} not listen", ports_said(&absent)))
+    Some(format!("{} {does} not listen", ports_said(&absent, "and")))
+}
+
+impl By {
+    /// Whether what the container was heard to listen on settles a probe of its ports; `Err` says what is missing. Any
+    /// other probe is not settled by it.
+    pub(super) fn settled_by(&self, heard: &Heard) -> Result<(), String> {
+        let missing = match self {
+            Self::AnyPort(ports) if ports.iter().any(|p| listens(*p, heard)) => None,
+            Self::AnyPort(ports) | Self::Ports(ports) => missing(ports, heard),
+            _ => Some(String::new()),
+        };
+        missing.map_or(Ok(()), Err)
+    }
+
+    /// Whether it is a look at which ports listen.
+    pub(super) fn is_of_ports(&self) -> bool {
+        matches!(self, Self::AnyPort(_) | Self::Ports(_))
+    }
+}
+
+/// Whether `port` listens as far as is known: heard open, or past what the agent could say.
+pub(super) fn listens(port: u16, heard: &Heard) -> bool {
+    heard.open.contains(&port) || beyond(port, heard)
 }
 
 /// One run's readiness, kept in its `Runtime`.
@@ -161,8 +197,8 @@ impl Run {
 
     /// The container was heard to listen: whether that settles a port probe.
     pub(in crate::engine) fn heard(&mut self, heard: &Heard) -> bool {
-        let settled = matches!(&self.by, By::Ports(ports) if missing(ports, heard).is_none())
-            && self.machine.passed(clock()) == ReadyAction::Tell;
+        let settled =
+            self.by.settled_by(heard).is_ok() && self.machine.passed(clock()) == ReadyAction::Tell;
         // Whichever look found it, the probe that was due next is not made.
         self.probing &= !settled;
         settled
@@ -211,7 +247,31 @@ fn late(within_ms: Millis, missing: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Heard, late, missing};
+    use super::{By, Heard, late, missing};
+
+    /// The default asks for one of its ports, `port` for each; and the words of the two differ.
+    #[test]
+    fn any_port_settles_the_default_and_every_port_the_probe_that_asks_for_them() {
+        let all = vec![80, 443, 8080];
+        for (open, any, each) in [
+            (&[][..], false, false),
+            (&[22][..], false, false),
+            (&[443][..], true, false),
+            (&[80, 443][..], true, false),
+            (&[22, 80, 443, 8080][..], true, true),
+        ] {
+            let heard = Heard::open(open.to_vec());
+            assert_eq!(By::AnyPort(all.clone()).settled_by(&heard).is_ok(), any);
+            assert_eq!(By::Ports(all.clone()).settled_by(&heard).is_ok(), each);
+            assert!(By::Exec(Vec::new()).settled_by(&heard).is_err());
+        }
+        let none = Heard::default();
+        assert_eq!(By::AnyPort(all.clone()).words(), "port 80, 443 or 8080");
+        assert_eq!(By::Ports(all.clone()).words(), "ports 80, 443 and 8080");
+        let why = "ports 80, 443 and 8080 do not listen";
+        assert_eq!(By::AnyPort(all).settled_by(&none).unwrap_err(), why);
+        assert_eq!(By::AnyPort(vec![80]).words(), "port 80");
+    }
 
     #[test]
     fn what_is_missing_names_the_ports_and_the_loopback() {
@@ -226,7 +286,7 @@ mod tests {
         );
         assert_eq!(
             missing(&[80, 443], &heard(&[], Some(&[80]))).unwrap(),
-            "ports 80, 443 do not listen"
+            "ports 80 and 443 do not listen"
         );
         assert_eq!(
             missing(&[80, 443], &heard(&[443], Some(&[80]))).unwrap(),

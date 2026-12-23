@@ -2,7 +2,7 @@
 //! `doze-containers-policy`'s [`Readiness`]; this file feeds it.
 //!
 //! - What is probed ([`By`]) comes from the container's labels (`dev.doze.ready`, `dev.doze.ready-within`). One that
-//!   names no probe is ready once every TCP port it publishes listens inside it. A health check is a probe only when
+//!   names no probe is ready once one of the TCP ports it publishes listens inside it. A health check is a probe only when
 //!   it is asked for (`health`), whoever owns the container: an image whose check is broken must not stop it.
 //! - Every probe is made from inside the VM: the agent reads which ports listen, runs the command, connects to the
 //!   container's own address. Never through a published port's listener, which accepts before the program does.
@@ -38,7 +38,7 @@ mod run;
 
 use http::look_http;
 pub(crate) use run::Run;
-use run::{By, CLOCK_FROM, beyond, clock, missing, plain};
+use run::{By, CLOCK_FROM, clock, listens, plain};
 
 /// The most one command may take to answer. One that takes longer counts as a miss (nothing can stop it but the
 /// container's end), and the next is made beside it.
@@ -99,9 +99,10 @@ impl super::Runtime {
     /// as is known (an agent that cannot say, and UDP, which nothing says it of, are not held against it).
     pub(super) fn accepts(&self, p: &doze_runspec::net::Published) -> bool {
         let listens = p.protocol != Protocol::Tcp
-            || self.listening.as_ref().is_none_or(|(heard, _)| {
-                heard.open.contains(&p.container_port) || beyond(p.container_port, heard)
-            });
+            || self
+                .listening
+                .as_ref()
+                .is_none_or(|(heard, _)| listens(p.container_port, heard));
         self.ready.is_ready() && listens
     }
 }
@@ -170,7 +171,8 @@ impl<F: Fs> Engine<F> {
             }
             (Some(ReadyProbe::Health), Some(check)) => By::Health(check.clone()),
             _ if ports.is_empty() || !says_ports(agent) => By::Running,
-            _ => By::Ports(ports),
+            (Some(ReadyProbe::Port), _) => By::Ports(ports),
+            _ => By::AnyPort(ports),
         };
         (by, within.unwrap_or(READY_WITHIN))
     }
@@ -233,7 +235,7 @@ impl<F: Fs> Engine<F> {
         #[cfg(test)]
         crate::testkit::wakes::woke(self, "ready");
         let found = self.look_ready(id, generation, &*agent, &by);
-        if found.is_ok() && !matches!(by, By::Ports(_)) {
+        if found.is_ok() && !by.is_of_ports() {
             // Which ports are open now: connections to them are then carried at once.
             self.look_listening(&*agent, &[id.to_owned()], true);
         }
@@ -310,12 +312,12 @@ impl<F: Fs> Engine<F> {
     ) -> Result<(), String> {
         match by {
             By::Running => Ok(()),
-            By::Ports(ports) => {
+            By::AnyPort(_) | By::Ports(_) => {
                 self.look_listening(agent, &[id.to_owned()], true);
                 let inner = self.lock();
                 let heard = inner.runtime.get(id).and_then(|r| r.listening.as_ref());
                 let nothing = Heard::default();
-                missing(ports, heard.map_or(&nothing, |(h, _)| h)).map_or(Ok(()), Err)
+                by.settled_by(heard.map_or(&nothing, |(h, _)| h))
             }
             By::Health(check) => self.look_command(id, generation, &check.argv, check.timeout),
             By::Exec(argv) => self.look_command(id, generation, argv, RUN_MOST),
@@ -399,7 +401,7 @@ impl<F: Fs> Engine<F> {
     pub(crate) fn hold_for(&self, id: &str, port: u16) -> Millis {
         let named = |inner: &Inner<F>| {
             let run = inner.runtime.get(id).map(|r| &r.ready);
-            run.is_some_and(|r| r.is_starting() && !matches!(r.by, By::Ports(_)))
+            run.is_some_and(|r| r.is_starting() && !r.by.is_of_ports())
         };
         let mut inner = self.lock();
         if named(&inner) {
