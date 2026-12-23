@@ -170,9 +170,9 @@ impl<F: Fs> Engine<F> {
             if self.config.hosted {
                 // On a Linux host the agent's table translates published ports in the kernel. A container that
                 // may sleep keeps the engine's relay: a connection must reach the engine to wake it (and a
-                // frozen container would hold one it never answers). So does one that is not ready yet, and a port
-                // not heard to listen: the kernel would have their connections refused, and the relay holds them
-                // (`publish_in_kernel` sends this again once they are).
+                // frozen container would hold one it never answers). So does each port that
+                // takes no connections yet: the kernel would have them refused, and the relay holds them
+                // (`publish_in_kernel` sends this again once it does).
                 state.published.retain(|p| {
                     let record = inner.store.containers.get(&p.container);
                     let stays = record.is_none_or(|c| {

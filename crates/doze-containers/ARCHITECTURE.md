@@ -625,7 +625,8 @@ Past the bound the container's own log has a line saying what was missing.
 
 A connection waits for its own port to listen; of a container that names a probe, for that probe first. It is closed at
 the bound with an end, not a reset, and a second after the container's process ends if that is sooner. On a Linux host
-the kernel is given a published port only once its container is ready and the port is heard to listen; until then the engine's relay holds connections.
+the kernel is given each published port once that port is heard to listen (a UDP one, once the container is no longer
+starting) and a named probe is no longer waited for; until then the engine's relay holds its connections.
 A container that is starting is in use: its sleep rule and its neighbours' wait for it. A daemon that takes a running
 container over probes it again.
 

@@ -705,6 +705,58 @@ fn what_one_run_listened_on_is_not_taken_for_the_next_ones() {
     assert!(is(&engine, &id, ReadyState::Ready));
 }
 
+/// Each port is the kernel's or the relay's on its own: a published port nobody ever opens keeps neither the live one
+/// nor the UDP one from the kernel, with the default probe, with `port` past its bound, and with a command that never
+/// passes past its own.
+#[test]
+fn a_dead_port_keeps_no_other_port_from_a_linux_hosts_kernel() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let dir = std::path::Path::new;
+    let config = crate::config::Config::hosted(dir("/data"), dir("/run"), dir("/assets"));
+    let engine = open(&fs, &world, config);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    listens(&world, Duration::ZERO);
+    world.state.lock().unwrap().exec_ends = [(1, "no")].into();
+    let given = || {
+        let state = world.state.lock().unwrap();
+        let sent = serde_json::to_string(&state.firewall).unwrap();
+        ["5432", "9999", "5353"].map(|port| sent.contains(port))
+    };
+    for (name, probe, live_at_once) in [
+        ("default", None, true),
+        ("each", Some("port"), true),
+        ("named", Some("exec:false"), false),
+    ] {
+        let labels: Vec<_> = probe
+            .iter()
+            .flat_map(|p| [(READY, *p), (READY_WITHIN, "700ms")])
+            .collect();
+        let mut spec = spec(name, free_port(), Sleep::Default, &labels);
+        for more in [":9999", ":5353/udp"] {
+            let more = format!("127.0.0.1:{}{more}", free_port());
+            spec.request.ports.extend(parse_port_spec(&more).unwrap());
+        }
+        let id = started(&engine, spec);
+        if live_at_once {
+            eventually("the live port is the kernel's", || given()[0]);
+        } else {
+            std::thread::sleep(MS(200));
+            assert_eq!(given(), [false; 3], "{name}: its probe is waited for");
+        }
+        if probe.is_some() {
+            assert!(!given()[2], "{name}: its UDP port may not be bound yet");
+        }
+        let settled = || given() == [true, false, true];
+        eventually("all but the dead one are the kernel's", settled);
+        assert_eq!(is(&engine, &id, ReadyState::Ready), probe.is_none());
+        engine.stop(&id, Some(1)).unwrap();
+        assert_eq!(given(), [false; 3], "{name}: stopped");
+    }
+}
+
 /// On a Linux host the kernel carries a published port only once the container is ready: before that it would have the
 /// connection refused, and the engine's relay holds it.
 #[test]

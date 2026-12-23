@@ -94,15 +94,18 @@ fn published_tcp<F: Fs>(inner: &Inner<F>, id: &str) -> Vec<u16> {
 }
 
 impl super::Runtime {
-    /// Whether a connection to the published port `p` would be taken now: the run is ready, and the port listens as far
-    /// as is known (an agent that cannot say, and UDP, which nothing says it of, are not held against it).
+    /// Whether a connection to the published port `p` would be taken now, whatever the container's other ports do:
+    /// `p` is heard to listen, and a probe the container names is not still waited for. Where nothing can say whether
+    /// it listens (UDP, an older agent) it is taken for listening once the run is no longer starting.
     pub(super) fn accepts(&self, p: &doze_runspec::net::Published) -> bool {
-        let listens = p.protocol != Protocol::Tcp
-            || self
-                .listening
-                .as_ref()
-                .is_none_or(|(heard, _)| listens(p.container_port, heard));
-        self.ready.is_ready() && listens
+        let starting = self.ready.is_starting();
+        if self.ready.is_off() || starting && !self.ready.by.is_of_ports() {
+            return false;
+        }
+        match &self.listening {
+            Some((heard, _)) if p.protocol == Protocol::Tcp => listens(p.container_port, heard),
+            _ => !starting,
+        }
     }
 }
 
@@ -193,8 +196,8 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    /// On a Linux host a container's published ports are the kernel's to translate only once it is ready and
-    /// they listen ([`Engine::firewall`]); until then the engine's relay holds its connections.
+    /// On a Linux host each published port is the kernel's to translate once it takes connections
+    /// ([`super::Runtime::accepts`], [`Engine::firewall`]); until then the engine's relay holds them.
     #[allow(clippy::print_stderr)] // WHY: the daemon's log is its standard error
     pub(super) fn publish_in_kernel(&self) {
         if !self.config.hosted {
@@ -270,10 +273,11 @@ impl<F: Fs> Engine<F> {
             let run = inner.runtime.get(id).map(|r| &r.ready);
             run.and_then(Run::view).and_then(|v| v.why)
         };
-        match why {
-            Some(why) => self.say_in_log(id, &format!("doze: {why}\n")),
-            None => self.publish_in_kernel(),
+        if let Some(why) = why {
+            self.say_in_log(id, &format!("doze: {why}\n"));
         }
+        // Late too: what does listen is no longer held back by a probe, and a UDP port by nothing.
+        self.publish_in_kernel();
         {
             let mut inner = self.lock();
             self.emit(&mut inner, What::Container { id: id.to_owned() }, None);
