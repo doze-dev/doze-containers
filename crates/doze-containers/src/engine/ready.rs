@@ -12,8 +12,9 @@
 //! - The outcome is a fact of the run, told as a `container` event and in the views ([`Engine::ready_view`]); a client
 //!   waits for it with `container.ready` ([`Engine::wait_ready`]).
 //!
-//! Connections wait per port, not for the whole container ([`Engine::hold_for`]): a port that listens is carried to
-//! at once while the rest of the container still starts.
+//! What a connection waits for ([`Engine::hold_for`]): of a container that names no probe, its own port, so that one
+//! that listens is carried to at once while the rest still starts. Of one that names a probe, that probe first: it
+//! was named because listening is not enough (Postgres accepts, and answers "the database system is starting up").
 
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -573,9 +574,21 @@ impl<F: Fs> Engine<F> {
     }
 
     /// How long a connection to `port` may wait for it to listen, in milliseconds: what is left of the run's bound
-    /// while the port is not known to be open. 0: it is dialled once.
+    /// while the port is not known to be open. 0: it is dialled once. While a probe the container names has not
+    /// passed, this waits for it first.
     pub(crate) fn hold_for(&self, id: &str, port: u16) -> Millis {
-        let inner = self.lock();
+        let named = |inner: &Inner<F>| {
+            let run = inner.runtime.get(id).map(|r| &r.ready);
+            run.is_some_and(|r| r.is_starting() && !matches!(r.by, By::Ports(_)))
+        };
+        let mut inner = self.lock();
+        if named(&inner) {
+            // The machine settles the run at its bound at the latest, or a probe's own time after it.
+            inner = self
+                .changed
+                .wait_while(inner, |i| named(i))
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
         let Some(runtime) = inner.runtime.get(id) else {
             return 0;
         };

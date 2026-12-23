@@ -14,7 +14,7 @@ use doze_containers_proto::labels::{READY, READY_WITHIN};
 use doze_fs::sim::SimFs;
 use doze_runspec::{ContainerRequest, parse_port_spec};
 
-use super::net::up;
+use super::net::{calls, up};
 use super::ports::{PORTS, ask, free_port};
 use crate::engine::{CreateSpec, Engine};
 use crate::testkit::{IMAGE, World, config, engine as open, eventually, joined, wakes};
@@ -155,6 +155,30 @@ fn past_its_bound_clients_are_closed_cleanly_and_the_view_and_the_log_say_why() 
     assert_eq!(ask(port).unwrap(), b"pong");
 }
 
+/// Postgres listens a moment before it takes a query: the probe that knows is named, and a connection waits for it
+/// though the port is open.
+#[test]
+fn a_connection_waits_for_the_probe_the_container_names_though_its_port_listens() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    listens(&world, Duration::ZERO);
+    world.state.lock().unwrap().exec_ends = [(2, "rejecting connections")].into();
+    let port = free_port();
+    let id = started(
+        &engine,
+        spec("pg", port, Sleep::Never, &[(READY, "exec:pg_isready")]),
+    );
+    let client = std::thread::spawn(move || ask(port));
+    std::thread::sleep(MS(400));
+    assert!(!client.is_finished(), "held, with its port open");
+    assert_eq!(calls(&world, "dial"), 0);
+    world.state.lock().unwrap().exec_ends = [(0, "")].into();
+    assert_eq!(joined(client, "the held client").unwrap(), b"pong");
+    assert!(is(&engine, &id, ReadyState::Ready));
+}
+
 #[test]
 fn a_port_on_the_containers_loopback_alone_is_said_to_be_so() {
     let (_, world, engine) = up();
@@ -267,9 +291,9 @@ fn an_exec_probe_never_wakes_a_container_that_was_put_to_sleep() {
         spec("one", 0, Sleep::After(3600), &[(READY, "exec:false")]),
     );
     engine.sleep_now(&id).unwrap();
-    let execs = super::net::calls(&world, "exec");
+    let execs = calls(&world, "exec");
     nothing_is_probed(&engine, "once put to sleep");
-    assert_eq!(super::net::calls(&world, "exec"), execs);
+    assert_eq!(calls(&world, "exec"), execs);
     assert!(engine.inspect(&id).unwrap().asleep, "still asleep");
 }
 
@@ -466,9 +490,7 @@ fn a_client_waits_for_the_outcome_and_is_told_when_there_will_be_none() {
     listens(&world, Duration::from_secs(25));
     engine.start(&id).unwrap();
     let waiting = wait(&id);
-    eventually("the wait has begun", || {
-        super::net::calls(&world, "listeners") > 2
-    });
+    eventually("the wait has begun", || calls(&world, "listeners") > 2);
     world.exit(&id, 1);
     let ended = refused(joined(waiting, "one that ends while it starts"));
     assert!(

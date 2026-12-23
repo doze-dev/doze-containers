@@ -48,3 +48,8 @@ would be closed and a client get "unreachable" from the Mac), hold them and wake
   the change; with the previous agent the two "first datagram is answered" checks fail.
 - `doze-guest/src/agent_tests/dial.rs` (a UDP dial with a wait becomes a wait for the bound port) and
   `linux/net/dialudp.rs`'s tests of the table's reading.
+
+## Amended 23 Dec 2026 (0027)
+
+The bound is what is left of the time the container has to become ready (120 s from its start unless it says another), and a
+datagram to one that was started and not woken is held the same way.

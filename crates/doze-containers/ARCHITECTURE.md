@@ -558,11 +558,11 @@ road's budget in `engine/ports/budget.rs`):
 - **Dial port**: everything else goes as a published-port session on a pooled connection, with the client's bytes
   already there sent in the same write as the `PortDial` line.
 
-A connection to a sleeping container wakes it (and the VM). Its first connection is a session with `wait_ms`
-30 s; a browser-shaped `GET` that waits more than 1 s gets a 503 page with `Refresh: 1`. UDP bindings use the
+A connection to a sleeping container wakes it (and the VM). A
+connection to a container on its way to ready is held ("Ready", below); a browser-shaped `GET` that waits more than 1 s gets a 503 page with `Refresh: 1`. UDP bindings use the
 agent's `dial` op with `"protocol":"udp"` and length-framed datagrams, one session per client address, ended after
 60 s without traffic. A datagram that wakes a sleeping container is held in the agent until the container's process has
-a socket bound to the port (its namespace's `/proc/<pid>/net/udp`, at most 30 s; decision 0019), and each published UDP
+a socket bound to the port (its namespace's `/proc/<pid>/net/udp`, for what is left of the container's time to become ready; decision 0019), and each published UDP
 socket has a send buffer for the largest datagram (macOS sends nothing over 9,216 bytes by default). Each `::` binding is an IPv6-only socket of its own. Ports under 1024 are bound on the
 wildcard address (macOS allows that without root) and other addresses are refused.
 
@@ -600,9 +600,33 @@ wall clock moved away from its monotonic clock, or 10 minutes after the last set
 `list`, uses the kept DHCP lease, makes the bridge and sends the firewall, then prepares and starts the container.
 A wake begins early, at `create`, on its own thread. Each wake is an event with its cause and stage times, and the
 last twenty wakes calibrate what `engine.status` says (`wakes_in_ms`). Nothing on a wake path retries by itself,
-with one exception: the first connection to a published port of a container just woken waits for the program to
-listen. The agent tries the connect again after 2 ms, then 4, 8, up to 100 ms between tries, for at most 30 s
-(`doze-guest/src/linux/net/dialwait.rs`).
+with one exception: a connection to a published port of a container that has just started waits for the program to
+listen. The agent tries the connect again after 2 ms, then 4, 8, up to 100 ms between tries, for what is left of the
+container's time to become ready (`doze-guest/src/linux/net/dialwait.rs`).
+
+**Ready** (`engine/ready.rs`, decision 0027). A run is `starting` until its probe passes, then `ready`; or
+`not-ready` once its bound has gone by, with why. The engine owns that fact: `ContainerView.ready` says it, a
+`container` event tells each change, and `container.ready` waits for it. The probe is what the label `dev.doze.ready`
+names, else every published TCP port listening inside the container:
+
+| `dev.doze.ready` | Passes when |
+|---|---|
+| `port` (the default) | every TCP port it publishes listens, not on its loopback alone (the agent's `listeners`). None published: once it runs |
+| `health` | its health check's command exits 0, run at the probe's own pace. The default of a doze stack's container that has a health check |
+| `exec:COMMAND` | the command, run in the container, exits 0 (10 s at most for each) |
+| `http:[PORT]/PATH` | a `GET` made inside the VM answers 2xx or 3xx |
+| `log:TEXT` | a line of this run's output has the text |
+
+The bound is `dev.doze.ready-within` (`90s`, or milliseconds), else 120 s. A probe is made at the start, then after a
+pause that doubles (10 ms to 250 ms for a look, 100 ms to 1 s for one that runs something) up to the bound; none is
+made once the run is ready, late or over. A connection to a late container is tried once and asks for one more look.
+Past the bound the container's own log has a line saying what was missing.
+
+A connection waits for its own port to listen; of a container that names a probe, for that probe first. It is closed at
+the bound with an end, not a reset, and a second after the container's process ends if that is sooner. On a Linux host
+the kernel is given a published port only once its container is ready; until then the engine's relay holds connections.
+A container that is starting is in use: its sleep rule and its neighbours' wait for it. A daemon that takes a running
+container over probes it again.
 
 **When the VM sleeps:**
 
@@ -650,7 +674,7 @@ stopped in place and it still holds its memory. Control clients read it as `dozi
 `inspect`, and a `container` event on entering and on leaving); Docker clients see `running`, with no label for
 it. Any use thaws it at once, before the use is served, and that is not a wake: nothing is counted and no `wake`
 is said. `stop` thaws it before the stop signal. A container the user paused reads `running`, as before. `exec`, `start`, `attach` or a connection to its published port wakes it. It does
-not sleep under a carried connection or a running exec. Restart policy `always` starts with the VM, not with the
+not sleep under a carried connection or a running exec, nor before it is ready or late. Restart policy `always` starts with the VM, not with the
 daemon.
 
 **Containers that share a network of their own sleep and wake together** (`engine/peers.rs`). A sleeper's process
