@@ -59,6 +59,7 @@ fn a_fresh_engine_says_its_own_choices_and_nothing_kept() {
         SettingsView {
             memory_auto_mb: 2048,
             memory_host_mb: 16 * 1024,
+            cpus_auto: Some(4),
             cpus_host: 8,
             sized: true,
             address_pool: "172.16.0.0/12".into(),

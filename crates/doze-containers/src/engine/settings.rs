@@ -289,6 +289,7 @@ impl<F: Fs> Engine<F> {
             memory_now_mb: now.map(|s| s.memory_mb),
             memory_host_mb: config.machine_memory_mb,
             cpus: kept.cpus,
+            cpus_auto: Some(self.cpus_auto()),
             cpus_host: config.machine_cpus,
             cpus_now: now.map(|s| s.cpus),
             restart: now.is_some_and(|now| now != next),
