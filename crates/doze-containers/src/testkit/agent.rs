@@ -30,6 +30,34 @@ impl FakeAgent {
 }
 
 impl FakeAgent {
+    /// A started exec writes its line and ends, once the engine has opened its stream.
+    fn end_exec(&self, container: String, stdio: StreamTicket, (code, said): (i32, &'static str)) {
+        let world = Arc::clone(&self.0);
+        std::thread::spawn(move || {
+            super::eventually("the exec's stream is opened", || {
+                world.state.lock().unwrap().streams.contains_key(&stdio.0)
+            });
+            let mut state = world.state.lock().unwrap();
+            let mut stream = state.streams.remove(&stdio.0).unwrap();
+            let mut frame = vec![2, 0, 0, 0];
+            frame.extend_from_slice(&u32::try_from(said.len()).unwrap().to_be_bytes());
+            frame.extend_from_slice(said.as_bytes());
+            let _ = stream.write_all(&frame);
+            if let Some(events) = &state.events {
+                let _ = events.send(crate::agent::AgentEvent::Guest(
+                    doze_containers_proto::guest::Event::Exited {
+                        container,
+                        stdio,
+                        exit_code: code,
+                        oom: false,
+                        dropped_bytes: 0,
+                    },
+                ));
+            }
+            state.calls.push("exec-ended".into());
+        });
+    }
+
     /// A stream as the stream port gives it: the engine's end of a pair, the world holding the guest's.
     fn open_raw(&self, ticket: &StreamTicket) -> Result<UnixStream, Fault> {
         let (ours, theirs) =
@@ -58,6 +86,16 @@ impl FakeAgent {
             });
             return Ok(theirs);
         }
+        if ticket.0.starts_with("d-") && ticket.0.contains("-r") {
+            let answer = self.0.state.lock().unwrap().http_answer;
+            let mut server = ours;
+            std::thread::spawn(move || {
+                let mut request = [0u8; 1024];
+                let _ = std::io::Read::read(&mut server, &mut request);
+                let _ = server.write_all(answer.as_bytes());
+            });
+            return Ok(theirs);
+        }
         if ticket.0.starts_with("d-") {
             // A dialled connection: the "server" in the container answers once and closes.
             let mut server = ours;
@@ -68,13 +106,18 @@ impl FakeAgent {
             });
             return Ok(theirs);
         }
+        self.open_kept(ticket, ours).map(|()| theirs)
+    }
+
+    /// A stream of what the world holds under its ticket: an archive, an upload, or a process.
+    fn open_kept(&self, ticket: &StreamTicket, ours: UnixStream) -> Result<(), Fault> {
         let mut state = self.0.state.lock().unwrap();
         if let Some(archive) = state.archives.remove(&ticket.0) {
             let mut writer = ours;
             std::thread::spawn(move || {
                 let _ = writer.write_all(&archive);
             });
-            return Ok(theirs);
+            return Ok(());
         }
         if state.unpacks.remove(&ticket.0) {
             // An upload: read to its end, kept, and answered with one line as the agent answers.
@@ -88,14 +131,14 @@ impl FakeAgent {
                 };
                 let _ = reader.write_all(&doze_containers_proto::wire::encode(&ok).unwrap());
             });
-            return Ok(theirs);
+            return Ok(());
         }
         if state.ended.contains(&ticket.0) {
             drop(ours);
-            return Ok(theirs);
+            return Ok(());
         }
         state.streams.insert(ticket.0.clone(), ours);
-        Ok(theirs)
+        Ok(())
     }
 }
 
@@ -204,7 +247,15 @@ impl Agent for FakeAgent {
                     let why = "exec: \"/bin/sh\": stat /bin/sh: no such file or directory";
                     return Err(Fault::new(ErrorCode::NotFound, why).with_exit_code(code));
                 }
-                state.execs.insert(stdio.0, container);
+                state.execs.insert(stdio.0.clone(), container.clone());
+                let ends = if state.exec_ends.len() > 1 {
+                    state.exec_ends.pop_front()
+                } else {
+                    state.exec_ends.front().copied()
+                };
+                if let Some(end) = ends {
+                    self.end_exec(container, stdio, end);
+                }
                 Ok(Answer::Started { pid: 43 })
             }
             Op::Signal {
@@ -376,12 +427,10 @@ impl Agent for FakeAgent {
             Op::ShareAdd(spec) => state.shares.add(spec),
             Op::ShareRemove { host_path } => Ok(state.shares.remove(&host_path)),
             Op::ShareList => Ok(state.shares.list()),
-            Op::Listening { .. } => Ok(Answer::Listening(
-                state.listening.clone().unwrap_or_default(),
-            )),
-            Op::Listeners { .. } => {
+            Op::Listening { container } => Ok(Answer::Listening(World::heard(&state, &container))),
+            Op::Listeners { container } => {
                 Ok(Answer::Listeners(doze_containers_proto::guest::Listeners {
-                    open: state.listening.clone().unwrap_or_default(),
+                    open: World::heard(&state, &container),
                     loopback: state.loopback.clone().unwrap_or_default(),
                 }))
             }

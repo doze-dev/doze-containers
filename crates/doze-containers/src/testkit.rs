@@ -70,8 +70,14 @@ pub struct State {
     pub ends_racing: bool,
     /// Every exec's program cannot be run: the agent refuses it with this exit code, as for a missing `/bin/sh`.
     pub exec_fails: Option<u8>,
-    /// A container's program listens this long after its start: a dial before then is refused unless it waits.
+    /// A container's program listens this long after its start: a dial before then is refused unless it waits, and the
+    /// agent says until then that nothing listens.
     pub listens_after: Option<std::time::Duration>,
+    /// The exit codes of the next execs, each ending a moment after its start with `said` on its output; the last one
+    /// is every later exec's too. Empty: an exec runs until the test ends it.
+    pub exec_ends: std::collections::VecDeque<(i32, &'static str)>,
+    /// What a server dialled by the readiness probe answers.
+    pub http_answer: &'static str,
     /// Streams are sessions as on the agent's dial port: frames both ways, carried on the guest's side by the
     /// agent's own relay; and the guest's end of the connection is never closed (as when the framework loses a
     /// half-close), so that only the end frames can end a stream.
@@ -228,6 +234,17 @@ impl World {
             Some(events) => drop(events.send(AgentEvent::Guest(event))),
             None => state.missed.push(event),
         }
+    }
+
+    /// The ports a container's program listens on now: none before `listens_after`.
+    fn heard(state: &State, id: &str) -> Vec<u16> {
+        let started = state.held.get(id).and_then(|h| h.started);
+        let late = state
+            .listens_after
+            .zip(started)
+            .is_some_and(|(d, at)| at.elapsed() < d);
+        let listening = state.listening.clone().unwrap_or_default();
+        if late { Vec::new() } else { listening }
     }
 
     /// What `archive-get` of `path` answers: its stat, and a tar of it (a directory with what is under it).

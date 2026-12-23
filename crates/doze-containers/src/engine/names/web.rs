@@ -30,7 +30,7 @@ use crate::engine::listen::Bound;
 
 /// How long one probe waits for a port's answer.
 const ANSWER_WAIT: Duration = Duration::from_millis(300);
-/// How long the first connection waits for a container just started (or woken) to listen at all.
+/// How long the first connection waits at least for a container just started (or woken) to listen at all.
 const LISTEN_WAIT: Duration = Duration::from_secs(5);
 /// The most ports probed.
 const PROBED_MOST: usize = 16;
@@ -234,7 +234,9 @@ impl<F: Fs> Engine<F> {
             .iter()
             .any(|f| f == LISTENING_FEATURE)
         {
-            let until = Instant::now() + LISTEN_WAIT;
+            // One still on its way to ready is given what is left of its bound, as a published port's connection is.
+            let starting = Duration::from_millis(self.starting_left(id));
+            let until = Instant::now() + LISTEN_WAIT.max(starting);
             loop {
                 let ports = match agent.call(Op::Listening {
                     container: id.to_owned(),

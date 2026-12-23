@@ -201,7 +201,12 @@ impl<F: Fs> Engine<F> {
         let _ = inner.vm.hold(now_ms());
         drop(inner);
         self.spawn_pump(agent, &id, &first.stdio, tty);
-        self.begin_watching(&id, generation, self.health_config(&record));
+        let health = self.health_config(&record);
+        let ready = self.ready_adopted(&**agent, &record, health.as_ref());
+        if let Some(runtime) = self.lock().runtime.get_mut(&id) {
+            runtime.ready = ready;
+        }
+        self.begin_watching(&id, generation, health);
         true
     }
 }

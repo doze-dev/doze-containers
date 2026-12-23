@@ -222,6 +222,19 @@ impl<F: Fs> ContainerLog<F> {
         }
     }
 
+    /// The position after the newest record.
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn end(&self) -> io::Result<Position> {
+        let mut inner = self.lock();
+        inner.flush()?;
+        Ok(Position {
+            segment: inner.segment,
+            offset: inner.written,
+        })
+    }
+
     /// The position `count` records before the end: where `--tail` starts.
     ///
     /// # Errors

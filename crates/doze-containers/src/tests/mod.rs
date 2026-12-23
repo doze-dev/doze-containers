@@ -42,6 +42,7 @@ mod peers;
 mod ports;
 mod prune;
 mod pushes;
+mod ready;
 mod rm_volumes;
 #[cfg(feature = "tls")]
 mod routes;

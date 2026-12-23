@@ -116,6 +116,10 @@ pub(crate) struct Runtime {
     /// The TCP ports it listens on as the agent last said them, and when it was asked ([`Engine::look_listening`]).
     /// Kept while it sleeps (its last known list), and replaced at the next look of a later run.
     pub listening: Option<(super::listening::Heard, Instant)>,
+    /// Whether this run is ready, and what is probed until it is (`ready.rs`).
+    pub ready: super::ready::Run,
+    /// The connections that wait for its program to listen, to be closed if it ends first (`ports/held.rs`).
+    pub held_clients: super::ports::HeldClients,
 }
 
 /// An exec: made, perhaps started, perhaps ended.

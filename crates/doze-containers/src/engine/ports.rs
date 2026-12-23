@@ -30,7 +30,11 @@ use session::{carry_session, ready};
 
 mod budget;
 mod copy;
+mod held;
 mod session;
+
+pub(crate) use held::HeldClients;
+use held::close_cleanly;
 
 static DIALS: AtomicU64 = AtomicU64::new(0);
 
@@ -60,23 +64,10 @@ fn is_browser(first: &[u8]) -> bool {
             .is_some_and(|(n, v)| n.eq_ignore_ascii_case("accept") && v.contains("text/html"))
     })
 }
-/// How long a connection that woke its container waits for the program in it to listen.
-const WAKE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
-
 /// The most a copy reads at once: its buffer starts at 64 KiB and doubles each time a read fills it, so that a
 /// small connection holds little and a bulk one makes few system calls (1 GiB from the VM over NAT, median of
 /// 5 and 6: 256 KiB reads 6,885 MB/s, 1 MiB 8,217, 4 MiB 8,672).
 const COPY_MOST: usize = 4 << 20;
-
-/// Whether a container started so lately that its program may not listen yet: within [`WAKE_PATIENCE`] of its start.
-/// Its connections wait for the port as a woken container's do (decision 0014's exception), by the dial port rather
-/// than NAT for that while. A start that is not a wake counts too: a stack's container is started by doze's daemon
-/// when the stack wakes it, and its first connection, dialled once, was refused and closed (502 at the front door,
-/// 9 Dec). Nothing says when the program first listened: a dial-port session is handed back before the guest has
-/// connected, so the daemon's readiness probe, which connects right after the start, could not be what marks it.
-fn fresh(runtime: Option<&super::inner::Runtime>) -> bool {
-    runtime.is_some_and(|r| r.started.is_some_and(|at| at.elapsed() < WAKE_PATIENCE))
-}
 
 impl<F: Fs> Engine<F> {
     /// One accepted connection, on a thread of its own: the container is woken if it sleeps (and the VM with
@@ -99,7 +90,7 @@ impl<F: Fs> Engine<F> {
                     Err(why) if why.code == ErrorCode::Cancelled => {}
                     Err(why) => {
                         eprintln!("published port {port} of {id}: {}", why.message);
-                        let _ = client.shutdown(Shutdown::Both);
+                        close_cleanly(&client);
                     }
                 }
                 engine.carrying(&id, -1);
@@ -122,13 +113,11 @@ impl<F: Fs> Engine<F> {
         host_port: u16,
         client: &TcpStream,
     ) -> Result<(), Fault> {
-        // One look, no copies: this runs for every connection, and most find the container awake. `woke`: it was
-        // asleep, or started so lately that its program may not listen yet ([`fresh`]); either way the connection waits.
-        let (woke, cold, known, alone) = {
+        // One look, no copies: this runs for every connection, and most find the container awake.
+        let (cold, known, alone) = {
             let inner = self.lock();
             let asleep = inner.store.containers.get(id).map(|c| c.asleep);
             (
-                asleep == Some(true) || fresh(inner.runtime.get(id)),
                 asleep == Some(true) || inner.agent.is_none(),
                 asleep.is_some(),
                 // This connection is the container's only one being carried (it is counted already).
@@ -156,21 +145,25 @@ impl<F: Fs> Engine<F> {
         };
         self.rouse(id, by)?;
         let agent = self.agent()?;
+        // Its program may not listen on this port yet, whatever started it (a wake, the user, doze's daemon): the
+        // connection then waits in the guest for what is left of the container's time to become ready (decision
+        // 0014's exception), by the dial port rather than NAT. One that is late is dialled once, and looked at again.
+        let hold = self.hold_for(id, port);
+        self.look_again(id);
         // A Linux host: the container's address is this machine's own bridge. One connection, one copy in this
-        // process, no request to the agent (as Docker's userland proxy). A container just woken may not listen
-        // yet: that connection goes by the agent's waiting `dial` below.
+        // process, no request to the agent (as Docker's userland proxy). One that waits goes by the agent's `dial`
+        // below.
         if self.config.hosted
-            && !woke
+            && hold == 0
             && let Some(server) = self.connect_container(id, port)
         {
             return Self::carry_tcp(client, server, &early);
         }
         // The fast road: the VM's own address, where the agent publishes the same port (its DNAT). One copy, in
-        // this process, between two TCP connections; measured 16 times the vsock road's throughput. A container
-        // this connection has just woken may not listen yet: that one connection goes by the agent's waiting
-        // `dial`, which connects once the port listens (nothing here dials again), as does any connection to a
-        // VM whose address is not known or does not answer.
-        if !woke {
+        // this process, between two TCP connections; measured 16 times the vsock road's throughput. A connection
+        // that waits goes by the agent's waiting `dial`, which connects once the port listens (nothing here dials
+        // again), as does any connection to a VM whose address is not known or does not answer.
+        if hold == 0 {
             // Never by the VM's address when the configuration says not to (the tests' fake VM: its address is
             // no machine's, and a connection to it went out on the Mac's own network).
             // A name's connection (`host_port` 0) has no published port for the VM's DNAT to take.
@@ -182,7 +175,7 @@ impl<F: Fs> Engine<F> {
             // What the client has sent already goes with the session's line, in one write.
             early.extend_from_slice(&ready(client));
             if let Some(session) = agent.dial_port(id, port, &early, 0) {
-                return carry_session(client, session, &[]);
+                return carry_session(client, session, &[], &|| {});
             }
             // No dial-port connection in time (the helper is slow to make them): NAT whatever the budget.
             if via_vm
@@ -192,37 +185,44 @@ impl<F: Fs> Engine<F> {
                 return Self::carry_tcp(client, server, &early);
             }
         }
-        self.last_road(&*agent, (id, port), &early, client, woke)
+        self.last_road(&*agent, (id, port), &early, client, hold)
     }
 
-    /// The roads left: a woken (or freshly started) container by the dial port, waiting in the guest until the port
-    /// listens; else the agent's `dial`, which waits likewise for one and connects once for the rest.
+    /// The roads left: a connection that waits, by the dial port, in the guest until the port listens; else the
+    /// agent's `dial`, which waits likewise for one and connects once for the rest. A wait lasts `hold` milliseconds
+    /// at most, and ends if the container's process does.
     fn last_road(
         &self,
         agent: &dyn crate::agent::Agent,
         (id, port): (&str, u16),
         early: &[u8],
         client: &TcpStream,
-        woke: bool,
+        hold: u64,
     ) -> Result<(), Fault> {
-        let patience = u64::try_from(WAKE_PATIENCE.as_millis()).unwrap_or(30_000);
-        if woke && let Some(session) = agent.dial_port(id, port, early, patience) {
-            return carry_session(client, session, &[]);
+        let ending = |e: std::io::Error| fault(ErrorCode::Internal, e.to_string());
+        if hold > 0
+            && let Some(session) = agent.dial_port(id, port, early, hold)
+        {
+            let conn = session.stream().try_clone().map_err(ending)?;
+            let held = self.hold(id, move || drop(conn.shutdown(Shutdown::Both)));
+            let carried = carry_session(client, session, &[], &|| self.let_through(id, held));
+            self.let_through(id, held);
+            return carried;
         }
         let ticket = StreamTicket(format!("d-{}-{}", std::process::id(), next_dial()));
-        agent.call(Op::Dial {
+        let theirs = client.try_clone().map_err(ending)?;
+        let held = self.hold(id, move || close_cleanly(&theirs));
+        let dial = Op::Dial {
             container: id.to_owned(),
             port,
             address: None,
             stdio: ticket.clone(),
             protocol: None,
-            wait_ms: if woke {
-                u64::try_from(WAKE_PATIENCE.as_millis()).unwrap_or(30_000)
-            } else {
-                0
-            },
-        })?;
-        self.join(agent, &ticket, client, early)
+            wait_ms: hold,
+        };
+        let stream = agent.call(dial).and_then(|_| agent.open_stream(&ticket));
+        self.let_through(id, held);
+        Self::join(stream?, client, early)
     }
 
     /// While a sleeping container (and perhaps the VM) wakes: the wake runs on a thread of its own and the
@@ -279,8 +279,6 @@ impl<F: Fs> Engine<F> {
         Ok(early)
     }
 
-    /// A TCP connection to the VM's address at a published port: the agent's DNAT takes it to the container.
-    /// One attempt; `None` sends the connection by the `dial` road.
     /// A TCP connection to `port` of the container itself, at its first address that publishes that port (IPv4
     /// first): the road on a Linux host, where containers' bridges are the host's.
     fn connect_container(&self, id: &str, port: u16) -> Option<TcpStream> {
@@ -309,6 +307,8 @@ impl<F: Fs> Engine<F> {
         .ok()
     }
 
+    /// A TCP connection to the VM's address at a published port: the agent's DNAT takes it to the container.
+    /// One attempt; `None` sends the connection by the `dial` road.
     fn connect_vm(&self, host_port: u16) -> Option<TcpStream> {
         let address = self
             .lock()
@@ -366,13 +366,10 @@ impl<F: Fs> Engine<F> {
 
     /// The two directions of one carried connection, until both have ended.
     fn join(
-        &self,
-        agent: &dyn crate::agent::Agent,
-        ticket: &StreamTicket,
+        stream: Box<dyn crate::agent::Duplex>,
         client: &TcpStream,
         early: &[u8],
     ) -> Result<(), Fault> {
-        let stream = agent.open_stream(ticket)?;
         // What the client sent while the container was waking goes first.
         if !early.is_empty() {
             stream

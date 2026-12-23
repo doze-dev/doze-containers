@@ -327,6 +327,16 @@ pub(super) fn stats<F: Fs>(
     out.frame(id, FrameBody::End {});
 }
 
+/// `container.ready`: the wait, which the request's cancel (or the end of its connection) ends.
+fn ready<F: Fs>(engine: &Arc<Engine<F>>, container: &str, cancelled: &Arc<Cancel>) -> FrameBody {
+    let waker = Arc::clone(engine);
+    cancelled.then(move || waker.wake_waiters());
+    match engine.wait_ready(container, &|| cancelled.is_set()) {
+        Ok(record) => FrameBody::Ok(Answer::Container(Box::new(engine.view(&record)))),
+        Err(fault) => FrameBody::Err(fault),
+    }
+}
+
 /// Ops that may take time or are streams: on a thread of their own.
 pub(super) fn slow<F: Fs>(
     engine: &Arc<Engine<F>>,
@@ -393,6 +403,9 @@ pub(super) fn slow<F: Fs>(
                     out.frame(id, FrameBody::Err(fault));
                 }
             }
+        }
+        Op::ContainerReady { container } => {
+            out.frame(id, ready(engine, &container, cancelled));
         }
         other => {
             let body = match unary(engine, other) {

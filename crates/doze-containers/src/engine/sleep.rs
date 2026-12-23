@@ -38,9 +38,13 @@ fn used_now(service: &mut Service, now: u64) {
     let _ = service.started(now);
 }
 
-/// Whether a container is in use right now: a connection is being carried to it, or an exec runs in it.
+/// Whether a container is in use right now: a connection is being carried to it, an exec runs in it, or it is still
+/// starting (a database making its files on a fresh volume is not idle, whoever has or has not connected yet).
 fn in_use<F: Fs>(inner: &super::Inner<F>, id: &str) -> bool {
-    let carried = inner.runtime.get(id).is_some_and(|r| r.carrying > 0);
+    let carried = inner
+        .runtime
+        .get(id)
+        .is_some_and(|r| r.carrying > 0 || r.ready.is_starting());
     carried || inner.execs.values().any(|e| e.container == id && e.running)
 }
 
@@ -131,14 +135,15 @@ impl<F: Fs> Engine<F> {
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let (action, agent) = {
             let mut inner = self.lock();
-            // In use right now (a connection being carried, an exec running): that is activity, whatever the clock says.
+            // In use right now (a connection being carried, an exec running, a start not over): that is activity,
+            // whatever the clock says.
             let used = in_use(&inner, id);
             if let Some(runtime) = inner.runtime.get_mut(id).filter(|_| used)
                 && let Some(service) = runtime.service.as_mut()
             {
                 // Not a tick at all: a rule of "after 0 s" would otherwise send it to sleep under the connection.
                 // And no timer: nothing is due while it is in use, and the end of that use (a connection's, a
-                // session's, an exec's) starts the idle clock and sets the timer (`touch_service`). A database
+                // session's, an exec's, a start's) starts the idle clock and sets the timer (`touch_service`). A database
                 // behind a connection pool is in use for hours; looking twice a second cost a thread each time.
                 let _ = service.activity(now_ms());
                 runtime.used_when_due = true;

@@ -10,6 +10,18 @@ use doze_runspec::{Health, HealthConfig, HealthEvent, ProbeResult};
 
 use super::Engine;
 
+/// The exec of a command whose output is collected: no terminal, the container's own user and environment.
+fn captured(id: &str, argv: Vec<String>) -> Exec {
+    Exec {
+        container: id.to_owned(),
+        argv,
+        env: Vec::new(),
+        user: None,
+        working_dir: None,
+        tty: false,
+    }
+}
+
 impl<F: Fs> Engine<F> {
     /// The daemon's own monotonic clock, as the health machine wants time: a duration since a fixed point.
     #[must_use]
@@ -110,15 +122,40 @@ impl<F: Fs> Engine<F> {
         argv: Vec<String>,
         patience: Duration,
     ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
-        let spec = Exec {
-            container: id.to_owned(),
-            argv,
-            env: Vec::new(),
-            user: None,
-            working_dir: None,
-            tty: false,
+        let exec = self.exec_make(captured(id, argv))?;
+        self.capture_exec(exec, patience)
+    }
+
+    /// [`Engine::capture`] in run `generation` of the container and no other: nothing is woken for it, and a container
+    /// that has ended or gone to sleep since is refused.
+    pub(super) fn capture_in_run(
+        self: &Arc<Self>,
+        id: &str,
+        generation: u64,
+        argv: Vec<String>,
+        patience: Duration,
+    ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
+        let exec = self.exec_of_the_awake(captured(id, argv))?;
+        let same = {
+            let inner = self.lock();
+            let run = inner.runtime.get(id);
+            run.is_some_and(|r| r.generation == generation && r.ticket.is_some())
         };
-        let exec = self.exec_make(spec)?;
+        if !same {
+            self.lock().execs.remove(&exec);
+            return Err(super::fault(
+                doze_containers_proto::ErrorCode::Conflict,
+                format!("Container {id} is not running"),
+            ));
+        }
+        self.capture_exec(exec, patience)
+    }
+
+    fn capture_exec(
+        self: &Arc<Self>,
+        exec: String,
+        patience: Duration,
+    ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
         let mut stream = match self.exec_start(&exec) {
             Ok(stream) => stream,
             Err(why) => {

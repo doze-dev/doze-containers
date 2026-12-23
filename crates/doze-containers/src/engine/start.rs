@@ -105,7 +105,8 @@ impl<F: Fs> Engine<F> {
         };
         match started {
             Ok((ticket, pid, embedded_dns)) => {
-                let recorded = self.record_started(id, &ticket, pid, by_policy);
+                let ready = self.ready_started(&*agent, &record, health.as_ref());
+                let recorded = self.record_started(id, (&ticket, pid), by_policy, ready);
                 if recorded.is_err() {
                     self.release_vm();
                 }
@@ -263,7 +264,7 @@ impl<F: Fs> Engine<F> {
     }
 
     /// What every running process gets from the daemon that watches it, whether that daemon started it or found
-    /// it running: its health check and its sleep rule begun, and its first sample asked for. These live in
+    /// it running: its health check, its sleep rule and its readiness begun, and its first sample asked for. These live in
     /// memory only, so a daemon that takes a container over must begin them again or it has none.
     pub(crate) fn begin_watching(
         self: &Arc<Self>,
@@ -273,6 +274,7 @@ impl<F: Fs> Engine<F> {
     ) {
         self.begin_health(id, generation, health);
         self.begin_service(id);
+        self.begin_ready(id, generation);
         self.first_sample(id, generation);
     }
 
@@ -281,9 +283,9 @@ impl<F: Fs> Engine<F> {
     fn record_started(
         &self,
         id: &str,
-        ticket: &StreamTicket,
-        pid: u32,
+        (ticket, pid): (&StreamTicket, u32),
         by_policy: bool,
+        ready: super::ready::Run,
     ) -> Result<(ContainerRecord, u64), Fault> {
         let mut inner = self.lock();
         let Some(mut record) = inner.store.containers.get(id).cloned() else {
@@ -316,6 +318,7 @@ impl<F: Fs> Engine<F> {
         // What the last run listened on is not what this one does, and its listeners at the container's name
         // closed with it: an answer equal to the old one must still open them again.
         runtime.listening = None;
+        runtime.ready = ready;
         let generation = runtime.generation;
         inner.touched = true;
         inner
@@ -414,10 +417,7 @@ impl<F: Fs> Engine<F> {
         if !self.lock().cpu_fit_said.insert(id.to_owned()) {
             return;
         }
-        if let Ok(log) = self.logs.of(id) {
-            let at = u64::try_from(crate::util::now_nanos()).unwrap_or(u64::MAX);
-            let _ = log.write(2, said.as_bytes(), at);
-        }
+        self.say_in_log(id, &said);
     }
 
     /// One thread per running process carries its stream: output to the log and the attached, input back.

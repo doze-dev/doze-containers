@@ -84,12 +84,17 @@ impl<F: Fs> Engine<F> {
     }
 
     /// [`Engine::exec_create`] for the engine's own commands (a health probe), which leave the neighbours be.
-    pub(super) fn exec_make(self: &Arc<Self>, mut spec: Exec) -> Result<String, Fault> {
+    pub(super) fn exec_make(self: &Arc<Self>, spec: Exec) -> Result<String, Fault> {
         let record = self.inspect(&spec.container)?;
         self.rouse_alone(&record.id, super::Trigger::Exec { tty: spec.tty })?;
-        let record = self.inspect(&record.id)?;
+        self.exec_of_the_awake(spec)
+    }
+
+    /// An exec made without waking anything: a container that sleeps is refused, as one that does not run is.
+    pub(super) fn exec_of_the_awake(&self, mut spec: Exec) -> Result<String, Fault> {
+        let record = self.inspect(&spec.container)?;
         match record.phase {
-            Phase::Running => {}
+            Phase::Running if !record.asleep => {}
             Phase::Paused => {
                 return Err(fault(
                     ErrorCode::Conflict,

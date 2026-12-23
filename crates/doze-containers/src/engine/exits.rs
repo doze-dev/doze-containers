@@ -46,6 +46,8 @@ impl<F: Fs> Engine<F> {
         let had_process = runtime.ticket.take().is_some();
         runtime.exits += 1;
         runtime.health = None;
+        runtime.ready.ended();
+        self.close_held(id, runtime.held_clients.waiting());
         let generation = runtime.generation;
         let ran_for = runtime.started.map_or(Duration::ZERO, |at| at.elapsed());
         let exit = Exit {

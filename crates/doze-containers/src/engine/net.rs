@@ -170,17 +170,17 @@ impl<F: Fs> Engine<F> {
             if self.config.hosted {
                 // On a Linux host the agent's table translates published ports in the kernel. A container that
                 // may sleep keeps the engine's relay: a connection must reach the engine to wake it (and a
-                // frozen container would hold one it never answers).
-                let sleepers: Vec<&String> = inner
-                    .store
-                    .containers
-                    .values()
-                    .filter(|c| !matches!(c.sleep, doze_containers_proto::control::Sleep::Default))
-                    .map(|c| &c.id)
-                    .collect();
-                state
-                    .published
-                    .retain(|p| !sleepers.contains(&&p.container));
+                // frozen container would hold one it never answers). So does one that is not ready yet: the kernel
+                // would have its connections refused, and the relay holds them (`ready.rs` sends this again once
+                // it is).
+                state.published.retain(|p| {
+                    let record = inner.store.containers.get(&p.container);
+                    let stays = record.is_none_or(|c| {
+                        matches!(c.sleep, doze_containers_proto::control::Sleep::Default)
+                    });
+                    let run = inner.runtime.get(&p.container);
+                    stays && run.is_some_and(|r| r.ready.is_ready())
+                });
             }
             for published in state.published.iter_mut().filter(|_| !self.config.hosted) {
                 if published.host_ip.is_loopback() {

@@ -87,7 +87,7 @@ impl<F: Fs> Engine<F> {
             let held = self.names_lock();
             (held.host_of(&record.id), held.views_of(&record.id))
         };
-        let (waking_for, frozen, sampled, live, listening) = {
+        let (waking_for, frozen, sampled, live, listening, ready) = {
             let inner = self.lock();
             let runtime = inner.runtime.get(&record.id);
             (
@@ -98,6 +98,7 @@ impl<F: Fs> Engine<F> {
                 runtime.and_then(|r| r.memory),
                 Self::live(&inner, &record.id),
                 runtime.and_then(|r| r.listening.as_ref().map(|(heard, _)| heard.clone())),
+                Self::ready_view(&inner, &record.id),
             )
         };
         let phase = super::rouse::phase_of(record, waking_for.is_some(), frozen);
@@ -148,6 +149,7 @@ impl<F: Fs> Engine<F> {
                 .and_then(|h| h.loopback.clone())
                 .filter(|_| !ended),
             listening: listening.map(|h| h.open).filter(|_| !ended),
+            ready: ready.filter(|_| up),
         }
     }
 

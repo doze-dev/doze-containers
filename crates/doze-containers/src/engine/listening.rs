@@ -112,10 +112,16 @@ impl<F: Fs> Engine<F> {
             };
             let changed = runtime.listening.as_ref().is_none_or(|(h, _)| *h != heard);
             let open = heard.open.clone();
+            let ready = runtime.ready.heard(&heard);
             runtime.listening = Some((heard, Instant::now()));
+            drop(inner);
             if changed {
-                drop(inner);
                 self.listen_learned(&id, &open);
+            }
+            // The ports it publishes all listen: that is what most containers are ready by, and it is told as such.
+            if ready {
+                self.ready_settled(&id);
+            } else if changed {
                 let mut inner = self.lock();
                 self.emit(&mut inner, crate::state::What::Container { id }, None);
             }

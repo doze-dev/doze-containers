@@ -16,10 +16,6 @@ use doze_fs::fs::Fs;
 use super::Engine;
 use crate::agent::Duplex;
 
-/// How long the agent waits, after a wake, for the container to bind the port a datagram woke it for: as long
-/// as a TCP connection waits for its port to listen.
-const WOKEN_WAIT_MS: u64 = 30_000;
-
 /// The send buffer of a published UDP socket: room for the largest datagram, twice.
 const SEND_BUFFER: usize = 2 * 65_536;
 
@@ -176,6 +172,8 @@ impl<F: Fs> Engine<F> {
         let host_port = socket.local_addr().map_or(port, |a| a.port());
         self.rouse(id, super::Trigger::Datagram { port: host_port })?;
         let agent = self.agent()?;
+        // What is left of the time its run has to become ready, as a TCP connection waits.
+        let wait_ms = self.bound_left(id);
         let ticket = StreamTicket(format!(
             "d-{}-u{}",
             std::process::id(),
@@ -188,10 +186,10 @@ impl<F: Fs> Engine<F> {
                 address: None,
                 stdio: ticket.clone(),
                 protocol: Some("udp".into()),
-                // A container just woken has not bound its port yet: the agent sends nothing until it has (or
-                // the bound has passed), so the datagram that woke it is answered, not lost to "port
+                // A container that has just started has not bound its port yet: the agent sends nothing until it
+                // has (or the bound has passed), so the datagram that woke it is answered, not lost to "port
                 // unreachable".
-                wait_ms: if asleep { WOKEN_WAIT_MS } else { 0 },
+                wait_ms,
             })
         };
         // The agent answers before the wait; only a container whose process is not there yet refuses.
@@ -199,7 +197,7 @@ impl<F: Fs> Engine<F> {
         let mut dialled = dial();
         while asleep
             && dialled.is_err()
-            && begun.elapsed() < Duration::from_secs(30)
+            && begun.elapsed() < Duration::from_millis(wait_ms)
             && self.pid_of(id) != 0
         {
             std::thread::sleep(Duration::from_millis(10));

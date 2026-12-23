@@ -1,0 +1,506 @@
+//! When a container is ready, and what a connection does meanwhile, against the fake guest: a program that listens a
+//! while after its start, one that never does, each kind of probe passing, failing and never passing, a sleeping VM,
+//! and that nothing is probed once a run is ready, late, asleep or over (counted, not timed).
+
+use std::io::Read;
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use doze_containers_client::Client;
+use doze_containers_proto::ErrorCode;
+use doze_containers_proto::control::{Answer, ContainerPhase, Op, ReadyState, ReadyView, Sleep};
+use doze_containers_proto::labels::{READY, READY_WITHIN};
+use doze_fs::sim::SimFs;
+use doze_runspec::{ContainerRequest, parse_port_spec};
+
+use super::net::up;
+use super::ports::{PORTS, ask, free_port};
+use crate::engine::{CreateSpec, Engine};
+use crate::testkit::{IMAGE, World, config, engine as open, eventually, joined, wakes};
+
+const MS: fn(u64) -> Duration = Duration::from_millis;
+
+/// A container that publishes port 5432 at `port` of this machine (0: publishes nothing), with these labels.
+fn spec(name: &str, port: u16, sleep: Sleep, labels: &[(&str, &str)]) -> CreateSpec {
+    let ports = match port {
+        0 => Vec::new(),
+        port => parse_port_spec(&format!("127.0.0.1:{port}:5432")).unwrap(),
+    };
+    CreateSpec {
+        name: Some(name.into()),
+        image: IMAGE.into(),
+        request: ContainerRequest {
+            ports,
+            labels: labels
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            ..ContainerRequest::default()
+        },
+        sleep,
+        ..CreateSpec::default()
+    }
+}
+
+fn started(engine: &Arc<Engine<SimFs>>, spec: CreateSpec) -> String {
+    let id = engine.create(spec).unwrap().id;
+    engine.start(&id).unwrap();
+    id
+}
+
+fn ready(engine: &Engine<SimFs>, id: &str) -> Option<ReadyView> {
+    engine.view(&engine.inspect(id).unwrap()).ready
+}
+
+fn is(engine: &Engine<SimFs>, id: &str, state: ReadyState) -> bool {
+    ready(engine, id).is_some_and(|r| r.state == state)
+}
+
+/// The engine's log lines in the container's own log.
+fn log_text(engine: &Engine<SimFs>, id: &str) -> String {
+    let log = engine.logs.of(id).unwrap();
+    let (mut at, mut buffer) = (log.start(), Vec::new());
+    log.read(&mut at, &mut buffer, 1 << 20).unwrap();
+    crate::logs::records(&buffer)
+        .map(|r| String::from_utf8_lossy(r.data).into_owned())
+        .collect()
+}
+
+/// Lets the program of `world`'s containers listen on 5432 `after` their start.
+fn listens(world: &World, after: Duration) {
+    let mut state = world.state.lock().unwrap();
+    state.listening = Some(vec![5432]);
+    state.loopback = Some(Vec::new());
+    state.listens_after = Some(after);
+}
+
+/// Asserts that nothing is probed for a while: far longer than the longest pause between two probes of a look.
+fn nothing_is_probed(engine: &Arc<Engine<SimFs>>, when: &str) {
+    let probes = wakes::of(engine, "ready");
+    std::thread::sleep(MS(600));
+    assert_eq!(wakes::of(engine, "ready"), probes, "probed {when}");
+}
+
+#[test]
+fn clients_of_a_starting_container_are_all_held_until_its_program_listens() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    listens(&world, MS(900));
+    let port = free_port();
+    let id = started(&engine, spec("pg", port, Sleep::Never, &[]));
+    let began = Instant::now();
+    let clients: Vec<_> = (0..8)
+        .map(|_| std::thread::spawn(move || (ask(port), Instant::now())))
+        .collect();
+    let view = ready(&engine, &id).unwrap();
+    assert_eq!(
+        (view.state, view.probe.as_str()),
+        (ReadyState::Starting, "port 5432")
+    );
+    assert_eq!(view.within_ms, 120_000, "the default bound");
+    for client in clients {
+        let (answer, at) = joined(client, "a held client");
+        assert_eq!(answer.unwrap(), b"pong", "carried, not refused");
+        assert!(at - began > MS(500), "it waited for the program");
+    }
+    eventually("it is ready", || is(&engine, &id, ReadyState::Ready));
+    assert!(ready(&engine, &id).unwrap().took_ms.unwrap() >= 850);
+    nothing_is_probed(&engine, "once ready");
+    // The port is known to be open: a connection asks the agent to wait for nothing.
+    assert_eq!(engine.hold_for(&id, 5432), 0);
+    assert_eq!(ask(port).unwrap(), b"pong");
+}
+
+#[test]
+fn past_its_bound_clients_are_closed_cleanly_and_the_view_and_the_log_say_why() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    listens(&world, MS(2_000));
+    let port = free_port();
+    let id = started(
+        &engine,
+        spec("slow", port, Sleep::Never, &[(READY_WITHIN, "500ms")]),
+    );
+    // One that speaks first and one that says nothing: both read an end, neither a reset.
+    let speaks = std::thread::spawn(move || ask(port));
+    let silent = std::thread::spawn(move || {
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut answer = Vec::new();
+        client.read_to_end(&mut answer).map(|_| answer)
+    });
+    assert_eq!(
+        joined(speaks, "a client that speaks").unwrap(),
+        b"",
+        "an end, not a reset"
+    );
+    assert_eq!(joined(silent, "a silent client").unwrap(), b"");
+    eventually("its bound goes by", || {
+        is(&engine, &id, ReadyState::NotReady)
+    });
+    let why = "not ready within 500 ms: port 5432 does not listen";
+    assert_eq!(ready(&engine, &id).unwrap().why.as_deref(), Some(why));
+    assert_eq!(log_text(&engine, &id), format!("doze: {why}\n"));
+    nothing_is_probed(&engine, "once late");
+    // It listens after all: the next connection finds it, and it is ready from then on.
+    eventually("a later connection finds it", || {
+        let _ = ask(port);
+        is(&engine, &id, ReadyState::Ready)
+    });
+    assert_eq!(ready(&engine, &id).unwrap().why, None);
+    assert_eq!(ask(port).unwrap(), b"pong");
+}
+
+#[test]
+fn a_port_on_the_containers_loopback_alone_is_said_to_be_so() {
+    let (_, world, engine) = up();
+    {
+        let mut state = world.state.lock().unwrap();
+        (state.listening, state.loopback) = (Some(Vec::new()), Some(vec![5432]));
+    }
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let id = started(
+        &engine,
+        spec("lo", free_port(), Sleep::Never, &[(READY_WITHIN, "100")]),
+    );
+    eventually("its bound goes by", || {
+        is(&engine, &id, ReadyState::NotReady)
+    });
+    let why = ready(&engine, &id).unwrap().why.unwrap();
+    assert!(why.contains("loopback only"), "{why}");
+}
+
+#[test]
+fn a_connection_to_a_sleeper_in_a_sleeping_vm_waits_for_the_program_too() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    listens(&world, MS(500));
+    let port = free_port();
+    let id = started(&engine, spec("pg", port, Sleep::After(3600), &[]));
+    eventually("it is ready", || is(&engine, &id, ReadyState::Ready));
+    engine.sleep_now(&id).unwrap();
+    engine.stop_engine().unwrap();
+    assert!(!world.state.lock().unwrap().vm_up);
+    assert_eq!(ready(&engine, &id), None, "asleep, nothing is ready");
+    nothing_is_probed(&engine, "while asleep");
+    let began = Instant::now();
+    assert_eq!(ask(port).unwrap(), b"pong");
+    assert!(began.elapsed() > MS(400), "the wake's start was waited for");
+    assert!(engine.inspect(&id).unwrap().wakes >= 1);
+    eventually("ready again", || is(&engine, &id, ReadyState::Ready));
+}
+
+#[test]
+fn a_container_does_not_go_to_sleep_while_it_starts_and_its_idle_time_begins_when_it_is_ready() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    listens(&world, MS(700));
+    let id = started(&engine, spec("initdb", free_port(), Sleep::After(0), &[]));
+    while is(&engine, &id, ReadyState::Starting) {
+        assert!(
+            !engine.inspect(&id).unwrap().asleep,
+            "asleep while it starts"
+        );
+        std::thread::sleep(MS(5));
+    }
+    eventually("then its rule applies", || {
+        engine.inspect(&id).unwrap().asleep
+    });
+}
+
+#[test]
+fn an_exec_probe_that_passes_at_once_fails_first_or_never_passes() {
+    let (_, world, engine) = up();
+    let set = |ends: &[(i32, &'static str)]| {
+        world.state.lock().unwrap().exec_ends = ends.iter().copied().collect();
+    };
+    let pg: (&str, &str) = (READY, "exec:[\"pg_isready\",\"-U\",\"app\"]");
+    set(&[(0, "")]);
+    let at_once = started(&engine, spec("one", 0, Sleep::Never, &[pg]));
+    eventually("it passes", || is(&engine, &at_once, ReadyState::Ready));
+    assert_eq!(
+        ready(&engine, &at_once).unwrap().probe,
+        "exec pg_isready -U app"
+    );
+    assert_eq!(wakes::of(&engine, "ready"), 1, "one probe");
+
+    set(&[(2, "no response"), (1, "rejecting connections"), (0, "")]);
+    let later = started(&engine, spec("two", 0, Sleep::Never, &[pg]));
+    eventually("it passes in the end", || {
+        is(&engine, &later, ReadyState::Ready)
+    });
+    assert_eq!(wakes::of(&engine, "ready"), 4, "two misses and the pass");
+
+    set(&[(2, "/run/postgresql:5432 - no response\n")]);
+    let never = started(
+        &engine,
+        spec("three", 0, Sleep::Never, &[pg, (READY_WITHIN, "400ms")]),
+    );
+    eventually("its bound goes by", || {
+        is(&engine, &never, ReadyState::NotReady)
+    });
+    assert_eq!(
+        ready(&engine, &never).unwrap().why.unwrap(),
+        "not ready within 400 ms: `pg_isready -U app` exited 2 (/run/postgresql:5432 - no response)"
+    );
+    nothing_is_probed(&engine, "after any of the three outcomes");
+    let left = engine.lock().execs.len();
+    assert_eq!(left, 0, "no exec of a probe is kept");
+}
+
+#[test]
+fn an_exec_probe_never_wakes_a_container_that_was_put_to_sleep() {
+    let (_, world, engine) = up();
+    world.state.lock().unwrap().exec_ends = [(1, "")].into();
+    let id = started(
+        &engine,
+        spec("one", 0, Sleep::After(3600), &[(READY, "exec:false")]),
+    );
+    engine.sleep_now(&id).unwrap();
+    let execs = super::net::calls(&world, "exec");
+    nothing_is_probed(&engine, "once put to sleep");
+    assert_eq!(super::net::calls(&world, "exec"), execs);
+    assert!(engine.inspect(&id).unwrap().asleep, "still asleep");
+}
+
+#[test]
+fn an_http_probe_wants_2xx_or_3xx() {
+    let (_, world, engine) = up();
+    let answers = |a| world.state.lock().unwrap().http_answer = a;
+    let label = (READY, "http:8080/healthz");
+    answers("HTTP/1.1 503 Service Unavailable\r\n\r\n");
+    let id = started(
+        &engine,
+        spec("web", 0, Sleep::Never, &[label, (READY_WITHIN, "5s")]),
+    );
+    eventually("it was asked", || wakes::of(&engine, "ready") >= 2);
+    assert!(is(&engine, &id, ReadyState::Starting));
+    answers("HTTP/1.1 204 No Content\r\n\r\n");
+    eventually("it passes", || is(&engine, &id, ReadyState::Ready));
+    assert_eq!(ready(&engine, &id).unwrap().probe, "http :8080/healthz");
+    answers("HTTP/1.1 500 Oops\r\n\r\n");
+    let bad = started(
+        &engine,
+        spec("bad", 0, Sleep::Never, &[label, (READY_WITHIN, "300ms")]),
+    );
+    eventually("its bound goes by", || {
+        is(&engine, &bad, ReadyState::NotReady)
+    });
+    let why = ready(&engine, &bad).unwrap().why.unwrap();
+    assert!(
+        why.ends_with("GET /healthz on port 8080 answered 500"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_log_probe_reads_this_run_and_not_the_one_before() {
+    let (_, world, engine) = up();
+    let label = (READY, "log:ready to accept");
+    let id = started(
+        &engine,
+        spec("pg", 0, Sleep::Never, &[label, (READY_WITHIN, "20s")]),
+    );
+    eventually("its stream is carried", || {
+        !world.state.lock().unwrap().streams.is_empty()
+    });
+    world.output(&id, 1, b"starting\n");
+    assert!(is(&engine, &id, ReadyState::Starting));
+    world.output(
+        &id,
+        1,
+        b"LOG: database system is ready to accept connections\n",
+    );
+    eventually("the line is seen", || is(&engine, &id, ReadyState::Ready));
+    engine.stop(&id, Some(1)).unwrap();
+    assert_eq!(ready(&engine, &id), None);
+    let probes = wakes::of(&engine, "ready");
+    engine.start(&id).unwrap();
+    eventually("the second run is probed", || {
+        wakes::of(&engine, "ready") > probes + 3
+    });
+    assert!(
+        is(&engine, &id, ReadyState::Starting),
+        "the first run's line is not this one's"
+    );
+    eventually("its stream is carried", || {
+        !world.state.lock().unwrap().streams.is_empty()
+    });
+    world.output(&id, 2, b"ready to accept\n");
+    eventually("and its own is", || is(&engine, &id, ReadyState::Ready));
+}
+
+#[test]
+fn a_health_check_is_the_probe_of_a_stacks_container_and_only_when_asked_of_another() {
+    let (_, world, engine) = up();
+    world.state.lock().unwrap().exec_ends = [(0, "")].into();
+    let check = doze_runspec::HealthOverride {
+        test: vec!["CMD".into(), "healthy".into()],
+        ..doze_runspec::HealthOverride::default()
+    };
+    let with_check = |name: &str, labels: &[(&str, &str)]| {
+        let mut spec = spec(name, 0, Sleep::Never, labels);
+        spec.request.healthcheck = Some(check.clone());
+        started(&engine, spec)
+    };
+    let stack = [("dev.doze.stack", "shop")];
+    for (name, labels, probe) in [
+        ("mine", &[][..], "running"),
+        ("asked", &[(READY, "health")][..], "health check"),
+        ("stacks", &stack[..], "health check"),
+        ("chosen", &[stack[0], (READY, "port")][..], "running"),
+    ] {
+        let id = with_check(name, labels);
+        eventually("it is ready", || is(&engine, &id, ReadyState::Ready));
+        assert_eq!(ready(&engine, &id).unwrap().probe, probe, "{name}");
+    }
+}
+
+#[test]
+fn a_label_that_cannot_be_probed_is_refused_at_create() {
+    let (_, _, engine) = up();
+    for (label, value, says) in [
+        (READY, "sometimes", "want port, health, exec:COMMAND"),
+        (READY, "health", "needs a health check"),
+        (READY, "http:/healthz", "names no port"),
+        (READY_WITHIN, "soon", "want milliseconds"),
+    ] {
+        let refused = engine
+            .create(spec("x", 0, Sleep::Never, &[(label, value)]))
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Invalid);
+        assert!(refused.message.contains(says), "{}", refused.message);
+    }
+}
+
+#[test]
+fn a_connection_that_waits_for_a_container_that_ends_is_closed_soon_after() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    listens(&world, Duration::from_secs(25));
+    let port = free_port();
+    let id = started(&engine, spec("crash", port, Sleep::Never, &[]));
+    let client = std::thread::spawn(move || (ask(port), Instant::now()));
+    eventually("it waits", || {
+        !engine.lock().runtime[&id].held_clients.waiting().is_empty()
+    });
+    let ended = Instant::now();
+    world.exit(&id, 1);
+    let (answer, at) = joined(client, "the client is let go");
+    assert_eq!(answer.unwrap(), b"");
+    assert!(at - ended < Duration::from_secs(9), "not at the bound");
+    assert_eq!(ready(&engine, &id), None);
+}
+
+#[test]
+fn a_daemon_that_takes_a_container_over_probes_it_again() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (fs, world, engine) = up();
+    listens(&world, Duration::ZERO);
+    let id = started(&engine, spec("pg", free_port(), Sleep::Never, &[]));
+    eventually("it is ready", || is(&engine, &id, ReadyState::Ready));
+    engine.hand_over();
+    drop(engine);
+    let engine = open(&fs, &world, config());
+    engine.resume();
+    eventually("ready to the new daemon", || {
+        is(&engine, &id, ReadyState::Ready)
+    });
+    assert_eq!(
+        ready(&engine, &id).unwrap().took_ms,
+        None,
+        "it did not see the start"
+    );
+}
+
+/// `container.ready` over the engine's socket.
+#[test]
+fn a_client_waits_for_the_outcome_and_is_told_when_there_will_be_none() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    listens(&world, MS(400));
+    let socket = super::late::listening(&engine, "ready");
+    let wait = |id: &str| {
+        let (socket, container) = (socket.clone(), id.to_owned());
+        std::thread::spawn(move || {
+            let mut client = Client::connect(&socket).unwrap();
+            match client.call(Op::ContainerReady { container })? {
+                Answer::Container(view) => Ok(*view),
+                other => panic!("container.ready answered {other:?}"),
+            }
+        })
+    };
+    let id = started(&engine, spec("pg", free_port(), Sleep::Never, &[]));
+    let view = joined(wait(&id), "the wait").unwrap();
+    assert_eq!(view.ready.unwrap().state, ReadyState::Ready);
+    // Settled already: at once.
+    assert_eq!(
+        joined(wait("pg"), "a second wait").unwrap().phase,
+        ContainerPhase::Running
+    );
+
+    engine.stop(&id, Some(1)).unwrap();
+    let refused = |done: Result<_, doze_containers_proto::Fault>| {
+        let said: Result<doze_containers_proto::control::ContainerView, _> = done;
+        said.unwrap_err().message
+    };
+    let not_running = refused(joined(wait(&id), "a stopped one"));
+    assert!(not_running.contains("is not running"), "{not_running}");
+
+    listens(&world, Duration::from_secs(25));
+    engine.start(&id).unwrap();
+    let waiting = wait(&id);
+    eventually("the wait has begun", || {
+        super::net::calls(&world, "listeners") > 2
+    });
+    world.exit(&id, 1);
+    let ended = refused(joined(waiting, "one that ends while it starts"));
+    assert!(
+        ended.contains("not running") || ended.contains("ended while"),
+        "{ended}"
+    );
+}
+
+/// On a Linux host the kernel carries a published port only once the container is ready: before that it would have the
+/// connection refused, and the engine's relay holds it.
+#[test]
+fn a_linux_hosts_kernel_is_given_a_port_only_once_the_container_is_ready() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let dir = std::path::Path::new;
+    let config = crate::config::Config::hosted(dir("/data"), dir("/run"), dir("/assets"));
+    let engine = open(&fs, &world, config);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    listens(&world, MS(500));
+    let translated = || {
+        let state = world.state.lock().unwrap();
+        state
+            .firewall
+            .as_ref()
+            .is_some_and(|p| serde_json::to_string(p).unwrap().contains("5432"))
+    };
+    let id = started(&engine, spec("pg", free_port(), Sleep::Default, &[]));
+    assert!(is(&engine, &id, ReadyState::Starting) && !translated());
+    eventually("ready, and the kernel's to carry", translated);
+    assert!(is(&engine, &id, ReadyState::Ready));
+    engine.stop(&id, Some(1)).unwrap();
+    assert!(!translated());
+}
