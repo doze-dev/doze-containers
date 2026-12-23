@@ -38,6 +38,34 @@ impl Heard {
     }
 }
 
+/// The ports a run was heard to listen on by its loopback alone, and since when: nothing outside the container reaches
+/// them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Alone(Vec<(u16, Instant)>);
+
+/// How long a port may listen on the loopback alone before connections to it are no longer held. A moment is given: some
+/// images set themselves up with a server there first (`mongo`), and open the port when they are done.
+const ALONE_MOST: Duration = Duration::from_secs(5);
+
+impl Alone {
+    fn heard(&mut self, heard: &Heard) {
+        let now = Instant::now();
+        let ports = heard.loopback.iter().flatten();
+        let alone = ports.filter(|p| !heard.open.contains(p)).map(|p| {
+            let known = self.0.iter().find(|(port, _)| port == p);
+            (*p, known.map_or(now, |(_, since)| *since))
+        });
+        self.0 = alone.collect();
+    }
+
+    /// Whether `port` has been on the loopback alone for longer than a server's setting up takes.
+    pub(super) fn for_good(&self, port: u16) -> bool {
+        self.0
+            .iter()
+            .any(|(p, since)| *p == port && since.elapsed() >= ALONE_MOST)
+    }
+}
+
 /// Asks `agent` what `id` listens on, in the richer form it can answer; `None` when it cannot say.
 pub(super) fn ask(agent: &dyn crate::agent::Agent, id: &str) -> Option<Heard> {
     let features = agent.capabilities().features;
@@ -117,6 +145,7 @@ impl<F: Fs> Engine<F> {
         let changed = runtime.listening.as_ref().is_none_or(|(h, _)| *h != heard);
         let open = heard.open.clone();
         let ready = runtime.ready.heard(&heard);
+        runtime.alone.heard(&heard);
         runtime.listening = Some((heard, Instant::now()));
         drop(inner);
         if changed {

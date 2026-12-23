@@ -24,6 +24,10 @@ Docker's health) each had their own idea of ready.
 - Probes run only while a container starts. A late container is looked at again when somebody connects.
 - A connection waits for its own port, so a container with several serves each as it opens. Where a probe is named, it
   waits for the probe too: Postgres listens a moment before it takes a query and answers meanwhile that it is starting up.
+- What waits is bounded. At most 64 connections wait for one container; the rest are closed, and its log says so once.
+  A client that has left gives its place back: at once if it had sent nothing, after 10 s if it had, since a client that
+  is only done writing looks the same. A port that listens on the container's loopback alone for 5 s holds nobody any
+  longer, and the log says why; the 5 s are for images that set themselves up on the loopback first.
 - The default bound is 120 s: well past a first `initdb` or `mariadb-install-db` on a small VM, and still an end.
 
 ## Consequences

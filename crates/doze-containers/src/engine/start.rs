@@ -318,6 +318,7 @@ impl<F: Fs> Engine<F> {
         // What the last run listened on is not what this one does, and its listeners at the container's name
         // closed with it: an answer equal to the old one must still open them again.
         runtime.listening = None;
+        runtime.alone = super::listening::Alone::default();
         runtime.ready = ready;
         let generation = runtime.generation;
         inner.touched = true;

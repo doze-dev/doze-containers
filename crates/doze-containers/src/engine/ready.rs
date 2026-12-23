@@ -108,8 +108,12 @@ impl super::Runtime {
         }
     }
 
-    /// How long `port` may still take to listen, in milliseconds; 0 when it is known to be open.
+    /// How long `port` may still take to listen, in milliseconds; 0 when it is known to be open, and when the program
+    /// has settled for the loopback alone, where no connection reaches it.
     fn port_left(&self, port: u16) -> Millis {
+        if self.alone.for_good(port) {
+            return 0;
+        }
         let heard = self.listening.as_ref().map(|(heard, _)| heard);
         let open = heard.is_some_and(|h| h.open.contains(&port));
         if open { 0 } else { self.ready.bound_left() }

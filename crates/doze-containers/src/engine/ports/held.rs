@@ -3,14 +3,15 @@
 //! The wait for the port itself is the agent's (`dialwait.rs` in the guest), for as long as the engine said. What ends
 //! one sooner is here. A container whose process ends will not listen, so its waiting connections are closed a moment
 //! after the exit rather than at the bound; the moment is for an answer already on its way, of a program that answered
-//! one connection and ended. A client that has left ends its own wait. And at most [`MOST_HELD`] wait for one container:
+//! one connection and ended. A client that has left ends its own wait. A program that listens on the container's loopback
+//! alone will not be reached, however long its clients wait. And at most [`MOST_HELD`] wait for one container:
 //! each takes descriptors of this process, whose limit is 256 where nobody raised it.
 
 use std::collections::HashSet;
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use doze_containers_proto::{ErrorCode, Fault};
@@ -29,6 +30,18 @@ const LOOK: Duration = Duration::from_millis(250);
 /// writing (`printf … | nc`) cannot be told from here: its machine says the same of both.
 const DONE_WRITING: Duration = Duration::from_secs(10);
 
+/// How often the agent is asked what a container with waiting clients listens on, unless it was asked since.
+const LISTENS: Duration = Duration::from_secs(2);
+
+/// Why a wait ended before its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// The client has left.
+    Left,
+    /// The port listens on the container's loopback alone.
+    Loopback,
+}
+
 /// Ends one connection's wait.
 pub(crate) type End = Box<dyn Fn() + Send>;
 
@@ -36,11 +49,12 @@ pub(crate) type End = Box<dyn Fn() + Send>;
 struct Held {
     number: u64,
     id: String,
+    port: u16,
     client: Arc<TcpStream>,
     /// The client has sent something.
     sent: Arc<AtomicBool>,
-    /// The wait is over, though the thread that waits may not have heard yet.
-    over: Arc<AtomicBool>,
+    /// Why the wait is over, though the thread that waits may not have heard yet.
+    over: Arc<OnceLock<Why>>,
     /// When its input was first seen to have ended.
     ended: Option<Instant>,
     /// What ends a wait that is the agent's; none while the engine itself makes it wait.
@@ -52,6 +66,15 @@ impl Held {
         if let Some(end) = &self.end {
             end();
         }
+    }
+
+    /// Ends the wait early; whether it had not ended yet.
+    fn over(&self, why: Why) -> bool {
+        let first = self.over.set(why).is_ok();
+        if first {
+            self.end();
+        }
+        first
     }
 }
 
@@ -91,7 +114,7 @@ pub(crate) struct Place<F: Fs> {
     engine: Arc<Engine<F>>,
     number: u64,
     sent: Arc<AtomicBool>,
-    over: Arc<AtomicBool>,
+    over: Arc<OnceLock<Why>>,
 }
 
 impl<F: Fs> Place<F> {
@@ -100,9 +123,9 @@ impl<F: Fs> Place<F> {
         self.sent.store(true, Ordering::Relaxed);
     }
 
-    /// Whether the wait is over with nothing to carry: its client has left.
-    pub(crate) fn over(&self) -> bool {
-        self.over.load(Ordering::Acquire)
+    /// Why the wait is over with nothing to carry, if it is.
+    pub(crate) fn over(&self) -> Option<Why> {
+        self.over.get().copied()
     }
 
     /// From now on it waits in the agent, and `end` ends that; at once if it is over already, or the container's
@@ -114,7 +137,7 @@ impl<F: Fs> Place<F> {
         };
         // Under the lock that ends waits, so that this one is not ended between the look and the note of how.
         let mut all = self.engine.holds.lock();
-        if !runs || self.over() {
+        if !runs || self.over().is_some() {
             end();
         }
         if let Some(held) = all.held.iter_mut().find(|h| h.number == self.number) {
@@ -136,7 +159,7 @@ impl<F: Fs> Drop for Place<F> {
 }
 
 impl<F: Fs> Engine<F> {
-    /// `client` begins to wait for `id`. When too many do already it is refused, and the container's log says so once
+    /// `client` begins to wait for `port` of `id` (0: whichever port is its web one). When too many do already it is refused, and the container's log says so once
     /// in each of its runs.
     ///
     /// # Errors
@@ -144,6 +167,7 @@ impl<F: Fs> Engine<F> {
     pub(crate) fn place(
         self: &Arc<Self>,
         id: &str,
+        port: u16,
         client: &Arc<TcpStream>,
     ) -> Result<Place<F>, Fault> {
         let mut all = self.holds.lock();
@@ -162,6 +186,7 @@ impl<F: Fs> Engine<F> {
         all.held.push(Held {
             number: place.number,
             id: id.to_owned(),
+            port,
             client: Arc::clone(client),
             sent: Arc::clone(&place.sent),
             over: Arc::clone(&place.over),
@@ -196,10 +221,15 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    /// Looks at the clients that wait, for as long as there are any, and ends the waits of those that left.
-    fn watch_held(&self) {
+    /// Looks at the clients that wait, for as long as there are any, and ends the waits that are for nothing.
+    fn watch_held(self: &Arc<Self>) {
+        let mut listened = Instant::now();
         loop {
             std::thread::sleep(LOOK);
+            if listened.elapsed() >= LISTENS {
+                listened = Instant::now();
+                self.look_at_awaited_ports();
+            }
             let mut left = false;
             {
                 let mut all = self.holds.lock();
@@ -208,10 +238,7 @@ impl<F: Fs> Engine<F> {
                     return;
                 }
                 for held in &mut all.held {
-                    if has_left(held) && !held.over.swap(true, Ordering::AcqRel) {
-                        held.end();
-                        left = true;
-                    }
+                    left |= has_left(held) && held.over(Why::Left);
                 }
             }
             if left {
@@ -219,6 +246,53 @@ impl<F: Fs> Engine<F> {
                 // cannot be between its look and its wait.
                 drop(self.lock());
                 self.changed.notify_all();
+            }
+        }
+    }
+
+    /// Asks what the containers with clients in the agent listen on, and ends the waits for a port that is on the
+    /// loopback alone for good; the container's log says why, once in each of its runs.
+    fn look_at_awaited_ports(self: &Arc<Self>) {
+        let mut awaited: Vec<(String, u16)> = {
+            let all = self.holds.lock();
+            let agents = all.held.iter().filter(|h| h.end.is_some());
+            agents.map(|h| (h.id.clone(), h.port)).collect()
+        };
+        awaited.sort_unstable();
+        awaited.dedup();
+        let agent = self.lock().agent.clone();
+        let Some(agent) = agent.filter(|_| !awaited.is_empty()) else {
+            return;
+        };
+        let mut ids: Vec<String> = awaited.iter().map(|(id, _)| id.clone()).collect();
+        ids.dedup();
+        {
+            let inner = self.lock();
+            let fresh = |r: &crate::engine::Runtime| {
+                let heard = r.listening.as_ref();
+                heard.is_some_and(|(_, at)| at.elapsed() < LISTENS)
+            };
+            ids.retain(|id| !inner.runtime.get(id).is_some_and(fresh));
+        }
+        self.look_listening(&*agent, &ids, true);
+        for (id, port) in awaited {
+            let first = {
+                let mut inner = self.lock();
+                let runtime = inner.runtime.get_mut(&id);
+                let Some(r) = runtime.filter(|r| r.alone.for_good(port)) else {
+                    continue;
+                };
+                r.alone_told.replace(r.generation) != Some(r.generation)
+            };
+            if first {
+                let line = format!("doze: {}\n", alone(port));
+                self.say_in_log(&id, &line);
+            }
+            let all = self.holds.lock();
+            // Not those that wait for a named probe: setting itself up may take the program as long as it does.
+            let agents = all.held.iter().filter(|h| h.end.is_some());
+            for held in agents.filter(|h| h.id == id && h.port == port) {
+                held.over(Why::Loopback);
             }
         }
     }
@@ -236,6 +310,22 @@ impl<F: Fs> Engine<F> {
                 held.end();
             }
         });
+    }
+}
+
+/// What is said of a port that no connection reaches.
+fn alone(port: u16) -> String {
+    format!(
+        "port {port} listens on the container's loopback alone, where no connection from outside reaches it: \
+         have the program listen on 0.0.0.0"
+    )
+}
+
+/// What a connection whose wait ended early is told to the daemon's log; `cancelled` where there is nothing to say.
+pub(super) fn ended(why: Why, port: u16) -> Fault {
+    match why {
+        Why::Left => fault(ErrorCode::Cancelled, "the client has left"),
+        Why::Loopback => fault(ErrorCode::Conflict, alone(port)),
     }
 }
 

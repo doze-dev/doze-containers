@@ -143,6 +143,44 @@ fn a_client_that_leaves_gives_its_place_back() {
     });
 }
 
+/// A program on the container's loopback alone is never reached: its clients are let go after a moment and told why in
+/// the log, once, and later ones are not held; when it opens its port after all, they are carried.
+#[test]
+fn a_port_on_the_loopback_alone_holds_nobody_for_long() {
+    on_both_roads("loopback", |world, engine| {
+        listens(world, Duration::ZERO);
+        let heard = |open: &[u16], loopback: &[u16]| {
+            let mut state = world.state.lock().unwrap();
+            state.listening = Some(open.to_vec());
+            state.loopback = Some(loopback.to_vec());
+        };
+        heard(&[], &[5432]);
+        let port = free_port();
+        let id = started(engine, spec("dev", port, Sleep::Never, &[]));
+        let began = Instant::now();
+        let clients: Vec<_> = (0..3)
+            .map(|_| std::thread::spawn(move || ask(port)))
+            .collect();
+        for client in clients {
+            assert_eq!(joined(client, "it is let go").unwrap(), b"");
+        }
+        let took = began.elapsed();
+        assert!((MS(4_500)..MS(10_000)).contains(&took), "{took:?}");
+        let again = Instant::now();
+        assert_eq!(ask(port).unwrap(), b"");
+        assert!(again.elapsed() < MS(1_000), "not held");
+        let line = "doze: port 5432 listens on the container's loopback alone, where no connection from outside reaches it: have the program listen on 0.0.0.0\n";
+        assert_eq!(log_text(engine, &id), line);
+        heard(&[5432], &[5432]);
+        eventually("the open port is heard", || {
+            let agent = engine.lock().agent.clone().unwrap();
+            engine.look_listening(&*agent, std::slice::from_ref(&id), true);
+            is(engine, &id, ReadyState::Ready)
+        });
+        assert_eq!(ask(port).unwrap(), b"pong");
+    });
+}
+
 /// The same while a named probe is what they wait for: no dial is made yet, and the wait still ends.
 #[test]
 fn a_client_that_leaves_while_the_probe_is_waited_for_gives_its_place_back() {

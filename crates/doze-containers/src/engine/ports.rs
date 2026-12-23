@@ -151,7 +151,7 @@ impl<F: Fs> Engine<F> {
         if cold {
             self.because(format!("{} of {}", by.cause(), id.get(..12).unwrap_or(id)));
         }
-        let mut place = cold.then(|| self.place(id, client)).transpose()?;
+        let mut place = cold.then(|| self.place(id, port, client)).transpose()?;
         let mut early = match &place {
             Some(place) => {
                 let early = self.hold_or_page(id, client, by)?;
@@ -165,15 +165,15 @@ impl<F: Fs> Engine<F> {
         self.rouse(id, by)?;
         let agent = self.agent()?;
         if place.is_none() && self.keeps_waiting(id, port) {
-            place = Some(self.place(id, client)?);
+            place = Some(self.place(id, port, client)?);
         }
-        let left = || place.as_ref().is_some_and(Place::over);
+        let over = || place.as_ref().and_then(Place::over);
         // Its program may not listen on this port yet, whatever started it (a wake, the user, doze's daemon): the
         // connection then waits in the guest for what is left of the container's time to become ready (decision
         // 0014's exception), by the dial port rather than NAT. One that is late is dialled once, and looked at again.
-        let hold = self.hold_for(id, port, &left);
-        if left() {
-            return Err(fault(ErrorCode::Cancelled, "the client has left"));
+        let hold = self.hold_for(id, port, &|| over().is_some());
+        if let Some(why) = over() {
+            return Err(held::ended(why, port));
         }
         self.look_again(id);
         // It waits no longer, unless the agent's wait begins.
@@ -234,9 +234,9 @@ impl<F: Fs> Engine<F> {
                 place.let_through();
             }
         };
-        let left = |other: Fault| match &place {
-            Some(place) if place.over() => fault(ErrorCode::Cancelled, "the client has left"),
-            _ => other,
+        let said = |other: Fault| match place.as_ref().and_then(Place::over) {
+            Some(why) => held::ended(why, port),
+            None => other,
         };
         if hold > 0
             && let Some(session) = agent.dial_port(id, port, early, hold)
@@ -254,7 +254,7 @@ impl<F: Fs> Engine<F> {
                 let end = move || drop(conn.shutdown(Shutdown::Both));
                 place.ends_by(id, Box::new(end));
             }
-            return carry_session(client, session, &[], (&through, &sent)).map_err(left);
+            return carry_session(client, session, &[], (&through, &sent)).map_err(said);
         }
         let ticket = StreamTicket(format!("d-{}-{}", std::process::id(), next_dial()));
         let dial = Op::Dial {
@@ -277,7 +277,7 @@ impl<F: Fs> Engine<F> {
             None => agent.open_stream(&ticket),
         });
         through();
-        Self::join(stream.map_err(left)?, client, early)
+        Self::join(stream.map_err(said)?, client, early)
     }
 
     /// While a sleeping container (and perhaps the VM) wakes: the wake runs on a thread of its own and the
