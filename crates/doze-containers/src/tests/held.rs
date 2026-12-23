@@ -1,0 +1,169 @@
+//! Clients held for a container that is not ready: over both roads (the agent's `dial`, and sessions on its dial port as
+//! on a Mac), how many at most, and what ends their wait before the bound.
+
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use doze_containers_proto::control::{ReadyState, Sleep};
+use doze_containers_proto::labels::{READY, READY_WITHIN};
+use doze_fs::sim::SimFs;
+
+use super::net::up;
+use super::ports::{PORTS, ask, free_port};
+use super::ready::{is, listens, log_text, spec, started};
+use crate::engine::Engine;
+use crate::testkit::{World, eventually, joined};
+
+const MS: fn(u64) -> Duration = Duration::from_millis;
+
+/// Runs `test` with an agent that has no dial port, and with one that has.
+fn on_both_roads(name: &str, test: impl Fn(&Arc<World>, &Arc<Engine<SimFs>>)) {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for dial_port in [false, true] {
+        let (_, world, engine) = up();
+        if dial_port {
+            let dir = std::env::temp_dir().join(format!("dzheld-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            world.give_dial_port(&dir);
+        }
+        test(&world, &engine);
+    }
+}
+
+fn client(port: u16) -> TcpStream {
+    let client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    client
+}
+
+fn end_of(mut client: TcpStream) -> std::io::Result<Vec<u8>> {
+    let mut answer = Vec::new();
+    client.read_to_end(&mut answer).map(|_| answer)
+}
+
+#[test]
+fn clients_wait_for_the_port_and_are_answered_by_either_road() {
+    on_both_roads("carried", |world, engine| {
+        listens(world, MS(700));
+        let port = free_port();
+        let id = started(engine, spec("pg", port, Sleep::Never, &[]));
+        let clients: Vec<_> = (0..8)
+            .map(|_| std::thread::spawn(move || ask(port)))
+            .collect();
+        eventually("they wait", || engine.holds.count(&id) == 8);
+        for client in clients {
+            assert_eq!(joined(client, "a held client").unwrap(), b"pong");
+        }
+        assert_eq!(engine.holds.count(&id), 0);
+        eventually("nothing dials", || {
+            world.state.lock().unwrap().dialling == 0
+        });
+        assert_eq!(ask(port).unwrap(), b"pong", "and once it is ready");
+    });
+}
+
+#[test]
+fn past_the_bound_and_after_an_exit_they_read_an_end_by_either_road() {
+    on_both_roads("ends", |world, engine| {
+        listens(world, Duration::from_secs(60));
+        let port = free_port();
+        let within = [(READY_WITHIN, "500ms")];
+        started(engine, spec("late", port, Sleep::Never, &within));
+        assert_eq!(ask(port).unwrap(), b"", "an end and not a reset");
+
+        let port = free_port();
+        let id = started(engine, spec("crash", port, Sleep::Never, &[]));
+        let waits = std::thread::spawn(move || ask(port));
+        eventually("it waits", || !engine.holds.waiting(&id).is_empty());
+        let began = Instant::now();
+        world.exit(&id, 1);
+        assert_eq!(joined(waits, "it is let go").unwrap(), b"");
+        assert!(began.elapsed() < Duration::from_secs(5), "not at the bound");
+    });
+}
+
+/// More clients than may wait: the rest read an end at once, and the log says so in one line.
+#[test]
+fn no_more_than_so_many_wait_and_the_log_says_so_once() {
+    on_both_roads("many", |world, engine| {
+        listens(world, MS(4_000));
+        let port = free_port();
+        let id = started(engine, spec("busy", port, Sleep::Never, &[]));
+        let held: Vec<_> = (0..64).map(|_| client(port)).collect();
+        eventually("as many wait as may", || engine.holds.count(&id) == 64);
+        for _ in 0..10 {
+            let began = Instant::now();
+            assert_eq!(end_of(client(port)).unwrap(), b"", "closed cleanly");
+            assert!(began.elapsed() < MS(1_500), "at once");
+        }
+        let line = "doze: 64 connections wait for this container to be ready: more are closed until it is\n";
+        assert_eq!(log_text(engine, &id), line);
+        for mut one in held {
+            one.write_all(b"ping").unwrap();
+            assert_eq!(
+                end_of(one).unwrap(),
+                b"pong",
+                "those that waited are carried"
+            );
+        }
+        assert!(world.state.lock().unwrap().dialling_most <= 64);
+    });
+}
+
+/// A client that has gone gives its place back at once; one that sent its request and is done writing is still
+/// answered.
+#[test]
+fn a_client_that_leaves_gives_its_place_back() {
+    on_both_roads("leaves", |world, engine| {
+        listens(world, Duration::from_secs(60));
+        let port = free_port();
+        let id = started(engine, spec("pg", port, Sleep::Never, &[]));
+        let gone: Vec<_> = (0..64).map(|_| client(port)).collect();
+        eventually("they wait", || engine.holds.count(&id) == 64);
+        drop(gone);
+        eventually("their places are free", || engine.holds.count(&id) == 0);
+        eventually("nothing dials for them", || {
+            world.state.lock().unwrap().dialling == 0
+        });
+        let mut half = client(port);
+        half.write_all(b"ping").unwrap();
+        half.shutdown(Shutdown::Write).unwrap();
+        std::thread::sleep(MS(600));
+        assert_eq!(engine.holds.count(&id), 1, "it still waits");
+        listens(world, Duration::ZERO);
+        assert_eq!(end_of(half).unwrap(), b"pong", "it only stopped writing");
+        assert_eq!(log_text(engine, &id), "", "nobody was turned away");
+    });
+}
+
+/// The same while a named probe is what they wait for: no dial is made yet, and the wait still ends.
+#[test]
+fn a_client_that_leaves_while_the_probe_is_waited_for_gives_its_place_back() {
+    on_both_roads("probe", |world, engine| {
+        listens(world, Duration::ZERO);
+        let port = free_port();
+        let id = started(
+            engine,
+            spec("pg", port, Sleep::Never, &[(READY, "log:ready")]),
+        );
+        let gone = client(port);
+        let stays = std::thread::spawn(move || ask(port));
+        eventually("they wait", || engine.holds.count(&id) == 2);
+        drop(gone);
+        eventually("its place is free", || engine.holds.count(&id) == 1);
+        assert_eq!(world.state.lock().unwrap().dialling_most, 0);
+        eventually("its stream is carried", || {
+            !world.state.lock().unwrap().streams.is_empty()
+        });
+        world.output(&id, 1, b"ready\n");
+        assert_eq!(joined(stays, "the other one").unwrap(), b"pong");
+        assert!(is(engine, &id, ReadyState::Ready));
+    });
+}

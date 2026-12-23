@@ -326,7 +326,10 @@ impl<F: Fs> Engine<F> {
                     if closed.load(Ordering::Relaxed) {
                         break;
                     }
-                    let Ok(connection) = connection else { continue };
+                    let Ok(connection) = connection else {
+                        super::ports::accept_failed();
+                        continue;
+                    };
                     let to = connection.local_addr().map(|a| a.ip());
                     if only.is_some_and(|ip| to.ok() != Some(ip)) {
                         let _ = connection.shutdown(Shutdown::Both);

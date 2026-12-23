@@ -165,6 +165,8 @@ pub struct Engine<F: Fs> {
     pub(crate) names: Mutex<names::Names>,
     /// The settings a person changes, as kept in `settings.json` (`settings.rs`). Never taken with `inner` held.
     pub(crate) settings: Mutex<crate::settings::Settings>,
+    /// The clients that wait for a container (`ports/held.rs`). Taken after `inner`, never before it.
+    pub(crate) holds: ports::Holds,
     /// What of them the way out to registries reads before each request.
     pub(crate) outbound: Arc<crate::settings::outbound::Outbound>,
 }
@@ -290,6 +292,7 @@ impl<F: Fs> Engine<F> {
                 &config.control_socket(),
             )),
             pulling: Mutex::new(()),
+            holds: ports::Holds::default(),
             outbound: crate::settings::outbound::Outbound::new(config.system_proxy, &kept),
             settings: Mutex::new(kept),
             config,

@@ -24,6 +24,7 @@ use crate::engine::Engine;
 use crate::vmm::{VmSize, VmStatus, Vmm};
 
 mod agent;
+mod dials;
 mod ends;
 mod execs;
 pub mod guarded;
@@ -138,6 +139,13 @@ pub struct State {
     missed: Vec<Event>,
     held: BTreeMap<String, Held>,
     execs: HashMap<String, String>,
+    /// Dials made and not opened yet, by ticket.
+    dials: HashMap<String, dials::Waits>,
+    /// The agent's dial port, when it has one ([`World::give_dial_port`]).
+    dial_port: Option<std::sync::Arc<crate::handover::Handover>>,
+    /// How many dials wait in the agent for a port to listen, now and at most.
+    pub dialling: usize,
+    pub dialling_most: usize,
     pub streams: HashMap<String, UnixStream>,
     /// The engine's ends of sessions made before they are opened, by ticket (`World::socket_connection`).
     waiting: HashMap<String, UnixStream>,

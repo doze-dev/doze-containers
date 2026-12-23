@@ -118,8 +118,8 @@ pub(crate) struct Runtime {
     pub listening: Option<(super::listening::Heard, Instant)>,
     /// Whether this run is ready, and what is probed until it is (`ready.rs`).
     pub ready: super::ready::Run,
-    /// The connections that wait for its program to listen, to be closed if it ends first (`ports/held.rs`).
-    pub held_clients: super::ports::HeldClients,
+    /// The run whose log says that no more clients may wait for it (`ports/held.rs`).
+    pub full_told: Option<u64>,
 }
 
 /// An exec: made, perhaps started, perhaps ended.

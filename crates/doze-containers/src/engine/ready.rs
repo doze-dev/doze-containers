@@ -99,13 +99,20 @@ impl super::Runtime {
     /// it listens (UDP, an older agent) it is taken for listening once the run is no longer starting.
     pub(super) fn accepts(&self, p: &doze_runspec::net::Published) -> bool {
         let starting = self.ready.is_starting();
-        if self.ready.is_off() || starting && !self.ready.by.is_of_ports() {
+        if self.ready.is_off() || self.ready.waits_for_probe() {
             return false;
         }
         match &self.listening {
             Some((heard, _)) if p.protocol == Protocol::Tcp => listens(p.container_port, heard),
             _ => !starting,
         }
+    }
+
+    /// How long `port` may still take to listen, in milliseconds; 0 when it is known to be open.
+    fn port_left(&self, port: u16) -> Millis {
+        let heard = self.listening.as_ref().map(|(heard, _)| heard);
+        let open = heard.is_some_and(|h| h.open.contains(&port));
+        if open { 0 } else { self.ready.bound_left() }
     }
 }
 
@@ -401,11 +408,11 @@ impl<F: Fs> Engine<F> {
 
     /// How long a connection to `port` may wait for it to listen, in milliseconds: what is left of the run's bound
     /// while the port is not known to be open. 0: it is dialled once. While a probe the container names has not
-    /// passed, this waits for it first.
-    pub(crate) fn hold_for(&self, id: &str, port: u16) -> Millis {
+    /// passed, this waits for it first, or until `left` (whoever makes it true wakes the waiters).
+    pub(crate) fn hold_for(&self, id: &str, port: u16, left: &dyn Fn() -> bool) -> Millis {
         let named = |inner: &Inner<F>| {
             let run = inner.runtime.get(id).map(|r| &r.ready);
-            run.is_some_and(|r| r.is_starting() && !r.by.is_of_ports())
+            run.is_some_and(Run::waits_for_probe) && !left()
         };
         let mut inner = self.lock();
         if named(&inner) {
@@ -415,14 +422,14 @@ impl<F: Fs> Engine<F> {
                 .wait_while(inner, |i| named(i))
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        let Some(runtime) = inner.runtime.get(id) else {
-            return 0;
-        };
-        let open = runtime
-            .listening
-            .as_ref()
-            .is_some_and(|(heard, _)| heard.open.contains(&port));
-        if open { 0 } else { runtime.ready.bound_left() }
+        inner.runtime.get(id).map_or(0, |r| r.port_left(port))
+    }
+
+    /// Whether a connection to `port` would wait now: for the probe the container names, or for the port.
+    pub(super) fn keeps_waiting(&self, id: &str, port: u16) -> bool {
+        let inner = self.lock();
+        let runtime = inner.runtime.get(id);
+        runtime.is_some_and(|r| r.ready.waits_for_probe() || r.port_left(port) > 0)
     }
 
     /// What is left of the bound of a run that is still starting, in milliseconds; 0 of any other.

@@ -33,14 +33,20 @@ mod copy;
 mod held;
 mod session;
 
-pub(crate) use held::HeldClients;
-use held::close_cleanly;
+pub(crate) use held::Holds;
+use held::{Place, close_cleanly};
 
 static DIALS: AtomicU64 = AtomicU64::new(0);
 
 /// The number of the next dial's ticket.
 pub(super) fn next_dial() -> u64 {
     DIALS.fetch_add(1, Ordering::Relaxed)
+}
+
+/// A listener could not accept: most often no descriptor is left, and the connection is still there to be accepted, so
+/// the next try comes after a moment and not at once.
+pub(super) fn accept_failed() {
+    std::thread::sleep(std::time::Duration::from_millis(50));
 }
 
 /// What a browser is shown while a service wakes: it asks again by itself in a second.
@@ -74,8 +80,14 @@ impl<F: Fs> Engine<F> {
     /// it), the agent connects to the container's port, and bytes go both ways until both directions end. A
     /// `host_port` of 0 is a connection to one of the container's names (`names/web.rs`), not a published port.
     #[allow(clippy::print_stderr)] // WHY: a connection that could not be carried is closed; the daemon's log says why
-    pub(super) fn carry(self: &Arc<Self>, id: &str, port: u16, host_port: u16, client: TcpStream) {
-        let (engine, id) = (Arc::clone(self), id.to_owned());
+    pub(super) fn carry(
+        self: &Arc<Self>,
+        id: &str,
+        port: u16,
+        host_port: u16,
+        client: impl Into<Arc<TcpStream>>,
+    ) {
+        let (engine, id, client) = (Arc::clone(self), id.to_owned(), client.into());
         let _ = std::thread::Builder::new()
             .name("relay".into())
             .stack_size(256 * 1024)
@@ -87,9 +99,10 @@ impl<F: Fs> Engine<F> {
                 let _ = client.set_nodelay(true);
                 match engine.relay(&id, port, host_port, &client) {
                     Ok(()) => {}
-                    Err(why) if why.code == ErrorCode::Cancelled => {}
                     Err(why) => {
-                        eprintln!("published port {port} of {id}: {}", why.message);
+                        if why.code != ErrorCode::Cancelled {
+                            eprintln!("published port {port} of {id}: {}", why.message);
+                        }
                         close_cleanly(&client);
                     }
                 }
@@ -111,7 +124,7 @@ impl<F: Fs> Engine<F> {
         id: &str,
         port: u16,
         host_port: u16,
-        client: &TcpStream,
+        client: &Arc<TcpStream>,
     ) -> Result<(), Fault> {
         // One look, no copies: this runs for every connection, and most find the container awake.
         let (cold, known, alone) = {
@@ -138,18 +151,35 @@ impl<F: Fs> Engine<F> {
         if cold {
             self.because(format!("{} of {}", by.cause(), id.get(..12).unwrap_or(id)));
         }
-        let mut early = if cold {
-            self.hold_or_page(id, client, by)?
-        } else {
-            Vec::new()
+        let mut place = cold.then(|| self.place(id, client)).transpose()?;
+        let mut early = match &place {
+            Some(place) => {
+                let early = self.hold_or_page(id, client, by)?;
+                if !early.is_empty() {
+                    place.has_sent();
+                }
+                early
+            }
+            None => Vec::new(),
         };
         self.rouse(id, by)?;
         let agent = self.agent()?;
+        if place.is_none() && self.keeps_waiting(id, port) {
+            place = Some(self.place(id, client)?);
+        }
+        let left = || place.as_ref().is_some_and(Place::over);
         // Its program may not listen on this port yet, whatever started it (a wake, the user, doze's daemon): the
         // connection then waits in the guest for what is left of the container's time to become ready (decision
         // 0014's exception), by the dial port rather than NAT. One that is late is dialled once, and looked at again.
-        let hold = self.hold_for(id, port);
+        let hold = self.hold_for(id, port, &left);
+        if left() {
+            return Err(fault(ErrorCode::Cancelled, "the client has left"));
+        }
         self.look_again(id);
+        // It waits no longer, unless the agent's wait begins.
+        if hold == 0 {
+            place = None;
+        }
         // A Linux host: the container's address is this machine's own bridge. One connection, one copy in this
         // process, no request to the agent (as Docker's userland proxy). One that waits goes by the agent's `dial`
         // below.
@@ -175,7 +205,7 @@ impl<F: Fs> Engine<F> {
             // What the client has sent already goes with the session's line, in one write.
             early.extend_from_slice(&ready(client));
             if let Some(session) = agent.dial_port(id, port, &early, 0) {
-                return carry_session(client, session, &[], &|| {});
+                return carry_session(client, session, &[], (&|| {}, &|| {}));
             }
             // No dial-port connection in time (the helper is slow to make them): NAT whatever the budget.
             if via_vm
@@ -185,33 +215,48 @@ impl<F: Fs> Engine<F> {
                 return Self::carry_tcp(client, server, &early);
             }
         }
-        self.last_road(&*agent, (id, port), &early, client, hold)
+        self.last_road(&*agent, (id, port), &early, client, (hold, place))
     }
 
     /// The roads left: a connection that waits, by the dial port, in the guest until the port listens; else the
     /// agent's `dial`, which waits likewise for one and connects once for the rest. A wait lasts `hold` milliseconds
-    /// at most, and ends if the container's process does.
+    /// at most, and ends if the container's process does or the client leaves.
     fn last_road(
         &self,
         agent: &dyn crate::agent::Agent,
         (id, port): (&str, u16),
         early: &[u8],
-        client: &TcpStream,
-        hold: u64,
+        client: &Arc<TcpStream>,
+        (hold, place): (u64, Option<Place<F>>),
     ) -> Result<(), Fault> {
-        let ending = |e: std::io::Error| fault(ErrorCode::Internal, e.to_string());
+        let through = || {
+            if let Some(place) = &place {
+                place.let_through();
+            }
+        };
+        let left = |other: Fault| match &place {
+            Some(place) if place.over() => fault(ErrorCode::Cancelled, "the client has left"),
+            _ => other,
+        };
         if hold > 0
             && let Some(session) = agent.dial_port(id, port, early, hold)
         {
-            let conn = session.stream().try_clone().map_err(ending)?;
-            let held = self.hold(id, move || drop(conn.shutdown(Shutdown::Both)));
-            let carried = carry_session(client, session, &[], &|| self.let_through(id, held));
-            self.let_through(id, held);
-            return carried;
+            let sent = || {
+                if let Some(place) = &place {
+                    place.has_sent();
+                }
+            };
+            if !early.is_empty() {
+                sent();
+            }
+            if let Some(place) = &place {
+                let conn = session.shared();
+                let end = move || drop(conn.shutdown(Shutdown::Both));
+                place.ends_by(id, Box::new(end));
+            }
+            return carry_session(client, session, &[], (&through, &sent)).map_err(left);
         }
         let ticket = StreamTicket(format!("d-{}-{}", std::process::id(), next_dial()));
-        let theirs = client.try_clone().map_err(ending)?;
-        let held = self.hold(id, move || close_cleanly(&theirs));
         let dial = Op::Dial {
             container: id.to_owned(),
             port,
@@ -220,9 +265,19 @@ impl<F: Fs> Engine<F> {
             protocol: None,
             wait_ms: hold,
         };
-        let stream = agent.call(dial).and_then(|_| agent.open_stream(&ticket));
-        self.let_through(id, held);
-        Self::join(stream?, client, early)
+        let stream = agent.call(dial).and_then(|_| match &place {
+            Some(place) => agent.open_held(&ticket, &|stop| {
+                let theirs = Arc::clone(client);
+                let end = move || {
+                    close_cleanly(&theirs);
+                    stop();
+                };
+                place.ends_by(id, Box::new(end));
+            }),
+            None => agent.open_stream(&ticket),
+        });
+        through();
+        Self::join(stream.map_err(left)?, client, early)
     }
 
     /// While a sleeping container (and perhaps the VM) wakes: the wake runs on a thread of its own and the

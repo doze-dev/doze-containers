@@ -177,7 +177,10 @@ impl<F: Fs> Engine<F> {
                     if stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    let Ok(connection) = connection else { continue };
+                    let Ok(connection) = connection else {
+                        crate::engine::ports::accept_failed();
+                        continue;
+                    };
                     match role {
                         Role::Port(port) => engine.carry(&id, port, 0, connection),
                         Role::Front => engine.front(&id, connection),
@@ -193,7 +196,7 @@ impl<F: Fs> Engine<F> {
     /// A connection from the front door: to the web port, found first if it is not known.
     #[allow(clippy::print_stderr)] // WHY: a connection not carried is answered in words; the log says it too
     fn front(self: &Arc<Self>, id: &str, client: TcpStream) {
-        let (engine, id) = (Arc::clone(self), id.to_owned());
+        let (engine, id, client) = (Arc::clone(self), id.to_owned(), Arc::new(client));
         let _ = std::thread::Builder::new()
             .name("name-front".into())
             .stack_size(256 * 1024)
@@ -201,7 +204,18 @@ impl<F: Fs> Engine<F> {
                 if let Some((port, _)) = engine.names_lock().web_of(&id) {
                     return engine.carry(&id, port, engine.published_at(&id, port), client);
                 }
-                match engine.find_web(&id) {
+                // It waits for the container as a published port's client does, and among them.
+                let Ok(place) = engine.place(&id, &client) else {
+                    return answer(
+                        &client,
+                        "503 Service Unavailable",
+                        "Retry-After: 1\r\n",
+                        "Too many connections wait for this container.\n",
+                    );
+                };
+                let found = engine.find_web(&id);
+                drop(place);
+                match found {
                     Ok((port, false)) => {
                         engine.carry(&id, port, engine.published_at(&id, port), client)
                     }

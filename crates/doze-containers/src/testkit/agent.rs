@@ -351,24 +351,22 @@ impl Agent for FakeAgent {
                 done()
             }
             Op::Dial {
-                container, wait_ms, ..
+                container,
+                port,
+                stdio,
+                wait_ms,
+                ..
             } => {
-                let refused = || Err(Fault::new(ErrorCode::Host, "connection refused"));
-                let Some(h) = state.held.get(&container).filter(|h| h.ticket.is_some()) else {
-                    return refused();
-                };
-                // A program that listens late: the dial waits for it, as the agent's does, or is refused.
-                let listens = state.listens_after.zip(h.started).map(|(d, at)| at + d);
-                if let Some(at) = listens.filter(|at| *at > std::time::Instant::now()) {
-                    let until =
-                        std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
-                    if at > until {
-                        return refused();
-                    }
-                    drop(state);
-                    std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
-                    return done();
+                let up = state
+                    .held
+                    .get(&container)
+                    .is_some_and(|h| h.ticket.is_some());
+                let dial = super::dials::Waits::new(&container, port, wait_ms);
+                if !up || wait_ms == 0 && !dial.listens(&state) {
+                    return Err(Fault::new(ErrorCode::Host, "connection refused"));
                 }
+                // As the real agent: it answers at once, and the stream opened under the ticket waits.
+                state.dials.insert(stdio.0, dial);
                 done()
             }
             // Each running container: 7 MiB, a millisecond of CPU more at each asking, and 1500 bytes in and 900
@@ -442,6 +440,7 @@ impl Agent for FakeAgent {
                 .map(|session| Box::new(session) as Box<dyn Duplex>)
                 .map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()));
         }
+        self.waited(ticket, &|| false)?;
         let raw = self.open_raw(ticket)?;
         if !self.0.state.lock().unwrap().framed {
             return Ok(Box::new(raw));
@@ -456,6 +455,30 @@ impl Agent for FakeAgent {
         Ok(Box::new(
             crate::framed::Framed::over(engine_end, None).map_err(fail)?,
         ))
+    }
+
+    fn open_held(
+        &self,
+        ticket: &StreamTicket,
+        held: &dyn Fn(crate::agent::Stop),
+    ) -> Result<Box<dyn Duplex>, Fault> {
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = Arc::clone(&ended);
+        held(Box::new(move || {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }));
+        self.waited(ticket, &|| ended.load(std::sync::atomic::Ordering::Relaxed))?;
+        self.open_stream(ticket)
+    }
+
+    fn dial_port(
+        &self,
+        container: &str,
+        port: u16,
+        first: &[u8],
+        wait_ms: u64,
+    ) -> Option<crate::handover::Handed> {
+        self.session(container, port, first, wait_ms)
     }
 
     fn capabilities(&self) -> Capabilities {

@@ -22,7 +22,7 @@ use crate::testkit::{IMAGE, World, config, engine as open, eventually, joined, w
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
 /// A container that publishes port 5432 at `port` of this machine (0: publishes nothing), with these labels.
-fn spec(name: &str, port: u16, sleep: Sleep, labels: &[(&str, &str)]) -> CreateSpec {
+pub(super) fn spec(name: &str, port: u16, sleep: Sleep, labels: &[(&str, &str)]) -> CreateSpec {
     let ports = match port {
         0 => Vec::new(),
         port => parse_port_spec(&format!("127.0.0.1:{port}:5432")).unwrap(),
@@ -43,7 +43,7 @@ fn spec(name: &str, port: u16, sleep: Sleep, labels: &[(&str, &str)]) -> CreateS
     }
 }
 
-fn started(engine: &Arc<Engine<SimFs>>, spec: CreateSpec) -> String {
+pub(super) fn started(engine: &Arc<Engine<SimFs>>, spec: CreateSpec) -> String {
     let id = engine.create(spec).unwrap().id;
     engine.start(&id).unwrap();
     id
@@ -53,12 +53,12 @@ fn ready(engine: &Engine<SimFs>, id: &str) -> Option<ReadyView> {
     engine.view(&engine.inspect(id).unwrap()).ready
 }
 
-fn is(engine: &Engine<SimFs>, id: &str, state: ReadyState) -> bool {
+pub(super) fn is(engine: &Engine<SimFs>, id: &str, state: ReadyState) -> bool {
     ready(engine, id).is_some_and(|r| r.state == state)
 }
 
 /// The engine's log lines in the container's own log.
-fn log_text(engine: &Engine<SimFs>, id: &str) -> String {
+pub(super) fn log_text(engine: &Engine<SimFs>, id: &str) -> String {
     let log = engine.logs.of(id).unwrap();
     let (mut at, mut buffer) = (log.start(), Vec::new());
     log.read(&mut at, &mut buffer, 1 << 20).unwrap();
@@ -68,7 +68,7 @@ fn log_text(engine: &Engine<SimFs>, id: &str) -> String {
 }
 
 /// Lets the program of `world`'s containers listen on 5432 `after` their start.
-fn listens(world: &World, after: Duration) {
+pub(super) fn listens(world: &World, after: Duration) {
     let mut state = world.state.lock().unwrap();
     state.listening = Some(vec![5432]);
     state.loopback = Some(Vec::new());
@@ -110,7 +110,7 @@ fn clients_of_a_starting_container_are_all_held_until_its_program_listens() {
     assert!(ready(&engine, &id).unwrap().took_ms.unwrap() >= 850);
     nothing_is_probed(&engine, "once ready");
     // The port is known to be open: a connection asks the agent to wait for nothing.
-    assert_eq!(engine.hold_for(&id, 5432), 0);
+    assert_eq!(engine.hold_for(&id, 5432, &|| false), 0);
     assert_eq!(ask(port).unwrap(), b"pong");
 }
 
@@ -220,8 +220,11 @@ fn one_dead_port_of_two_keeps_neither_the_container_nor_the_other_port_waiting()
     eventually("it is ready", || is(&engine, &id, ReadyState::Ready));
     assert_eq!(ready(&engine, &id).unwrap().probe, "port 5432 or 9999");
     assert_eq!(ask(live).unwrap(), b"pong");
-    assert_eq!(engine.hold_for(&id, 5432), 0, "carried at once");
-    assert!(engine.hold_for(&id, 9999) > 100_000, "held on its own");
+    assert_eq!(engine.hold_for(&id, 5432, &|| false), 0, "carried at once");
+    assert!(
+        engine.hold_for(&id, 9999, &|| false) > 100_000,
+        "held on its own"
+    );
 
     let (id, live) = two("each", &[(READY, "port"), (READY_WITHIN, "300ms")]);
     assert_eq!(ready(&engine, &id).unwrap().probe, "ports 5432 and 9999");
@@ -570,9 +573,7 @@ fn a_connection_that_waits_for_a_container_that_ends_is_closed_soon_after() {
     let port = free_port();
     let id = started(&engine, spec("crash", port, Sleep::Never, &[]));
     let client = std::thread::spawn(move || (ask(port), Instant::now()));
-    eventually("it waits", || {
-        !engine.lock().runtime[&id].held_clients.waiting().is_empty()
-    });
+    eventually("it waits", || !engine.holds.waiting(&id).is_empty());
     let ended = Instant::now();
     world.exit(&id, 1);
     let (answer, at) = joined(client, "the client is let go");
@@ -700,7 +701,10 @@ fn what_one_run_listened_on_is_not_taken_for_the_next_ones() {
     let open = crate::engine::listening::Heard::open(vec![5432]);
     engine.hear(&id, first, open.clone());
     assert!(is(&engine, &id, ReadyState::Starting));
-    assert!(engine.hold_for(&id, 5432) > 0, "its connections wait");
+    assert!(
+        engine.hold_for(&id, 5432, &|| false) > 0,
+        "its connections wait"
+    );
     engine.hear(&id, first + 1, open);
     assert!(is(&engine, &id, ReadyState::Ready));
 }

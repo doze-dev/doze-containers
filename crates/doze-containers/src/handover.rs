@@ -28,7 +28,7 @@ const NEVER_MADE: u32 = 8;
 #[derive(Debug, Default)]
 struct State {
     /// Made and not taken, each with its number.
-    idle: Vec<(UnixStream, u64)>,
+    idle: Vec<(Arc<UnixStream>, u64)>,
     /// Asked of the helper and not answered yet.
     asked: usize,
     made: u64,
@@ -61,7 +61,7 @@ pub struct Handover {
 /// then); given back, it waits for the next session.
 #[derive(Debug)]
 pub struct Handed {
-    stream: Option<UnixStream>,
+    stream: Option<Arc<UnixStream>>,
     number: u64,
     shared: Arc<Shared>,
     requests: Arc<Mutex<UnixStream>>,
@@ -78,6 +78,17 @@ impl Handed {
         self.stream
             .as_ref()
             .expect("a handed connection has its socket")
+    }
+
+    /// The connection's socket for another holder, which may end it while this one reads: no descriptor more.
+    ///
+    /// # Panics
+    /// Never, as [`Handed::stream`].
+    #[must_use]
+    #[allow(clippy::expect_used)] // WHY: an invariant of the type, stated there
+    pub fn shared(&self) -> Arc<UnixStream> {
+        let stream = self.stream.as_ref();
+        Arc::clone(stream.expect("a handed connection has its socket"))
     }
 
     /// The session ended whole (both end frames): the connection waits for the next one, unless enough wait.
@@ -157,10 +168,10 @@ fn receive(socket: &UnixStream, shared: &Shared) {
         let mut state = shared.lock();
         state.asked = state.asked.saturating_sub(1);
         match handed {
-            Some(connection) => {
+            Some((connection, number)) => {
                 state.made += 1;
                 state.failed_in_a_row = 0;
-                state.idle.push(connection);
+                state.idle.push((Arc::new(connection), number));
             }
             None => {
                 state.failed_in_a_row += 1;

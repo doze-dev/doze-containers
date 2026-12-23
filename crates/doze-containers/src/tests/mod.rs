@@ -21,6 +21,7 @@ mod execstart;
 mod fields;
 mod filters;
 mod framed;
+mod held;
 mod holds;
 mod http;
 mod idle;

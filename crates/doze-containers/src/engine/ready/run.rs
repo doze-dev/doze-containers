@@ -168,12 +168,18 @@ impl Run {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn is_ready(&self) -> bool {
         matches!(self.machine.phase(), ReadyPhase::Ready { .. })
     }
 
     pub(crate) fn is_starting(&self) -> bool {
         *self.machine.phase() == ReadyPhase::Starting
+    }
+
+    /// Whether a probe that is more than a look at its ports has yet to pass: connections wait for it.
+    pub(super) fn waits_for_probe(&self) -> bool {
+        self.is_starting() && !self.by.is_of_ports()
     }
 
     pub(super) fn is_off(&self) -> bool {

@@ -47,7 +47,7 @@ impl<F: Fs> Engine<F> {
         runtime.exits += 1;
         runtime.health = None;
         runtime.ready.ended();
-        self.close_held(id, runtime.held_clients.waiting());
+        self.close_held(self.holds.waiting(id));
         let generation = runtime.generation;
         let ran_for = runtime.started.map_or(Duration::ZERO, |at| at.elapsed());
         let exit = Exit {
