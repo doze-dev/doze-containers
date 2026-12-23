@@ -499,6 +499,39 @@ fn a_client_waits_for_the_outcome_and_is_told_when_there_will_be_none() {
     );
 }
 
+/// The run ends between the outcome and the view made of it (held up here at the names' lock): the client still reads
+/// the outcome it waited for, never a container that says nothing of its readiness.
+#[test]
+fn a_run_that_ends_as_it_settles_is_answered_with_the_outcome() {
+    let (_, world, engine) = up();
+    let id = started(
+        &engine,
+        spec("pg", 0, Sleep::Never, &[(READY, "exec:true")]),
+    );
+    let socket = super::late::listening(&engine, "settles");
+    let container = id.clone();
+    let waiting = std::thread::spawn(move || {
+        let mut client = Client::connect(&socket).unwrap();
+        client.call(Op::ContainerReady { container })
+    });
+    eventually("it is probed", || calls(&world, "exec") > 0);
+    std::thread::sleep(MS(100));
+    let names = engine.names_lock();
+    world.end_execs(0);
+    eventually("it is ready", || {
+        engine.lock().runtime[&id].ready.is_ready()
+    });
+    std::thread::sleep(MS(100));
+    world.exit(&id, 1);
+    // Not asked for: an exit may hold the engine's lock while it waits for the names'.
+    std::thread::sleep(MS(200));
+    drop(names);
+    let Ok(Answer::Container(view)) = joined(waiting, "the wait") else {
+        panic!("no container was answered");
+    };
+    assert_eq!(view.ready.map(|r| r.state), Some(ReadyState::Ready));
+}
+
 /// On a Linux host the kernel carries a published port only once the container is ready: before that it would have the
 /// connection refused, and the engine's relay holds it.
 #[test]

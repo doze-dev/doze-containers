@@ -25,6 +25,7 @@ use crate::vmm::{VmSize, VmStatus, Vmm};
 
 mod agent;
 mod ends;
+mod execs;
 pub mod guarded;
 pub mod registry;
 pub mod shares;

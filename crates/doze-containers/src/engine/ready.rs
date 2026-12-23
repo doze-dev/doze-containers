@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use doze_containers_policy::{Millis, READY_WITHIN, ReadyAction, ReadyPhase};
-use doze_containers_proto::control::{ReadyProbe, ReadyView, parse_ready_within};
+use doze_containers_proto::control::{ReadyProbe, ReadyState, ReadyView, parse_ready_within};
 use doze_containers_proto::guest::{LISTENERS_FEATURE, LISTENING_FEATURE};
 use doze_containers_proto::{ErrorCode, Fault, labels};
 use doze_fs::fs::Fs;
@@ -445,8 +445,8 @@ impl<F: Fs> Engine<F> {
         inner.runtime.get(id).and_then(|r| r.ready.view())
     }
 
-    /// `container.ready`: waits until a running container is ready or its bound has gone by, and answers it as it is
-    /// then; at once when that is settled. `over` ends the wait early (whoever sets it wakes the waiters).
+    /// `container.ready`: waits until a running container is ready or its bound has gone by, and answers it and its
+    /// readiness as they are then; at once when that is settled. `over` ends the wait early (whoever sets it wakes the waiters).
     ///
     /// # Errors
     /// `not-found`; `conflict` if it does not run, or its run ended while it was waited for; `cancelled`.
@@ -454,7 +454,7 @@ impl<F: Fs> Engine<F> {
         &self,
         name: &str,
         over: &dyn Fn() -> bool,
-    ) -> Result<ContainerRecord, Fault> {
+    ) -> Result<(ContainerRecord, ReadyView), Fault> {
         let id = self.resolve(name)?;
         let conflict = |why: &str| fault(ErrorCode::Conflict, format!("Container {id} {why}"));
         let mut inner = self.lock();
@@ -473,8 +473,13 @@ impl<F: Fs> Engine<F> {
                 Some(run) if waited.is_some_and(|g| g != run.generation) => {
                     return Err(conflict("ended while it was starting"));
                 }
-                Some(run) if !run.ready.is_starting() => return Ok(record.clone()),
-                Some(run) => waited = Some(run.generation),
+                // The outcome as it is under this lock: the run may be over by the time anything else is asked.
+                Some(run) => match run.ready.view() {
+                    Some(view) if view.state != ReadyState::Starting => {
+                        return Ok((record.clone(), view));
+                    }
+                    _ => waited = Some(run.generation),
+                },
                 None if waited.is_some() => return Err(conflict("ended while it was starting")),
                 None if runtime.is_some_and(|r| r.waking.is_some()) => {}
                 None => return Err(conflict("is not running")),

@@ -31,29 +31,19 @@ impl FakeAgent {
 
 impl FakeAgent {
     /// A started exec writes its line and ends, once the engine has opened its stream.
-    fn end_exec(&self, container: String, stdio: StreamTicket, (code, said): (i32, &'static str)) {
+    fn end_exec(&self, stdio: StreamTicket, (code, said): (i32, &'static str)) {
         let world = Arc::clone(&self.0);
         std::thread::spawn(move || {
             super::eventually("the exec's stream is opened", || {
                 world.state.lock().unwrap().streams.contains_key(&stdio.0)
             });
             let mut state = world.state.lock().unwrap();
-            let mut stream = state.streams.remove(&stdio.0).unwrap();
+            let mut stream = state.streams[&stdio.0].try_clone().unwrap();
             let mut frame = vec![2, 0, 0, 0];
             frame.extend_from_slice(&u32::try_from(said.len()).unwrap().to_be_bytes());
             frame.extend_from_slice(said.as_bytes());
             let _ = stream.write_all(&frame);
-            if let Some(events) = &state.events {
-                let _ = events.send(crate::agent::AgentEvent::Guest(
-                    doze_containers_proto::guest::Event::Exited {
-                        container,
-                        stdio,
-                        exit_code: code,
-                        oom: false,
-                        dropped_bytes: 0,
-                    },
-                ));
-            }
+            World::end_one(&mut state, &stdio.0, code);
             state.calls.push("exec-ended".into());
         });
     }
@@ -247,14 +237,14 @@ impl Agent for FakeAgent {
                     let why = "exec: \"/bin/sh\": stat /bin/sh: no such file or directory";
                     return Err(Fault::new(ErrorCode::NotFound, why).with_exit_code(code));
                 }
-                state.execs.insert(stdio.0.clone(), container.clone());
+                state.execs.insert(stdio.0.clone(), container);
                 let ends = if state.exec_ends.len() > 1 {
                     state.exec_ends.pop_front()
                 } else {
                     state.exec_ends.front().copied()
                 };
                 if let Some(end) = ends {
-                    self.end_exec(container, stdio, end);
+                    self.end_exec(stdio, end);
                 }
                 Ok(Answer::Started { pid: 43 })
             }

@@ -332,7 +332,12 @@ fn ready<F: Fs>(engine: &Arc<Engine<F>>, container: &str, cancelled: &Arc<Cancel
     let waker = Arc::clone(engine);
     cancelled.then(move || waker.wake_waiters());
     match engine.wait_ready(container, &|| cancelled.is_set()) {
-        Ok(record) => FrameBody::Ok(Answer::Container(Box::new(engine.view(&record)))),
+        Ok((record, ready)) => {
+            // The view is made a moment later, when the run may have ended: what was waited for is the outcome.
+            let mut view = engine.view(&record);
+            view.ready = Some(ready);
+            FrameBody::Ok(Answer::Container(Box::new(view)))
+        }
         Err(fault) => FrameBody::Err(fault),
     }
 }
