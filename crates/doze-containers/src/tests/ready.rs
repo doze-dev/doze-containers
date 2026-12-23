@@ -5,6 +5,7 @@
 use std::io::Read;
 use std::net::TcpStream;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use doze_containers_client::Client;
@@ -696,13 +697,22 @@ fn a_client_waits_for_the_outcome_and_is_told_when_there_will_be_none() {
 
     listens(&world, Duration::from_secs(25));
     engine.start(&id).unwrap();
-    let waiting = wait(&id);
-    eventually("the wait has begun", || calls(&world, "listeners") > 2);
+    let begun = Arc::new(AtomicBool::new(false));
+    let (theirs, flag, container) = (Arc::clone(&engine), Arc::clone(&begun), id.clone());
+    let waiting = std::thread::spawn(move || {
+        // Asked under the engine's lock, which is let go only to wait.
+        let over = || {
+            flag.store(true, Ordering::Relaxed);
+            false
+        };
+        theirs.wait_ready(&container, &over).map(|_| ())
+    });
+    eventually("the wait has begun", || begun.load(Ordering::Relaxed));
     world.exit(&id, 1);
-    let ended = refused(joined(waiting, "one that ends while it starts"));
-    assert!(
-        ended.contains("not running") || ended.contains("ended while"),
-        "{ended}"
+    let ended = joined(waiting, "one that ends while it starts").unwrap_err();
+    assert_eq!(
+        ended.message,
+        format!("Container {id} ended while it was starting")
     );
 }
 

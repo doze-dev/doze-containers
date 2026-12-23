@@ -39,19 +39,22 @@ Docker's health) each had their own idea of ready.
 
 ## Consequences
 
-- A plain container that publishes a port it never listens on reads `not-ready` after 120 s, and a connection made at
-  its start waits that long, where it was closed after 30 s.
+- A container none of whose published TCP ports ever listens reads `not-ready` after 120 s, and goes on running. A
+  connection made at its start waits that long, where it was closed after 30 s; one to a dead port of a container that
+  serves another waits as long too, for the port may still open.
 - The default does not know that Postgres is still recovering when its port opens: a client that connects in that
   moment reads `the database system is starting up` (five of eight wakes of a sleeping one, on the Mac above). A Postgres
   container should name
   `exec:pg_isready -h 127.0.0.1`. Without `-h` it passes on the socket of the server `initdb` runs for itself.
-- An `exec` that never ends is counted a miss after 10 s and left running: the agent cannot end an exec alone.
+- An `exec` that never ends is counted a miss after 10 s and killed, with its whole process group. One that cannot be
+  killed is not run again beside itself, and no probe counts as a use of its container.
 
 ## Evidence
 
 - `doze-containers-policy/src/ready.rs`: every phase fed everything, feeding twice, the pauses and the bound.
-- `doze-containers/src/tests/ready.rs`: held clients, the bound, each probe, a sleeping VM, a crash, a takeover, a
-  Linux host's kernel, and probes counted after each outcome.
+- `doze-containers/src/tests/ready.rs`: the bound, each probe, a sleeping VM, a crash, a takeover, a Linux host's
+  kernel, and probes counted after each outcome. `held.rs`: who waits, how many, over both roads into the VM, and what
+  ends a wait. `judged.rs`: a container judged another way while it lives.
 - A real Mac (23 Dec 2026, a throwaway engine, 4 CPUs, 2 GiB, the Mac's load 4.0 to 4.5), ten starts each with the VM
   off and a fresh volume, five clients connecting the moment `start` answers. No client of the 150 saw an error.
   Milliseconds from the start's request:

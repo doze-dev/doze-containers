@@ -17,6 +17,13 @@ use crate::testkit::{config, engine as open, eventually, wakes};
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
+fn ask(probe: Option<&str>, within_ms: Option<u64>) -> ReadyAsk {
+    ReadyAsk {
+        probe: probe.map(str::to_owned),
+        within_ms,
+    }
+}
+
 /// How a container is judged is said with `container.ready` and kept with it: before it has run, for a run that starts,
 /// is ready or is late, and for the runs after a sleep and under another daemon. Its container is never made again.
 #[test]
@@ -26,10 +33,6 @@ fn how_it_is_judged_may_change_while_the_container_lives() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (fs, world, engine) = up();
     listens(&world, Duration::ZERO);
-    let ask = |probe: Option<&str>, within_ms: Option<u64>| ReadyAsk {
-        probe: probe.map(str::to_owned),
-        within_ms,
-    };
     let port = free_port();
     let id = engine
         .create(spec("pg", port, Sleep::Default, &[]))
@@ -86,6 +89,13 @@ fn how_it_is_judged_may_change_while_the_container_lives() {
     engine.resume();
     eventually("taken over", || ready(&engine, &id).is_some());
     assert_eq!(said(&engine).1, "log \"up\"");
+}
+
+#[test]
+fn what_cannot_be_probed_is_refused_and_changes_nothing() {
+    let (_, _, engine) = up();
+    let id = started(&engine, spec("pg", 0, Sleep::Never, &[(READY, "log:up")]));
+    let said = || ready(&engine, &id).unwrap().probe;
     for (wrong, says) in [
         (ask(Some("sometimes"), None), "want port, health"),
         (ask(Some("health"), None), "needs a health check"),
@@ -95,27 +105,19 @@ fn how_it_is_judged_may_change_while_the_container_lives() {
         assert_eq!(refused.code, ErrorCode::Invalid);
         assert!(refused.message.contains(says), "{}", refused.message);
     }
-    assert_eq!(
-        said(&engine).1,
-        "log \"up\"",
-        "a refused one changes nothing"
-    );
+    assert_eq!(said(), "log \"up\"");
 }
 
 /// A probe of the old way that is under way when the way changes says nothing of the new one.
 #[test]
 fn a_probe_under_way_is_not_taken_for_the_next_ones() {
     let (_, world, engine) = up();
-    let ask = |probe: &str| ReadyAsk {
-        probe: Some(probe.to_owned()),
-        within_ms: None,
-    };
     let id = started(
         &engine,
         spec("web", 0, Sleep::Never, &[(READY, "exec:old")]),
     );
     eventually("the old one runs", || world.execs_running() == 1);
-    engine.ask_ready(&id, &ask("log:new")).unwrap();
+    engine.ask_ready(&id, &ask(Some("log:new"), None)).unwrap();
     world.end_execs(0);
     std::thread::sleep(MS(500));
     assert_eq!(ready(&engine, &id).unwrap().state, ReadyState::Starting);
@@ -131,10 +133,7 @@ fn a_wait_over_the_socket_says_how_to_judge() {
     let mut client = Client::connect(&super::late::listening(&engine, "asks")).unwrap();
     let asked = client.call(Op::ContainerReady {
         container: id,
-        by: Some(ReadyAsk {
-            probe: Some("exec:check".into()),
-            within_ms: Some(30_000),
-        }),
+        by: Some(ask(Some("exec:check"), Some(30_000))),
     });
     let Ok(Answer::Container(view)) = asked else {
         panic!("container.ready answered {asked:?}");

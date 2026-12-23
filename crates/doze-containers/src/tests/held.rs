@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use doze_containers_proto::control::{ReadyState, Sleep};
 use doze_containers_proto::labels::{READY, READY_WITHIN};
 use doze_fs::sim::SimFs;
+use doze_runspec::{NetworkMode, RestartPolicy};
 
-use super::net::up;
+use super::net::{on, up};
 use super::ports::{PORTS, ask, free_port};
 use super::ready::{is, listens, log_text, spec, started};
 use crate::engine::Engine;
@@ -203,5 +204,68 @@ fn a_client_that_leaves_while_the_probe_is_waited_for_gives_its_place_back() {
         world.output(&id, 1, b"ready\n");
         assert_eq!(joined(stays, "the other one").unwrap(), b"pong");
         assert!(is(engine, &id, ReadyState::Ready));
+    });
+}
+
+/// A run that ends is not the next one's: its client reads an end, and one that comes to the run the restart policy
+/// began waits for that, and is carried.
+#[test]
+fn a_restart_by_policy_lets_go_of_the_clients_of_the_run_before() {
+    on_both_roads("restarts", |world, engine| {
+        listens(world, MS(1_500));
+        let port = free_port();
+        let mut asked = spec("crash", port, Sleep::Never, &[]);
+        asked.request.restart = RestartPolicy::Always;
+        let id = started(engine, asked);
+        let first = std::thread::spawn(move || ask(port));
+        eventually("it waits", || !engine.holds.waiting(&id).is_empty());
+        let generation = |engine: &Engine<SimFs>| engine.lock().runtime[&id].generation;
+        let before = generation(engine);
+        world.exit(&id, 1);
+        assert_eq!(joined(first, "it is let go").unwrap(), b"");
+        eventually("it is started again", || {
+            generation(engine) > before && is(engine, &id, ReadyState::Starting)
+        });
+        let next = std::thread::spawn(move || ask(port));
+        assert_eq!(joined(next, "the next one").unwrap(), b"pong");
+        assert_eq!(engine.holds.count(&id), 0);
+    });
+}
+
+/// A datagram to a container that has not bound its port yet is kept until it has, and answered; one whose container
+/// ends first is dropped, and nothing waits on.
+#[test]
+fn a_datagram_waits_for_the_port_and_no_longer_than_its_container() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    let dns = |name: &str, after: Duration| {
+        listens(&world, after);
+        world.state.lock().unwrap().listening = Some(vec![53]);
+        let port = free_port();
+        let published = format!("127.0.0.1:{port}:53/udp");
+        let id = on(&engine, name, NetworkMode::Bridge, &published, Sleep::Never);
+        let client = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        client.send_to(b"one", ("127.0.0.1", port)).unwrap();
+        (id, port, client)
+    };
+    let (_, _, client) = dns("dns", MS(700));
+    let (began, mut buf) = (Instant::now(), [0u8; 64]);
+    let n = client.recv(&mut buf).unwrap();
+    assert_eq!(&buf[..n], b"echo:one");
+    assert!(began.elapsed() > MS(400), "it waited for the port");
+
+    let (id, port, _client) = dns("never", Duration::from_secs(60));
+    eventually("it waits", || world.state.lock().unwrap().dialling == 1);
+    world.exit(&id, 1);
+    eventually("nothing dials", || {
+        world.state.lock().unwrap().dialling == 0
+    });
+    eventually("the port is given back", || {
+        std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok()
     });
 }
