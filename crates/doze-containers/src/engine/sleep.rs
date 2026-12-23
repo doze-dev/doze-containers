@@ -39,12 +39,12 @@ fn used_now(service: &mut Service, now: u64) {
 }
 
 /// Whether a container is in use right now: a connection is being carried to it, an exec runs in it, or it is still
-/// starting (a database making its files on a fresh volume is not idle, whoever has or has not connected yet).
+/// setting itself up (a database making its files on a fresh volume is not idle, whoever has or has not connected yet).
 fn in_use<F: Fs>(inner: &super::Inner<F>, id: &str) -> bool {
     let carried = inner
         .runtime
         .get(id)
-        .is_some_and(|r| r.carrying > 0 || r.ready.is_starting());
+        .is_some_and(|r| r.carrying > 0 || r.ready.setting_up() > 0);
     carried
         || inner
             .execs

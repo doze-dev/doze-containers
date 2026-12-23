@@ -103,7 +103,7 @@ pub(super) fn held_until<F: Fs>(inner: &Inner<F>, id: &str, now: u64) -> Option<
                 .execs
                 .values()
                 .any(|e| e.container == *other && e.in_use());
-            let starting = runtime.ready.is_starting() || runtime.waking.is_some();
+            let starting = runtime.ready.setting_up() > 0 || runtime.waking.is_some();
             if runtime.carrying > 0 || exec || starting {
                 return Some(now + SECOND);
             }

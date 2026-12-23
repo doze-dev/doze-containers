@@ -19,7 +19,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use doze_containers_policy::{Millis, READY_WITHIN, ReadyAction, ReadyPhase};
+use doze_containers_policy::{Millis, READY_WITHIN, ReadyAction};
 use doze_containers_proto::control::{ReadyProbe, ReadyState, ReadyView, parse_ready_within};
 use doze_containers_proto::guest::{LISTENERS_FEATURE, LISTENING_FEATURE};
 use doze_containers_proto::{ErrorCode, Fault, labels};
@@ -139,7 +139,7 @@ impl<F: Fs> Engine<F> {
     ) -> Run {
         let from = self.logs.of(&record.id).and_then(|log| log.end());
         let (by, within) = self.ready_by(agent, record, health, (from.unwrap_or_default(), 0));
-        Run::begun(by, within, 0, true)
+        Run::begun(by, (within, self.config.setting_up_ms), 0, true)
     }
 
     /// The readiness of a run an earlier daemon started: probed again, since what that daemon knew went with it.
@@ -160,7 +160,8 @@ impl<F: Fs> Engine<F> {
             By::Log { .. } if ago > within => By::Running,
             by => by,
         };
-        Run::begun(by, within, ago.min(CLOCK_FROM), false)
+        let ago = ago.min(CLOCK_FROM);
+        Run::begun(by, (within, self.config.setting_up_ms), ago, false)
     }
 
     fn ready_by(
@@ -286,6 +287,7 @@ impl<F: Fs> Engine<F> {
         };
         if let Some(why) = why {
             self.say_in_log(id, &format!("doze: {why}\n"));
+            self.look_late_in(id);
         }
         // Late too: what does listen is no longer held back by a probe, and a UDP port by nothing.
         self.publish_in_kernel();
@@ -300,6 +302,37 @@ impl<F: Fs> Engine<F> {
         }
     }
 
+    /// A run that is late and may still be setting itself up is looked at now and then, whether or not anybody connects;
+    /// once it has had its time, its idle time begins.
+    fn look_late_in(self: &Arc<Self>, id: &str) {
+        let (generation, left) = {
+            let inner = self.lock();
+            let run = inner.runtime.get(id);
+            run.map_or((0, 0), |r| (r.generation, r.ready.setting_up()))
+        };
+        if left == 0 {
+            return;
+        }
+        let (engine, id) = (Arc::clone(self), id.to_owned());
+        let wait = left.min(self.config.late_look_ms);
+        self.timers.after(Duration::from_millis(wait), move || {
+            let left = {
+                let inner = engine.lock();
+                let run = inner.runtime.get(&id);
+                let run = run.filter(|r| r.generation == generation && r.ready.is_late());
+                run.map(|r| r.ready.setting_up())
+            };
+            match left {
+                Some(0) => engine.touch_service(&id),
+                Some(_) => {
+                    engine.look_again(&id);
+                    engine.look_late_in(&id);
+                }
+                None => {}
+            }
+        });
+    }
+
     /// Somebody uses a container that was not ready in time: one more look at it, unless one is under way.
     pub(super) fn look_again(self: &Arc<Self>, id: &str) {
         let generation = {
@@ -307,8 +340,7 @@ impl<F: Fs> Engine<F> {
             let Some(runtime) = inner.runtime.get_mut(id) else {
                 return;
             };
-            let late = matches!(runtime.ready.machine.phase(), ReadyPhase::NotReady { .. });
-            if !late || std::mem::replace(&mut runtime.ready.probing, true) {
+            if !runtime.ready.is_late() || std::mem::replace(&mut runtime.ready.probing, true) {
                 return;
             }
             runtime.generation

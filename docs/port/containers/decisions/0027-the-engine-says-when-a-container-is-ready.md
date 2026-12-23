@@ -21,7 +21,11 @@ Docker's health) each had their own idea of ready.
 - An image's `HEALTHCHECK` is nobody's default probe, a doze stack's container included. It was written for Docker,
   which holds nothing back for it, so a broken one (a `curl` the image does not have, a wrong path) goes unnoticed for
   years: as a default it would stop a block that works. It is the probe where `dev.doze.ready=health` asks.
-- Probes run only while a container starts. A late container is looked at again when somebody connects.
+- Probes run only while a container starts. A late one is never stopped for being late: a database's first start that
+  loads its data takes what it takes, and ended half way it finds its files the next time, skips the loading and comes
+  up "ready" with a part of the data. It is looked at again every 30 s and when somebody connects, and its sleep rule
+  leaves it alone, for the first hour of its run. After that one that never became ready sleeps like any other, so that
+  a probe that can never pass does not keep the VM up for good.
 - A connection waits for its own port, so a container with several serves each as it opens. Where a probe is named, it
   waits for the probe too: Postgres listens a moment before it takes a query and answers meanwhile that it is starting up.
 - What waits is bounded. At most 64 connections wait for one container; the rest are closed, and its log says so once.

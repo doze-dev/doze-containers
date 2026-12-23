@@ -620,14 +620,17 @@ names, else one of its published TCP ports listening inside the container:
 
 The bound is `dev.doze.ready-within` (`90s`, or milliseconds), else 120 s. A probe is made at the start, then after a
 pause that doubles (10 ms to 250 ms for a look, 100 ms to 1 s for one that runs something) up to the bound; none is
-made once the run is ready, late or over. A connection to a late container is tried once and asks for one more look.
+made once the run is ready or over. A late container goes on: nothing stops it for being late. It is looked at again
+every 30 s, and when somebody connects (whose connection is tried once), and becomes ready when a look passes.
 Past the bound the container's own log has a line saying what was missing.
 
 A connection waits for its own port to listen; of a container that names a probe, for that probe first. It is closed at
 the bound with an end, not a reset, and a second after the container's process ends if that is sooner. On a Linux host
 the kernel is given each published port once that port is heard to listen (a UDP one, once the container is no longer
 starting) and a named probe is no longer waited for; until then the engine's relay holds its connections.
-A container that is starting is in use: its sleep rule and its neighbours' wait for it. A daemon that takes a running
+A container that is starting is in use: its sleep rule and its neighbours' wait for it. So is a late one for the first
+hour of its run (`Config::setting_up_ms`): a first start may be loading a database's data, and stopped half way it
+would come up the next time with a part of them. The looks every 30 s end with that hour. A daemon that takes a running
 container over probes it again.
 
 **When the VM sleeps:**

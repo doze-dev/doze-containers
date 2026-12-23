@@ -355,7 +355,11 @@ fn a_probe_that_hangs_is_killed_and_none_runs_beside_another() {
 /// container's sleep nor the VM's.
 #[test]
 fn a_probe_that_cannot_be_killed_is_the_only_one_and_keeps_nothing_awake() {
-    let (_, world, engine) = up();
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let mut config = config();
+    config.setting_up_ms = 2_000;
+    let engine = open(&fs, &world, config);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
     world.state.lock().unwrap().exec_deaf = true;
     let id = hanging(&engine, Sleep::After(1));
     eventually("its bound goes by", || {
@@ -366,6 +370,52 @@ fn a_probe_that_cannot_be_killed_is_the_only_one_and_keeps_nothing_awake() {
         engine.inspect(&id).unwrap().asleep
     });
     eventually("nothing holds the VM", || engine.lock().vm.holds() == 0);
+}
+
+/// A database's first start that outlasts its bound: it is late, nothing stops it and its sleep rule leaves it alone, it
+/// is ready at a later look nobody asked for, and its idle time begins then. One that never gets there sleeps by its
+/// rule once it has had its time.
+#[test]
+fn a_late_container_goes_on_setting_itself_up_and_sleeps_only_after_that() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let mut config = config();
+    (config.setting_up_ms, config.late_look_ms) = (5_000, 200);
+    let engine = open(&fs, &world, config);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let labels = [(READY_WITHIN, "300ms")];
+    listens(&world, MS(3_000));
+    let id = started(
+        &engine,
+        spec("seeds", free_port(), Sleep::After(1), &labels),
+    );
+    eventually("its bound goes by", || {
+        is(&engine, &id, ReadyState::NotReady)
+    });
+    std::thread::sleep(MS(1_800));
+    assert!(!engine.inspect(&id).unwrap().asleep, "longer than its rule");
+    eventually("ready by itself", || is(&engine, &id, ReadyState::Ready));
+    assert_eq!(world.running(), std::slice::from_ref(&id), "never stopped");
+    eventually("idle now, it sleeps", || {
+        engine.inspect(&id).unwrap().asleep
+    });
+
+    listens(&world, Duration::from_secs(60));
+    let id = started(
+        &engine,
+        spec("never", free_port(), Sleep::After(1), &labels),
+    );
+    std::thread::sleep(MS(4_000));
+    assert!(!engine.inspect(&id).unwrap().asleep, "it may be busy yet");
+    let probes = || wakes::of(&engine, "ready");
+    eventually("it has had its time", || {
+        engine.inspect(&id).unwrap().asleep
+    });
+    let made = probes();
+    std::thread::sleep(MS(600));
+    assert_eq!(probes(), made, "and is looked at no more");
 }
 
 /// What a probe's command writes is the program's own: its colours, bells and cursor moves reach no log and no list.

@@ -149,11 +149,18 @@ pub(crate) struct Run {
     pub(super) probing: bool,
     /// This daemon started the run, so how long it took is known.
     watched: bool,
+    /// How long after its start a run that is not ready may still be setting itself up.
+    setting_up: Millis,
 }
 
 impl Run {
     /// A run that began `ago` before now. One with nothing to probe is ready as it begins.
-    pub(super) fn begun(by: By, within: Millis, ago: Millis, watched: bool) -> Self {
+    pub(super) fn begun(
+        by: By,
+        (within, setting_up): (Millis, Millis),
+        ago: Millis,
+        watched: bool,
+    ) -> Self {
         let mut machine = Readiness::default();
         let now = clock();
         let _ = machine.began(now.saturating_sub(ago), within, by.pace());
@@ -165,6 +172,25 @@ impl Run {
             by,
             probing: false,
             watched,
+            setting_up,
+        }
+    }
+
+    /// How long this run may still be setting itself up, in milliseconds: it is starting, or late and not long up. A
+    /// first start that loads a database's data takes what it takes, and put to sleep half way it is left with a part
+    /// of them. 0 once it is ready, over, or has had its time.
+    pub(crate) fn setting_up(&self) -> Millis {
+        let began = self
+            .machine
+            .deadline()
+            .saturating_sub(self.machine.within());
+        let left = began
+            .saturating_add(self.setting_up)
+            .saturating_sub(clock());
+        match self.machine.phase() {
+            ReadyPhase::Starting => left.max(1),
+            ReadyPhase::NotReady { .. } => left,
+            ReadyPhase::Off | ReadyPhase::Ready { .. } => 0,
         }
     }
 
@@ -180,6 +206,11 @@ impl Run {
     /// Whether a probe that is more than a look at its ports has yet to pass: connections wait for it.
     pub(super) fn waits_for_probe(&self) -> bool {
         self.is_starting() && !self.by.is_of_ports()
+    }
+
+    /// Whether its bound went by before its probe passed.
+    pub(super) fn is_late(&self) -> bool {
+        matches!(self.machine.phase(), ReadyPhase::NotReady { .. })
     }
 
     pub(super) fn is_off(&self) -> bool {
