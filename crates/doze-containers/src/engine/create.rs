@@ -167,11 +167,12 @@ impl<F: Fs> Engine<F> {
         binds::resolve(&self.config, &mut spec.request, &spec.bind_must_exist)?;
         let proxy_env = self.proxy_names(&image, &spec.request);
         let plan = self.plan_for(&id, &image, &spec.request)?;
-        super::ready::labelled(&spec.request, plan.process.health.is_some())?;
+        super::ready::named(&spec.request, None, plan.process.health.is_some())?;
         let mut inner = self.lock();
         let name = pick_name(&inner, &id, spec.name)?;
         let record = ContainerRecord {
             id: id.clone(),
+            ready: None,
             name,
             image: spec.image,
             image_digest: image.digest,

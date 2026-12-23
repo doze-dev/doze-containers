@@ -49,7 +49,7 @@ pub(super) fn started(engine: &Arc<Engine<SimFs>>, spec: CreateSpec) -> String {
     id
 }
 
-fn ready(engine: &Engine<SimFs>, id: &str) -> Option<ReadyView> {
+pub(super) fn ready(engine: &Engine<SimFs>, id: &str) -> Option<ReadyView> {
     engine.view(&engine.inspect(id).unwrap()).ready
 }
 
@@ -668,7 +668,10 @@ fn a_client_waits_for_the_outcome_and_is_told_when_there_will_be_none() {
         let (socket, container) = (socket.clone(), id.to_owned());
         std::thread::spawn(move || {
             let mut client = Client::connect(&socket).unwrap();
-            match client.call(Op::ContainerReady { container })? {
+            match client.call(Op::ContainerReady {
+                container,
+                by: None,
+            })? {
                 Answer::Container(view) => Ok(*view),
                 other => panic!("container.ready answered {other:?}"),
             }
@@ -716,7 +719,10 @@ fn a_run_that_ends_as_it_settles_is_answered_with_the_outcome() {
     let container = id.clone();
     let waiting = std::thread::spawn(move || {
         let mut client = Client::connect(&socket).unwrap();
-        client.call(Op::ContainerReady { container })
+        client.call(Op::ContainerReady {
+            container,
+            by: None,
+        })
     });
     eventually("it is probed", || calls(&world, "exec") > 0);
     std::thread::sleep(MS(100));

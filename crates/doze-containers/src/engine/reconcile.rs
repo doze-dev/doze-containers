@@ -116,7 +116,10 @@ impl<F: Fs> Engine<F> {
     }
 
     /// The health check a container's image and request give it, as a start would work it out.
-    fn health_config(&self, record: &ContainerRecord) -> Option<doze_runspec::HealthConfig> {
+    pub(super) fn health_config(
+        &self,
+        record: &ContainerRecord,
+    ) -> Option<doze_runspec::HealthConfig> {
         let image = self
             .lock()
             .store

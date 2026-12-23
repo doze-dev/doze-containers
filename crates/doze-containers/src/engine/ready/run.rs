@@ -1,7 +1,7 @@
 //! One run's readiness: what it is probed by, what a look found missing, and what is said of it.
 
 use doze_containers_policy::{Millis, Pace, Readiness, ReadyAction, ReadyPhase};
-use doze_containers_proto::control::{ReadyProbe, ReadyState, ReadyView};
+use doze_containers_proto::control::{ReadyAsk, ReadyProbe, ReadyState, ReadyView};
 use doze_containers_proto::guest::LISTENING_MOST;
 use doze_runspec::HealthConfig;
 
@@ -24,7 +24,7 @@ pub(super) fn clock() -> Millis {
 }
 
 /// What a run is probed by.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum By {
     /// Nothing: a process that runs is ready (it publishes no TCP port, or the agent cannot say what listens).
     #[default]
@@ -118,6 +118,14 @@ fn missing(ports: &[u16], heard: &Heard) -> Option<String> {
 }
 
 impl By {
+    /// Whether it is the same probe, wherever it has got to in the log.
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Log { text, .. }, Self::Log { text: theirs, .. }) => text == theirs,
+            _ => self == other,
+        }
+    }
+
     /// Whether what the container was heard to listen on settles a probe of its ports; `Err` says what is missing. Any
     /// other probe is not settled by it.
     pub(super) fn settled_by(&self, heard: &Heard) -> Result<(), String> {
@@ -151,6 +159,12 @@ pub(crate) struct Run {
     watched: bool,
     /// How long after its start a run that is not ready may still be setting itself up.
     setting_up: Millis,
+    /// How a client asked for it to be judged, as this run is.
+    pub(super) asked: Option<ReadyAsk>,
+    /// Where this run's output begins in the log ([`By::Log`]).
+    pub(super) log_from: (Position, u64),
+    /// Counts the ways it has been judged: a probe of an earlier one says nothing any more.
+    pub(super) chain: u64,
 }
 
 impl Run {
@@ -173,7 +187,42 @@ impl Run {
             probing: false,
             watched,
             setting_up,
+            asked: None,
+            log_from: (Position::default(), 0),
+            chain: 0,
         }
+    }
+
+    /// How it was asked to be judged, and where its output begins in the log.
+    pub(super) fn asked_as(self, asked: Option<ReadyAsk>, log_from: (Position, u64)) -> Self {
+        Self {
+            asked,
+            log_from,
+            ..self
+        }
+    }
+
+    /// Judges this run by another probe, or with another bound, from now on. A probe is due now if it says so.
+    pub(super) fn judged_anew(&mut self, (by, within): (By, Millis)) -> ReadyAction {
+        let probe = (!self.by.is(&by)).then(|| by.pace());
+        let starting = self.is_starting();
+        let action = self.machine.judged_anew(clock(), within, probe);
+        if probe.is_some() {
+            // One that was settled has its time from now: how long its start took is not known by this probe.
+            self.watched &= starting;
+            self.by = by;
+            if matches!(self.by, By::Running) {
+                let _ = self.machine.passed(clock());
+                self.probing = false;
+                self.chain += 1;
+                return ReadyAction::Nothing;
+            }
+        }
+        if matches!(action, ReadyAction::Probe { .. }) {
+            self.chain += 1;
+            self.probing = true;
+        }
+        action
     }
 
     /// How long this run may still be setting itself up, in milliseconds: it is starting, or late and not long up. A

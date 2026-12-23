@@ -618,6 +618,10 @@ names, else one of its published TCP ports listening inside the container:
 | `http:[PORT]/PATH` | a `GET` made inside the VM answers 2xx or 3xx |
 | `log:TEXT` | a line of this run's output has the text |
 
+A client may say both with `container.ready` as well, over the labels: kept in the container's record, for a container
+that never ran, and for a run under way, which is then judged again. doze's stack daemon does, because labels are part of
+what a container is made from and a block's `ready` is not: an edit of it must not make the container again.
+
 The bound is `dev.doze.ready-within` (`90s`, or milliseconds), else 120 s. A probe is made at the start, then after a
 pause that doubles (10 ms to 250 ms for a look, 100 ms to 1 s for one that runs something) up to the bound; none is
 made once the run is ready or over. A late container goes on: nothing stops it for being late. It is looked at again

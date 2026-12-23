@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use doze_containers_proto::control::{
-    Answer, ContainerStatsView, Event, EventKind, FrameBody, Op, PullProgress, StatsView,
+    Answer, ContainerStatsView, Event, EventKind, FrameBody, Op, PullProgress, ReadyAsk, StatsView,
 };
 use doze_containers_proto::{ErrorCode, Fault, labels};
 use doze_fs::fs::Fs;
@@ -328,7 +328,15 @@ pub(super) fn stats<F: Fs>(
 }
 
 /// `container.ready`: the wait, which the request's cancel (or the end of its connection) ends.
-fn ready<F: Fs>(engine: &Arc<Engine<F>>, container: &str, cancelled: &Arc<Cancel>) -> FrameBody {
+fn ready<F: Fs>(
+    engine: &Arc<Engine<F>>,
+    container: &str,
+    by: Option<&ReadyAsk>,
+    cancelled: &Arc<Cancel>,
+) -> FrameBody {
+    if let Some(Err(fault)) = by.map(|by| engine.ask_ready(container, by)) {
+        return FrameBody::Err(fault);
+    }
     let waker = Arc::clone(engine);
     cancelled.then(move || waker.wake_waiters());
     match engine.wait_ready(container, &|| cancelled.is_set()) {
@@ -409,8 +417,8 @@ pub(super) fn slow<F: Fs>(
                 }
             }
         }
-        Op::ContainerReady { container } => {
-            out.frame(id, ready(engine, &container, cancelled));
+        Op::ContainerReady { container, by } => {
+            out.frame(id, ready(engine, &container, by.as_ref(), cancelled));
         }
         other => {
             let body = match unary(engine, other) {

@@ -185,6 +185,27 @@ impl Readiness {
         }
     }
 
+    /// The run under way is to be judged another way from `now` on: given `within` from its start, and with `pace` by
+    /// another probe. Another probe is begun with at once: a run that was settled by the last one is starting again, with
+    /// the whole of its time before it, for nothing is known of it by this one. By the same probe, one that was late
+    /// goes on if more time makes it early again; one that is ready stays so.
+    pub fn judged_anew(&mut self, now: Millis, within: Millis, probe: Option<Pace>) -> ReadyAction {
+        match (&self.phase, probe) {
+            (ReadyPhase::Off, _) => return ReadyAction::Nothing,
+            (ReadyPhase::Starting, Some(pace)) => {
+                let began = self.began;
+                return self.began(began, within, pace);
+            }
+            (_, Some(pace)) => return self.began(now, within, pace),
+            (_, None) => self.within = within,
+        }
+        if matches!(self.phase, ReadyPhase::NotReady { .. }) && self.deadline() > now {
+            let (began, pace) = (self.began, self.pace);
+            return self.began(began, within, pace);
+        }
+        ReadyAction::Nothing
+    }
+
     /// The run is over (its process ended: an exit, a stop, a sleep): nothing is ready, and nothing is probed.
     pub fn ended(&mut self) -> ReadyAction {
         if self.phase == ReadyPhase::Off {
@@ -208,13 +229,21 @@ mod tests {
         MissedInTime,
         MissedAtTheBound,
         Ended,
+        /// By another probe.
+        Reprobed,
+        /// By the same probe, with more time than has gone by, and with less.
+        Lengthened,
+        Shortened,
     }
-    const FED: [Fed; 5] = [
+    const FED: [Fed; 8] = [
         Fed::Began,
         Fed::Passed,
         Fed::MissedInTime,
         Fed::MissedAtTheBound,
         Fed::Ended,
+        Fed::Reprobed,
+        Fed::Lengthened,
+        Fed::Shortened,
     ];
 
     /// The four phases by name, so that the table is over names and not values.
@@ -265,12 +294,15 @@ mod tests {
             Fed::MissedInTime => r.missed(BEGAN + 2_000, "port 5432 does not listen"),
             Fed::MissedAtTheBound => r.missed(BEGAN + WITHIN, "port 5432 does not listen"),
             Fed::Ended => r.ended(),
+            Fed::Reprobed => r.judged_anew(BEGAN + 70 * SECOND, WITHIN, Some(Pace::RUN)),
+            Fed::Lengthened => r.judged_anew(BEGAN + 70 * SECOND, 2 * WITHIN, None),
+            Fed::Shortened => r.judged_anew(BEGAN + 70 * SECOND, SECOND, None),
         }
     }
 
     /// The whole table: every phase fed everything. A row is (from, fed, to, whether a probe is asked for,
     /// whether a change is told).
-    const TABLE: [(In, Fed, In, bool, bool); 20] = [
+    const TABLE: [(In, Fed, In, bool, bool); 32] = [
         (In::Off, Fed::Began, In::Starting, true, false),
         (In::Off, Fed::Passed, In::Off, false, false),
         (In::Off, Fed::MissedInTime, In::Off, false, false),
@@ -303,6 +335,18 @@ mod tests {
             false,
         ),
         (In::NotReady, Fed::Ended, In::Off, false, true),
+        (In::Off, Fed::Reprobed, In::Off, false, false),
+        (In::Off, Fed::Lengthened, In::Off, false, false),
+        (In::Off, Fed::Shortened, In::Off, false, false),
+        (In::Starting, Fed::Reprobed, In::Starting, true, false),
+        (In::Starting, Fed::Lengthened, In::Starting, false, false),
+        (In::Starting, Fed::Shortened, In::Starting, false, false),
+        (In::Ready, Fed::Reprobed, In::Starting, true, false),
+        (In::Ready, Fed::Lengthened, In::Ready, false, false),
+        (In::Ready, Fed::Shortened, In::Ready, false, false),
+        (In::NotReady, Fed::Reprobed, In::Starting, true, false),
+        (In::NotReady, Fed::Lengthened, In::Starting, true, false),
+        (In::NotReady, Fed::Shortened, In::NotReady, false, false),
     ];
 
     #[test]
@@ -361,7 +405,7 @@ mod tests {
                     "{from:?} fed {fed:?} twice moved again"
                 );
                 // What settled a run is told once: the second time changes nothing and says nothing.
-                if !matches!(fed, Fed::Began | Fed::MissedInTime) {
+                if !matches!(fed, Fed::Began | Fed::MissedInTime | Fed::Reprobed) {
                     assert_eq!(again, Nothing, "{from:?} fed {fed:?} twice");
                 }
             }
@@ -398,6 +442,23 @@ mod tests {
                 missing: "exec exited 2".into()
             }
         );
+    }
+
+    /// Judged another way, a run that starts keeps the time it has used; a settled one has all of the new.
+    #[test]
+    fn a_run_judged_anew_has_the_time_it_is_given() {
+        let now = BEGAN + 70 * SECOND;
+        for (from, by, deadline) in [
+            (In::Starting, Some(Pace::RUN), BEGAN + 90 * SECOND),
+            (In::Starting, None, BEGAN + 90 * SECOND),
+            (In::NotReady, None, BEGAN + 90 * SECOND),
+            (In::NotReady, Some(Pace::RUN), now + 90 * SECOND),
+            (In::Ready, Some(Pace::RUN), now + 90 * SECOND),
+        ] {
+            let mut r = machine(from);
+            r.judged_anew(now, 90 * SECOND, by);
+            assert_eq!(r.deadline(), deadline, "{from:?} {by:?}");
+        }
     }
 
     #[test]

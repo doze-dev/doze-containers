@@ -26,6 +26,7 @@ mod holds;
 mod http;
 mod idle;
 mod images;
+mod judged;
 mod late;
 mod life;
 mod listening;

@@ -136,6 +136,9 @@ pub struct ContainerRecord {
     /// When it sleeps.
     #[serde(default)]
     pub sleep: Sleep,
+    /// How it is judged ready where a client said so after it was made (`container.ready`): over its labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<doze_containers_proto::control::ReadyAsk>,
     /// The stack it belongs to.
     #[serde(default)]
     pub stack: Option<String>,

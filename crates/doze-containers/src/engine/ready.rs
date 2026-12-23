@@ -19,12 +19,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use doze_containers_policy::{Millis, READY_WITHIN, ReadyAction};
-use doze_containers_proto::control::{ReadyProbe, ReadyState, ReadyView, parse_ready_within};
-use doze_containers_proto::guest::{LISTENERS_FEATURE, LISTENING_FEATURE};
-use doze_containers_proto::{ErrorCode, Fault, labels};
+use doze_containers_policy::{Millis, ReadyAction};
+use doze_containers_proto::control::{ReadyState, ReadyView};
+use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
-use doze_runspec::{ContainerRequest, HealthConfig, Protocol};
+use doze_runspec::{HealthConfig, Protocol};
 
 use super::listening::Heard;
 use super::{Engine, Inner, fault};
@@ -33,9 +32,11 @@ use crate::logs::{Position, records};
 use crate::state::{ContainerRecord, Phase, What};
 use crate::util::now_ms;
 
+mod asked;
 mod http;
 mod run;
 
+pub(super) use asked::named;
 use http::look_http;
 pub(crate) use run::Run;
 use run::{By, CLOCK_FROM, clock, listens, plain};
@@ -44,54 +45,6 @@ use run::{By, CLOCK_FROM, clock, listens, plain};
 const RUN_MOST: Duration = Duration::from_secs(10);
 /// How much of a command's last line is said.
 const SAID_MOST: usize = 160;
-
-/// The probe a request names, checked: its labels read, and what they lean on there.
-///
-/// # Errors
-/// `invalid`, with what is wrong with the label.
-pub(super) fn labelled(
-    request: &ContainerRequest,
-    health: bool,
-) -> Result<(Option<ReadyProbe>, Option<Millis>), Fault> {
-    let invalid = |why: String| fault(ErrorCode::Invalid, why);
-    let label = |name: &str| request.labels.get(name);
-    let probe = label(labels::READY)
-        .map(|said| ReadyProbe::parse(said))
-        .transpose()
-        .map_err(invalid)?;
-    let within = label(labels::READY_WITHIN)
-        .map(|said| parse_ready_within(said))
-        .transpose()
-        .map_err(invalid)?;
-    match &probe {
-        Some(ReadyProbe::Health) if !health => Err(invalid(format!(
-            "the label {}=health needs a health check, and neither the image nor the request has one",
-            labels::READY
-        ))),
-        Some(ReadyProbe::Http { port: None, path })
-            if !request.ports.iter().any(|p| p.protocol == Protocol::Tcp) =>
-        {
-            Err(invalid(format!(
-                "the label {}=http:{path} names no port and the container publishes none: http:PORT{path}",
-                labels::READY
-            )))
-        }
-        _ => Ok((probe, within)),
-    }
-}
-
-/// The TCP ports of the container that are published, lowest first.
-fn published_tcp<F: Fs>(inner: &Inner<F>, id: &str) -> Vec<u16> {
-    let published = &inner.store.net.state.published;
-    let mut ports: Vec<u16> = published
-        .iter()
-        .filter(|p| p.container == id && p.protocol == Protocol::Tcp)
-        .map(|p| p.container_port)
-        .collect();
-    ports.sort_unstable();
-    ports.dedup();
-    ports
-}
 
 impl super::Runtime {
     /// Whether a connection to the published port `p` would be taken now, whatever the container's other ports do:
@@ -120,14 +73,6 @@ impl super::Runtime {
     }
 }
 
-/// Whether the agent says what a container listens on.
-fn says_ports(agent: &dyn Agent) -> bool {
-    let features = agent.capabilities().features;
-    features
-        .iter()
-        .any(|f| f == LISTENERS_FEATURE || f == LISTENING_FEATURE)
-}
-
 impl<F: Fs> Engine<F> {
     /// The readiness of a run this daemon has just started. Asked for before its output is carried, so that all of
     /// it is the log probe's.
@@ -138,8 +83,10 @@ impl<F: Fs> Engine<F> {
         health: Option<&HealthConfig>,
     ) -> Run {
         let from = self.logs.of(&record.id).and_then(|log| log.end());
-        let (by, within) = self.ready_by(agent, record, health, (from.unwrap_or_default(), 0));
-        Run::begun(by, (within, self.config.setting_up_ms), 0, true)
+        let from = (from.unwrap_or_default(), 0);
+        let (by, within) = self.ready_by(agent, record, health, from);
+        let run = Run::begun(by, (within, self.config.setting_up_ms), 0, true);
+        run.asked_as(record.ready.clone(), from)
     }
 
     /// The readiness of a run an earlier daemon started: probed again, since what that daemon knew went with it.
@@ -154,41 +101,16 @@ impl<F: Fs> Engine<F> {
         let started = record.started_ms.unwrap_or_else(now_ms);
         let from = self.logs.of(&record.id).map(|log| log.start());
         let since = started.saturating_sub(1000).saturating_mul(1_000_000);
-        let (by, within) = self.ready_by(agent, record, health, (from.unwrap_or_default(), since));
+        let from = (from.unwrap_or_default(), since);
+        let (by, within) = self.ready_by(agent, record, health, from);
         let ago = now_ms().saturating_sub(started);
         let by = match by {
             By::Log { .. } if ago > within => By::Running,
             by => by,
         };
         let ago = ago.min(CLOCK_FROM);
-        Run::begun(by, (within, self.config.setting_up_ms), ago, false)
-    }
-
-    fn ready_by(
-        &self,
-        agent: &dyn Agent,
-        record: &ContainerRecord,
-        health: Option<&HealthConfig>,
-        (from, since): (Position, u64),
-    ) -> (By, Millis) {
-        // The labels were checked when it was created.
-        let (probe, within) = labelled(&record.request, health.is_some()).unwrap_or_default();
-        let ports = published_tcp(&self.lock(), &record.id);
-        let by = match (probe, health) {
-            (Some(ReadyProbe::Exec(argv)), _) => By::Exec(argv),
-            (Some(ReadyProbe::Log(text)), _) => By::Log { text, from, since },
-            (Some(ReadyProbe::Http { port, path }), _) => {
-                match port.or_else(|| ports.first().copied()) {
-                    Some(port) => By::Http { port, path },
-                    None => By::Running,
-                }
-            }
-            (Some(ReadyProbe::Health), Some(check)) => By::Health(check.clone()),
-            _ if ports.is_empty() || !says_ports(agent) => By::Running,
-            (Some(ReadyProbe::Port), _) => By::Ports(ports),
-            _ => By::AnyPort(ports),
-        };
-        (by, within.unwrap_or(READY_WITHIN))
+        let run = Run::begun(by, (within, self.config.setting_up_ms), ago, false);
+        run.asked_as(record.ready.clone(), from)
     }
 
     /// The run is recorded: its first probe is made now, unless it is ready already.
@@ -199,13 +121,14 @@ impl<F: Fs> Engine<F> {
                 return;
             };
             runtime.ready.probing = runtime.ready.is_starting();
-            runtime.ready.probing
+            runtime.ready.probing.then_some(runtime.ready.chain)
         };
-        if starting {
-            self.probe_ready_in(id, generation, 0);
-        } else {
-            self.publish_in_kernel();
+        match starting {
+            Some(chain) => self.probe_ready_in(id, (generation, chain), 0),
+            None => self.publish_in_kernel(),
         }
+        // Said while its process was being started.
+        self.judge_again(id);
     }
 
     /// On a Linux host each published port is the kernel's to translate once it takes connections
@@ -226,21 +149,24 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    fn probe_ready_in(self: &Arc<Self>, id: &str, generation: u64, after: Millis) {
+    /// The next probe of a run (its generation, and which chain of its probes).
+    fn probe_ready_in(self: &Arc<Self>, id: &str, run: (u64, u64), after: Millis) {
         let (engine, id) = (Arc::clone(self), id.to_owned());
         self.timers.after(Duration::from_millis(after), move || {
-            engine.probe_ready(&id, generation);
+            engine.probe_ready(&id, run);
         });
     }
 
     /// One probe, and what follows from it: the next one, or the outcome told.
-    fn probe_ready(self: &Arc<Self>, id: &str, generation: u64) {
+    fn probe_ready(self: &Arc<Self>, id: &str, (generation, chain): (u64, u64)) {
+        // Of this run, and not of a probe it is judged by no longer.
+        let current = |r: &super::Runtime| r.generation == generation && r.ready.chain == chain;
         let (by, agent) = {
             let inner = self.lock();
             let run = inner
                 .runtime
                 .get(id)
-                .filter(|r| r.generation == generation && r.ticket.is_some() && r.ready.probing);
+                .filter(|r| current(r) && r.ticket.is_some() && r.ready.probing);
             let (Some(run), Some(agent)) = (run, inner.agent.clone()) else {
                 return;
             };
@@ -255,11 +181,7 @@ impl<F: Fs> Engine<F> {
         }
         let action = {
             let mut inner = self.lock();
-            let Some(runtime) = inner
-                .runtime
-                .get_mut(id)
-                .filter(|r| r.generation == generation)
-            else {
+            let Some(runtime) = inner.runtime.get_mut(id).filter(|r| current(r)) else {
                 return;
             };
             let run = &mut runtime.ready;
@@ -271,7 +193,7 @@ impl<F: Fs> Engine<F> {
             action
         };
         match action {
-            ReadyAction::Probe { after } => self.probe_ready_in(id, generation, after),
+            ReadyAction::Probe { after } => self.probe_ready_in(id, (generation, chain), after),
             ReadyAction::Tell => self.ready_settled(id),
             ReadyAction::Nothing => {}
         }
@@ -335,7 +257,7 @@ impl<F: Fs> Engine<F> {
 
     /// Somebody uses a container that was not ready in time: one more look at it, unless one is under way.
     pub(super) fn look_again(self: &Arc<Self>, id: &str) {
-        let generation = {
+        let run = {
             let mut inner = self.lock();
             let Some(runtime) = inner.runtime.get_mut(id) else {
                 return;
@@ -343,9 +265,9 @@ impl<F: Fs> Engine<F> {
             if !runtime.ready.is_late() || std::mem::replace(&mut runtime.ready.probing, true) {
                 return;
             }
-            runtime.generation
+            (runtime.generation, runtime.ready.chain)
         };
-        self.probe_ready_in(id, generation, 0);
+        self.probe_ready_in(id, run, 0);
     }
 
     /// What one probe finds: `Err` says what is missing.
@@ -462,7 +384,7 @@ impl<F: Fs> Engine<F> {
     }
 
     /// Whether a connection to `port` would wait now: for the probe the container names, or for the port.
-    pub(super) fn keeps_waiting(&self, id: &str, port: u16) -> bool {
+    pub(crate) fn keeps_waiting(&self, id: &str, port: u16) -> bool {
         let inner = self.lock();
         let runtime = inner.runtime.get(id);
         runtime.is_some_and(|r| r.ready.waits_for_probe() || r.port_left(port) > 0)
