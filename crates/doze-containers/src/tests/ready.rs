@@ -282,6 +282,26 @@ fn an_exec_probe_that_passes_at_once_fails_first_or_never_passes() {
     assert_eq!(left, 0, "no exec of a probe is kept");
 }
 
+/// What a probe's command writes is the program's own: its colours, bells and cursor moves reach no log and no list.
+#[test]
+fn a_probes_last_line_is_said_without_its_control_characters() {
+    let (_, world, engine) = up();
+    world.state.lock().unwrap().exec_ends = [(1, "\x1b[31mno\x07 answer\x1b[2J\r\n")].into();
+    let labels = [
+        (READY, "exec:[\"check\",\"a\\tb\\u001b[1m\"]"),
+        (READY_WITHIN, "200ms"),
+    ];
+    let id = started(&engine, spec("red", 0, Sleep::Never, &labels));
+    eventually("its bound goes by", || {
+        is(&engine, &id, ReadyState::NotReady)
+    });
+    let view = ready(&engine, &id).unwrap();
+    let why = "not ready within 200 ms: `check a b[1m` exited 1 ([31mno answer[2J)";
+    assert_eq!(view.why.as_deref(), Some(why));
+    assert_eq!(view.probe, "exec check a b[1m");
+    assert_eq!(log_text(&engine, &id), format!("doze: {why}\n"));
+}
+
 #[test]
 fn an_exec_probe_never_wakes_a_container_that_was_put_to_sleep() {
     let (_, world, engine) = up();

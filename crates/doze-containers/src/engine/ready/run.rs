@@ -48,14 +48,14 @@ pub(crate) enum By {
 
 impl By {
     fn words(&self) -> String {
-        match self {
+        plain(&match self {
             Self::Running => "running".to_owned(),
             Self::Ports(ports) => ports_said(ports),
             Self::Health(_) => ReadyProbe::Health.words(),
             Self::Exec(argv) => ReadyProbe::Exec(argv.clone()).words(),
             Self::Http { port, path } => format!("http :{port}{path}"),
             Self::Log { text, .. } => ReadyProbe::Log(text.clone()).words(),
-        }
+        })
     }
 
     fn pace(&self) -> Pace {
@@ -186,6 +186,17 @@ impl Run {
             why,
         })
     }
+}
+
+/// `text` as it may be shown in a log and in a list: a line break or a tab is a space, and every other control
+/// character is dropped. A probe's words are a program's output or a label's, and either may hold a terminal's codes.
+pub(super) fn plain(text: &str) -> String {
+    let shown = |c: char| match c {
+        '\n' | '\r' | '\t' => Some(' '),
+        c if c.is_control() => None,
+        c => Some(c),
+    };
+    text.chars().filter_map(shown).collect()
 }
 
 /// Why a run is not ready, in a sentence.

@@ -38,7 +38,7 @@ mod run;
 
 use http::look_http;
 pub(crate) use run::Run;
-use run::{By, CLOCK_FROM, beyond, clock, missing};
+use run::{By, CLOCK_FROM, beyond, clock, missing, plain};
 
 /// The most one command may take to answer. One that takes longer counts as a miss (nothing can stop it but the
 /// container's end), and the next is made beside it.
@@ -252,7 +252,7 @@ impl<F: Fs> Engine<F> {
             let run = &mut runtime.ready;
             let action = match &found {
                 Ok(()) => run.machine.passed(clock()),
-                Err(missing) => run.machine.missed(clock(), missing),
+                Err(missing) => run.machine.missed(clock(), &plain(missing)),
             };
             run.probing = matches!(action, ReadyAction::Probe { .. });
             action
@@ -340,12 +340,8 @@ impl<F: Fs> Engine<F> {
             Ok((Some(code), output)) => {
                 let text = String::from_utf8_lossy(&output);
                 let last = text.lines().rev().find(|l| !l.trim().is_empty());
-                let said: String = last
-                    .unwrap_or_default()
-                    .trim()
-                    .chars()
-                    .take(SAID_MOST)
-                    .collect();
+                let last = plain(last.unwrap_or_default());
+                let said: String = last.trim().chars().take(SAID_MOST).collect();
                 Err(if said.is_empty() {
                     format!("`{command}` exited {code}")
                 } else {
