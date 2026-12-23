@@ -159,7 +159,10 @@ impl<F: Fs> Engine<F> {
         let Some(runtime) = inner.runtime.get(id) else {
             return Live::default();
         };
-        let exec = inner.execs.values().any(|e| e.container == id && e.running);
+        let exec = inner
+            .execs
+            .values()
+            .any(|e| e.container == id && e.in_use());
         let idle_since_ms = runtime
             .service
             .as_ref()

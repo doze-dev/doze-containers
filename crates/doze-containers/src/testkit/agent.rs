@@ -248,6 +248,13 @@ impl Agent for FakeAgent {
                 }
                 Ok(Answer::Started { pid: 43 })
             }
+            Op::SignalProcess { stdio, signal: 9 } => {
+                // One that cannot be killed (it waits for a disk) runs on.
+                if !state.exec_deaf {
+                    World::end_one(&mut state, &stdio.0, 137);
+                }
+                done()
+            }
             Op::Signal {
                 container, signal, ..
             } => {

@@ -136,6 +136,15 @@ pub(crate) struct ExecState {
     pub made_ms: u64,
     /// The client asked for its standard input (Docker's `AttachStdin`); without it the process reads nothing.
     pub stdin: bool,
+    /// The engine's own look at the container (a readiness or health probe): it keeps nothing awake.
+    pub probe: bool,
+}
+
+impl ExecState {
+    /// Whether it is a use of its container right now: it runs, and somebody asked for it.
+    pub(crate) fn in_use(&self) -> bool {
+        self.running && !self.probe
+    }
 }
 
 pub(crate) struct Inner<F: Fs> {

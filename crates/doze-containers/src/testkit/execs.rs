@@ -7,6 +7,11 @@ use super::{State, World};
 use crate::agent::AgentEvent;
 
 impl World {
+    /// How many execs run now.
+    pub fn execs_running(&self) -> usize {
+        self.state.lock().unwrap().execs.len()
+    }
+
     /// Every exec that runs ends with `code`.
     pub fn end_execs(&self, code: i32) {
         let mut state = self.state.lock().unwrap();

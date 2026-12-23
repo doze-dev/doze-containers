@@ -40,8 +40,7 @@ use http::look_http;
 pub(crate) use run::Run;
 use run::{By, CLOCK_FROM, clock, listens, plain};
 
-/// The most one command may take to answer. One that takes longer counts as a miss (nothing can stop it but the
-/// container's end), and the next is made beside it.
+/// The most one command may take to answer. One that takes longer is killed and counts as a miss.
 const RUN_MOST: Duration = Duration::from_secs(10);
 /// How much of a command's last line is said.
 const SAID_MOST: usize = 160;
@@ -334,7 +333,7 @@ impl<F: Fs> Engine<F> {
         patience: Duration,
     ) -> Result<(), String> {
         let command = argv.join(" ");
-        match self.capture_in_run(id, generation, argv.to_vec(), patience.min(RUN_MOST)) {
+        match self.probed(id, generation, argv, patience.min(RUN_MOST)) {
             Ok((Some(0), _)) => Ok(()),
             Ok((Some(code), output)) => {
                 let text = String::from_utf8_lossy(&output);

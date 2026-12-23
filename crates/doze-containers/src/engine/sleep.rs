@@ -45,7 +45,11 @@ fn in_use<F: Fs>(inner: &super::Inner<F>, id: &str) -> bool {
         .runtime
         .get(id)
         .is_some_and(|r| r.carrying > 0 || r.ready.is_starting());
-    carried || inner.execs.values().any(|e| e.container == id && e.running)
+    carried
+        || inner
+            .execs
+            .values()
+            .any(|e| e.container == id && e.in_use())
 }
 
 impl<F: Fs> Engine<F> {
@@ -378,9 +382,7 @@ impl<F: Fs> Engine<F> {
 
     /// An exec in a container has ended. If the sleep policy's timer found the container in use and stood down,
     /// its idle time starts now and the timer is set again; otherwise nothing changes: an exec that began and
-    /// ended between two looks of the timer is not use. (A health probe that happens to be running at the very
-    /// moment the timer looks does put the sleep off by one idle time; a probe every few seconds mostly does
-    /// not.)
+    /// ended between two looks of the timer is not use.
     pub(crate) fn exec_ended(self: &Arc<Self>, id: &str) {
         {
             let mut inner = self.lock();

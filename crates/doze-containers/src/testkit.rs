@@ -77,6 +77,8 @@ pub struct State {
     /// The exit codes of the next execs, each ending a moment after its start with `said` on its output; the last one
     /// is every later exec's too. Empty: an exec runs until the test ends it.
     pub exec_ends: std::collections::VecDeque<(i32, &'static str)>,
+    /// An exec that runs is not ended by a kill (it waits for a disk that does not answer).
+    pub exec_deaf: bool,
     /// What a server dialled by the readiness probe answers.
     pub http_answer: &'static str,
     /// Streams are sessions as on the agent's dial port: frames both ways, carried on the guest's side by the

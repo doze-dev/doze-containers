@@ -315,6 +315,56 @@ fn an_exec_probe_that_passes_at_once_fails_first_or_never_passes() {
     assert_eq!(left, 0, "no exec of a probe is kept");
 }
 
+/// A stack's container whose health check hangs, each time it is run.
+fn hanging(engine: &Arc<Engine<SimFs>>, sleep: Sleep) -> String {
+    let labels = [(READY, "health"), (READY_WITHIN, "1500ms")];
+    let mut spec = spec("hangs", 0, sleep, &labels);
+    let check = doze_runspec::HealthOverride {
+        test: vec!["CMD".into(), "check".into()],
+        timeout: 50_000_000,
+        ..doze_runspec::HealthOverride::default()
+    };
+    spec.request.healthcheck = Some(check);
+    started(engine, spec)
+}
+
+/// A probe's command that never ends is killed when its time is up and tried again: one runs at any moment, and
+/// none is left when the bound has gone by.
+#[test]
+fn a_probe_that_hangs_is_killed_and_none_runs_beside_another() {
+    let (_, world, engine) = up();
+    let id = hanging(&engine, Sleep::Never);
+    eventually("it is tried again", || {
+        assert!(world.execs_running() <= 1);
+        calls(&world, "exec") >= 3
+    });
+    eventually("its bound goes by", || {
+        is(&engine, &id, ReadyState::NotReady)
+    });
+    let why = ready(&engine, &id).unwrap().why.unwrap();
+    assert!(why.ends_with("`check` did not end in time"), "{why}");
+    eventually("none is left", || {
+        world.execs_running() == 0 && engine.lock().execs.is_empty()
+    });
+}
+
+/// One that cannot even be killed is left alone: no second one is run, and it stands in the way of neither the
+/// container's sleep nor the VM's.
+#[test]
+fn a_probe_that_cannot_be_killed_is_the_only_one_and_keeps_nothing_awake() {
+    let (_, world, engine) = up();
+    world.state.lock().unwrap().exec_deaf = true;
+    let id = hanging(&engine, Sleep::After(1));
+    eventually("its bound goes by", || {
+        is(&engine, &id, ReadyState::NotReady)
+    });
+    assert_eq!((calls(&world, "exec"), world.execs_running()), (1, 1));
+    eventually("it sleeps, with the probe still there", || {
+        engine.inspect(&id).unwrap().asleep
+    });
+    eventually("nothing holds the VM", || engine.lock().vm.holds() == 0);
+}
+
 /// What a probe's command writes is the program's own: its colours, bells and cursor moves reach no log and no list.
 #[test]
 fn a_probes_last_line_is_said_without_its_control_characters() {

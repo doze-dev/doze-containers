@@ -5,10 +5,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use doze_containers_proto::control::Exec;
+use doze_containers_proto::guest::Op;
 use doze_fs::fs::Fs;
 use doze_runspec::{Health, HealthConfig, HealthEvent, ProbeResult};
 
 use super::Engine;
+
+const SIGKILL: i32 = 9;
+/// How long the end of a killed probe is waited for.
+const KILLED: Duration = Duration::from_secs(1);
 
 /// The exec of a command whose output is collected: no terminal, the container's own user and environment.
 fn captured(id: &str, argv: Vec<String>) -> Exec {
@@ -72,7 +77,7 @@ impl<F: Fs> Engine<F> {
             health.config().clone()
         };
         let start = Self::mono();
-        let result = self.run_probe(id, &config, start);
+        let result = self.run_probe(id, generation, &config, start);
         let mut inner = self.lock();
         let Some(runtime) = inner
             .runtime
@@ -99,10 +104,11 @@ impl<F: Fs> Engine<F> {
     fn run_probe(
         self: &Arc<Self>,
         id: &str,
+        generation: u64,
         config: &HealthConfig,
         start: Duration,
     ) -> ProbeResult {
-        match self.capture(id, config.argv.clone(), config.timeout) {
+        match self.probed(id, generation, &config.argv, config.timeout) {
             Ok((Some(code), output)) => ProbeResult::finished(start, Self::mono(), code, &output),
             Ok((None, output)) => {
                 ProbeResult::timed_out(start, Self::mono(), config.timeout, &output)
@@ -112,7 +118,7 @@ impl<F: Fs> Engine<F> {
     }
 
     /// Runs a command in a container and collects what it writes: its exit code (`None` if it was still running
-    /// after `patience`; nothing can stop it but the container's end) and its output, both streams together.
+    /// after `patience`, and it runs on) and its output, both streams together.
     ///
     /// # Errors
     /// The container is not running, or the program cannot be run.
@@ -126,16 +132,26 @@ impl<F: Fs> Engine<F> {
         self.capture_exec(exec, patience)
     }
 
-    /// [`Engine::capture`] in run `generation` of the container and no other: nothing is woken for it, and a container
-    /// that has ended or gone to sleep since is refused.
-    pub(super) fn capture_in_run(
+    /// A probe's command, run in run `generation` of the container and no other: nothing is woken for it, a container
+    /// that has ended or gone to sleep since is refused, and it is no use of the container. One that takes longer than
+    /// `patience` is killed, and until it is gone the same command is not run again: `None`, as if this one had
+    /// taken too long.
+    ///
+    /// # Errors
+    /// The container is not running, or the program cannot be run.
+    pub(super) fn probed(
         self: &Arc<Self>,
         id: &str,
         generation: u64,
-        argv: Vec<String>,
+        argv: &[String],
         patience: Duration,
     ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
-        let exec = self.exec_of_the_awake(captured(id, argv))?;
+        let still =
+            |e: &super::ExecState| e.probe && e.running && e.container == id && e.spec.argv == argv;
+        if self.lock().execs.values().any(still) {
+            return Ok((None, Vec::new()));
+        }
+        let exec = self.exec_of_the_awake(captured(id, argv.to_vec()), true)?;
         let same = {
             let inner = self.lock();
             let run = inner.runtime.get(id);
@@ -148,7 +164,30 @@ impl<F: Fs> Engine<F> {
                 format!("Container {id} is not running"),
             ));
         }
-        self.capture_exec(exec, patience)
+        let found = self.capture_exec(exec.clone(), patience)?;
+        if found.0.is_none() {
+            self.exec_kill(&exec);
+            if self.wait_exec(&exec, KILLED).is_some() {
+                self.lock().execs.remove(&exec);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Kills an exec that took too long.
+    fn exec_kill(&self, exec: &str) {
+        let (agent, ticket) = {
+            let inner = self.lock();
+            let running = inner.execs.get(exec).filter(|e| e.running);
+            (inner.agent.clone(), running.map(|e| e.ticket.clone()))
+        };
+        if let (Some(agent), Some(stdio)) = (agent, ticket) {
+            // Ended already, or the VM went: there is nothing to kill.
+            let _ = agent.call(Op::SignalProcess {
+                stdio,
+                signal: SIGKILL,
+            });
+        }
     }
 
     fn capture_exec(
