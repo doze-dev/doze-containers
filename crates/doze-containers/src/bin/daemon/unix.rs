@@ -60,6 +60,9 @@ fn bound(config: &Config, inherit: bool, group: Option<u32>) -> std::io::Result<
     Ok(all)
 }
 
+/// The most descriptors the daemon asks for: what macOS lets any process have (`OPEN_MAX`).
+const DESCRIPTORS: u64 = 10_240;
+
 /// A group's number from `/etc/group`.
 fn group_id(name: &str) -> Result<u32, String> {
     std::fs::read_to_string("/etc/group")
@@ -70,6 +73,26 @@ fn group_id(name: &str) -> Result<u32, String> {
             (parts.next() == Some(name)).then(|| parts.nth(1)?.parse().ok())?
         })
         .ok_or_else(|| format!("--socket-group {name}: no such group"))
+}
+
+/// Raises this process's limit of open descriptors as far as it is allowed, to at most [`DESCRIPTORS`]: launchd starts a
+/// program with 256, and each connection to a container takes two or more.
+fn raise_descriptor_limit() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let limit = getrlimit(Resource::Nofile);
+    let most = limit.maximum.map_or(DESCRIPTORS, |m| m.min(DESCRIPTORS));
+    if limit.current.is_some_and(|now| now < most) {
+        let raised = Rlimit {
+            current: Some(most),
+            maximum: limit.maximum,
+        };
+        if let Err(why) = setrlimit(Resource::Nofile, raised) {
+            eprintln!(
+                "doze-containersd: the limit of open descriptors stays {:?}: {why}",
+                limit.current
+            );
+        }
+    }
 }
 
 /// Takes up what the daemon before this one left, on a thread of its own; requests wait for it
@@ -294,6 +317,7 @@ pub(crate) fn main() -> ExitCode {
         };
     }
     start_log(&args);
+    raise_descriptor_limit();
     eprintln!(
         "doze-containersd {}: starting, pid {}",
         env!("CARGO_PKG_VERSION"),
