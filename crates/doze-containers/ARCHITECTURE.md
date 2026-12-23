@@ -612,7 +612,7 @@ names, else every published TCP port listening inside the container:
 | `dev.doze.ready` | Passes when |
 |---|---|
 | `port` (the default) | every TCP port it publishes listens, not on its loopback alone (the agent's `listeners`). None published: once it runs |
-| `health` | its health check's command exits 0, run at the probe's own pace. The default of a doze stack's container that has a health check |
+| `health` | its health check's command exits 0, run at the probe's own pace. Never without being asked for, whoever owns the container |
 | `exec:COMMAND` | the command, run in the container, exits 0 (10 s at most for each) |
 | `http:[PORT]/PATH` | a `GET` made inside the VM answers 2xx or 3xx |
 | `log:TEXT` | a line of this run's output has the text |

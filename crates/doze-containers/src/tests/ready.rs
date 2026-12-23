@@ -385,9 +385,10 @@ fn a_log_probe_reads_this_run_and_not_the_one_before() {
 }
 
 #[test]
-fn a_health_check_is_the_probe_of_a_stacks_container_and_only_when_asked_of_another() {
+fn a_health_check_is_the_probe_only_when_it_is_asked_for() {
     let (_, world, engine) = up();
-    world.state.lock().unwrap().exec_ends = [(0, "")].into();
+    // The image's check is broken: it never passes.
+    world.state.lock().unwrap().exec_ends = [(1, "curl: not found")].into();
     let check = doze_runspec::HealthOverride {
         test: vec!["CMD".into(), "healthy".into()],
         ..doze_runspec::HealthOverride::default()
@@ -400,13 +401,25 @@ fn a_health_check_is_the_probe_of_a_stacks_container_and_only_when_asked_of_anot
     let stack = [("dev.doze.stack", "shop")];
     for (name, labels, probe) in [
         ("mine", &[][..], "running"),
-        ("asked", &[(READY, "health")][..], "health check"),
-        ("stacks", &stack[..], "health check"),
+        ("stacks", &stack[..], "running"),
         ("chosen", &[stack[0], (READY, "port")][..], "running"),
     ] {
         let id = with_check(name, labels);
         eventually("it is ready", || is(&engine, &id, ReadyState::Ready));
         assert_eq!(ready(&engine, &id).unwrap().probe, probe, "{name}");
+    }
+    for (name, labels) in [
+        ("asked", &[(READY, "health")][..]),
+        ("asked-of-a-stacks", &[stack[0], (READY, "health")][..]),
+    ] {
+        let id = with_check(name, labels);
+        eventually("it is probed", || calls(&world, "exec") > 0);
+        let view = ready(&engine, &id).unwrap();
+        assert_eq!(
+            (view.state, view.probe.as_str()),
+            (ReadyState::Starting, "health check"),
+            "{name}"
+        );
     }
 }
 

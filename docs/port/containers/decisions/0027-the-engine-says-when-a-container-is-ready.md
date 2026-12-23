@@ -16,8 +16,9 @@ Docker's health) each had their own idea of ready.
   it from the view and its events, or wait with `container.ready`; none probes a published port.
 - The default is every published TCP port listening, as the agent reads it from the container's own socket tables. It
   connects to nothing, so no server logs a probe.
-- An image's `HEALTHCHECK` is the default probe of a doze stack's container only. An ad-hoc container's is written for
-  Docker, which holds nothing back for it, so there it is used when `dev.doze.ready=health` asks.
+- An image's `HEALTHCHECK` is nobody's default probe, a doze stack's container included. It was written for Docker,
+  which holds nothing back for it, so a broken one (a `curl` the image does not have, a wrong path) goes unnoticed for
+  years: as a default it would stop a block that works. It is the probe where `dev.doze.ready=health` asks.
 - Probes run only while a container starts. A late container is looked at again when somebody connects.
 - A connection waits for its own port, so a container with several serves each as it opens. Where a probe is named, it
   waits for the probe too: Postgres listens a moment before it takes a query and answers meanwhile that it is starting up.

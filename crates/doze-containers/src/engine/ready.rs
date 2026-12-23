@@ -2,8 +2,8 @@
 //! `doze-containers-policy`'s [`Readiness`]; this file feeds it.
 //!
 //! - What is probed ([`By`]) comes from the container's labels (`dev.doze.ready`, `dev.doze.ready-within`). One that
-//!   names no probe is ready once every TCP port it publishes listens inside it; a doze stack's whose image or
-//!   request has a health check, once that check's command passes.
+//!   names no probe is ready once every TCP port it publishes listens inside it. A health check is a probe only when
+//!   it is asked for (`health`), whoever owns the container: an image whose check is broken must not stop it.
 //! - Every probe is made from inside the VM: the agent reads which ports listen, runs the command, connects to the
 //!   container's own address. Never through a published port's listener, which accepts before the program does.
 //! - Probes are made only while a run is starting, one at a time, each set by the one before it. A run that is ready,
@@ -169,9 +169,6 @@ impl<F: Fs> Engine<F> {
                 }
             }
             (Some(ReadyProbe::Health), Some(check)) => By::Health(check.clone()),
-            (None, Some(check)) if super::stacks_own(&record.request.labels) => {
-                By::Health(check.clone())
-            }
             _ if ports.is_empty() || !says_ports(agent) => By::Running,
             _ => By::Ports(ports),
         };
