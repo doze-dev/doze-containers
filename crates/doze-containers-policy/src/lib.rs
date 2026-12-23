@@ -9,6 +9,7 @@
 //! - [`Service`]: one sleepable container. Awake while it has connections, frozen for a short hot window once idle
 //!   (so a quick return costs milliseconds), then stopped; a connection wakes it.
 //! - [`Gaps`]: the gaps between a person's uses, and the warm window that would have kept most returns warm.
+//! - [`Readiness`]: one run on its way to ready: when its probe is due, and when its bound is over.
 //! - [`Exits`]: when a container "keeps exiting": three failed exits within a minute, until it stops failing.
 //! - [`budget`]: what counts as instant, noticeable or needing feedback, and the gates a build must pass.
 //!
@@ -17,11 +18,13 @@
 pub mod budget;
 mod exits;
 mod learn;
+mod ready;
 mod service;
 mod vm;
 
 pub use exits::{Exits, ExitsVerdict, KEEPS_EXITING_AFTER, KEEPS_EXITING_WITHIN};
 pub use learn::Gaps;
+pub use ready::{Pace, READY_WITHIN, Readiness, ReadyAction, ReadyPhase};
 pub use service::{Service, ServiceAction, ServiceConfig, ServiceState, SleepRule};
 pub use vm::{Pressure, Vm, VmAction, VmState, WarmWindow};
 
