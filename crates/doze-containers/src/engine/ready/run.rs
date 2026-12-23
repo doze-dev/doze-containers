@@ -1,0 +1,227 @@
+//! One run's readiness: what it is probed by, what a look found missing, and what is said of it.
+
+use doze_containers_policy::{Millis, Pace, Readiness, ReadyAction, ReadyPhase};
+use doze_containers_proto::control::{ReadyProbe, ReadyState, ReadyView};
+use doze_containers_proto::guest::LISTENING_MOST;
+use doze_runspec::HealthConfig;
+
+use crate::engine::listening::Heard;
+use crate::logs::Position;
+
+/// The readiness clock begins here, so that a run taken over from a daemon before this one can have begun before
+/// this daemon did.
+pub(super) const CLOCK_FROM: Millis = 1 << 40;
+
+/// The readiness clock: monotonic, and still while the Mac sleeps (a lid closed on a starting database does not use
+/// up its bound).
+pub(super) fn clock() -> Millis {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let mono = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis();
+    CLOCK_FROM.saturating_add(Millis::try_from(mono).unwrap_or(CLOCK_FROM))
+}
+
+/// What a run is probed by.
+#[derive(Debug, Clone, Default)]
+pub(crate) enum By {
+    /// Nothing: a process that runs is ready (it publishes no TCP port, or the agent cannot say what listens).
+    #[default]
+    Running,
+    /// Each of these ports listens, on an address its published port reaches.
+    Ports(Vec<u16>),
+    /// The health check's command exits 0.
+    Health(HealthConfig),
+    /// A command exits 0.
+    Exec(Vec<String>),
+    /// `GET path` on the port answers 2xx or 3xx.
+    Http { port: u16, path: String },
+    /// A line of this run's output has the text. `from` is what has been read of the log; `since` leaves out an
+    /// earlier run's lines (nanoseconds since the epoch) when where this run's begin is not known.
+    Log {
+        text: String,
+        from: Position,
+        since: u64,
+    },
+}
+
+impl By {
+    fn words(&self) -> String {
+        match self {
+            Self::Running => "running".to_owned(),
+            Self::Ports(ports) => ports_said(ports),
+            Self::Health(_) => ReadyProbe::Health.words(),
+            Self::Exec(argv) => ReadyProbe::Exec(argv.clone()).words(),
+            Self::Http { port, path } => format!("http :{port}{path}"),
+            Self::Log { text, .. } => ReadyProbe::Log(text.clone()).words(),
+        }
+    }
+
+    fn pace(&self) -> Pace {
+        match self {
+            Self::Running | Self::Ports(_) | Self::Log { .. } => Pace::LOOK,
+            Self::Health(_) | Self::Exec(_) | Self::Http { .. } => Pace::RUN,
+        }
+    }
+}
+
+/// `port 80`, `ports 80, 443`.
+fn ports_said(ports: &[u16]) -> String {
+    let list: Vec<String> = ports.iter().map(u16::to_string).collect();
+    let noun = if ports.len() == 1 { "port" } else { "ports" };
+    format!("{noun} {}", list.join(", "))
+}
+
+/// Whether `port` is past the end of a list the agent cut at its most (it says the lowest): nothing is known of it.
+pub(super) fn beyond(port: u16, heard: &Heard) -> bool {
+    heard.open.len() >= LISTENING_MOST && heard.open.last().is_some_and(|last| port > *last)
+}
+
+/// What of `ports` is not there in what the container was heard to listen on; `None`: nothing.
+pub(super) fn missing(ports: &[u16], heard: &Heard) -> Option<String> {
+    let absent: Vec<u16> = ports
+        .iter()
+        .copied()
+        .filter(|p| !heard.open.contains(p) && !beyond(*p, heard))
+        .collect();
+    let on_loopback = |p: &u16| heard.loopback.as_ref().is_some_and(|l| l.contains(p));
+    if absent.is_empty() {
+        return None;
+    }
+    let does = if absent.len() == 1 { "does" } else { "do" };
+    if absent.iter().all(on_loopback) {
+        let listens = if absent.len() == 1 {
+            "listens"
+        } else {
+            "listen"
+        };
+        return Some(format!(
+            "{} {listens} on the container's loopback only (have the program listen on 0.0.0.0)",
+            ports_said(&absent)
+        ));
+    }
+    Some(format!("{} {does} not listen", ports_said(&absent)))
+}
+
+/// One run's readiness, kept in its `Runtime`.
+#[derive(Debug, Default)]
+pub(crate) struct Run {
+    pub(super) machine: Readiness,
+    pub(super) by: By,
+    /// A probe is due or under way: another is not begun beside it.
+    pub(super) probing: bool,
+    /// This daemon started the run, so how long it took is known.
+    watched: bool,
+}
+
+impl Run {
+    /// A run that began `ago` before now. One with nothing to probe is ready as it begins.
+    pub(super) fn begun(by: By, within: Millis, ago: Millis, watched: bool) -> Self {
+        let mut machine = Readiness::default();
+        let now = clock();
+        let _ = machine.began(now.saturating_sub(ago), within, by.pace());
+        if matches!(by, By::Running) {
+            let _ = machine.passed(now);
+        }
+        Self {
+            machine,
+            by,
+            probing: false,
+            watched,
+        }
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        matches!(self.machine.phase(), ReadyPhase::Ready { .. })
+    }
+
+    pub(crate) fn is_starting(&self) -> bool {
+        *self.machine.phase() == ReadyPhase::Starting
+    }
+
+    pub(super) fn is_off(&self) -> bool {
+        *self.machine.phase() == ReadyPhase::Off
+    }
+
+    /// The run is over.
+    pub(crate) fn ended(&mut self) {
+        let _ = self.machine.ended();
+        self.probing = false;
+    }
+
+    /// What is left of the time the run was given, in milliseconds, whether or not its probe has passed; 0 once it
+    /// is over.
+    pub(super) fn bound_left(&self) -> Millis {
+        if self.is_off() {
+            return 0;
+        }
+        self.machine.deadline().saturating_sub(clock())
+    }
+
+    /// The container was heard to listen: whether that settles a port probe.
+    pub(in crate::engine) fn heard(&mut self, heard: &Heard) -> bool {
+        let settled = matches!(&self.by, By::Ports(ports) if missing(ports, heard).is_none())
+            && self.machine.passed(clock()) == ReadyAction::Tell;
+        // Whichever look found it, the probe that was due next is not made.
+        self.probing &= !settled;
+        settled
+    }
+
+    pub(super) fn view(&self) -> Option<ReadyView> {
+        let within_ms = self.machine.within();
+        let (state, took_ms, why) = match self.machine.phase() {
+            ReadyPhase::Off => return None,
+            ReadyPhase::Starting => (ReadyState::Starting, None, None),
+            ReadyPhase::Ready { took } => (ReadyState::Ready, self.watched.then_some(*took), None),
+            ReadyPhase::NotReady { missing } => {
+                (ReadyState::NotReady, None, Some(late(within_ms, missing)))
+            }
+        };
+        Some(ReadyView {
+            state,
+            probe: self.by.words(),
+            within_ms,
+            took_ms,
+            why,
+        })
+    }
+}
+
+/// Why a run is not ready, in a sentence.
+fn late(within_ms: Millis, missing: &str) -> String {
+    let within = if within_ms.is_multiple_of(1000) {
+        format!("{} s", within_ms / 1000)
+    } else {
+        format!("{within_ms} ms")
+    };
+    format!("not ready within {within}: {missing}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Heard, late, missing};
+
+    #[test]
+    fn what_is_missing_names_the_ports_and_the_loopback() {
+        let heard = |open: &[u16], loopback: Option<&[u16]>| Heard {
+            open: open.to_vec(),
+            loopback: loopback.map(<[u16]>::to_vec),
+        };
+        assert_eq!(missing(&[80], &heard(&[80, 443], None)), None);
+        assert_eq!(
+            missing(&[80], &heard(&[], None)).unwrap(),
+            "port 80 does not listen"
+        );
+        assert_eq!(
+            missing(&[80, 443], &heard(&[], Some(&[80]))).unwrap(),
+            "ports 80, 443 do not listen"
+        );
+        assert_eq!(
+            missing(&[80, 443], &heard(&[443], Some(&[80]))).unwrap(),
+            "port 80 listens on the container's loopback only (have the program listen on 0.0.0.0)"
+        );
+        assert_eq!(late(90_000, "x"), "not ready within 90 s: x");
+        assert_eq!(late(1_500, "x"), "not ready within 1500 ms: x");
+    }
+}
