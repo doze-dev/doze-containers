@@ -28,7 +28,8 @@ Docker's health) each had their own idea of ready.
 - A plain container that publishes a port it never listens on reads `not-ready` after 120 s, and a connection made at
   its start waits that long, where it was closed after 30 s.
 - The default does not know that Postgres is still recovering when its port opens: a client that connects in that
-  moment reads `the database system is starting up` (three of four wakes of a sleeping one, on the Mac above). A Postgres container should name
+  moment reads `the database system is starting up` (five of eight wakes of a sleeping one, on the Mac above). A Postgres
+  container should name
   `exec:pg_isready -h 127.0.0.1`. Without `-h` it passes on the socket of the server `initdb` runs for itself.
 - An `exec` that never ends is counted a miss after 10 s and left running: the agent cannot end an exec alone.
 
@@ -47,8 +48,9 @@ Docker's health) each had their own idea of ready.
   | `valkey/valkey:8` | 210 (708) | 228 (709) |
   | `mariadb:11` | 3,064 (4,215) | 3,200 (4,198) |
 
-  The same on a Linux host (Ubuntu 24.04, Linux 6.8, a 4-CPU VM, its load 0.5 to 1.4), again with no error in 150:
-  579 (604) and 630 (670); 57 (67) and 91 (99); 3,287 (3,779) and 3,391 (3,895).
+  The same on a Linux host (Ubuntu 24.04, Linux 6.8, a 4-CPU VM, its load under 1): 686 (805) and 767 (913); 61 (77)
+  and 92 (105); 3,241 (5,680) and 3,317 (5,741). No client of that run saw an error either; in another run of the ten
+  Postgres starts, two clients of one start read `the database system is starting up` (above).
 
 - On the same Mac, a program that listens after 40 s: engine 0.1.10 closed the client at 30.0 s, and this answers it at
   40.1 s.
