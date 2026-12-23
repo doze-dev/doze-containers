@@ -525,4 +525,22 @@ fn a_linux_hosts_kernel_is_given_a_port_only_once_the_container_is_ready() {
     assert!(is(&engine, &id, ReadyState::Ready));
     engine.stop(&id, Some(1)).unwrap();
     assert!(!translated());
+
+    // A probe that passes says nothing of the port (`pg_isready` on its socket, a line in the log): the relay holds
+    // its connections until it listens too.
+    listens(&world, MS(700));
+    world.state.lock().unwrap().exec_ends = [(0, "")].into();
+    let probed = spec(
+        "probed",
+        free_port(),
+        Sleep::Default,
+        &[(READY, "exec:true")],
+    );
+    let id = started(&engine, probed);
+    engine.wait_ready(&id, &|| false).unwrap();
+    assert!(is(&engine, &id, ReadyState::Ready) && !translated());
+    std::thread::sleep(MS(800));
+    let agent = engine.lock().agent.clone().unwrap();
+    engine.look_listening(&*agent, &[id], true);
+    assert!(translated(), "heard to listen by a later look");
 }

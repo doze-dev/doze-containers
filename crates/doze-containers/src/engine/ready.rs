@@ -279,6 +279,18 @@ fn published_tcp<F: Fs>(inner: &Inner<F>, id: &str) -> Vec<u16> {
     ports
 }
 
+impl super::Runtime {
+    /// Whether a connection to the published port `p` would be taken now: the run is ready, and the port listens as far
+    /// as is known (an agent that cannot say, and UDP, which nothing says it of, are not held against it).
+    pub(super) fn accepts(&self, p: &doze_runspec::net::Published) -> bool {
+        let listens = p.protocol != Protocol::Tcp
+            || self.listening.as_ref().is_none_or(|(heard, _)| {
+                heard.open.contains(&p.container_port) || beyond(p.container_port, heard)
+            });
+        self.ready.is_ready() && listens
+    }
+}
+
 /// Whether the agent says what a container listens on.
 fn says_ports(agent: &dyn Agent) -> bool {
     let features = agent.capabilities().features;
@@ -368,10 +380,10 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    /// On a Linux host a container's published ports are the kernel's to translate only once it is ready
-    /// ([`Engine::firewall`]); until then the engine's relay holds its connections.
+    /// On a Linux host a container's published ports are the kernel's to translate only once it is ready and
+    /// they listen ([`Engine::firewall`]); until then the engine's relay holds its connections.
     #[allow(clippy::print_stderr)] // WHY: the daemon's log is its standard error
-    fn publish_in_kernel(&self) {
+    pub(super) fn publish_in_kernel(&self) {
         if !self.config.hosted {
             return;
         }

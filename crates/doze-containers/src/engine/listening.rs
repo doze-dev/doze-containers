@@ -117,6 +117,7 @@ impl<F: Fs> Engine<F> {
             drop(inner);
             if changed {
                 self.listen_learned(&id, &open);
+                self.publish_in_kernel();
             }
             // The ports it publishes all listen: that is what most containers are ready by, and it is told as such.
             if ready {
