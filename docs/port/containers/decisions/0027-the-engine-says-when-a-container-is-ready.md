@@ -47,5 +47,8 @@ Docker's health) each had their own idea of ready.
   | `valkey/valkey:8` | 210 (708) | 228 (709) |
   | `mariadb:11` | 3,064 (4,215) | 3,200 (4,198) |
 
+  The same on a Linux host (Ubuntu 24.04, Linux 6.8, a 4-CPU VM, its load 0.5 to 1.4), again with no error in 150:
+  579 (604) and 630 (670); 57 (67) and 91 (99); 3,287 (3,779) and 3,391 (3,895).
+
 - On the same Mac, a program that listens after 40 s: engine 0.1.10 closed the client at 30.0 s, and this answers it at
   40.1 s.
