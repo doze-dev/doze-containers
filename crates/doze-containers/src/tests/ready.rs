@@ -532,6 +532,26 @@ fn a_run_that_ends_as_it_settles_is_answered_with_the_outcome() {
     assert_eq!(view.ready.map(|r| r.state), Some(ReadyState::Ready));
 }
 
+/// The agent's answer about a run comes after that run ended and the next began: it says nothing of the new one.
+#[test]
+fn what_one_run_listened_on_is_not_taken_for_the_next_ones() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    listens(&world, Duration::from_secs(25));
+    let id = started(&engine, spec("pg", free_port(), Sleep::Never, &[]));
+    let first = engine.lock().runtime[&id].generation;
+    engine.stop(&id, Some(1)).unwrap();
+    engine.start(&id).unwrap();
+    let open = crate::engine::listening::Heard::open(vec![5432]);
+    engine.hear(&id, first, open.clone());
+    assert!(is(&engine, &id, ReadyState::Starting));
+    assert!(engine.hold_for(&id, 5432) > 0, "its connections wait");
+    engine.hear(&id, first + 1, open);
+    assert!(is(&engine, &id, ReadyState::Ready));
+}
+
 /// On a Linux host the kernel carries a published port only once the container is ready: before that it would have the
 /// connection refused, and the engine's relay holds it.
 #[test]

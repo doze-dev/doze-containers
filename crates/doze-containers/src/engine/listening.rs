@@ -88,44 +88,51 @@ impl<F: Fs> Engine<F> {
         {
             return;
         }
-        let due: Vec<String> = {
+        let due: Vec<(String, u64)> = {
             let inner = self.lock();
             ids.iter()
-                .filter(|id| {
-                    inner.runtime.get(*id).is_some_and(|r| {
-                        now || r
-                            .listening
-                            .as_ref()
-                            .is_none_or(|(_, at)| at.elapsed() >= LOOK_EVERY)
-                    })
+                .filter_map(|id| {
+                    let runtime = inner.runtime.get(id)?;
+                    let old = |(_, at): &(Heard, Instant)| at.elapsed() >= LOOK_EVERY;
+                    let due = now || runtime.listening.as_ref().is_none_or(old);
+                    due.then(|| (id.clone(), runtime.generation))
                 })
-                .cloned()
                 .collect()
         };
-        for id in due {
-            let Some(heard) = ask(agent, &id) else {
-                continue;
-            };
+        for (id, generation) in due {
+            if let Some(heard) = ask(agent, &id) {
+                self.hear(&id, generation, heard);
+            }
+        }
+    }
+
+    /// The agent said what run `generation` of `id` listens on. An answer about a run that is over since it was asked
+    /// is dropped: the next run's program has not listened because the last one's did.
+    pub(crate) fn hear(self: &Arc<Self>, id: &str, generation: u64, heard: Heard) {
+        let mut inner = self.lock();
+        let runtime = inner.runtime.get_mut(id);
+        let Some(runtime) = runtime.filter(|r| r.generation == generation) else {
+            return;
+        };
+        let changed = runtime.listening.as_ref().is_none_or(|(h, _)| *h != heard);
+        let open = heard.open.clone();
+        let ready = runtime.ready.heard(&heard);
+        runtime.listening = Some((heard, Instant::now()));
+        drop(inner);
+        if changed {
+            self.listen_learned(id, &open);
+            self.publish_in_kernel();
+        }
+        // What it publishes listens: that is what most containers are ready by, and it is told as such.
+        if ready {
+            self.ready_settled(id);
+        } else if changed {
             let mut inner = self.lock();
-            let Some(runtime) = inner.runtime.get_mut(&id) else {
-                continue;
-            };
-            let changed = runtime.listening.as_ref().is_none_or(|(h, _)| *h != heard);
-            let open = heard.open.clone();
-            let ready = runtime.ready.heard(&heard);
-            runtime.listening = Some((heard, Instant::now()));
-            drop(inner);
-            if changed {
-                self.listen_learned(&id, &open);
-                self.publish_in_kernel();
-            }
-            // The ports it publishes all listen: that is what most containers are ready by, and it is told as such.
-            if ready {
-                self.ready_settled(&id);
-            } else if changed {
-                let mut inner = self.lock();
-                self.emit(&mut inner, crate::state::What::Container { id }, None);
-            }
+            self.emit(
+                &mut inner,
+                crate::state::What::Container { id: id.to_owned() },
+                None,
+            );
         }
     }
 
