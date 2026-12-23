@@ -28,7 +28,7 @@ Docker's health) each had their own idea of ready.
 - A plain container that publishes a port it never listens on reads `not-ready` after 120 s, and a connection made at
   its start waits that long, where it was closed after 30 s.
 - The default does not know that Postgres is still recovering when its port opens: a client that connects in that
-  moment reads `the database system is starting up`. A Postgres container should name
+  moment reads `the database system is starting up` (three of four wakes of a sleeping one, on the Mac above). A Postgres container should name
   `exec:pg_isready -h 127.0.0.1`. Without `-h` it passes on the socket of the server `initdb` runs for itself.
 - An `exec` that never ends is counted a miss after 10 s and left running: the agent cannot end an exec alone.
 
@@ -37,4 +37,15 @@ Docker's health) each had their own idea of ready.
 - `doze-containers-policy/src/ready.rs`: every phase fed everything, feeding twice, the pauses and the bound.
 - `doze-containers/src/tests/ready.rs`: held clients, the bound, each probe, a sleeping VM, a crash, a takeover, a
   Linux host's kernel, and probes counted after each outcome.
-- A real Mac, ten starts each on a fresh volume with the VM off (M-series, load 3 to 6): see ARCHITECTURE.md, "Measured".
+- A real Mac (23 Dec 2026, a throwaway engine, 4 CPUs, 2 GiB, the Mac's load 4.0 to 4.5), ten starts each with the VM
+  off and a fresh volume, five clients connecting the moment `start` answers. No client of the 150 saw an error.
+  Milliseconds from the start's request:
+
+  | Image | First query answered, median (worst) | Ready, median (worst) |
+  |---|---|---|
+  | `postgres:17` | 929 (1,269) | 988 (1,322) |
+  | `valkey/valkey:8` | 210 (708) | 228 (709) |
+  | `mariadb:11` | 3,064 (4,215) | 3,200 (4,198) |
+
+- On the same Mac, a program that listens after 40 s: engine 0.1.10 closed the client at 30.0 s, and this answers it at
+  40.1 s.
