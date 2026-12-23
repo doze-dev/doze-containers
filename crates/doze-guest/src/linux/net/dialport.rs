@@ -50,26 +50,24 @@ fn opening(conn: &Conn, mut held: Vec<u8>) -> Option<(Vec<u8>, Vec<u8>)> {
     }
 }
 
-/// What a session asks for, and whether it may have it.
-pub(crate) fn resolve(dials: &Dials, line: &[u8]) -> Result<(SocketAddr, u64), Fault> {
+/// What a session asks for, and where that is, if it may have it.
+pub(crate) fn resolve(dials: &Dials, line: &[u8]) -> Result<(SocketAddr, PortDial), Fault> {
     let asked: PortDial = wire::decode(line).map_err(|_| {
         Fault::new(
             ErrorCode::Invalid,
             "a dial-port session must open with its container and port",
         )
     })?;
-    dials
-        .target(&asked.container, asked.port)
-        .map(|ip| (SocketAddr::new(ip, asked.port), asked.wait_ms))
-        .ok_or_else(|| {
-            Fault::new(
-                ErrorCode::NotFound,
-                format!(
-                    "port {} of {} is not published",
-                    asked.port, asked.container
-                ),
-            )
-        })
+    match dials.target(&asked.container, asked.port) {
+        Some(ip) => Ok((SocketAddr::new(ip, asked.port), asked)),
+        None => Err(Fault::new(
+            ErrorCode::NotFound,
+            format!(
+                "port {} of {} is not published",
+                asked.port, asked.container
+            ),
+        )),
+    }
 }
 
 fn refuse(conn: &Conn, fault: Fault) {
@@ -142,12 +140,21 @@ pub(crate) fn serve(conn: Conn, dials: &Dials, streams: &Arc<Streams>) {
                 }
             }
         }
-        let (to, wait_ms) = match resolve(dials, &line) {
+        let (to, asked) = match resolve(dials, &line) {
             Ok(asked) => asked,
             Err(fault) => return refuse(&conn, fault),
         };
-        let connected = if wait_ms > 0 {
-            dialwait::connect(to, Duration::from_millis(wait_ms))
+        let connected = if asked.wait_ms > 0 {
+            let waits = dials.begin(&asked.container);
+            // The container runs, the policy still publishes this address for it, and the engine has not closed the
+            // connection, as it does when it stops waiting.
+            let wanted = || {
+                let target = dials.target(&asked.container, asked.port);
+                waits.wanted() && target == Some(to.ip()) && !conn.done_writing()
+            };
+            let connected = dialwait::connect(to, Duration::from_millis(asked.wait_ms), &wanted);
+            dials.settled(&waits);
+            connected
         } else {
             TcpStream::connect_timeout(&to, CONNECT)
                 .map_err(|e| crate::linux::host(format!("connecting to {to}"), e))

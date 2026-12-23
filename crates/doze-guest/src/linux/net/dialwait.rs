@@ -6,9 +6,14 @@
 //! engine's bound has passed. The engine's stream connection under the ticket waits for the outcome, and its
 //! one-line answer says it: the agent's hello (connected) or an `err` (the last refusal, with the time it
 //! waited). No polling is left to the engine, and the agent's lock is never held while it waits.
+//!
+//! The wait ends early once nobody wants its connection: the container's process ended, its port is no longer
+//! published, or the engine closed the connection it would be carried on. The address may be another container's by
+//! then, and what the client sent must not reach that one.
 
 use std::io;
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -28,18 +33,33 @@ fn again(error: &io::Error) -> bool {
     )
 }
 
-/// Connects to `to`, trying again while nobody listens, for at most `bound`. Gives the connection, or the last
-/// refusal and how many attempts were made.
-pub(super) fn connect(to: SocketAddr, bound: Duration) -> Result<TcpStream, Fault> {
+/// The answer to a dial whose connection nobody wants any more.
+pub(super) fn unwanted(to: SocketAddr) -> Fault {
+    let message = format!("connecting to {to}: given up, the container or the client is gone");
+    Fault::new(ErrorCode::Host, message)
+}
+
+/// Connects to `to`, trying again while nobody listens, for at most `bound` and for as long as it is `wanted`. Gives
+/// the connection, or the last refusal and how many attempts were made.
+pub(super) fn connect(
+    to: SocketAddr,
+    bound: Duration,
+    wanted: &dyn Fn() -> bool,
+) -> Result<TcpStream, Fault> {
     let deadline = Instant::now() + bound;
     let mut pause = FIRST;
     let mut tries = 0u32;
     loop {
+        if !wanted() {
+            return Err(unwanted(to));
+        }
         tries += 1;
         let left = deadline.saturating_duration_since(Instant::now());
         let attempt = left.min(ATTEMPT).max(Duration::from_millis(1));
         match TcpStream::connect_timeout(&to, attempt) {
-            Ok(stream) => return Ok(stream),
+            // Whose address it is may have changed while the attempt was made.
+            Ok(stream) if wanted() => return Ok(stream),
+            Ok(_) => return Err(unwanted(to)),
             // The pause is cut short at the deadline, so the last try is made at the bound and not a pause before it.
             Err(error) if again(&error) && Instant::now() < deadline => {
                 std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
@@ -60,9 +80,11 @@ pub(super) fn connect(to: SocketAddr, bound: Duration) -> Result<TcpStream, Faul
 
 /// The outcome of a waiting dial, for the stream connection that comes for it.
 #[derive(Default)]
-pub(super) struct Pending {
+pub(crate) struct Pending {
     outcome: Mutex<Option<Result<(), Fault>>>,
     settled: Condvar,
+    /// Nobody wants the connection any more.
+    over: AtomicBool,
 }
 
 impl Pending {
@@ -72,13 +94,34 @@ impl Pending {
         self.settled.notify_all();
     }
 
-    /// Waits for the outcome, for at most `bound`.
-    pub(super) fn wait(self: &Arc<Self>, bound: Duration) -> Result<(), Fault> {
-        let guard = self.outcome.lock().unwrap_or_else(PoisonError::into_inner);
-        let (guard, _) = self
-            .settled
-            .wait_timeout_while(guard, bound, |outcome| outcome.is_none())
-            .unwrap_or_else(PoisonError::into_inner);
+    /// The dial is to end: its container, or whoever asked for it, is gone.
+    pub(super) fn give_up(&self) {
+        self.over.store(true, Ordering::Release);
+    }
+
+    /// Whether the connection is still wanted.
+    pub(super) fn wanted(&self) -> bool {
+        !self.over.load(Ordering::Acquire)
+    }
+
+    /// Waits for the outcome, for at most `bound`; the dial is given up when `gone` says that whoever waits has left.
+    pub(super) fn wait(
+        self: &Arc<Self>,
+        bound: Duration,
+        gone: &dyn Fn() -> bool,
+    ) -> Result<(), Fault> {
+        let until = Instant::now() + bound;
+        let mut guard = self.outcome.lock().unwrap_or_else(PoisonError::into_inner);
+        while guard.is_none() && Instant::now() < until {
+            if gone() {
+                self.give_up();
+            }
+            guard = self
+                .settled
+                .wait_timeout(guard, LONGEST)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
         guard.clone().unwrap_or_else(|| {
             Err(Fault::new(
                 ErrorCode::Cancelled,

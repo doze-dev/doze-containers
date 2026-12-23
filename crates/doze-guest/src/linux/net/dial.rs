@@ -56,6 +56,8 @@ struct Inner {
     waiting: HashMap<String, (Made, Instant)>,
     /// Dials still connecting (a port that may not listen yet), and how long they may take.
     pending: HashMap<String, (Arc<Pending>, Duration)>,
+    /// Every dial that waits, these and the dial port's, by its container: given up when that ends.
+    dialling: Vec<(String, Arc<Pending>)>,
     /// The two ends of every connection being copied, to close them all when the engine goes.
     live: Vec<(String, Conn, Made)>,
     /// Where each published TCP port is reached, from the last firewall policy: what the dial port may connect to.
@@ -75,7 +77,12 @@ impl Dials {
 
     /// Connects to `to` and keeps the connection under `ticket`. For UDP nothing is sent: the socket is made
     /// and pointed at `to`, and a port nobody listens on shows only as datagrams that are never answered.
-    pub(crate) fn dial(&self, to: SocketAddr, ticket: &str, carries: Carries) -> Result<(), Fault> {
+    pub(crate) fn dial(
+        &self,
+        (container, to): (&str, SocketAddr),
+        ticket: &str,
+        carries: Carries,
+    ) -> Result<(), Fault> {
         let mut inner = self.lock();
         inner
             .waiting
@@ -100,24 +107,29 @@ impl Dials {
             inner
                 .pending
                 .insert(ticket.to_owned(), (pending.clone(), bound));
+            inner.dialling.push((container.to_owned(), pending.clone()));
             drop(inner);
             let (dials, ticket) = (self.clone(), ticket.to_owned());
             std::thread::spawn(move || {
+                let wanted = || pending.wanted();
                 let made = match udp {
-                    None => dialwait::connect(to, bound).map(|stream| {
+                    None => dialwait::connect(to, bound, &wanted).map(|stream| {
                         let _ = stream.set_nodelay(true);
                         Made::Tcp(stream)
                     }),
-                    Some(pid) => {
-                        dialudp::wait_bound(pid, to.port(), bound);
+                    Some(pid) if dialudp::wait_bound(pid, to.port(), bound, &wanted) => {
                         dialudp::socket(to)
                             .map(Made::Udp)
                             .map_err(|e| host(format!("a UDP socket to {to}"), e))
                     }
+                    Some(_) => Err(dialwait::unwanted(to)),
                 };
+                let mut inner = dials.lock();
+                inner.dialling.retain(|(_, p)| !Arc::ptr_eq(p, &pending));
                 let outcome = made.map(|made| {
-                    dials.lock().waiting.insert(ticket, (made, Instant::now()));
+                    inner.waiting.insert(ticket, (made, Instant::now()));
                 });
+                drop(inner);
                 pending.settle(outcome);
             });
             return Ok(());
@@ -153,6 +165,28 @@ impl Dials {
             .collect();
     }
 
+    /// A dial to `container` that begins to wait, to be given up when that ends; [`Dials::settled`] once it is over.
+    pub(crate) fn begin(&self, container: &str) -> Arc<Pending> {
+        let pending = Arc::new(Pending::default());
+        let mut inner = self.lock();
+        inner.dialling.push((container.to_owned(), pending.clone()));
+        pending
+    }
+
+    /// A dial that waited is over.
+    pub(crate) fn settled(&self, pending: &Arc<Pending>) {
+        let mut inner = self.lock();
+        inner.dialling.retain(|(_, p)| !Arc::ptr_eq(p, pending));
+    }
+
+    /// The first process of `container` has ended: no dial to it goes on, for its address may be another's next.
+    pub(crate) fn ended(&self, container: &str) {
+        let inner = self.lock();
+        for (_, pending) in inner.dialling.iter().filter(|(c, _)| c == container) {
+            pending.give_up();
+        }
+    }
+
     /// Where a port of a container is reached, if the policy publishes it or names the container.
     pub(crate) fn target(&self, container: &str, port: u16) -> Option<std::net::IpAddr> {
         let inner = self.lock();
@@ -176,7 +210,7 @@ impl Dials {
         // A dial still connecting: wait for it (a little past its own bound), and say so if it failed.
         let pending = self.lock().pending.remove(ticket);
         if let Some((pending, bound)) = pending
-            && let Err(fault) = pending.wait(bound + Duration::from_secs(2))
+            && let Err(fault) = pending.wait(bound + Duration::from_secs(2), &|| conn.hung_up())
         {
             if let Ok(line) = wire::encode(&Frame::Err { id: 0, fault }) {
                 let _ = conn.write_all(&line);
@@ -207,6 +241,9 @@ impl Dials {
         let mut inner = self.lock();
         inner.waiting.clear();
         inner.pending.clear();
+        for (_, pending) in inner.dialling.drain(..) {
+            pending.give_up();
+        }
         for (_, conn, made) in inner.live.drain(..) {
             conn.close();
             made.close();

@@ -18,6 +18,8 @@
 
 mod connect;
 mod dial;
+#[cfg(test)]
+mod dial_tests;
 mod dialport;
 mod dialudp;
 mod dialwait;
@@ -343,8 +345,10 @@ impl Net {
         crate::netdev::totals(&text)
     }
 
-    /// The container's first process has ended: its DNS server stops and its namespace is let go of.
+    /// The container's first process has ended: its DNS server stops, its namespace is let go of, and no
+    /// connection to it is waited for any longer.
     pub(crate) fn ended(&mut self, container: &str) {
+        self.dials.ended(container);
         self.containers.remove(container);
     }
 
@@ -385,8 +389,8 @@ impl Net {
                 format!("container {container} has no address to connect to"),
             ));
         };
-        self.dials
-            .dial(std::net::SocketAddr::new(address, port), &ticket.0, carries)
+        let to = std::net::SocketAddr::new(address, port);
+        self.dials.dial((container, to), &ticket.0, carries)
     }
 
     /// The agent is stopping: every DNS server stops, every namespace is let go of, and the bridges are
