@@ -10,6 +10,7 @@
 //!   (so a quick return costs milliseconds), then stopped; a connection wakes it.
 //! - [`Gaps`]: the gaps between a person's uses, and the warm window that would have kept most returns warm.
 //! - [`Readiness`]: one run on its way to ready: when its probe is due, and when its bound is over.
+//!   One that is late is left alone while it may be setting itself up ([`Going`]), which its [`Work`] says.
 //! - [`Exits`]: when a container "keeps exiting": three failed exits within a minute, until it stops failing.
 //! - [`budget`]: what counts as instant, noticeable or needing feedback, and the gates a build must pass.
 //!
@@ -21,12 +22,14 @@ mod learn;
 mod ready;
 mod service;
 mod vm;
+mod work;
 
 pub use exits::{Exits, ExitsVerdict, KEEPS_EXITING_AFTER, KEEPS_EXITING_WITHIN};
 pub use learn::Gaps;
-pub use ready::{Pace, READY_WITHIN, Readiness, ReadyAction, ReadyPhase};
+pub use ready::{Going, Pace, READY_WITHIN, Readiness, ReadyAction, ReadyPhase, SETTING_UP};
 pub use service::{Service, ServiceAction, ServiceConfig, ServiceState, SleepRule};
 pub use vm::{Pressure, Vm, VmAction, VmState, WarmWindow};
+pub use work::Work;
 
 /// Milliseconds on a clock that does not go backwards.
 pub type Millis = u64;

@@ -9,6 +9,10 @@
 
 use crate::{Millis, SECOND};
 
+mod late;
+
+pub use late::{Going, SETTING_UP};
+
 /// What a container is given to become ready when it does not say: well past a database's first start on a small
 /// VM (an `initdb` or a first `mariadb-install-db` on a fresh volume takes tens of seconds there).
 pub const READY_WITHIN: Millis = 120 * SECOND;
@@ -61,6 +65,8 @@ pub enum ReadyPhase {
     NotReady {
         /// What was missing, in a few words (`port 5432 does not listen`).
         missing: String,
+        /// What it is at, as of the last look.
+        going: Going,
     },
 }
 
@@ -176,6 +182,7 @@ impl Readiness {
         if left == 0 {
             self.phase = ReadyPhase::NotReady {
                 missing: missing.to_owned(),
+                going: Going::Early,
             };
             return ReadyAction::Tell;
         }
@@ -439,7 +446,8 @@ mod tests {
         assert_eq!(
             r.phase(),
             &ReadyPhase::NotReady {
-                missing: "exec exited 2".into()
+                missing: "exec exited 2".into(),
+                going: Going::Early,
             }
         );
     }
