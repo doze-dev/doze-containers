@@ -6,9 +6,9 @@
 //!   it is asked for (`health`), whoever owns the container: an image whose check is broken must not stop it.
 //! - Every probe is made from inside the VM: the agent reads which ports listen, runs the command, connects to the
 //!   container's own address. Never through a published port's listener, which accepts before the program does.
-//! - Probes are made only while a run is starting, one at a time, each set by the one before it. A run that is ready,
-//!   late or over has no timer. A connection to one that is late asks for one more look ([`Engine::look_again`]), so
-//!   that a program that took longer than its bound is still found.
+//! - Probes are made only while a run is starting, one at a time, each set by the one before it. A run that is ready or
+//!   over has no timer. One that is late is looked at now and then (`ready/late.rs`), and when somebody connects
+//!   ([`Engine::look_again`]), so that a program that took longer than its bound is still found.
 //! - The outcome is a fact of the run, told as a `container` event and in the views ([`Engine::ready_view`]); a client
 //!   waits for it with `container.ready` ([`Engine::wait_ready`]).
 //!
@@ -34,6 +34,7 @@ use crate::util::now_ms;
 
 mod asked;
 mod http;
+mod late;
 mod run;
 
 pub(super) use asked::named;
@@ -85,7 +86,7 @@ impl<F: Fs> Engine<F> {
         let from = self.logs.of(&record.id).and_then(|log| log.end());
         let from = (from.unwrap_or_default(), 0);
         let (by, within) = self.ready_by(agent, record, health, from);
-        let run = Run::begun(by, (within, self.config.setting_up_ms), 0, true);
+        let run = Run::begun(by, within, 0, true);
         run.asked_as(record.ready.clone(), from)
     }
 
@@ -109,7 +110,7 @@ impl<F: Fs> Engine<F> {
             by => by,
         };
         let ago = ago.min(CLOCK_FROM);
-        let run = Run::begun(by, (within, self.config.setting_up_ms), ago, false);
+        let run = Run::begun(by, within, ago, false);
         run.asked_as(record.ready.clone(), from)
     }
 
@@ -222,37 +223,6 @@ impl<F: Fs> Engine<F> {
         if sleeps(&self.lock()) {
             self.touch_service(id);
         }
-    }
-
-    /// A run that is late and may still be setting itself up is looked at now and then, whether or not anybody connects;
-    /// once it has had its time, its idle time begins.
-    fn look_late_in(self: &Arc<Self>, id: &str) {
-        let (generation, left) = {
-            let inner = self.lock();
-            let run = inner.runtime.get(id);
-            run.map_or((0, 0), |r| (r.generation, r.ready.setting_up()))
-        };
-        if left == 0 {
-            return;
-        }
-        let (engine, id) = (Arc::clone(self), id.to_owned());
-        let wait = left.min(self.config.late_look_ms);
-        self.timers.after(Duration::from_millis(wait), move || {
-            let left = {
-                let inner = engine.lock();
-                let run = inner.runtime.get(&id);
-                let run = run.filter(|r| r.generation == generation && r.ready.is_late());
-                run.map(|r| r.ready.setting_up())
-            };
-            match left {
-                Some(0) => engine.touch_service(&id),
-                Some(_) => {
-                    engine.look_again(&id);
-                    engine.look_late_in(&id);
-                }
-                None => {}
-            }
-        });
     }
 
     /// Somebody uses a container that was not ready in time: one more look at it, unless one is under way.

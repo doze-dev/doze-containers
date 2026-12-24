@@ -633,9 +633,15 @@ the bound with an end, not a reset, and a second after the container's process e
 the kernel is given each published port once that port is heard to listen (a UDP one, once the container is no longer
 starting) and a named probe is no longer waited for; until then the engine's relay holds its connections.
 A container that is starting is in use: its sleep rule and its neighbours' wait for it. So is a late one for the first
-hour of its run (`Config::setting_up_ms`): a first start may be loading a database's data, and stopped half way it
-would come up the next time with a part of them. The looks every 30 s end with that hour. A daemon that takes a running
-container over probes it again.
+hour of its run, and after that for as long as it is at work: a first start may be loading a database's data, and
+stopped half way it would come up the next time with a part of them. At work is 0.5 % of one CPU or more since the last
+look, by the CPU time the agent reads for `stats`; the time a probe's or a health check's command runs in it is left out.
+The figure is asked for with the look every 30 s, and once more when the sleep rule is about to have the container. Once a
+late container has had its hour and does nothing, its idle time begins, and the looks go on until it sleeps (one that
+nothing puts to sleep is looked at no more). The rule is `Readiness::looked` in `doze-containers-policy`, and nowhere
+else: `ready.setting_up` in the view says its outcome, which doze's stack daemon follows for the containers it puts to
+sleep itself, and `ready.why` says when a container is kept awake for its work. A daemon that takes a running container
+over probes it again.
 
 **When the VM sleeps:**
 

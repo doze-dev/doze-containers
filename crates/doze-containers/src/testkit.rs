@@ -131,6 +131,14 @@ pub struct State {
     pub loopback: Option<Vec<u16>>,
     /// How many `stats` requests the agent answered.
     pub stats_asked: u64,
+    /// The containers' programs use no CPU of their own: not even the millisecond for each `stats`.
+    pub cpu_idle: bool,
+    /// They use one CPU all the time, from the next `stats` on.
+    pub cpu_busy: bool,
+    /// The CPU time each exec takes, in microseconds, counted with its container's.
+    pub exec_cpu_usec: u64,
+    /// CPU time used so far beside a millisecond for each `stats`, and when it was last asked for.
+    pub cpu_used: (u64, Option<std::time::Instant>),
     /// The last `start` request, as its wire JSON.
     pub last_start: Option<serde_json::Value>,
     /// The bind device and the agent's shares.

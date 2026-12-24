@@ -1,6 +1,6 @@
 //! One run's readiness: what it is probed by, what a look found missing, and what is said of it.
 
-use doze_containers_policy::{Millis, Pace, Readiness, ReadyAction, ReadyPhase};
+use doze_containers_policy::{Going, Millis, Pace, Readiness, ReadyAction, ReadyPhase, Work};
 use doze_containers_proto::control::{ReadyAsk, ReadyProbe, ReadyState, ReadyView};
 use doze_containers_proto::guest::LISTENING_MOST;
 use doze_runspec::HealthConfig;
@@ -157,8 +157,8 @@ pub(crate) struct Run {
     pub(super) probing: bool,
     /// This daemon started the run, so how long it took is known.
     watched: bool,
-    /// How long after its start a run that is not ready may still be setting itself up.
-    setting_up: Millis,
+    /// What it has done since the last look, while it is late (`late.rs`).
+    pub(super) work: Work,
     /// How a client asked for it to be judged, as this run is.
     pub(super) asked: Option<ReadyAsk>,
     /// Where this run's output begins in the log ([`By::Log`]).
@@ -169,12 +169,7 @@ pub(crate) struct Run {
 
 impl Run {
     /// A run that began `ago` before now. One with nothing to probe is ready as it begins.
-    pub(super) fn begun(
-        by: By,
-        (within, setting_up): (Millis, Millis),
-        ago: Millis,
-        watched: bool,
-    ) -> Self {
+    pub(super) fn begun(by: By, within: Millis, ago: Millis, watched: bool) -> Self {
         let mut machine = Readiness::default();
         let now = clock();
         let _ = machine.began(now.saturating_sub(ago), within, by.pace());
@@ -186,7 +181,7 @@ impl Run {
             by,
             probing: false,
             watched,
-            setting_up,
+            work: Work::default(),
             asked: None,
             log_from: (Position::default(), 0),
             chain: 0,
@@ -225,22 +220,10 @@ impl Run {
         action
     }
 
-    /// How long this run may still be setting itself up, in milliseconds: it is starting, or late and not long up. A
-    /// first start that loads a database's data takes what it takes, and put to sleep half way it is left with a part
-    /// of them. 0 once it is ready, over, or has had its time.
-    pub(crate) fn setting_up(&self) -> Millis {
-        let began = self
-            .machine
-            .deadline()
-            .saturating_sub(self.machine.within());
-        let left = began
-            .saturating_add(self.setting_up)
-            .saturating_sub(clock());
-        match self.machine.phase() {
-            ReadyPhase::Starting => left.max(1),
-            ReadyPhase::NotReady { .. } => left,
-            ReadyPhase::Off | ReadyPhase::Ready { .. } => 0,
-        }
+    /// Whether this run may still be setting itself up, so that no rule puts it to sleep
+    /// ([`Readiness::may_set_up`]).
+    pub(crate) fn may_set_up(&self) -> bool {
+        self.machine.may_set_up()
     }
 
     #[cfg(test)]
@@ -296,8 +279,9 @@ impl Run {
             ReadyPhase::Off => return None,
             ReadyPhase::Starting => (ReadyState::Starting, None, None),
             ReadyPhase::Ready { took } => (ReadyState::Ready, self.watched.then_some(*took), None),
-            ReadyPhase::NotReady { missing } => {
-                (ReadyState::NotReady, None, Some(late(within_ms, missing)))
+            ReadyPhase::NotReady { missing, going } => {
+                let why = late(within_ms, missing, *going);
+                (ReadyState::NotReady, None, Some(why))
             }
         };
         Some(ReadyView {
@@ -306,6 +290,7 @@ impl Run {
             within_ms,
             took_ms,
             why,
+            setting_up: state == ReadyState::NotReady && self.may_set_up(),
         })
     }
 }
@@ -321,19 +306,23 @@ pub(super) fn plain(text: &str) -> String {
     text.chars().filter_map(shown).collect()
 }
 
-/// Why a run is not ready, in a sentence.
-fn late(within_ms: Millis, missing: &str) -> String {
+/// Why a run is not ready, in a sentence; and why it is kept awake, once that is for the work it does.
+fn late(within_ms: Millis, missing: &str, going: Going) -> String {
     let within = if within_ms.is_multiple_of(1000) {
         format!("{} s", within_ms / 1000)
     } else {
         format!("{within_ms} ms")
     };
-    format!("not ready within {within}: {missing}")
+    let kept = match going {
+        Going::Working => "; still at work after an hour, so it is kept awake",
+        Going::Early | Going::Quiet => "",
+    };
+    format!("not ready within {within}: {missing}{kept}")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{By, Heard, late, missing};
+    use super::{By, Going, Heard, late, missing};
 
     /// The default asks for one of its ports, `port` for each; and the words of the two differ.
     #[test]
@@ -378,7 +367,13 @@ mod tests {
             missing(&[80, 443], &heard(&[443], Some(&[80]))).unwrap(),
             "port 80 listens on the container's loopback only (have the program listen on 0.0.0.0)"
         );
-        assert_eq!(late(90_000, "x"), "not ready within 90 s: x");
-        assert_eq!(late(1_500, "x"), "not ready within 1500 ms: x");
+        for going in [Going::Early, Going::Quiet] {
+            assert_eq!(late(90_000, "x", going), "not ready within 90 s: x");
+            assert_eq!(late(1_500, "x", going), "not ready within 1500 ms: x");
+        }
+        assert_eq!(
+            late(90_000, "x", Going::Working),
+            "not ready within 90 s: x; still at work after an hour, so it is kept awake"
+        );
     }
 }

@@ -152,6 +152,15 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
     if let Some(ms) = number("--waking-page-ms")? {
         config.waking_page_ms = ms;
     }
+    // For the proof on a real VM that a container at work outlives the hour it is given: a shorter hour. Only in a build
+    // with debug assertions, which no release is.
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("DOZE_TEST_SETTING_UP_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        config.setting_up_ms = ms;
+    }
     config.share_roots = share_roots(args)?;
     config.names_home = names_home(args);
     config.builder = builder(args, config.builder.clone())?;

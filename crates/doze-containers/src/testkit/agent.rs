@@ -238,6 +238,7 @@ impl Agent for FakeAgent {
                     return Err(Fault::new(ErrorCode::NotFound, why).with_exit_code(code));
                 }
                 state.execs.insert(stdio.0.clone(), container);
+                state.cpu_used.0 += state.exec_cpu_usec;
                 let ends = if state.exec_ends.len() > 1 {
                     state.exec_ends.pop_front()
                 } else {
@@ -374,6 +375,13 @@ impl Agent for FakeAgent {
             Op::Stats => {
                 state.stats_asked += 1;
                 let asked = state.stats_asked;
+                let since = state.cpu_used.1.replace(std::time::Instant::now());
+                if let Some(since) = since.filter(|_| state.cpu_busy) {
+                    let busy = since.elapsed().as_micros();
+                    state.cpu_used.0 += u64::try_from(busy).unwrap_or(0);
+                }
+                let each = if state.cpu_idle { 0 } else { asked * 1000 };
+                let cpu_usec = each + state.cpu_used.0;
                 Ok(Answer::Stats(
                     state
                         .held
@@ -382,7 +390,7 @@ impl Agent for FakeAgent {
                         .map(|(id, _)| doze_containers_proto::guest::ContainerStats {
                             container: id.clone(),
                             memory_bytes: 7 << 20,
-                            cpu_usec: asked * 1000,
+                            cpu_usec,
                             pids: 1,
                             rx_bytes: Some(asked * 1500),
                             tx_bytes: Some(asked * 900),

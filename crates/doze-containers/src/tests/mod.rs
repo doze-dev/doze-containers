@@ -50,6 +50,7 @@ mod rm_volumes;
 mod routes;
 mod secrets;
 mod settings;
+mod settingup;
 mod sleeptimer;
 mod stacked;
 mod state;

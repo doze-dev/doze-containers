@@ -164,11 +164,24 @@ impl<F: Fs> Engine<F> {
                 format!("Container {id} is not running"),
             ));
         }
-        let found = self.capture_exec(exec.clone(), patience)?;
+        let owed = self.command_begins(id, generation);
+        let found = self.capture_or_kill(&exec, patience);
+        if owed {
+            self.command_ended(id, generation);
+        }
+        found
+    }
+
+    fn capture_or_kill(
+        self: &Arc<Self>,
+        exec: &str,
+        patience: Duration,
+    ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
+        let found = self.capture_exec(exec.to_owned(), patience)?;
         if found.0.is_none() {
-            self.exec_kill(&exec);
-            if self.wait_exec(&exec, KILLED).is_some() {
-                self.lock().execs.remove(&exec);
+            self.exec_kill(exec);
+            if self.wait_exec(exec, KILLED).is_some() {
+                self.lock().execs.remove(exec);
             }
         }
         Ok(found)

@@ -33,10 +33,10 @@ pub struct Config {
     pub net: bool,
     /// The most bytes of log kept per container, over its two segments.
     pub log_bytes: u64,
-    /// How long after its start a container that is not ready may still be setting itself up (a database on its first
-    /// start, loading its data), in milliseconds: its sleep rule leaves it alone until then.
+    /// How long after its start a container that is not ready is left alone by its sleep rule whatever it does, in
+    /// milliseconds ([`doze_containers_policy::SETTING_UP`]; a test's is shorter).
     pub setting_up_ms: u64,
-    /// How often one that was not ready in time is looked at again while it may be setting itself up.
+    /// How often one that was not ready in time is looked at again: its probe, and whether it is at work.
     pub late_look_ms: u64,
     /// How long a wake may take before a browser's request to a published port is answered with the waking page
     /// (UX section 8: the "needs feedback" tier), in milliseconds.
@@ -125,7 +125,7 @@ impl Config {
             idle_exit_ms: Some(30_000),
             net: true,
             log_bytes: 512 << 20,
-            setting_up_ms: 60 * 60 * 1000,
+            setting_up_ms: doze_containers_policy::SETTING_UP,
             late_look_ms: 30_000,
             waking_page_ms: 1000,
             reclaim_idle_ms: Some(10_000),

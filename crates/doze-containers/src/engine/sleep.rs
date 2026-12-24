@@ -44,7 +44,7 @@ fn in_use<F: Fs>(inner: &super::Inner<F>, id: &str) -> bool {
     let carried = inner
         .runtime
         .get(id)
-        .is_some_and(|r| r.carrying > 0 || r.ready.setting_up() > 0);
+        .is_some_and(|r| r.carrying > 0 || r.ready.may_set_up());
     carried
         || inner
             .execs
@@ -137,6 +137,7 @@ impl<F: Fs> Engine<F> {
     fn service_tick(self: &Arc<Self>, id: &str) {
         let lock = self.container_lock(id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        self.look_before_sleep(id);
         let (action, agent) = {
             let mut inner = self.lock();
             // In use right now (a connection being carried, an exec running, a start not over): that is activity,
