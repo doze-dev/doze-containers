@@ -79,6 +79,8 @@ pub(crate) fn random_cuts(images: &[Image]) {
             let op = Op::Start {
                 container: name.clone(),
                 plan: Some(Box::new(plan)),
+                stop_signal: 15,
+                stop_secs: 0,
                 stdio,
             };
             let patience = std::mem::replace(

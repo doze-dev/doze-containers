@@ -12,6 +12,7 @@ use doze_containers_proto::guest::{Answer, Op};
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
+use super::ending::Ending;
 use super::{Engine, host};
 use crate::state::{ContainerRecord, Phase};
 use crate::util::now_ms;
@@ -318,25 +319,11 @@ impl<F: Fs> Engine<F> {
             let mut inner = self.lock();
             self.emit_container(&mut inner, &record, "sleep");
         }
-        let _ = agent.call(Op::Thaw {
-            container: id.to_owned(),
-        });
-        agent.call(Op::Signal {
-            container: id.to_owned(),
-            signal: 15,
-            all: false,
-        })?;
-        let gone =
-            |inner: &super::Inner<F>| inner.runtime.get(id).is_none_or(|r| r.ticket.is_none());
-        if !self.wait_for(Duration::from_secs(10), gone) {
-            agent.call(Op::Signal {
-                container: id.to_owned(),
-                signal: 9,
-                all: true,
-            })?;
-            let _ = self.wait_for(Duration::from_secs(10), gone);
-        }
-        Ok(())
+        // By its ticket: its record says asleep already.
+        self.end(agent, &record, None, Ending::Sleep, |inner, record| {
+            let runtime = inner.runtime.get(&record.id);
+            runtime.is_none_or(|r| r.ticket.is_none())
+        })
     }
 
     /// A container's use changed (a connection came or went, its idle clock started again): everyone listening is

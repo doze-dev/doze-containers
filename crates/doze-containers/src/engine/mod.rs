@@ -20,6 +20,7 @@ mod distribution;
 pub(crate) use convert::STREAMED;
 pub(crate) use volumes::stacks_own;
 mod browse;
+mod ending;
 mod exec;
 mod exits;
 mod files;

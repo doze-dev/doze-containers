@@ -68,6 +68,8 @@ fn the_plan_sent_is_the_plan_the_runtime_gets_and_a_request_without_one_is_a_pro
     let start = Op::Start {
         container: "c".into(),
         plan: Some(Box::new(plan_of(&request))),
+        stop_signal: 15,
+        stop_secs: 0,
         stdio: ticket("t"),
     };
     started(ask(&mut agent, start));
@@ -90,6 +92,8 @@ fn the_plan_sent_is_the_plan_the_runtime_gets_and_a_request_without_one_is_a_pro
     let bare = Op::Start {
         container: "d".into(),
         plan: None,
+        stop_signal: 15,
+        stop_secs: 0,
         stdio: ticket("t3"),
     };
     let fault = ask(&mut agent, bare).unwrap_err();
@@ -103,6 +107,51 @@ fn the_plan_sent_is_the_plan_the_runtime_gets_and_a_request_without_one_is_a_pro
         "only the prepare reached the runtime"
     );
     assert_eq!(agent.phase("d"), Some(crate::agent::Phase::Prepared));
+}
+
+/// Shut down with containers running: each is asked to end by its own signal, thawed first if it is frozen, and has the
+/// longest of their times for it, up to a shutdown's own bound.
+#[test]
+fn a_shutdown_asks_each_container_to_end_by_its_own_rule() {
+    use doze_containers_proto::guest::StopRule;
+    let rule = |signal, grace_secs| StopRule { signal, grace_secs };
+    let none = StopRule::default();
+    for (rules, patience) in [
+        ([rule(2, 5), rule(3, 1)], 5_000),
+        ([rule(2, 5), none], 8_000),
+        ([rule(9, 0), rule(9, 0)], 0),
+    ] {
+        let mut agent = Agent::new(Fake::default());
+        let mut pids = Vec::new();
+        for (c, own) in ["pg", "web"].iter().zip(rules) {
+            ask(&mut agent, prepare(c)).unwrap();
+            let mut op = start(c, &format!("t-{c}"));
+            if let Op::Start {
+                stop_signal,
+                stop_secs,
+                ..
+            } = &mut op
+            {
+                (*stop_signal, *stop_secs) = (own.signal, own.grace_secs);
+            }
+            pids.push(started(ask(&mut agent, op)));
+        }
+        let container = "pg".to_owned();
+        ask(&mut agent, Op::Freeze { container }).unwrap();
+        let before = agent.runtime().calls.len();
+        ask(&mut agent, Op::Shutdown).unwrap();
+        let mut asked = vec!["freeze pg false".to_owned()];
+        for (pid, own) in pids.iter().zip(rules) {
+            asked.push(format!("signal {pid} {}", own.signal));
+        }
+        asked.push(format!("shutdown {patience}"));
+        assert_eq!(agent.runtime().calls[before..], asked);
+    }
+    // Nothing runs: nothing to wait for.
+    let mut agent = Agent::new(Fake::default());
+    ask(&mut agent, prepare("idle")).unwrap();
+    ask(&mut agent, Op::Shutdown).unwrap();
+    assert_eq!(agent.runtime().calls.last().unwrap(), "shutdown 0");
 }
 
 #[test]

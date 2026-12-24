@@ -32,6 +32,8 @@ impl Client {
         let Op::Start {
             container,
             plan: Some(mut plan),
+            stop_signal: 15,
+            stop_secs: 10,
             stdio,
         } = op
         else {
@@ -57,6 +59,8 @@ impl Client {
         Ok(Op::Start {
             container,
             plan: Some(plan),
+            stop_signal: 15,
+            stop_secs: 10,
             stdio,
         })
     }

@@ -40,6 +40,8 @@ fn run(agent: &mut Agent<Fake>, container: &str, volumes: &[&str]) -> u32 {
     let start = Op::Start {
         container: container.into(),
         plan: Some(Box::new(plan_of(&request))),
+        stop_signal: 15,
+        stop_secs: 0,
         stdio: ticket(&format!("t-{container}")),
     };
     match ask(agent, start) {

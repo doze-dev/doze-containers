@@ -179,7 +179,9 @@ impl HostAgent {
     /// Asks the agent to shut down on a control connection of its own: hello, `ready`, then `shutdown`.
     fn ask_shutdown(&self) -> io::Result<()> {
         let mut stream = UnixStream::connect(self.path("control.sock"))?;
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        stream.set_read_timeout(Some(Duration::from_secs(
+            u64::from(doze_containers_proto::guest::SHUTDOWN_SECS) + 5,
+        )))?;
         let hello = doze_containers_proto::Hello {
             proto: doze_containers_proto::GUEST_PROTO,
             peer: "engine".to_owned(),

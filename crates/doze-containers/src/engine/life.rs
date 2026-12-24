@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use doze_containers_proto::guest::Op;
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
-use doze_runspec::{Resources, RestartPolicy, parse_signal};
+use doze_runspec::{Resources, RestartPolicy};
 
+use super::ending::Ending;
 use super::{Engine, fault, host};
 use crate::state::{ContainerRecord, Phase};
 
@@ -131,53 +132,21 @@ impl<F: Fs> Engine<F> {
             self.exited(&id, None, 255, false);
             return self.inspect(&id);
         };
-        // Frozen by the user's pause, or by the sleep policy before sleep (`dozing`): thawed first, or the stop
-        // signal would wait in a frozen process until the grace ran out.
-        let dozing = self
-            .lock()
-            .runtime
-            .get_mut(&id)
-            .is_some_and(|r| std::mem::take(&mut r.frozen));
-        if record.phase == Phase::Paused || dozing {
-            let _ = agent.call(Op::Thaw {
-                container: id.clone(),
-            });
+        if let Some(runtime) = self.lock().runtime.get_mut(&id) {
+            runtime.frozen = false;
         }
-        let (signal, default_grace) = self.stop_rule(&record);
-        let grace_secs = grace_secs.unwrap_or(default_grace);
-        let grace = Duration::from_secs(u64::from(grace_secs));
-        agent.call(Op::Signal {
-            container: id.clone(),
-            signal,
-            all: false,
-        })?;
-        self.emit_kill(&record, signal);
         // Down, and its ports on the Mac let go: what `docker restart` binds again at once.
         let down = |inner: &super::Inner<F>, r: &ContainerRecord| {
             !Self::is_up(r) && !Self::holds_ports(inner, &r.id)
         };
-        if let Some((_, false)) = self.wait_until(&id, grace, down) {
-            self.forced(&id, grace_secs)?;
-            agent.call(Op::Signal {
-                container: id.clone(),
-                signal: 9,
-                all: true,
-            })?;
-            self.emit_kill(&record, 9);
-            if let Some((_, false)) = self.wait_until(&id, Duration::from_secs(10), down) {
-                return Err(fault(
-                    ErrorCode::Internal,
-                    format!("the container {} did not die of SIGKILL", record.name),
-                ));
-            }
-        }
+        self.end(&agent, &record, grace_secs, Ending::Stop, down)?;
         self.inspect(&id)
     }
 
     /// Notes on the record of a container a stop is about to end with SIGKILL that its process did not end within
     /// `grace_secs` (`ContainerRecord::killed_after_secs`), before the kill, so the exit it makes is recorded with
     /// it: a stop someone asked for then reads as stopped, not as a kill.
-    fn forced(&self, id: &str, grace_secs: u32) -> Result<(), Fault> {
+    pub(super) fn forced(&self, id: &str, grace_secs: u32) -> Result<(), Fault> {
         let mut inner = self.lock();
         let Some(mut record) = inner.store.containers.get(id).cloned() else {
             return Ok(());
@@ -187,37 +156,6 @@ impl<F: Fs> Engine<F> {
         }
         record.killed_after_secs = Some(grace_secs);
         inner.store.put_container(record, false).map_err(host)
-    }
-
-    /// The signal that asks this container to stop and the seconds it then gets: the request's, the image's,
-    /// or SIGTERM and ten.
-    pub(super) fn stop_rule(&self, record: &ContainerRecord) -> (i32, u32) {
-        let image = self
-            .lock()
-            .store
-            .images
-            .iter()
-            .find(|i| i.digest == record.image_digest)
-            .cloned();
-        let config = image.and_then(|i| self.image_config(&i).ok());
-        let from_image = config
-            .as_ref()
-            .map(|c| (c.config.stop_signal.clone(), c.config.stop_timeout));
-        let name = record.request.stop_signal.clone().or_else(|| {
-            from_image
-                .as_ref()
-                .map(|(s, _)| s.clone())
-                .filter(|s| !s.is_empty())
-        });
-        let signal = name
-            .and_then(|n| parse_signal(&n).ok())
-            .map_or(15, |s| i32::from(s.number()));
-        let secs = record
-            .request
-            .stop_timeout
-            .or_else(|| from_image.and_then(|(_, t)| t))
-            .unwrap_or(10);
-        (signal, u32::try_from(secs).unwrap_or(10))
     }
 
     /// Docker's `kill` event: a signal was sent, whoever asked.

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use doze_containers_policy::{Vm, VmAction, WarmWindow};
 use doze_containers_proto::Fault;
+use doze_containers_proto::guest::SHUTDOWN_SECS;
 use doze_fs::fs::Fs;
 
 use crate::agent::Agent;
@@ -106,7 +107,9 @@ impl<F: Fs> Engine<F> {
             }
             inner.agent.take()
         };
-        self.stop_vm_locked(agent, why).map(|()| true)
+        // Nothing runs in it: nobody is waited for.
+        let grace = Duration::from_secs(3);
+        self.stop_vm_locked(agent, why, grace).map(|()| true)
     }
 
     /// Stops the VM now if nothing holds it, whatever is left of its warm window (`engine.stop`, a heavy idle
@@ -132,7 +135,9 @@ impl<F: Fs> Engine<F> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let agent = self.lock().agent.take();
-        self.stop_vm_locked(agent, Some(why))
+        // Containers may run in it: the agent asks them to end, then kills the rest and unmounts.
+        let grace = Duration::from_secs(u64::from(SHUTDOWN_SECS) + 2);
+        self.stop_vm_locked(agent, Some(why), grace)
     }
 
     /// Carries out a `Stop`, with the wake's lock held and the agent already taken from the engine: the agent's
@@ -141,6 +146,7 @@ impl<F: Fs> Engine<F> {
         self: &Arc<Self>,
         agent: Option<Arc<dyn Agent>>,
         why: Option<String>,
+        grace: Duration,
     ) -> Result<(), Fault> {
         // What the volumes hold is measured while the agent can say: asleep, the last sizes are what is shown.
         if let Some(agent) = &agent {
@@ -157,7 +163,7 @@ impl<F: Fs> Engine<F> {
         if let Some(agent) = agent {
             agent.close();
         }
-        let stopped = self.vmm.stop(Duration::from_secs(3));
+        let stopped = self.vmm.stop(grace);
         let again = {
             let mut inner = self.lock();
             let again = inner.vm.stopped(now_ms());

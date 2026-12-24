@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use doze_containers_proto::guest::{Answer, ContainerStats, LayerSource, VolumeListing};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
@@ -366,7 +366,18 @@ impl Runtime for LinuxRuntime {
         cgroupfs::oom_killed(&self.layout.cgroup(container))
     }
 
-    fn shutdown(&mut self) -> Result<(), Fault> {
+    fn shutdown(&mut self, patience: Duration) -> Result<(), Fault> {
+        let populated = || {
+            fs::read_to_string(self.layout.cgroups.join("cgroup.events"))
+                .is_ok_and(|events| cgroupfs::keyed(&events, "populated") == Some(1))
+        };
+        let wait = |patience| {
+            let from = Instant::now();
+            while populated() && from.elapsed() < patience {
+                pause();
+            }
+        };
+        wait(patience);
         if let Ok(entries) = fs::read_dir(&self.layout.cgroups) {
             for entry in entries.flatten().filter(|e| e.path().is_dir()) {
                 let _ = cgroupfs::kill_all(&entry.path());
@@ -374,16 +385,7 @@ impl Runtime for LinuxRuntime {
         }
         // With every process gone the containers' roots can be unmounted, and then the data disk: an ext4
         // file system that is unmounted is marked clean, and the next mount has no journal to replay.
-        let populated = || {
-            fs::read_to_string(self.layout.cgroups.join("cgroup.events"))
-                .is_ok_and(|events| cgroupfs::keyed(&events, "populated") == Some(1))
-        };
-        for _ in 0..4000 {
-            if !populated() {
-                break;
-            }
-            pause();
-        }
+        wait(Duration::from_secs(2));
         // Their cgroups go too: in the VM they would go with it, but on a host they are the host's, and a
         // container still running when the engine stops would leave its own (and any it made under it) behind.
         if let Ok(entries) = fs::read_dir(&self.layout.cgroups) {

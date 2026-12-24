@@ -427,7 +427,8 @@ do {
 // ---- stopping ----------------------------------------------------------------------------------------------
 
 /// Asks the agent to shut down over a control connection of this process's own (the daemon has closed its own,
-/// or is gone), and stops the VM hard if the guest has not powered off after the grace.
+/// or is gone), and stops the VM hard if the guest has not powered off after the grace. Containers that still run are
+/// asked to end by their own stop signals first, for 8 s at the most (`SHUTDOWN_SECS` of the guest protocol).
 func stop(graceMs: Int) {
     DispatchQueue.main.async {
         if stopping { return }
@@ -619,7 +620,9 @@ fflush(stdout)
 for s in [SIGTERM, SIGINT] {
     signal(s, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: s, queue: .main)
-    source.setEventHandler { stop(graceMs: 3000) }
+    // The Mac shuts down, or someone ends this process: containers may be running. The agent gives them 8 s
+    // to end, and has two to kill the rest, unmount and power off.
+    source.setEventHandler { stop(graceMs: 10000) }
     source.resume()
     _ = Unmanaged.passRetained(source as AnyObject)
 }

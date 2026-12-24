@@ -144,6 +144,8 @@ fn output_nobody_listens_to_is_kept_up_to_a_megabyte_and_the_rest_is_counted() {
     let op = Op::Start {
         container: "c".into(),
         plan: Some(Box::new(plan)),
+        stop_signal: 15,
+        stop_secs: 0,
         stdio: stdio.clone(),
     };
     agent.call(op).unwrap();

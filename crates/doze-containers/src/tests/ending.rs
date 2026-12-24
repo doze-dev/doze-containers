@@ -1,0 +1,102 @@
+//! A container is ended in one way, whoever asks (a stop, its sleep, a restart, the engine's stop): by its own stop signal,
+//! with its own time before the kill. What ends one at once on purpose (`rm -f`) is `life.rs`'s.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use doze_containers_proto::control::Sleep;
+use doze_fs::sim::SimFs;
+
+use super::life::up;
+use super::ready::{spec, started};
+use crate::engine::Engine;
+use crate::testkit::{World, eventually};
+
+const SIGINT: i32 = 2;
+const SIGTERM: i32 = 15;
+const SIGKILL: i32 = 9;
+
+type End = fn(&Arc<Engine<SimFs>>, &str);
+
+/// Every way the engine ends a container that it does not kill at once, and its sleep rule.
+const ENDS: [(&str, Sleep, End); 5] = [
+    ("a stop", Sleep::Never, |e, id| {
+        e.stop(id, None).unwrap();
+    }),
+    ("a sleep someone asks for", Sleep::Never, |e, id| {
+        e.sleep_now(id).unwrap();
+    }),
+    ("its sleep rule", Sleep::After(1), |e, id| {
+        eventually("it sleeps", || {
+            e.lock().runtime.get(id).is_none_or(|r| r.ticket.is_none())
+        });
+    }),
+    ("a restart", Sleep::Never, |e, id| {
+        e.restart(id, None).unwrap();
+    }),
+    ("the engine's stop", Sleep::Never, |e, _| {
+        e.engine_stop(true, false).unwrap();
+    }),
+];
+
+/// A container with this stop signal and time of its own, run and then ended by `end`: the signals it got, and how
+/// long that took.
+fn ended(
+    (sleep, end): (Sleep, End),
+    signal: Option<&str>,
+    secs: Option<i64>,
+    deaf: bool,
+) -> (Vec<i32>, Duration) {
+    let (_, world, engine): (_, Arc<World>, _) = up();
+    let mut spec = spec("pg", 0, sleep, &[]);
+    spec.request.stop_signal = signal.map(str::to_owned);
+    spec.request.stop_timeout = secs;
+    let id = started(&engine, spec);
+    if deaf {
+        world.state.lock().unwrap().stubborn.push(id.clone());
+    }
+    let from = Instant::now();
+    end(&engine, &id);
+    let sent = world.state.lock().unwrap().signals.clone();
+    let sent = sent.into_iter().filter(|(c, _)| *c == id).map(|(_, s)| s);
+    (sent.collect(), from.elapsed())
+}
+
+#[test]
+fn every_end_sends_the_containers_own_stop_signal() {
+    for (what, sleep, end) in ENDS {
+        for (signal, sent) in [(None, SIGTERM), (Some("SIGINT"), SIGINT)] {
+            let (got, _) = ended((sleep, end), signal, None, false);
+            assert_eq!(got, [sent], "{what}, {signal:?}");
+        }
+    }
+}
+
+#[test]
+fn every_end_gives_the_containers_own_time_before_it_kills() {
+    for (what, sleep, end) in ENDS {
+        let (got, took) = ended((sleep, end), Some("SIGQUIT"), Some(1), true);
+        assert_eq!(got, [3, SIGKILL], "{what}");
+        // The sleep rule's own second of idle time comes first.
+        let least = Duration::from_secs(1);
+        assert!(
+            (least..Duration::from_secs(6)).contains(&took),
+            "{what}: {took:?}"
+        );
+    }
+}
+
+/// The agent is told with the start, for the one end that is its own to make: the VM's, with the container running.
+#[test]
+fn a_start_says_how_the_container_is_asked_to_end() {
+    let (_, world, engine) = up();
+    let mut spec = spec("pg", 0, Sleep::Never, &[]);
+    spec.request.stop_signal = Some("SIGINT".into());
+    spec.request.stop_timeout = Some(60);
+    let _ = started(&engine, spec);
+    let start = world.state.lock().unwrap().last_start.clone().unwrap();
+    assert_eq!(
+        (&start["stop_signal"], &start["stop_secs"]),
+        (&2.into(), &60.into())
+    );
+}

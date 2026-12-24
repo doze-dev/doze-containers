@@ -202,6 +202,8 @@ impl Client {
         let op = Op::Start {
             container: container.to_owned(),
             plan: Some(Box::new(plan)),
+            stop_signal: 15,
+            stop_secs: 10,
             stdio: stdio.clone(),
         };
         self.started(op, stdio, how)

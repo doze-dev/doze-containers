@@ -391,9 +391,12 @@ impl<F: Fs> Engine<F> {
         self.stage("volumes ready");
         let generation = self.lock().runtime.get(id).map_or(0, |r| r.generation) + 1;
         let ticket = Self::ticket_for(id, generation);
+        let stop = self.stop_rule(record);
         let op = Op::Start {
             container: id.clone(),
             plan: Some(Box::new(plan)),
+            stop_signal: stop.signal,
+            stop_secs: stop.grace_secs,
             stdio: ticket.clone(),
         };
         match agent.call(op)? {

@@ -285,8 +285,8 @@ impl Runtime for Fake {
     fn ops(&mut self, call: crate::runtime::OpsCall<'_>) -> Result<Answer, Fault> {
         ops::fake(self, &call)
     }
-    fn shutdown(&mut self) -> Result<(), Fault> {
-        self.call("shutdown", String::new())
+    fn shutdown(&mut self, patience: std::time::Duration) -> Result<(), Fault> {
+        self.call("shutdown", patience.as_millis().to_string())
     }
 }
 
@@ -322,6 +322,8 @@ fn start(c: &str, t: &str) -> Op {
     Op::Start {
         container: c.to_owned(),
         plan: Some(Box::new(plan(&["sh"]))),
+        stop_signal: 15,
+        stop_secs: 0,
         stdio: ticket(t),
     }
 }

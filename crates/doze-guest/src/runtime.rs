@@ -201,11 +201,12 @@ pub trait Runtime {
         ))
     }
 
-    /// Kills what still runs and flushes disks. The caller answers the request and then powers off.
+    /// Waits up to `patience` for everything that runs to end, kills what still does and flushes disks. The caller has
+    /// asked the containers to end, answers the request and then powers off.
     ///
     /// # Errors
     /// None that should stop the shutdown; reported for the log.
-    fn shutdown(&mut self) -> Result<(), Fault>;
+    fn shutdown(&mut self, patience: std::time::Duration) -> Result<(), Fault>;
 }
 
 /// One thing to do about networks; see [`Runtime::net`].

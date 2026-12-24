@@ -211,14 +211,23 @@ pub fn kill_all(dir: &Path) -> Result<(), Fault> {
     write(dir, "cgroup.kill", "1")
 }
 
-/// The sum of `key` over the devices of `io.stat` (`254:16 rbytes=4096 wbytes=8192 …`). A device made of others (a
-/// device mapper's, on a Linux host) counts beside them, as it does in Docker's figures.
+/// The sum over the devices of `io.stat` (`254:16 rbytes=4096 wbytes=8192 …`) of what follows `key`, its `=` included.
+/// A device made of others (a device mapper's, on a Linux host) counts beside them, as it does in Docker's figures.
 fn over_devices(text: &str, key: &str) -> u64 {
-    text.split_whitespace()
-        .filter_map(|pair| pair.split_once('='))
-        .filter(|(name, _)| *name == key)
-        .filter_map(|(_, value)| value.parse::<u64>().ok())
-        .fold(0, u64::saturating_add)
+    let mut sum = 0_u64;
+    for value in text
+        .split_whitespace()
+        .filter_map(|pair| pair.strip_prefix(key))
+    {
+        sum = sum.saturating_add(value.parse().unwrap_or(0));
+    }
+    sum
+}
+
+/// The one number in a file of the cgroup; 0 for one that is not there (its controller is off).
+fn number(dir: &Path, file: &str) -> u64 {
+    let text = read(dir, file).unwrap_or_default();
+    text.trim().parse().unwrap_or(0)
 }
 
 /// What the container uses. A controller that is off counts as zero, but for the disk's: that one says nothing.
@@ -232,27 +241,24 @@ pub fn stats(dir: &Path, container: &str) -> Result<ContainerStats, Fault> {
             format!("no cgroup at {}", dir.display()),
         ));
     }
-    let number = |file: &str| {
-        read(dir, file)
-            .ok()
-            .and_then(|text| text.trim().parse::<u64>().ok())
-    };
-    let cpu = read(dir, "cpu.stat")
-        .ok()
-        .and_then(|text| keyed(&text, "usage_usec"));
+    let cpu = read(dir, "cpu.stat").unwrap_or_default();
     // Empty until its first read or write.
-    let io = read(dir, "io.stat").ok();
+    let (read_bytes, written_bytes) = match read(dir, "io.stat") {
+        Ok(io) => (
+            Some(over_devices(&io, "rbytes=")),
+            Some(over_devices(&io, "wbytes=")),
+        ),
+        Err(_) => (None, None),
+    };
     Ok(ContainerStats {
         container: container.to_owned(),
-        memory_bytes: number("memory.current").unwrap_or(0),
-        cpu_usec: cpu.unwrap_or(0),
-        pids: number("pids.current")
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(0),
+        memory_bytes: number(dir, "memory.current"),
+        cpu_usec: keyed(&cpu, "usage_usec").unwrap_or(0),
+        pids: u32::try_from(number(dir, "pids.current")).unwrap_or(0),
         rx_bytes: None,
         tx_bytes: None,
-        read_bytes: io.as_deref().map(|text| over_devices(text, "rbytes")),
-        written_bytes: io.as_deref().map(|text| over_devices(text, "wbytes")),
+        read_bytes,
+        written_bytes,
     })
 }
 

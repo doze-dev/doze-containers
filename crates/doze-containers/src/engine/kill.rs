@@ -39,7 +39,7 @@ impl<F: Fs> Engine<F> {
         signal: &str,
     ) -> Result<bool, Fault> {
         let number = number(signal)?;
-        Ok(matches!(number, 2 | 3 | 9 | 15) || number == self.stop_rule(record).0)
+        Ok(matches!(number, 2 | 3 | 9 | 15) || number == self.stop_rule(record).signal)
     }
 
     /// [`Engine::kill`], saying who, when the signal stops it (`by`, else the control client, else the engine).

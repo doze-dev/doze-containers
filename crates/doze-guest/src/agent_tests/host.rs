@@ -32,6 +32,8 @@ fn start_with(c: &str, t: &str, binds: &[(&str, &str, bool)]) -> Op {
     Op::Start {
         container: c.to_owned(),
         plan: Some(Box::new(plan_of(&request))),
+        stop_signal: 15,
+        stop_secs: 0,
         stdio: ticket(t),
     }
 }

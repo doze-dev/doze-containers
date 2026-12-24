@@ -5,9 +5,11 @@
 //! through a [`Runtime`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use doze_containers_proto::guest::{
-    Answer, ContainerState, Event, Frame, Listing, Op, ProcessListing, Request,
+    Answer, ContainerState, Event, Frame, Listing, Op, ProcessListing, Request, SHUTDOWN_SECS,
+    StopRule,
 };
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_runspec::{MountSource, RunPlan};
@@ -36,6 +38,8 @@ struct Process {
     container: String,
     ticket: StreamTicket,
     first: bool,
+    /// How it is asked to end; what an exec's process gets is the container's end.
+    stop: Option<StopRule>,
 }
 
 /// The protocol's state and rules over a [`Runtime`].
@@ -109,6 +113,7 @@ impl<R: Runtime> Agent<R> {
             last_exit: BTreeMap::new(),
             mounted: BTreeMap::new(),
             networks: BTreeMap::new(),
+
             endpoints: BTreeMap::new(),
             host: host::HostState::default(),
             shut_down: false,
@@ -189,8 +194,10 @@ impl<R: Runtime> Agent<R> {
             Op::Start {
                 container,
                 plan,
+                stop_signal: signal,
+                stop_secs: grace_secs,
                 stdio,
-            } => self.start(&container, plan, stdio),
+            } => self.start(&container, plan, stdio, StopRule { signal, grace_secs }),
             Op::Exec {
                 container,
                 plan,
@@ -222,8 +229,9 @@ impl<R: Runtime> Agent<R> {
             Op::Stats => self.stats(),
             Op::List => Ok(Answer::Listed(self.list())),
             Op::Shutdown => {
+                let patience = self.ask_to_end();
                 // A shutdown goes ahead whatever the runtime says: the VM is about to be stopped anyway.
-                let _ = self.runtime.shutdown();
+                let _ = self.runtime.shutdown(patience);
                 self.shut_down = true;
                 Ok(DONE)
             }
@@ -238,6 +246,23 @@ impl<R: Runtime> Agent<R> {
             op if host::about_host(&op) => self.host_op(op),
             op => self.net_op(op),
         }
+    }
+
+    /// Sends every running container its own stop signal, thawed first if it is frozen. How long to wait for them: the
+    /// longest of their times, and `within_ms` at the most. With no time to give they are not asked.
+    fn ask_to_end(&mut self) -> Duration {
+        let mut longest = 0;
+        for (pid, process) in &self.processes {
+            if let Some(stop) = process.stop {
+                let phase = self.containers.get(&process.container);
+                if matches!(phase, Some(Phase::Running { frozen: true, .. })) {
+                    let _ = self.runtime.freeze(&process.container, false);
+                }
+                let _ = self.runtime.signal(*pid, stop.signal);
+                longest = longest.max(stop.grace_secs);
+            }
+        }
+        Duration::from_secs(u64::from(longest.min(SHUTDOWN_SECS)))
     }
 
     fn running(&self, container: &str) -> Result<(u32, bool), Fault> {
@@ -272,6 +297,7 @@ impl<R: Runtime> Agent<R> {
         container: &str,
         plan: Option<Box<RunPlan>>,
         stdio: StreamTicket,
+        stop: StopRule,
     ) -> Result<Answer, Fault> {
         match self.containers.get(container) {
             None => return Err(no_such(container)),
@@ -305,6 +331,7 @@ impl<R: Runtime> Agent<R> {
                 container: container.to_owned(),
                 ticket: stdio,
                 first: true,
+                stop: Some(stop),
             },
         );
         Ok(Answer::Started { pid })
@@ -332,6 +359,7 @@ impl<R: Runtime> Agent<R> {
                 container: container.to_owned(),
                 ticket: stdio,
                 first: false,
+                stop: None,
             },
         );
         Ok(Answer::Started { pid })

@@ -79,6 +79,8 @@ fn a_gigabyte_of_output_passes_through_without_being_held() {
         .call(Op::Start {
             container: "c".into(),
             plan: Some(Box::new(plan)),
+            stop_signal: 15,
+            stop_secs: 0,
             stdio: stdio.clone(),
         })
         .unwrap();

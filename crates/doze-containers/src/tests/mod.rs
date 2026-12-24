@@ -16,6 +16,7 @@ mod cpufit;
 mod disk;
 mod doze;
 mod dozing;
+mod ending;
 mod enginesock;
 mod execstart;
 mod fields;

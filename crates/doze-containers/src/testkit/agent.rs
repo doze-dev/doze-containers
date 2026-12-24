@@ -22,6 +22,7 @@ fn done() -> Result<Answer, Fault> {
 
 impl FakeAgent {
     fn signal(state: &mut State, container: &str, signal: i32) {
+        state.signals.push((container.to_owned(), signal));
         let ignores = signal != 9 && state.stubborn.iter().any(|s| s == container);
         if !ignores && matches!(signal, 9 | 15 | 2 | 3) {
             World::end(state, container, 128 + signal, false);

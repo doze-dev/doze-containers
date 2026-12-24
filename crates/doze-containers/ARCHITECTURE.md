@@ -635,8 +635,10 @@ starting) and a named probe is no longer waited for; until then the engine's rel
 A container that is starting is in use: its sleep rule and its neighbours' wait for it. So is a late one for the first
 hour of its run, and after that for as long as it is at work: a first start may be loading a database's data, and
 stopped half way it would come up the next time with a part of them. At work is 0.5 % of one CPU or more since the last
-look, by the CPU time the agent reads for `stats`; the time a probe's or a health check's command runs in it is left out.
-The figure is asked for with the look every 30 s, and once more when the sleep rule is about to have the container. Once a
+look, or 32 KB/s or more written to the disk, by what the agent reads of its cgroup for `stats` (`cpu.stat`, `io.stat`);
+the time a probe's or a health check's command runs in it is left out. Writes reach the disk in bursts, so what one look
+finds counts for the time after it too, two minutes at most. Where the guest does not count what is written, the CPU
+time decides alone. The figures are asked for with the look every 30 s, and once more when the sleep rule is about to have the container. Once a
 late container has had its hour and does nothing, its idle time begins, and the looks go on until it sleeps (one that
 nothing puts to sleep is looked at no more). The rule is `Readiness::looked` in `doze-containers-policy`, and nowhere
 else: `ready.setting_up` in the view says its outcome, which doze's stack daemon follows for the containers it puts to
@@ -681,6 +683,16 @@ looks every 30 s and does it again once macOS has compressed at least 32 MB of t
 minute, and the balloon lets go at once when the guest reports memory pressure (`engine/reclaim.rs`). On a Mac
 with free memory nothing is compressed and nothing comes back: sleeping is what returns memory, which is why a
 heavy VM sleeps after 60 s ([memory/REPORT.md](../../spikes/e0-containers/engine/memory/REPORT.md), "1 Dec").
+
+**A container is ended in one way**, whoever asks: a stop, a restart, the engine's stop, a sleep by its rule or by a
+client (`engine/ending.rs`). It is thawed if it is frozen, gets its own stop signal (`StopSignal` of the request, else of
+the image, else SIGTERM), and is killed after its own time (`StopTimeout`, else 10 s; a stop may name another). Postgres
+is why it matters: its image asks for SIGINT, and at SIGTERM it waits for its clients until it is killed, and recovers from
+the crash at its next start. The agent is told the rule with each `start`, for the end that is its own to make: a VM that
+is shut down with containers running, because the Mac shuts down and ends the helper (SIGTERM), or because this daemon
+cannot reach the agent of a VM it is to stop. The helper then gives the guest 10 s: 8 for the containers to end as asked,
+2 to kill the rest, unmount and power off. Killed at once, on purpose: a running container that is removed by force, a
+build step that is cancelled, and a container the agent holds and the engine has no record of.
 
 **Per-container sleep** is asked for with the label `dev.doze.sleep=<seconds>` (`Sleep::After` on the control
 protocol); the default never sleeps. A sleeping container is frozen, then stopped; Docker clients see it `running`
