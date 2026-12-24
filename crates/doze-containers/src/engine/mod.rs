@@ -138,7 +138,7 @@ pub struct Engine<F: Fs> {
     pub(crate) transport: crate::remote::GetOnly,
     /// The way out the daemon gave: every method a login or a push needs.
     pub(crate) wire: std::sync::OnceLock<Box<dyn crate::remote::Wire>>,
-    pub(crate) timers: Arc<Timers>,
+    pub(crate) timers: Timers,
     pub(crate) inner: Mutex<Inner<F>>,
     pub(crate) changed: Condvar,
     /// Whether requests may be served: false from `hold_until_resumed` until `resume` has ended.
@@ -297,6 +297,8 @@ impl<F: Fs> Engine<F> {
             settings: Mutex::new(kept),
             config,
         });
+        #[cfg(test)]
+        crate::testkit::wakes::begin(&engine);
         Ok(engine)
     }
 

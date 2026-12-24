@@ -32,7 +32,7 @@ pub mod registry;
 pub mod shares;
 pub mod wakes;
 
-pub use ends::read_to_end;
+pub use ends::{Ending, read_to_end};
 
 use agent::FakeAgent;
 pub use registry::Registry;
@@ -430,13 +430,15 @@ pub fn config() -> Config {
 
 /// An engine over a simulated disk and a fake guest.
 pub fn engine(fs: &SimFs, world: &Arc<World>, config: Config) -> Arc<Engine<SimFs>> {
-    Engine::open(
+    let engine = Engine::open(
         config,
         fs.clone(),
         Arc::new(FakeVmm(Arc::clone(world))),
         Box::new(Registry::new("no")),
     )
-    .unwrap()
+    .unwrap();
+    ends::end_with_this_test(&engine, world);
+    engine
 }
 
 /// Waits (briefly, on the wall clock: the engine's threads are real) until `done`.

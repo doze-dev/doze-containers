@@ -213,12 +213,16 @@ impl<F: Fs> Engine<F> {
         self.at_step("agent");
         let (tx, rx) = channel();
         let agent = self.vmm.connect(tx)?;
-        let engine = Arc::clone(self);
+        // Not what keeps the engine: the engine holds the connection whose end ends this thread.
+        let engine = Arc::downgrade(self);
         std::thread::Builder::new()
             .name("agent-events".into())
             .stack_size(256 * 1024)
             .spawn(move || {
                 for event in rx {
+                    let Some(engine) = engine.upgrade() else {
+                        return;
+                    };
                     engine.agent_event(event);
                 }
             })

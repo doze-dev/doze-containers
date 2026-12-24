@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 type Task = Box<dyn FnOnce() + Send>;
@@ -30,10 +30,22 @@ impl Ord for Entry {
     }
 }
 
-/// A queue of tasks by time, and the thread that runs them.
+/// A queue of tasks by time, and the thread that runs them, which ends when this is dropped.
 #[derive(Default)]
 pub struct Timers {
-    queue: Mutex<(BinaryHeap<Reverse<Entry>>, u64)>,
+    shared: Arc<Shared>,
+}
+
+#[derive(Default)]
+struct Queue {
+    due: BinaryHeap<Reverse<Entry>>,
+    made: u64,
+    over: bool,
+}
+
+#[derive(Default)]
+struct Shared {
+    queue: Mutex<Queue>,
     changed: Condvar,
     /// How many tasks have been run, each on a thread of its own: what the engine's timers have cost so far.
     run: std::sync::atomic::AtomicU64,
@@ -45,12 +57,18 @@ impl std::fmt::Debug for Timers {
     }
 }
 
+impl Drop for Timers {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
 impl Timers {
     /// A queue with its thread started.
     #[must_use]
-    pub fn start() -> Arc<Self> {
-        let timers = Arc::new(Self::default());
-        let runner = Arc::clone(&timers);
+    pub fn start() -> Self {
+        let timers = Self::default();
+        let runner = Arc::clone(&timers.shared);
         let _ = std::thread::Builder::new()
             .name("timers".into())
             .stack_size(128 * 1024)
@@ -58,31 +76,52 @@ impl Timers {
         timers
     }
 
+    /// Ends its thread; what was still to run is dropped.
+    pub(crate) fn end(&self) {
+        let left = {
+            let mut queue = self.shared.lock();
+            queue.over = true;
+            std::mem::take(&mut queue.due)
+        };
+        self.shared.changed.notify_all();
+        // Not under the lock: a task may hold the last of what holds this queue.
+        drop(left);
+    }
+
     /// How many tasks this queue has run since it started.
     #[must_use]
     pub fn tasks_run(&self) -> u64 {
-        self.run.load(std::sync::atomic::Ordering::Relaxed)
+        self.shared.run.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Runs `task` on a thread of its own after `delay`.
     pub fn after(&self, delay: Duration, task: impl FnOnce() + Send + 'static) {
-        let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
-        queue.1 += 1;
-        let order = queue.1;
-        queue.0.push(Reverse(Entry {
+        let mut queue = self.shared.lock();
+        if queue.over {
+            return;
+        }
+        queue.made += 1;
+        let order = queue.made;
+        queue.due.push(Reverse(Entry {
             at: Instant::now() + delay,
             order,
             task: Box::new(task),
         }));
         drop(queue);
-        self.changed.notify_all();
+        self.shared.changed.notify_all();
+    }
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn run(&self) {
-        let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
-        loop {
+        let mut queue = self.lock();
+        while !queue.over {
             let now = Instant::now();
-            let wait = match queue.0.peek() {
+            let wait = match queue.due.peek() {
                 Some(Reverse(next)) if next.at <= now => None,
                 Some(Reverse(next)) => Some(next.at - now),
                 None => Some(Duration::from_secs(3600)),
@@ -95,7 +134,7 @@ impl Timers {
                     .0;
                 continue;
             }
-            if let Some(Reverse(entry)) = queue.0.pop() {
+            if let Some(Reverse(entry)) = queue.due.pop() {
                 self.run.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let _ = std::thread::Builder::new()
                     .name("timer-task".into())
@@ -103,5 +142,25 @@ impl Timers {
                     .spawn(entry.task);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::eventually;
+
+    #[test]
+    fn its_thread_ends_with_it_and_runs_nothing_more() {
+        let timers = Timers::start();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let late = tx.clone();
+        timers.after(Duration::ZERO, move || tx.send(1).unwrap());
+        assert_eq!(rx.recv(), Ok(1));
+        timers.after(Duration::from_secs(3600), move || late.send(2).unwrap());
+        let shared = Arc::downgrade(&timers.shared);
+        drop(timers);
+        eventually("its thread is over", || shared.strong_count() == 0);
+        assert!(rx.recv().is_err(), "what was still to come went with it");
     }
 }

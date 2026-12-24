@@ -19,6 +19,15 @@ pub fn woke<T>(engine: &std::sync::Arc<T>, what: &'static str) {
         .or_default() += 1;
 }
 
+/// `engine` is as new: a count is by the engine's address, which one that is gone leaves to another.
+pub fn begin<T>(engine: &std::sync::Arc<T>) {
+    let at = std::sync::Arc::as_ptr(engine).cast::<()>() as usize;
+    let mut wakes = WAKES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(wakes) = wakes.as_mut() {
+        wakes.retain(|(of, _), _| *of != at);
+    }
+}
+
 /// How many such wakes `engine` has had in `what`.
 pub fn of<T>(engine: &std::sync::Arc<T>, what: &'static str) -> u64 {
     let wakes = WAKES.lock().unwrap_or_else(PoisonError::into_inner);
