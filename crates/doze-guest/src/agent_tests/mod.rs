@@ -153,6 +153,8 @@ impl Runtime for Fake {
             pids: 3,
             rx_bytes: None,
             tx_bytes: None,
+            read_bytes: None,
+            written_bytes: None,
         })
     }
     fn stream(&mut self, stdio: &StreamTicket) -> (u64, u64) {

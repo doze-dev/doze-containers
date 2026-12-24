@@ -211,7 +211,17 @@ pub fn kill_all(dir: &Path) -> Result<(), Fault> {
     write(dir, "cgroup.kill", "1")
 }
 
-/// What the container uses. A controller that is off counts as zero.
+/// The sum of `key` over the devices of `io.stat` (`254:16 rbytes=4096 wbytes=8192 …`). A device made of others (a
+/// device mapper's, on a Linux host) counts beside them, as it does in Docker's figures.
+fn over_devices(text: &str, key: &str) -> u64 {
+    text.split_whitespace()
+        .filter_map(|pair| pair.split_once('='))
+        .filter(|(name, _)| *name == key)
+        .filter_map(|(_, value)| value.parse::<u64>().ok())
+        .fold(0, u64::saturating_add)
+}
+
+/// What the container uses. A controller that is off counts as zero, but for the disk's: that one says nothing.
 ///
 /// # Errors
 /// The cgroup is not there.
@@ -230,6 +240,8 @@ pub fn stats(dir: &Path, container: &str) -> Result<ContainerStats, Fault> {
     let cpu = read(dir, "cpu.stat")
         .ok()
         .and_then(|text| keyed(&text, "usage_usec"));
+    // Empty until its first read or write.
+    let io = read(dir, "io.stat").ok();
     Ok(ContainerStats {
         container: container.to_owned(),
         memory_bytes: number("memory.current").unwrap_or(0),
@@ -239,6 +251,8 @@ pub fn stats(dir: &Path, container: &str) -> Result<ContainerStats, Fault> {
             .unwrap_or(0),
         rx_bytes: None,
         tx_bytes: None,
+        read_bytes: io.as_deref().map(|text| over_devices(text, "rbytes")),
+        written_bytes: io.as_deref().map(|text| over_devices(text, "wbytes")),
     })
 }
 
