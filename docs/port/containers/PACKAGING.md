@@ -82,7 +82,8 @@ the bundle's bytes.
 arm64; the kernel is cached by the key of its inputs) uploads the kernel's cache directory; `app-macos` downloads it
 into `target/containers-assets/`, so `containers-assets` takes the kernel from the cache and builds the agent, the
 helper and the daemon itself, signing them with the release identity; then `app-bundle --containers`, the DMG, and the
-macOS tarball from the same set. GitHub's macOS runners have no Docker, which is why the kernel alone is built on Linux.
+macOS tarball from the same set. Neither GitHub's macOS runners nor the build on the owner's Mac (§12) uses Docker, which is why the
+kernel alone is built on Linux.
 `cli` no longer makes the macOS tarball (only the binary `app-bundle --cli` takes).
 
 ## 3. Signing, and the manifest's size check
@@ -213,7 +214,8 @@ run (`gh workflow run release -f dry_run=true` with the secrets set) before W5 m
 
 The table is as W11 built it, when the engine lived in doze-dev/doze. Since 2026-12-24 neither repository's CI has a
 macOS job: `macos-app`'s checks are doze's `cargo xtask mac-check`, and this repository's macOS checks are its own
-`cargo xtask mac-check`, both run on a Mac before a push. Only the release workflows use macOS runners.
+`cargo xtask mac-check`, both run on a Mac before a push. Only doze's release uses a macOS
+runner, for the signed app; this repository's release does not (§12).
 
 | Job | Where | What |
 |---|---|---|
@@ -600,6 +602,9 @@ files; the owner's Mac builds the macOS tarball (owner 2026-12-24: GitHub rarely
 
 ```sh
 # 1. In a pull request: the version, in crates/{doze-containers,doze-guest,dzc}/Cargo.toml. Merge it.
+
+#    Then main checked whole on this Mac: CI has no macOS job.
+cargo xtask mac-check --all
 
 # 2. If you like, a dry run of each half. Neither publishes anything.
 gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true     # Linux, on GitHub
