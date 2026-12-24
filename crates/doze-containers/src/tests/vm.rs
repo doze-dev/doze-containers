@@ -386,7 +386,11 @@ fn watched(engine: &Arc<Engine<SimFs>>, name: &str) -> String {
 }
 
 /// The daemon goes away and another comes to the same VM and data.
-fn replaced(fs: &SimFs, world: &Arc<World>, engine: Arc<Engine<SimFs>>) -> Arc<Engine<SimFs>> {
+pub(super) fn replaced(
+    fs: &SimFs,
+    world: &Arc<World>,
+    engine: Arc<Engine<SimFs>>,
+) -> Arc<Engine<SimFs>> {
     engine.hand_over();
     crate::agent::Agent::close(&*engine.agent().unwrap());
     drop(engine);

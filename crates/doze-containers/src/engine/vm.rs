@@ -8,6 +8,7 @@ use doze_containers_proto::guest::{Event, Op};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_fs::fs::Fs;
 
+use super::reconcile::Taken;
 use super::{Engine, fault};
 use crate::agent::{Agent, AgentEvent};
 use crate::state::{Phase, What};
@@ -78,7 +79,10 @@ impl<F: Fs> Engine<F> {
             self.emit(&mut inner, What::Engine, None);
         }
         let began = self.clock.now();
-        let booted = self.boot();
+        let (booted, taken) = match self.boot() {
+            Ok((agent, taken)) => (Ok(agent), taken),
+            Err(why) => (Err(why), Vec::new()),
+        };
         let mut inner = self.lock();
         let step = inner.step.take();
         match &booted {
@@ -111,6 +115,7 @@ impl<F: Fs> Engine<F> {
         // Whoever waits for the VM to be up (a meter that sleeps while it sleeps) looks again.
         self.changed.notify_all();
         drop(inner);
+        self.watch_taken(taken);
         // After the engine's lock is let go: the poller's lock is held across the registration of watched
         // folders, which can be slow, and a wake that waited for it here held the whole engine.
         if booted.is_ok() {
@@ -203,7 +208,8 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    fn boot(self: &Arc<Self>) -> Result<Arc<dyn Agent>, Fault> {
+    /// The agent of a VM that is up, and the runs in it that were taken over from the daemon before this one.
+    fn boot(self: &Arc<Self>) -> Result<(Arc<dyn Agent>, Vec<Taken>), Fault> {
         *self
             .stages
             .lock()
@@ -251,12 +257,12 @@ impl<F: Fs> Engine<F> {
             // A new VM's bind device shows nothing.
             inner.shares.clear();
         }
-        self.reconcile(&agent, existed)?;
+        let taken = self.reconcile(&agent, existed)?;
         if existed {
             self.net_adopt(&agent);
         }
         self.stage("clock set, agent's list reconciled");
-        Ok(agent)
+        Ok((agent, taken))
     }
 
     /// The guest has no clock of its own, and a suspended VM's clock stops: set after every wake of the VM, and

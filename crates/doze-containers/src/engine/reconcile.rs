@@ -13,14 +13,37 @@ use crate::agent::Agent;
 use crate::state::{ContainerRecord, Phase};
 use crate::util::now_ms;
 
+/// A run this daemon took over: what watches it begins with it (`Engine::watch_taken`).
+pub(super) struct Taken {
+    id: String,
+    generation: u64,
+    health: Option<doze_runspec::HealthConfig>,
+}
+
 impl<F: Fs> Engine<F> {
+    /// Begins what watches the runs that were taken over: their readiness, health checks, sleep rules and samples. Once
+    /// the engine holds its agent and not before: the first probe is due at once, and one made without an agent finds
+    /// nothing and sets no other, which left a container "starting" for good. A run that ended since is left alone.
+    pub(super) fn watch_taken(self: &Arc<Self>, taken: Vec<Taken>) {
+        for run in taken {
+            let lives = self
+                .lock()
+                .runtime
+                .get(&run.id)
+                .is_some_and(|r| r.generation == run.generation && r.ticket.is_some());
+            if lives {
+                self.begin_watching(&run.id, run.generation, run.health);
+            }
+        }
+    }
+
     /// Brings the stored state and what the agent holds into agreement: what an engine that was away must do
-    /// (`list`), and what a fresh VM implies (nothing runs).
+    /// (`list`), and what a fresh VM implies (nothing runs). Answers the runs it took over, which nothing watches yet.
     pub(crate) fn reconcile(
         self: &Arc<Self>,
         agent: &Arc<dyn Agent>,
         existed: bool,
-    ) -> Result<(), Fault> {
+    ) -> Result<Vec<Taken>, Fault> {
         let listed = match agent.call(Op::List)? {
             Answer::Listed(listed) => listed,
             other => {
@@ -30,7 +53,7 @@ impl<F: Fs> Engine<F> {
                 ));
             }
         };
-        let mut running = Vec::new();
+        let (mut running, mut taken) = (Vec::new(), Vec::new());
         for listing in &listed {
             if !self
                 .lock()
@@ -52,7 +75,7 @@ impl<F: Fs> Engine<F> {
                 continue;
             }
             self.lock().held.insert(listing.container.clone());
-            if self.adopt(agent, listing) {
+            if self.adopt(agent, listing, &mut taken) {
                 running.push(listing.container.clone());
             }
         }
@@ -85,7 +108,7 @@ impl<F: Fs> Engine<F> {
                 self.release_strays(agent);
             }
         }
-        Ok(())
+        Ok(taken)
     }
 
     /// On a Linux host the agent's data directory is on this machine: a writable layer there whose container
@@ -149,9 +172,14 @@ impl<F: Fs> Engine<F> {
         agent.call(thaw).is_err()
     }
 
-    /// Takes up a container the agent says is running: its stream is connected again, it holds the VM, and its
-    /// health check and sleep rule begin again as after a start.
-    fn adopt(self: &Arc<Self>, agent: &Arc<dyn Agent>, listing: &Listing) -> bool {
+    /// Takes up a container the agent says is running: its stream is connected again and it holds the VM. Its health
+    /// check, sleep rule and readiness begin again as after a start, by what is added to `taken`. Whether it runs.
+    fn adopt(
+        self: &Arc<Self>,
+        agent: &Arc<dyn Agent>,
+        listing: &Listing,
+        taken: &mut Vec<Taken>,
+    ) -> bool {
         if !matches!(
             listing.state,
             ContainerState::Running | ContainerState::Paused
@@ -209,7 +237,11 @@ impl<F: Fs> Engine<F> {
         if let Some(runtime) = self.lock().runtime.get_mut(&id) {
             runtime.ready = ready;
         }
-        self.begin_watching(&id, generation, health);
+        taken.push(Taken {
+            id,
+            generation,
+            health,
+        });
         true
     }
 }
