@@ -260,6 +260,16 @@ fn attach_to<F: Fs>(
     Ok(())
 }
 
+/// `blkio_stats`: the bytes read from and written to the disk, as one device (the agent sums them): `docker stats` adds
+/// every entry up for its BLOCK I/O column. Empty where the guest does not count them.
+fn blkio(bytes: Option<(Option<u64>, Option<u64>)>) -> serde_json::Value {
+    let Some((Some(read), Some(written))) = bytes else {
+        return json!({});
+    };
+    let one = |op, value: u64| json!({ "major": 0, "minor": 0, "op": op, "value": value });
+    json!({ "io_service_bytes_recursive": [one("read", read), one("write", written)] })
+}
+
 fn stats<F: Fs>(x: &mut Exchange<'_, F>, id: &str, stream: bool) -> Result<(), ApiError> {
     let record = x.engine.inspect(id).map_err(api_error)?;
     let engine = x.engine;
@@ -271,6 +281,7 @@ fn stats<F: Fs>(x: &mut Exchange<'_, F>, id: &str, stream: bool) -> Result<(), A
             Some((Some(rx), Some(tx))) => json!({ "eth0": { "rx_bytes": rx, "tx_bytes": tx } }),
             _ => json!({}),
         };
+        let disk = blkio(stats.as_ref().map(|s| (s.read_bytes, s.written_bytes)));
         let (memory, cpu, pids) = stats.map_or((0, 0, 0), |s| {
             (s.memory_bytes, s.cpu_usec.saturating_mul(1000), s.pids)
         });
@@ -282,7 +293,7 @@ fn stats<F: Fs>(x: &mut Exchange<'_, F>, id: &str, stream: bool) -> Result<(), A
             "system_cpu_usage": u64::try_from(now_nanos()).unwrap_or(0).saturating_mul(u64::from(engine.vm_size().cpus)), "online_cpus": engine.vm_size().cpus,
             "throttling_data": { "periods": 0, "throttled_periods": 0, "throttled_time": 0 } });
         json!({ "read": now, "preread": "0001-01-01T00:00:00Z", "name": format!("/{}", record.name), "id": record.id,
-            "pids_stats": { "current": pids }, "num_procs": 0, "storage_stats": {}, "blkio_stats": {}, "networks": networks,
+            "pids_stats": { "current": pids }, "num_procs": 0, "storage_stats": {}, "blkio_stats": disk, "networks": networks,
             "cpu_stats": cpu_stats, "precpu_stats": { "cpu_usage": { "total_usage": 0 }, "system_cpu_usage": 0, "online_cpus": 0 },
             "memory_stats": { "usage": memory, "limit": limit, "stats": {} } })
     };
@@ -377,5 +388,26 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
         Route::ContainerStats { id, params } => stats(x, &id, params.stream && !params.one_shot),
         Route::ContainerTop { id, ps_args } => top(x, &id, ps_args.as_deref()),
         _ => Err(not_yet("this call", "nothing in the engine is behind it")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_disks_bytes_are_told_where_they_are_counted() {
+        let told = blkio(Some((Some(7), Some(9))));
+        let of = |i: usize| {
+            let one = &told["io_service_bytes_recursive"][i];
+            (one["op"].as_str(), one["value"].as_u64())
+        };
+        assert_eq!(
+            (of(0), of(1)),
+            ((Some("read"), Some(7)), (Some("write"), Some(9)))
+        );
+        for not in [None, Some((None, None)), Some((None, Some(1)))] {
+            assert_eq!(blkio(not), json!({}), "never a 0 for what is not known");
+        }
     }
 }

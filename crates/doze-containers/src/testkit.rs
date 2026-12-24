@@ -139,6 +139,8 @@ pub struct State {
     pub exec_cpu_usec: u64,
     /// CPU time used so far beside a millisecond for each `stats`, and when it was last asked for.
     pub cpu_used: (u64, Option<std::time::Instant>),
+    /// Bytes the containers have written to the disk (`None`: the guest does not count them).
+    pub written: Option<u64>,
     /// The last `start` request, as its wire JSON.
     pub last_start: Option<serde_json::Value>,
     /// The bind device and the agent's shares.

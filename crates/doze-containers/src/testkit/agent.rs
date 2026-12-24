@@ -394,6 +394,8 @@ impl Agent for FakeAgent {
                             pids: 1,
                             rx_bytes: Some(asked * 1500),
                             tx_bytes: Some(asked * 900),
+                            read_bytes: state.written.map(|_| 4096),
+                            written_bytes: state.written,
                         })
                         .collect(),
                 ))
