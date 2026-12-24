@@ -4,7 +4,7 @@
 //   bun tools/ci-plan/plan.ts --base A --head B   between two commits
 //   bun tools/ci-plan/plan.ts --full "reason"     everything
 //   --mac-checks                                  only the parts of `cargo xtask mac-check` the change reaches, one a
-//                                                 line (.githooks/pre-push; CI has no macOS job)
+//                                                 line (mac-check and .githooks/pre-push; no macOS in CI)
 //
 // In CI it also writes the plan to $GITHUB_OUTPUT (`plan`, and `run_<job>` for each job) and a table to
 // $GITHUB_STEP_SUMMARY.
@@ -84,7 +84,7 @@ if (import.meta.main) {
   const base = opt("--base") ?? (full ? head : git("merge-base", "origin/main", head).trim());
   const p = planFor(base, head, full);
   if (args.includes("--mac-checks")) {
-    for (const n of MAC_CHECKS) if (p.mac[n].run) console.log(n);
+    for (const w of p.macWords) console.log(w);
     process.exit(0);
   }
   const out = process.env.GITHUB_OUTPUT;

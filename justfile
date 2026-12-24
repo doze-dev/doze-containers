@@ -8,9 +8,9 @@ default:
 gates *args:
     cargo xtask gates {{args}}
 
-# Everything only a Mac can check (CI has no macOS job). A pass stamps the tree for pre-push.
-mac-check:
-    cargo xtask mac-check
+# What this branch needs checked on a Mac (CI has no macOS job); `--all`: every part. What passes is stamped for pre-push.
+mac-check *args:
+    cargo xtask mac-check {{args}}
 
 # Once per clone: the hooks in .githooks (pre-commit checks the format; pre-push wants a tree that passed gates).
 hooks:

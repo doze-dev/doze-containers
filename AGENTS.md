@@ -51,7 +51,8 @@ The toolchain is pinned in `rust-toolchain.toml` (rustup installs it); `.prototo
 ```sh
 cargo xtask gates              # fmt --check, clippy --workspace --all-targets -D warnings, lint-size, docs, fuzz-check, tests
 cargo xtask gates --quick      # the same without the tests (stamps nothing)
-cargo xtask mac-check          # on a Mac: everything CI cannot check there (below); stamps the tree for pre-push
+cargo xtask mac-check          # on a Mac: what this branch needs of what CI cannot check there (below); stamps the tree
+cargo xtask mac-check --all    # the same, both parts: for `main` before a release
 just hooks                     # once per clone: the pre-commit and pre-push hooks (.githooks)
 bun test tools/ci-plan         # the CI planner's rules, and its assumptions about this tree
 bun tools/ci-plan/plan.ts      # what CI will run for this branch
@@ -68,11 +69,12 @@ A full `gates` run that passes stamps the tree it checked in `<git-dir>/doze-gat
 
 CI has no macOS job for any event, the nightly run included (owner 2026-12-24: GitHub rarely has a Mac runner free);
 only the release workflow uses macOS runners. The two jobs it had (`macos-check`: lint and tests; `macos-assets`: the VM
-helper and the daemon, held to their size lines) are `cargo xtask mac-check`, run on a Mac, which stamps the tree in
-`<git-dir>/doze-mac-ok`. `pre-push` asks for that stamp when the planner says the change could reach macOS (`bun
-tools/ci-plan/plan.ts --mac-checks`). `DOZE_SKIP_MAC=1 git push` bypasses it, from a machine that is not a Mac: then
+helper and the daemon, held to their size lines) are the parts of `cargo xtask mac-check`, run on a Mac. It runs those the
+planner names for the branch against `origin/main` (`bun tools/ci-plan/plan.ts --mac-checks`), says which it runs and
+which it leaves out, and writes what passed beside the tree's hash in `<git-dir>/doze-mac-ok`. `pre-push` asks the
+planner again and wants all of it there; a second run on one tree runs only what is not stamped. `DOZE_SKIP_MAC=1 git push` bypasses it, from a machine that is not a Mac: then
 nothing has checked the change on macOS, so say so in the pull request. No run looks at `main` on macOS either: run
-mac-check on `main` before an engine release.
+`mac-check --all` on `main` before an engine release.
 
 Not in gates and not in CI: running the fuzz targets themselves (they need nightly and `cargo fuzz`:
 `cd crates/doze-h2/fuzz && cargo +nightly fuzz run fuzz_endpoint`; gates and CI check only that each marked parser has

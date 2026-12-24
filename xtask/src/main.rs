@@ -5,7 +5,8 @@
 //!   the soft limit are listed, so they get split before they hurt), nor be named for its size.
 //! - `weight`: release size, package count and idle memory against `xtask/weight-limits.txt`.
 //! - `gates`: the checks before a push, in order; a pass stamps the tree for `.githooks/pre-push`.
-//! - `mac-check`: everything only a Mac can check, which CI does not run; a pass stamps the tree for the hook.
+//! - `mac-check`: what only a Mac can check, which CI does not run: the parts the change needs, or `--all`. What passed is
+//!   stamped beside the tree for the hook.
 //! - `containers-assets`: the Doze Containers engine's kernel, initramfs, VM helper, daemon and Linux tarballs, with a
 //!   manifest.
 //! - `dzc`: doze-containers' command for this machine, built and (on macOS) signed as a release carries it.
@@ -21,6 +22,7 @@ mod fuzz_check;
 mod gates;
 mod lint_size;
 mod mac_check;
+mod mac_parts;
 mod stamp;
 mod weight;
 
@@ -48,7 +50,7 @@ fn usage(problem: &str) -> ExitCode {
          fuzz-check                        every marked parser has a fuzz target\n  \
          weight [package ...]              binary size, packages, idle memory against the limits file\n  \
          gates [--quick] [--keep-going]    fmt, clippy, lint-size, docs, tests\n  \
-         mac-check                         everything only a Mac can check (CI has no macOS job)\n  \
+         mac-check [--all]                 what the change needs checked on a Mac (CI has no macOS job), or every part\n  \
          containers-assets [--out DIR] [--force] [--only kernel,agent,helper,daemon] [--linux [ARCHES]] [-j N]   engine assets\n  \
          dzc [--out FILE] [-j N]           doze-containers' command, release build (signed on macOS)"
     );

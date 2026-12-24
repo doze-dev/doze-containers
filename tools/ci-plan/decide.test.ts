@@ -181,6 +181,11 @@ describe("macOS: checked on a Mac, never in CI", () => {
       expect(Object.keys(p.mac).sort()).toEqual([...MAC_CHECKS].sort());
     }
   });
+  test("mac-check is asked for the parts the change reaches, each whole", () => {
+    expect(decide(WS, { files: ["crates/doze-containers/vmm/vmm.swift"] }).macWords).toEqual(["macos-assets"]);
+    expect(decide(WS, { files: ["Cargo.lock"] }).macWords).toEqual([...MAC_CHECKS]);
+    expect(decide(WS, { files: ["README.md"] }).macWords).toEqual([]);
+  });
   test("a change only a Mac can check says so", () => {
     expect(decide(WS, { files: ["crates/doze-containers/vmm/vmm.swift"] }).why).toBe("only files a Mac's check reads changed");
     expect(decide(WS, { files: ["docs/x.md"] }).why).toContain("only files no job reads");

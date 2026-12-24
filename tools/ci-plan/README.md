@@ -7,7 +7,7 @@ the nightly run and a run started by hand run everything, and so does a pull req
 ```sh
 bun tools/ci-plan/plan.ts                     # what CI will run for this branch (against origin/main)
 bun tools/ci-plan/plan.ts --base A --head B   # between two commits
-bun tools/ci-plan/plan.ts --mac-checks        # the parts of `cargo xtask mac-check` it reaches (.githooks/pre-push)
+bun tools/ci-plan/plan.ts --mac-checks        # the parts of `cargo xtask mac-check` it needs
 bun tools/ci-plan/replay.ts 200               # what it would have run for the last 200 commits on main
 bun test tools/ci-plan                        # the rules' tests, and the rules' assumptions checked against the tree
 ```
@@ -41,8 +41,8 @@ Then, from the crates (`decide.ts`; the graph is read from the members' manifest
 
 **The `macos-*` names are not CI jobs.** CI has no macOS job for any event (owner 2026-12-24). They are the parts of
 `cargo xtask mac-check` (`MAC_CHECKS` in `rules.ts`), planned by the same rules into the plan's `mac`, apart from its
-`jobs`, so `all-green` never looks for them. When the change reaches one, `.githooks/pre-push` asks for mac-check's
-stamp (`plan.ts --mac-checks`), and the plan's summary names it.
+`jobs`, so `all-green` never looks for them. mac-check runs the ones `plan.ts --mac-checks` prints and stamps those that
+passed, and `.githooks/pre-push` wants every one of them in the stamp.
 
 "Built from" follows normal and build dependencies only: a test, an example or a dev-dependency never reaches a built
 program. "Reached" follows every kind of dependency. The kernel job's own inputs outside the crates

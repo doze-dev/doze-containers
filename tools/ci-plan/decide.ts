@@ -24,6 +24,10 @@ export type Plan = {
   /** The parts of `cargo xtask mac-check` the change reaches. No CI job runs them, so they are not in `jobs`: when any
    * of them runs, `.githooks/pre-push` asks for a Mac's stamp (`plan.ts --mac-checks`). */
   mac: Record<MacCheck, JobPlan>;
+  /** Those parts as `cargo xtask mac-check` is asked for them (`plan.ts --mac-checks`). Each is whole: macos-check was the
+   * whole workspace's lint and tests in CI too. A Mac's stamp holds the same words, and `.githooks/pre-push` wants every
+   * one of them. */
+  macWords: string[];
 };
 
 export type Placed =
@@ -48,7 +52,7 @@ const list = (names: Iterable<string>) => [...names].sort().join(", ");
 
 function everything(why: string, unplaced: string[] = []): Plan {
   const all = (names: readonly string[]) => Object.fromEntries(names.map((n) => [n, { run: true, why }]));
-  return { full: true, why, source: [], tests: [], crates: [], jobs: all(JOBS) as Plan["jobs"], unplaced, mac: all(MAC_CHECKS) as Plan["mac"] };
+  return { full: true, why, source: [], tests: [], crates: [], jobs: all(JOBS) as Plan["jobs"], unplaced, mac: all(MAC_CHECKS) as Plan["mac"], macWords: [...MAC_CHECKS] };
 }
 
 export function decide(ws: Workspace, change: Change): Plan {
@@ -94,5 +98,5 @@ export function decide(ws: Workspace, change: Change): Plan {
   const ran = JOBS.filter((j) => jobs[j].run);
   const macOnly = MAC_CHECKS.some((n) => mac[n].run) ? "only files a Mac's check reads changed" : "only files no job reads changed (docs, notes, spikes)";
   const why = ran.length ? `the change reaches ${ran.length} of ${JOBS.length} jobs` : macOnly;
-  return { full: false, why, source: [...source].sort(), tests: [...tests].sort(), crates: [...crates].sort(), jobs, unplaced: [], mac };
+  return { full: false, why, source: [...source].sort(), tests: [...tests].sort(), crates: [...crates].sort(), jobs, unplaced: [], mac, macWords: MAC_CHECKS.filter((n) => mac[n].run) };
 }
