@@ -29,7 +29,7 @@ pub use learn::Gaps;
 pub use ready::{Going, Pace, READY_WITHIN, Readiness, ReadyAction, ReadyPhase, SETTING_UP};
 pub use service::{Service, ServiceAction, ServiceConfig, ServiceState, SleepRule};
 pub use vm::{Pressure, Vm, VmAction, VmState, WarmWindow};
-pub use work::Work;
+pub use work::{Used, Work};
 
 /// Milliseconds on a clock that does not go backwards.
 pub type Millis = u64;

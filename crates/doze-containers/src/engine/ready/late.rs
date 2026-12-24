@@ -1,12 +1,12 @@
 //! A late run, looked at now and then until it is ready or asleep: whether its probe passes by now, and whether it is
 //! at work. Which of them may be put to sleep is `doze-containers-policy`'s to say ([`Going`]); this file gives it what it
-//! decides by, the container's CPU time as the agent's `stats` has it. The guest is asked for it with the look at the
+//! decides by, the container's CPU time and written bytes as the agent's `stats` has them. The guest is asked for them with the look at the
 //! probe, and once more when its sleep rule is about to have it.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use doze_containers_policy::{Going, ReadyAction};
+use doze_containers_policy::{Going, ReadyAction, Used};
 use doze_fs::fs::Fs;
 
 use super::run::clock;
@@ -51,7 +51,7 @@ impl<F: Fs> Engine<F> {
         };
         #[cfg(test)]
         crate::testkit::wakes::woke(self, "late");
-        let cpu = self.cpu_of(id);
+        let used = self.used_by_now(id);
         let (told, going, sleeps) = {
             let mut inner = self.lock();
             let stacked = inner
@@ -64,7 +64,7 @@ impl<F: Fs> Engine<F> {
                 return false;
             };
             let run = &mut runtime.ready;
-            run.work.read(clock(), cpu);
+            run.work.read(clock(), used);
             let worked = run.work.judged();
             let told = run
                 .machine
@@ -109,29 +109,32 @@ impl<F: Fs> Engine<F> {
         if !self.late_run(id).is_some_and(is_it) {
             return false;
         }
-        let cpu = self.cpu_of(id);
+        let used = self.used_by_now(id);
         let mut inner = self.lock();
         let runtime = inner.runtime.get_mut(id);
         let Some(runtime) = runtime.filter(|r| late(r).is_some_and(is_it)) else {
             return false;
         };
-        runtime.ready.work.set_aside(clock(), cpu);
+        runtime.ready.work.set_aside(clock(), used);
         true
     }
 
     /// That command is over.
     pub(in crate::engine) fn command_ended(self: &Arc<Self>, id: &str, generation: u64) {
-        let cpu = self.cpu_of(id);
+        let used = self.used_by_now(id);
         let mut inner = self.lock();
         let runtime = inner.runtime.get_mut(id);
         if let Some(runtime) = runtime.filter(|r| r.generation == generation) {
-            runtime.ready.work.resume(clock(), cpu);
+            runtime.ready.work.resume(clock(), used);
         }
     }
 
-    /// The CPU time a container's processes have used in all, in microseconds, as the agent has it now.
-    fn cpu_of(self: &Arc<Self>, id: &str) -> Option<u64> {
+    /// What a container's processes have used in all, as the agent has it now.
+    fn used_by_now(self: &Arc<Self>, id: &str) -> Option<Used> {
         let all = self.stats_all()?;
-        all.iter().find(|s| s.container == id).map(|s| s.cpu_usec)
+        all.iter().find(|s| s.container == id).map(|s| Used {
+            cpu_usec: s.cpu_usec,
+            written_bytes: s.written_bytes,
+        })
     }
 }

@@ -115,6 +115,28 @@ fn one_at_work_is_left_alone_past_its_time_and_says_so_until_it_is_idle() {
     eventually("it sleeps", || asleep(&engine, &id));
 }
 
+/// It does nothing but write to the disk, now and then: kept as one that uses the CPU is. (That it is quiet a while
+/// after its last write is `doze-containers-policy`'s to test: the while is two minutes.)
+#[test]
+fn one_that_only_writes_is_at_work() {
+    let (world, engine) = up_with(1_000, 1_100);
+    world.state.lock().unwrap().written = Some(0);
+    let labels = [LATE, (READY, "port")];
+    let id = started(
+        &engine,
+        spec("dump", super::ports::free_port(), Sleep::After(1), &labels),
+    );
+    for _ in 0..6 {
+        // What is written now lasts for two seconds or so of steady writing.
+        if let Some(written) = &mut world.state.lock().unwrap().written {
+            *written += 80 << 10;
+        }
+        std::thread::sleep(MS(1_000));
+    }
+    assert!(kept(&engine, &id), "{:?}", ready(&engine, &id));
+    assert!(!asleep(&engine, &id));
+}
+
 /// Ready after the hour, from its work or from doing nothing: ready as any, and it sleeps by its rule.
 #[test]
 fn one_that_is_ready_after_its_time_is_ready() {
