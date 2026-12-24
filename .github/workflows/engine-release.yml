@@ -13,7 +13,7 @@
 # manifest must say `"dirty": false`.
 #
 # What is released, per target:
-#   macOS arm64    doze-containers-<v>-darwin-arm64.tar.gz: doze-containersd, doze-vmm, Image, initramfs.cpio,
+#   macOS arm64    doze-containers-<v>-darwin-arm64.tar.gz: doze-containerd, doze-vmm, Image, initramfs.cpio,
 #                  manifest.json, and bin/dzc (the programs signed ad hoc, doze-vmm with its virtualization entitlement)
 #   Linux x86_64   doze-containers-<v>-linux-x86_64.tar.gz, doze-containers_<v>_amd64.deb, doze-containers-<v>-1.x86_64.rpm
 #   Linux arm64    doze-containers-<v>-linux-arm64.tar.gz, doze-containers_<v>_arm64.deb, doze-containers-<v>-1.aarch64.rpm
@@ -153,7 +153,7 @@ jobs:
         with:
           name: containers-kernel
           path: target/containers-assets
-      - name: The engine set (Image, initramfs.cpio, doze-vmm, doze-containersd, manifest.json)
+      - name: The engine set (Image, initramfs.cpio, doze-vmm, doze-containerd, manifest.json)
         run: cargo xtask containers-assets --only kernel,agent,helper,daemon --out "$RUNNER_TEMP/set"
       - name: The set is its manifest's, and within its size lines
         run: sh packaging/release/verify-set.sh darwin "$RUNNER_TEMP/set" "$VERSION" "$GITHUB_SHA"
@@ -347,6 +347,9 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
+      - uses: actions/checkout@v4 # what changed: packaging/release/notes
+        with:
+          path: tree
       - uses: actions/download-artifact@v4
         with:
           name: doze-containers-${{ env.VERSION }}
@@ -358,9 +361,10 @@ jobs:
         run: |
           tag="engine/v$VERSION"
           (cd dist && sha256sum -c SHA256SUMS)
+          { echo "doze-containers $VERSION: a Docker-compatible container engine that sleeps when nothing uses it and wakes on the first connection. This release is the engine: macOS on Apple silicon (a tarball; the programs are signed ad hoc and not notarised), Linux x86_64 and arm64 (a tarball, a deb and an rpm each); \`doze-containers.rb\` is the Homebrew formula for the macOS tarball. You bring your own \`docker\` command. \`SHA256SUMS\` holds the SHA-256 of each file. Commit $GITHUB_SHA."; echo; cat "tree/packaging/release/notes/$VERSION.md"; } > notes.md
           gh release view "$tag" -R "$REPO" > /dev/null 2>&1 || \
             gh release create "$tag" -R "$REPO" --verify-tag --title "doze-containers $VERSION" \
-              --notes "doze-containers $VERSION: a Docker-compatible container engine that sleeps when nothing uses it and wakes on the first connection. This release is the engine: macOS on Apple silicon (a tarball; the programs are signed ad hoc and not notarised), Linux x86_64 and arm64 (a tarball, a deb and an rpm each); \`doze-containers.rb\` is the Homebrew formula for the macOS tarball. You bring your own \`docker\` command. \`SHA256SUMS\` holds the SHA-256 of each file. Commit $GITHUB_SHA."
+              --notes-file notes.md
           for attempt in 1 2 3; do
             gh release upload "$tag" -R "$REPO" dist/* --clobber && break
             [ "$attempt" = 3 ] && exit 1
