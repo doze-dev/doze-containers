@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { COMMIT, FakeHub, key, machO, temp } from "./fake";
 import { program, unfit } from "./macho";
 import { MANIFEST, SIGNATURE } from "./manifest";
-import { buildEnv, type Facts, gather, refusals } from "./preflight";
+import { buildEnv, type Facts, gather, macChecked, refusals } from "./preflight";
 import { args, kept, personalPaths, upload, uploadRefusals } from "./release-mac";
 import type { Rules } from "./rules";
 
-const good: Facts = { platform: "darwin-arm64", status: "", head: COMMIT, localTag: COMMIT, remoteTag: COMMIT, onMain: true, origin: "https://github.com/doze-dev/example.git" };
+const good: Facts = { platform: "darwin-arm64", status: "", head: COMMIT, localTag: COMMIT, remoteTag: COMMIT, onMain: true, macChecked: true, origin: "https://github.com/doze-dev/example.git" };
 const ask = { tag: "engine/v1.2.3", repository: "doze-dev/example", dryRun: false, upload: true };
 const OTHER = "2222222222222222222222222222222222222222";
 
@@ -33,6 +33,11 @@ describe("the build is refused", () => {
     expect(said.join("\n")).toContain(why);
   });
   test("for an upload before the tag is pushed, not for a build", () => {
+    expect(refusals({ ...good, macChecked: false }, { ...ask, upload: false })).toEqual([]);
+    expect(refusals({ ...good, macChecked: false }, { ...ask, upload: true }).join()).toContain("mac-check --all");
+    // Only a whole run, on this tree, and only the last word on it.
+    expect(macChecked("aaa macos-check all\n", "aaa")).toBe(true);
+    for (const [stamps, tree] of [["aaa macos-check macos-os\n", "aaa"], ["bbb all\n", "aaa"], ["aaa all\naaa macos-check\n", "aaa"], ["aaa\n", "aaa"], [" all\n", ""]]) expect(macChecked(stamps, tree)).toBe(false);
     const f = { ...good, remoteTag: undefined };
     expect(refusals(f, ask)).toEqual(["engine/v1.2.3 is not on GitHub yet: git push origin engine/v1.2.3"]);
     expect(refusals(f, { ...ask, upload: false })).toEqual([]);

@@ -8,7 +8,7 @@
 //   --rebuild    build again, though target/release-mac has this tag's files already
 //
 // It refuses unless the tree is clean, HEAD is the commit the tag names (here and on GitHub), and that commit is on
-// origin/main. It builds in a fresh clone in a temporary folder, with a cargo home, a home and a target dir of its own
+// origin/main; to upload, `cargo xtask mac-check --all` must have passed on that tree in this checkout. It builds in a fresh clone in a temporary folder, with a cargo home, a home and a target dir of its own
 // and a listed environment (preflight.ts, `buildEnv`), and takes the folder away after. The results stay in
 // target/release-mac/<tag>: the files, and mac-build.json, which names the tag, the commit, the tools, the checks that
 // passed, and each file's size and sha256.

@@ -1,5 +1,8 @@
 // What must be true before the Mac builds, and before it uploads. The rules are functions of facts, so that each refusal
 // has a test; `gather` reads the facts from git.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
 export type Facts = {
   platform: string;
   /** `git status --porcelain`: anything uncommitted or untracked. */
@@ -9,6 +12,8 @@ export type Facts = {
   localTag?: string;
   remoteTag?: string;
   onMain: boolean;
+  /** `cargo xtask mac-check --all` passed on this very tree, in this checkout. */
+  macChecked: boolean;
   /** `remote.origin.url`. */
   origin: string;
 };
@@ -33,8 +38,16 @@ export function refusals(f: Facts, ask: Ask): string[] {
     if (f.remoteTag && f.remoteTag !== f.localTag) out.push(`${ask.tag} names ${short(f.localTag)} here and ${short(f.remoteTag)} on GitHub: the tag was moved, so find out why before anything is built`);
   }
   if (!f.onMain) out.push(`${short(f.head)} is not on origin/main: a release is cut from a commit on main`);
+  if (ask.upload && !f.macChecked) out.push("the whole Mac check has not passed on this commit, and no CI job runs it: cargo xtask mac-check --all, in this checkout");
   if (ask.upload && !f.remoteTag) out.push(`${ask.tag} is not on GitHub yet: git push origin ${ask.tag}`);
   return out;
+}
+
+/** Whether the stamp file mac-check writes says `all` for this tree. Its last line for a tree counts, as in
+ * .githooks/pre-push: a line is the tree, then what was run. */
+export function macChecked(stamps: string, tree: string): boolean {
+  const last = stamps.split("\n").findLast((l) => tree !== "" && l.startsWith(`${tree} `));
+  return last?.trim().split(" ").slice(1).includes("all") ?? false;
 }
 
 /** Runs git and gives what it printed; nothing when it failed. */
@@ -54,6 +67,7 @@ export function gather(repo: string, ask: Ask): Facts {
     const lines = refs.split("\n").filter(Boolean).map((l) => l.split("\t"));
     remoteTag = (lines.find(([, ref]) => ref.endsWith("^{}")) ?? lines[0])?.[0];
   }
+  const stamps = join(git(repo, "rev-parse", "--absolute-git-dir") ?? "", "doze-mac-ok");
   return {
     platform: `${process.platform}-${process.arch}`,
     status: git(repo, "status", "--porcelain") ?? "git status failed",
@@ -61,6 +75,7 @@ export function gather(repo: string, ask: Ask): Facts {
     localTag: git(repo, "rev-parse", "--verify", "--quiet", `refs/tags/${ask.tag}^{commit}`),
     remoteTag,
     onMain: git(repo, "merge-base", "--is-ancestor", head, "refs/remotes/origin/main") !== undefined,
+    macChecked: existsSync(stamps) && macChecked(readFileSync(stamps, "utf8"), git(repo, "rev-parse", "HEAD^{tree}") ?? ""),
     origin: git(repo, "remote", "get-url", "origin") ?? "",
   };
 }
