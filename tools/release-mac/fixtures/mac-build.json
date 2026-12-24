@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "repository": "doze-dev/example",
+  "tag": "engine/v1.2.3",
+  "version": "1.2.3",
+  "commit": "1111111111111111111111111111111111111111",
+  "dryRun": false,
+  "builtOn": "the owner's Mac",
+  "builtAt": "2026-12-24T18:00:00Z",
+  "target": "aarch64-apple-darwin",
+  "tools": { "macOS": "27.0 (26A1)", "rustc": "1.100.1" },
+  "checks": [{ "name": "it runs", "result": "passed", "seconds": 3 }],
+  "files": [
+    { "name": "thing-1.2.3.bin", "bytes": 6, "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }
+  ]
+}

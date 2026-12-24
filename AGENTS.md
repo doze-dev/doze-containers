@@ -36,6 +36,7 @@ engine has a release of its own (below), and `dzc` is in every file of it.
 | `crates/doze-compose` | the Compose file reader (no other crate here uses it yet) |
 | `xtask` | `gates`, `lint-size`, `fuzz-check`, `weight`, `containers-assets` (kernel, initramfs, helper, daemon), `dzc` (the command, signed on macOS) and the size lines |
 | `tools/ci-plan` | what CI runs for a change (bun/TypeScript) |
+| `tools/release-mac` | the macOS files of a release: built on the owner's Mac, checked and published by the release workflow (bun). The same in doze, doze-cloud and doze-broker, apart from `recipe.ts` and its test |
 | `tools/compat` | the generator of `docs/port/containers/COMPATIBILITY.md`, the Docker API compatibility page, from the specification, the router's answers and `docs/port/containers/compatibility-notes.toml` |
 | `.githooks` | the opt-in hooks and their test |
 | `spikes/e0-containers` | the measurements behind the design; `guest-boot/test-linux.sh` runs doze-guest's root tests |
@@ -55,6 +56,7 @@ cargo xtask mac-check          # on a Mac: CI's macOS jobs, which pull requests 
 just hooks                     # once per clone: the pre-commit and pre-push hooks (.githooks)
 bun test tools/ci-plan         # the CI planner's rules, and its assumptions about this tree
 bun tools/ci-plan/plan.ts      # what CI will run for this branch
+just release-mac --dry-run     # on a Mac: the macOS files a release of HEAD would have, built and checked
 bun tools/compat/generate.ts   # the Docker API compatibility page (--check: is it current; check.sh runs that)
 cargo xtask weight doze-containers dzc                  # the daemon and dzc against xtask/weight-limits.txt (Linux)
 cargo xtask containers-assets --only helper,daemon      # macOS; `--only kernel,agent` needs Docker
@@ -117,7 +119,8 @@ which runs everything, as does the nightly run. `all-green` is the one required 
 ## Releases
 
 A tag `engine/vX.Y.Z` on a commit of main releases the engine, which is also the standalone product doze-containers
-(`.github/workflows/engine-release.yml`): the macOS arm64 tarball, the Linux x86_64 and arm64 tarballs, debs and rpms,
+(`.github/workflows/engine-release.yml`), with the macOS files built on the owner's Mac by `just release-mac engine/vX.Y.Z
+--upload` (`docs/port/containers/PACKAGING.md` §12, the steps). It publishes the macOS arm64 tarball, the Linux x86_64 and arm64 tarballs, debs and rpms,
 the Homebrew formula and `SHA256SUMS`, on a GitHub release, each with `dzc`. After a real release the workflow proposes
 the formula to doze-dev/homebrew-tap with the secret `HOMEBREW_TAP_TOKEN`, and says so and skips without it.
 **Pushing that tag is the owner's or the coordinator's call, never a pull request's or an agent's.**
@@ -125,17 +128,19 @@ the formula to doze-dev/homebrew-tap with the secret `HOMEBREW_TAP_TOKEN`, and s
 - The version is the tag's and must be the tree's (`crates/doze-containers/Cargo.toml`, `crates/doze-guest/Cargo.toml`
   and `crates/dzc/Cargo.toml`): bump all three in a pull request first. The workflow refuses a mismatch and names the
   fix, refuses a commit that is not on main, and refuses a set built from a tree with uncommitted changes.
-- A dry run publishes nothing: the label `engine-release-dry-run` on a pull request (after a new push, take it off and
-  put it back), or `gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true`. A change to the
+- A dry run publishes nothing. Linux: the label `engine-release-dry-run` on a pull request (after a new push, take it off and
+  put it back), or `gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true`. macOS, on a Mac:
+  `just release-mac --dry-run`. A change to the
   workflow or to `packaging/` needs one: ci.yml runs none of it. ci.yml answers any label but `ci` with a red
   `all-green` (it must: that check is required), so put `ci` back after the dry-run label, not before.
 - Nothing is published unless the smoke jobs pass: on Linux the deb is installed, a container runs through the
-  engine's socket and `dzc` reads it; on macOS the tarball is checked and its daemon answers `dzc`, but **no VM boots there** (GitHub's runners
-  cannot), so a container on macOS is checked on a real Mac.
+  engine's socket and `dzc` reads it; on the owner's Mac the tarball is checked, its daemon answers `dzc` and the formula
+  installs, but **no VM boots**, so a container on macOS is checked by hand. The macOS files must be signed by a key
+  `tools/release-mac/allowed-signers` on main lists; an agent never signs or uploads them.
 - The programs are signed ad hoc; there is no Developer ID or notarisation yet.
 
 The layout of every released file, where an installer puts it, and how doze pins and ships the engine:
-`docs/port/containers/PACKAGING.md` (§11 "The release set", §10 for versions and the two front doors).
+`docs/port/containers/PACKAGING.md` (§11 "The release set", §12 "Cutting a release", §10 for versions and the two front doors).
 
 ## Where to read more
 

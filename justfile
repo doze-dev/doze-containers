@@ -31,3 +31,7 @@ assets *args:
 # doze-containersd against its line (xtask/weight-limits.txt).
 weight:
     cargo xtask weight doze-containers
+
+# A release's macOS files, built and checked on this Mac: `just release-mac engine/vX.Y.Z [--upload]`, or `--dry-run`.
+release-mac *args:
+    bun tools/release-mac/release-mac.ts {{args}}
