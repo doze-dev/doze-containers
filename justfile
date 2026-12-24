@@ -8,7 +8,7 @@ default:
 gates *args:
     cargo xtask gates {{args}}
 
-# CI's macOS jobs on this Mac (pull requests and the merge queue skip them). A pass stamps the tree for pre-push.
+# Everything only a Mac can check (CI has no macOS job). A pass stamps the tree for pre-push.
 mac-check:
     cargo xtask mac-check
 

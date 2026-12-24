@@ -2,8 +2,14 @@
 // is in (decide.ts). A path nothing places runs everything, so a new top-level folder is never silently skipped.
 
 /** Every job the plan decides. `gate`, `plan` and `all-green` always run. */
-export const JOBS = ["check", "macos-check", "macos-assets", "containers-kernel", "containers-guest-root", "weight-containers"] as const;
+export const JOBS = ["check", "containers-kernel", "containers-guest-root", "weight-containers"] as const;
 export type Job = (typeof JOBS)[number];
+
+/** What only a Mac can check, by part. CI has no macOS job for any event (owner 2026-12-24: GitHub rarely has a Mac
+ * runner free); these were two of its jobs. The same rules plan them, apart from the jobs, and `cargo xtask mac-check`
+ * runs both (xtask/src/mac_check.rs, held to this list by its test). */
+export const MAC_CHECKS = ["macos-check", "macos-assets"] as const;
+export type MacCheck = (typeof MAC_CHECKS)[number];
 
 /** Paths that change how everything builds or is checked: any of them runs the whole CI. */
 export const EVERYTHING: RegExp[] = [
@@ -19,8 +25,9 @@ export const EVERYTHING: RegExp[] = [
   /^\.cargo\//,
 ];
 
-/** Paths that only some jobs read. No crate compiles them (`guard.test.ts` holds that), so no other job runs. */
-export const SCOPED: { path: RegExp; jobs: Job[]; why: string }[] = [
+/** Paths that only some jobs, or parts of mac-check, read. No crate compiles them (`guard.test.ts` holds that), so no
+ * other job runs. */
+export const SCOPED: { path: RegExp; jobs: (Job | MacCheck)[]; why: string }[] = [
   { path: /^crates\/doze-containers\/assets\/kernel\//, jobs: ["containers-kernel"], why: "the kernel's configuration" },
   { path: /^crates\/doze-containers\/vmm\//, jobs: ["macos-assets"], why: "the VM helper's source" },
   { path: /^spikes\/e0-containers\/guest-boot\//, jobs: ["containers-guest-root"], why: "the guest tests' script and its folder" },
@@ -50,8 +57,8 @@ export const INERT: RegExp[] = [
  * crates that depend on it and not a built program. (`src/` is always source, a `#[cfg(test)]` module included.) */
 export const TEST_ONLY = /^(tests|examples|benches|proptest-regressions)\//;
 
-/** The programs the jobs build, by the crate each is built from (with its normal and build dependencies). */
-export const BUILDS: { job: Job; crate: string; what: string }[] = [
+/** The programs the jobs and mac-check build, by the crate each is built from (with its normal and build dependencies). */
+export const BUILDS: { job: Job | MacCheck; crate: string; what: string }[] = [
   { job: "weight-containers", crate: "doze-containers", what: "doze-containersd" },
   { job: "weight-containers", crate: "dzc", what: "dzc" },
   { job: "macos-assets", crate: "doze-containers", what: "doze-containersd" },

@@ -15,7 +15,7 @@
 //! file and two runs that pass together both keep their line.
 //!
 //! `cargo xtask mac-check` (`mac_check.rs`) stamps the same way in `<git-dir>/doze-mac-ok` ([`MAC`]), which the hook
-//! asks for when a pull request's CI leaves out macOS jobs the change would have run.
+//! asks for when the change could reach macOS: CI has no macOS job.
 
 use std::fs::File;
 use std::io;
@@ -35,7 +35,7 @@ pub(crate) const GATES: Stamp = Stamp {
     file: "doze-gates-ok",
     task: "the gates",
 };
-/// `cargo xtask mac-check`: the macOS jobs a pull request's CI no longer runs.
+/// `cargo xtask mac-check`: the macOS checks, which CI does not run.
 pub(crate) const MAC: Stamp = Stamp {
     file: "doze-mac-ok",
     task: "mac-check",

@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { place } from "./decide";
 import { workspace } from "./graph";
-import { BUILDS, GUEST_ROOT_CRATES, JOBS, SCOPED } from "./rules";
+import { BUILDS, GUEST_ROOT_CRATES, JOBS, MAC_CHECKS, SCOPED } from "./rules";
 
 const root = resolve(import.meta.dir, "../..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -33,7 +33,7 @@ describe("the rules name what exists", () => {
   });
   test("every scoped path exists", () => {
     for (const p of ["crates/doze-containers/assets/kernel", "crates/doze-containers/vmm", "spikes/e0-containers/guest-boot/test-linux.sh", ".githooks", "tools/compat/generate.ts", "docs/port/containers/compatibility-notes.toml", "docs/port/containers/COMPATIBILITY.md"]) expect(existsSync(join(root, p))).toBe(true);
-    for (const r of SCOPED) for (const j of r.jobs) expect(JOBS).toContain(j);
+    for (const r of SCOPED) for (const j of r.jobs) expect([...JOBS, ...MAC_CHECKS]).toContain(j);
   });
   test("the workspace's members are crates/* and xtask", () => {
     expect((Bun.TOML.parse(read("Cargo.toml")) as { workspace: { members: string[] } }).workspace.members).toEqual(["crates/*", "xtask"]);
@@ -41,7 +41,7 @@ describe("the rules name what exists", () => {
 });
 
 describe("ci.yml and the plan agree", () => {
-  const ci = Bun.YAML.parse(read(".github/workflows/ci.yml")) as { jobs: Record<string, { needs?: string | string[]; if?: string; "continue-on-error"?: boolean; outputs?: Record<string, string> }> };
+  const ci = Bun.YAML.parse(read(".github/workflows/ci.yml")) as { jobs: Record<string, { needs?: string | string[]; if?: string; "continue-on-error"?: boolean; outputs?: Record<string, string>; "runs-on": string; strategy?: unknown }> };
   const needs = (job: string) => [ci.jobs[job].needs ?? []].flat();
   test("every planned job is in ci.yml, needs the plan and runs only when the plan says so", () => {
     for (const j of JOBS) {
@@ -50,6 +50,9 @@ describe("ci.yml and the plan agree", () => {
       expect(ci.jobs[j].if).toBe(`needs.plan.outputs.run_${j.replaceAll("-", "_")} == 'true'`);
       expect(ci.jobs.plan.outputs?.[`run_${j.replaceAll("-", "_")}`]).toBe(`\${{ steps.plan.outputs.run_${j.replaceAll("-", "_")} }}`);
     }
+  });
+  test("no job runs on macOS: that is `cargo xtask mac-check`, on a Mac", () => {
+    for (const [name, j] of Object.entries(ci.jobs)) expect(`${name} ${JSON.stringify([j["runs-on"], j.strategy])}`).not.toMatch(/macos|darwin/i);
   });
   test("every other job is one the planner knows of", () => {
     expect(Object.keys(ci.jobs).sort()).toEqual([...JOBS, "gate", "plan", "all-green"].sort());

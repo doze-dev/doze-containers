@@ -125,19 +125,19 @@ stamp_in doze-gates-ok
 stamp_in doze-mac-ok
 passes "the gates passed, the macOS check too" git push -q origin main
 
-# With a planner: a stand-in for tools/ci-plan/plan.ts that answers `--mac-jobs` as the file needs-mac says.
+# With a planner: a stand-in for tools/ci-plan/plan.ts that answers `--mac-checks` as the file needs-mac says.
 if command -v bun > /dev/null 2>&1; then
   mkdir -p tools/ci-plan
-  printf '%s\n' 'if (!process.argv.includes("--mac-jobs")) process.exit(2);' \
+  printf '%s\n' 'if (!process.argv.includes("--mac-checks")) process.exit(2);' \
     'if (require("node:fs").existsSync("needs-mac")) console.log("macos-check\nmacos-assets");' > tools/ci-plan/plan.ts
   commit planner
   stamp_in doze-gates-ok
-  passes "the planner says no macOS job would run" git push -q origin main
+  passes "the planner says no part of mac-check is reached" git push -q origin main
   : > needs-mac; commit needs-mac
   stamp_in doze-gates-ok
-  mac_refuses "the planner names macOS jobs" git push -q origin main
-  grep -q "macos-check macos-assets" "$work/out" || fail "the planner names macOS jobs: the refusal does not name them"
+  mac_refuses "the planner names parts of mac-check" git push -q origin main
+  grep -q "macos-check macos-assets" "$work/out" || fail "the planner names parts of mac-check: the refusal does not name them"
   stamp_in doze-mac-ok
-  passes "the planner names macOS jobs, and the Mac checked them" git push -q origin main
+  passes "the planner names parts of mac-check, and the Mac checked them" git push -q origin main
 fi
 echo "hooks: all passed"

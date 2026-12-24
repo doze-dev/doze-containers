@@ -1,11 +1,13 @@
-//! `cargo xtask mac-check` (`just mac-check`): CI's two macOS jobs, run on this Mac, and a pass stamps the tree in
+//! `cargo xtask mac-check` (`just mac-check`): everything CI's two macOS jobs ran, on this Mac; a pass stamps the tree in
 //! `<git-dir>/doze-mac-ok` (`stamp.rs`).
 //!
-//! Since 2026-12-15 (the owner's call, as doze-dev/doze did on 2026-12-11) pull requests and the merge queue do not run
-//! the macOS jobs: GitHub's free macOS runners left merge-queue runs waiting until they were cancelled unstarted, and
-//! development happens on a Mac (`MACOS_ON_PRS` in `tools/ci-plan/decide.ts`). `.githooks/pre-push` asks for this
-//! stamp instead, when the planner says the change would have run a macOS job. The nightly run and a run by hand still
-//! run both on macOS. Elsewhere this refuses to run: the stamp says a Mac checked the tree.
+//! CI has no macOS job for any event since 2026-12-24 (the owner's call: GitHub rarely has a Mac runner free), so this
+//! is the only thing that checks a change on macOS before a release builds it. `.githooks/pre-push` asks for the stamp
+//! when the planner says the change could reach macOS (`MAC_CHECKS` in `tools/ci-plan/rules.ts`; the steps below are
+//! held to that list). Elsewhere this refuses to run: the stamp says a Mac checked the tree.
+//!
+//! It builds with CI's settings, so apart from what the gates built, and takes four jobs unless `CARGO_BUILD_JOBS` and
+//! `RUST_TEST_THREADS` say otherwise; run it under `nice -n 10` on a Mac in use.
 
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -21,8 +23,15 @@ struct Step {
     env: &'static [(&'static str, &'static str)],
 }
 
-/// ci.yml's `macos-check` (lint and tests, `CI_PLATFORM_ONLY`) and `macos-assets` (the VM helper and the daemon, built,
-/// signed and held to their lines), in that order. The assets go to `out`, outside `target/`, as CI's do.
+/// ci.yml's `env:`, so that a warning fails a build here as it does there.
+const CI_ENV: &[(&str, &str)] = &[
+    ("RUSTFLAGS", "-D warnings"),
+    ("CARGO_PROFILE_DEV_DEBUG", "0"),
+    ("CARGO_PROFILE_TEST_DEBUG", "0"),
+];
+
+/// What was CI's `macos-check` (lint and tests, `CI_PLATFORM_ONLY`) and `macos-assets` (the VM helper and the daemon,
+/// built, signed and held to their lines), in that order. The assets go to `out`, outside `target/`, and are deleted.
 fn steps(out: &Path) -> Vec<Step> {
     vec![
         Step {
@@ -56,7 +65,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     if !cfg!(target_os = "macos") {
-        eprintln!("mac-check: this is not a Mac: CI's macOS jobs can only be checked on one");
+        eprintln!("mac-check: this is not a Mac, and only a Mac can run these checks");
         return ExitCode::FAILURE;
     }
     let before = stamp::tree_hash(Path::new(".")).ok();
@@ -85,11 +94,17 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
 
 fn run_step(step: &Step) -> bool {
     let started = Instant::now();
-    let ok = Command::new(step.program)
+    let mut command = Command::new(step.program);
+    command
         .args(&step.args)
-        .envs(step.env.iter().copied())
-        .status()
-        .is_ok_and(|s| s.success());
+        .envs(CI_ENV.iter().copied())
+        .envs(step.env.iter().copied());
+    for name in ["CARGO_BUILD_JOBS", "RUST_TEST_THREADS"] {
+        if std::env::var_os(name).is_none() {
+            command.env(name, "4");
+        }
+    }
+    let ok = command.status().is_ok_and(|s| s.success());
     println!(
         "mac-check {:<13} {:<5} {:>6.1}s",
         step.job,
@@ -103,33 +118,36 @@ fn run_step(step: &Step) -> bool {
 mod tests {
     use super::*;
 
-    /// The steps are ci.yml's macOS jobs, word for word: a local pass vouches for what a pull request's CI skips.
+    fn read(path: &str) -> String {
+        std::fs::read_to_string(format!("{}/../{path}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// The hook asks for the stamp by the planner's list, so a part the planner names must be one that runs here.
     #[test]
-    fn the_steps_are_the_macos_jobs_of_ci() {
-        let ci = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../.github/workflows/ci.yml"
-        ))
-        .unwrap();
-        let job = |name: &str| {
-            let start = ci.find(&format!("\n  {name}:\n")).unwrap();
-            let rest = &ci[start + 1..];
-            let end = rest.find("\n\n").unwrap_or(rest.len());
-            rest[..end].to_string()
-        };
-        let check = job("macos-check");
-        assert!(check.contains("- run: .github/ci/check.sh\n"));
-        assert!(check.contains("CI_PLATFORM_ONLY: true"));
-        let assets = job("macos-assets");
-        assert!(
-            assets.contains("- run: cargo xtask containers-assets --only helper,daemon --out ")
-        );
+    fn the_steps_are_the_parts_the_planner_asks_for() {
+        let rules = read("tools/ci-plan/rules.ts");
+        let list = rules
+            .split_once("export const MAC_CHECKS = [")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .unwrap()
+            .0;
+        let asked: Vec<&str> = list
+            .split(',')
+            .map(|n| n.trim().trim_matches('"'))
+            .collect();
+        let run: Vec<&str> = steps(Path::new("/x")).iter().map(|s| s.job).collect();
+        assert_eq!(asked, run);
+    }
+
+    #[test]
+    fn the_scripts_are_there_and_build_with_cis_settings() {
         let all = steps(Path::new("/x"));
-        assert_eq!(
-            all.iter().map(|s| s.job).collect::<Vec<_>>(),
-            ["macos-check", "macos-assets"]
-        );
+        assert!(read(all[0].program).contains("CI_PLATFORM_ONLY"));
         assert_eq!(all[0].env, [("CI_PLATFORM_ONLY", "true")]);
         assert_eq!(all[1].args.last().map(String::as_str), Some("/x"));
+        let ci = read(".github/workflows/ci.yml");
+        for (name, value) in CI_ENV {
+            assert!(ci.contains(&format!("\n  {name}: {value}\n")), "{name}");
+        }
     }
 }
