@@ -24,8 +24,18 @@ Docker's health) each had their own idea of ready.
 - Probes run only while a container starts. A late one is never stopped for being late: a database's first start that
   loads its data takes what it takes, and ended half way it finds its files the next time, skips the loading and comes
   up "ready" with a part of the data. It is looked at again every 30 s and when somebody connects, and its sleep rule
-  leaves it alone, for the first hour of its run. After that one that never became ready sleeps like any other, so that
-  a probe that can never pass does not keep the VM up for good.
+  leaves it alone for the first hour of its run, and after that for as long as it is at work: an hour is common enough
+  for a large seed or a restore on a busy laptop. One that has had its hour and does nothing sleeps after its idle time
+  like any other, so that a probe that can never pass does not keep the VM up for good. One that is kept awake for its
+  work says so beside what its probe was missing.
+- At work is told by the CPU time its processes used since the last look, which the agent reads for `stats` already:
+  0.5 % of one CPU or more. The kernel's figure for what a container writes is not read by the agent. Writing takes CPU
+  time, so it shows in this one, down to a plain copy of about 10 MB/s (measured below); a slower one that does nothing
+  else with its bytes cannot be told from an idle server. The time the engine's own commands run in the container (a probe, a
+  health check) is left out: one that costs a second of CPU would else keep it awake for ever.
+- The engine decides this, in one place (`doze-containers-policy`, `ready/late.rs`), and says the outcome in the
+  container's view (`ready.setting_up`). The doze daemon puts a stack's containers to sleep by the stack's idle time and
+  follows that word; it has no hour of its own.
 - A connection waits for its own port, so a container with several serves each as it opens. Where a probe is named, it
   waits for the probe too: Postgres listens a moment before it takes a query and answers meanwhile that it is starting up.
 - How a container is judged may be said after it was made, with `container.ready`, and changed while it lives. The doze
@@ -50,6 +60,27 @@ Docker's health) each had their own idea of ready.
   killed is not run again beside itself, and no probe counts as a use of its container.
 
 ## Evidence
+
+- What containers use of one CPU, four samples of 30 s each (24 Dec 2026, a throwaway engine on a Mac, 4 CPUs, 2 GiB, all
+  eight side by side, the Mac's load about 10):
+
+  | Container | Share of one CPU |
+  |---|---|
+  | `postgres:17`, idle | 0.00 to 0.02 % |
+  | `valkey/valkey:8`, idle | 0.06 to 0.08 % |
+  | `mariadb:11`, idle | 0.00 to 0.01 % |
+  | `sleep` | 0.00 % |
+  | `dd`, 1 MB and an `fsync` each second | 0.06 to 0.09 % |
+  | `dd`, 1 MB and an `fsync` ten times a second at most | 0.53 to 0.85 % |
+  | `dd` with `oflag=direct`, all the time | 11 to 26 % |
+  | `dd` of 4 KiB with `oflag=dsync`, all the time | 93 to 98 % |
+- The hour, on the same Mac with an hour of 40 s (a debug build's `DOZE_TEST_SETTING_UP_MS`; no release reads it) and a
+  stack whose idle time is 2 s (`doze-daemon`, `ready_by_hand.rs`): a Postgres whose seed is at work for 84 s, given 5 s
+  to be ready, was said to be kept awake for its work at 66.6 s, was ready at 90.3 s with all 700 rows, and slept 2 s
+  later. Beside it a Valkey probed on a port it does not open slept at 68.7 s. A container that did nothing, with a
+  probe and a health check that used 2.3 % of a CPU between them, was said to do nothing at 63.4 s.
+- `doze-containers-policy/src/ready/late.rs` and `work.rs`: every state of a late run looked at in every way, and what
+  counts as work. `doze-containers/src/tests/settingup.rs`: the same through the engine and its sleep rule.
 
 - `doze-containers-policy/src/ready.rs`: every phase fed everything, feeding twice, the pauses and the bound.
 - `doze-containers/src/tests/ready.rs`: the bound, each probe, a sleeping VM, a crash, a takeover, a Linux host's
