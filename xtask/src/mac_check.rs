@@ -127,7 +127,18 @@ fn planned(tree: &str) -> Result<Vec<String>, String> {
     let words = output(&mut plan).map_err(|e| {
         format!("the planner cannot say what this change needs ({e}); --all runs every part")
     })?;
-    Ok(words.split_whitespace().map(str::to_owned).collect())
+    Ok(its_words(&words))
+}
+
+/// The planner's words in what `bun` printed: each line that names a part. A version manager's shim in bun's place may
+/// say things of its own first.
+fn its_words(printed: &str) -> Vec<String> {
+    printed
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("macos-"))
+        .map(str::to_owned)
+        .collect()
 }
 
 fn output(command: &mut Command) -> Result<String, String> {
@@ -301,6 +312,10 @@ mod tests {
     fn a_word_no_part_is_named_by_is_refused() {
         let every: Vec<String> = PARTS.iter().map(|p| p.job.to_owned()).collect();
         assert_eq!(known(&every), Ok(()));
+        // The hook and `its_words` tell the planner's words by how they start.
+        assert!(every.iter().all(|p| p.starts_with("macos-")));
+        let printed = "a version manager, first\nmacos-check:a\nmacos-x\n";
+        assert_eq!(its_words(printed), words("macos-check:a macos-x"));
         assert!(
             known(&words("macos-new:a"))
                 .unwrap_err()

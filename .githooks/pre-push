@@ -27,7 +27,9 @@ mac_checks() {
   planner=$top/tools/ci-plan/plan.ts
   if ! [ -f "$planner" ] || ! command -v bun > /dev/null 2>&1; then echo unknown; return; fi
   base=$(git merge-base origin/main "$1" 2> /dev/null) || { echo unknown; return; }
-  bun "$planner" --base "$base" --head "$1" --mac-checks 2> /dev/null || echo unknown
+  said=$(bun "$planner" --base "$base" --head "$1" --mac-checks 2> /dev/null) || { echo unknown; return; }
+  # Its words alone: a version manager's shim in bun's place may say things of its own first.
+  echo "$said" | grep '^macos-'
 }
 
 # The words of $2 that the Mac's stamp of tree $1 does not hold, one a line. A stamp's line is the tree, then what was run:

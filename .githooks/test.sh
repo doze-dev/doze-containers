@@ -134,6 +134,7 @@ passes "the gates passed, the macOS check too" git push -q origin main
 if command -v bun > /dev/null 2>&1; then
   mkdir -p tools/ci-plan
   printf '%s\n' 'if (!process.argv.includes("--mac-checks")) process.exit(2);' \
+    'console.log(JSON.stringify({ type: "message", message: "a version manager, first" }));' \
     'if (require("node:fs").existsSync("needs-mac")) console.log("macos-check\nmacos-assets");' > tools/ci-plan/plan.ts
   commit planner
   stamp_in doze-gates-ok
