@@ -71,3 +71,10 @@ Docker's health) each had their own idea of ready.
 
 - On the same Mac, a program that listens after 40 s: engine 0.1.10 closed the client at 30.0 s, and this answers it at
   40.1 s.
+- The same Mac, 24 Dec 2026, a throwaway engine (load 5 to 12, another build running):
+  - `postgres:17` with a seed of 40 s and `ready_timeout = "8s"`, through doze's stack engine: its clients heard why at 8.3 s,
+    it ran on, and was ready at 60.4 s with all of its 1,000 rows. After a sleep and an edited `ready` it was the same
+    container with the same rows, though it names no volume.
+  - 100 clients of a container that never listens, the daemon allowed 256 descriptors: 64 waited, 36 read an end, none a
+    reset; 168 descriptors. With five such containers it raised its own soft limit of 256: 320 waited, on 700 descriptors.
+  - 25 stops of the VM, each with a wake by a query: 9 threads in the daemon after the first and 10 after the last, 4 asleep.
