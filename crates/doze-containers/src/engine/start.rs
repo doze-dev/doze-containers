@@ -1,7 +1,7 @@
 //! Starting a container: the VM woken, the network joined, the root prepared, the process started.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use doze_containers_proto::guest::{Answer, LayerSource, Op};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
@@ -12,6 +12,9 @@ use super::{Engine, fault, host, hostnet, hub};
 use crate::agent::Agent;
 use crate::state::{ContainerRecord, ImageRecord, Phase};
 use crate::util::now_ms;
+
+/// How long the last run gets to let go of its network and ports: a few requests to the agent.
+const LEAVES: Duration = Duration::from_secs(10);
 
 impl<F: Fs> Engine<F> {
     /// `container.start`: wakes the VM if it sleeps, prepares the root, starts the process.
@@ -204,6 +207,23 @@ impl<F: Fs> Engine<F> {
         ports
     }
 
+    /// Waits until the container's last run has let go of its network and its ports (`exits.rs`): it does so by the
+    /// container's id, after its exit is on the record, and would take this start's.
+    fn has_left(&self, record: &ContainerRecord) -> Result<(), Fault> {
+        let left =
+            |inner: &super::Inner<F>, r: &ContainerRecord| !inner.ports_closing.contains(&r.id);
+        match self.wait_until(&record.id, LEAVES, left) {
+            Some((_, false)) => Err(fault(
+                ErrorCode::Internal,
+                format!(
+                    "the last run of {} has not let go of its network",
+                    record.name
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// The network first (addresses, published ports bound on the Mac), then the process; whatever fails, the
     /// network is as it was.
     fn networked(
@@ -214,6 +234,7 @@ impl<F: Fs> Engine<F> {
         plan: RunPlan,
     ) -> Result<(StreamTicket, u32, bool), Fault> {
         self.share_binds(agent, &record.request)?;
+        self.has_left(record)?;
         let net = self.net_join(agent, record, &self.ports_of(record, image))?;
         let embedded_dns = net.dns.is_some();
         let opened = self.open_ports(&record.id, &record.name, &net.published);

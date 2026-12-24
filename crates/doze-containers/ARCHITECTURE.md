@@ -652,7 +652,7 @@ over probes it again.
 | Warm window: an idle VM stays up this long after its last container | 30 min (`--warm-secs`, until `engine.warm` keeps another) |
 | A heavy idle VM sleeps: one that holds more than a fresh VM plus 128 MB | after 60 s (`--sleep-heavy-secs N\|never`) |
 | macOS memory pressure | warn shortens the window to a quarter; critical sleeps now |
-| `engine.stop` | the VM; refused while containers run unless `force`, which stops every container first, marked stopped by the user |
+| `engine.stop` | the VM; refused while containers run unless `force`, which stops every container first, marked stopped by the user; one that is going to sleep is waited for, and stays asleep |
 
 **A start in flight holds the VM.** A start takes its hold before it takes the agent and keeps it until its process
 runs (the hold is then the process's) or the start has failed. Every decision to stop the VM (the window's tick,
@@ -687,6 +687,11 @@ heavy VM sleeps after 60 s ([memory/REPORT.md](../../spikes/e0-containers/engine
 **A run that is taken over** (the daemon was killed or replaced while the VM lived) is watched as after a start: its
 readiness, health check, sleep rule and samples begin again (`Engine::watch_taken`). They begin once the engine holds its
 agent, at the end of the take-over: the first probe is due at once, and one made before that sets no other.
+
+**The end of a run never touches the next one** (`engine/exits.rs`). An exit is taken in two holds of the engine's lock,
+with a wait for the last output between them: in the second its ticket is compared with the record's again, for the VM may
+have gone and the container been started since. Its addresses and ports are let go after the record is written, by the
+container's id, so a start waits for that before it joins the network (`has_left`).
 
 **A container is ended in one way**, whoever asks: a stop, a restart, the engine's stop, a sleep by its rule or by a
 client (`engine/ending.rs`). It is thawed if it is frozen, gets its own stop signal (`StopSignal` of the request, else of
