@@ -330,6 +330,53 @@ fn a_start_that_fails_leaves_no_interface_on_its_network() {
     agent.shutdown();
 }
 
+/// Something may hold an ended container's network namespace open for long: a socket in it whose other end, on the Mac,
+/// has not hung up. The engine has given its address back by then, and an interface that stayed on the bridge would
+/// answer for it: the next container's connections went to the dead one, and were refused.
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn an_ended_containers_interface_goes_while_its_namespace_is_still_held() {
+    use doze_containers_proto::guest::NetworkSpec;
+    use doze_runspec::net::{Cidr, Interface, Mac, NetPlan};
+    let mut agent = Agent::start("held-net");
+    let bridge = "dzt-held";
+    let spec = NetworkSpec {
+        name: "n".into(),
+        bridge: bridge.into(),
+        addresses: vec![Cidr::new("10.251.0.1".parse().unwrap(), 24).unwrap()],
+        mtu: 1500,
+        inter_container: true,
+    };
+    agent.call(Op::NetworkCreate(spec)).unwrap();
+    let net = NetPlan {
+        interfaces: vec![Interface {
+            name: "eth0".into(),
+            network: "n".into(),
+            bridge: bridge.into(),
+            mac: Mac::from_random([1, 2, 3, 4, 5, 8]),
+            mtu: 1500,
+            addresses: vec![Cidr::new("10.251.0.2".parse().unwrap(), 24).unwrap()],
+        }],
+        ..NetPlan::default()
+    };
+    let plan = agent.spec("c", &request("sleep 100")).with_net(net);
+    agent.prepare("c");
+    let stdio = agent.ticket();
+    let pid = agent.client.start("c", plan, &stdio).unwrap();
+    let held = std::fs::File::open(format!("/proc/{pid}/ns/net")).unwrap();
+    assert_eq!(links_on(bridge).len(), 1, "its interface is on the bridge");
+
+    agent.signal("c", 9, true);
+    let _ = agent.wait(&stdio);
+    // Not a moment later: the engine gives the address to the next container as soon as it hears of the exit.
+    assert_eq!(links_on(bridge), Vec::<String>::new(), "after its exit");
+
+    drop(held);
+    agent.release("c");
+    agent.call(Op::NetworkRemove { name: "n".into() }).unwrap();
+    agent.shutdown();
+}
+
 /// An exec that cannot be run (`docker exec c bash` in an image without bash, a health check whose program is
 /// missing) fails by the same road as a failed start, with no network of its own. The running container's
 /// network is not its to end: its DNS server, its address for connections and its counters stay.

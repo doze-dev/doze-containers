@@ -691,7 +691,9 @@ agent, at the end of the take-over: the first probe is due at once, and one made
 **The end of a run never touches the next one** (`engine/exits.rs`). An exit is taken in two holds of the engine's lock,
 with a wait for the last output between them: in the second its ticket is compared with the record's again, for the VM may
 have gone and the container been started since. Its addresses and ports are let go after the record is written, by the
-container's id, so a start waits for that before it joins the network (`has_left`).
+container's id, so a start waits for that before it joins the network (`has_left`). The agent takes the interfaces of an ended
+container off their bridges itself (`Net::ended`): left to go with the network namespace, they stayed for as long as a
+socket in it did, and answered for an address the next container had by then.
 
 **A container is ended in one way**, whoever asks: a stop, a restart, the engine's stop, a sleep by its rule or by a
 client (`engine/ending.rs`). It is thawed if it is frozen, gets its own stop signal (`StopSignal` of the request, else of

@@ -188,6 +188,14 @@ impl Net {
         })
     }
 
+    /// Deletes a link: a bridge, or the host end of a container's interface, with which the other end goes.
+    fn unlink(&mut self, index: u32) -> io::Result<()> {
+        // With no socket no link was ever made.
+        self.rtnl.as_mut().map_or(Ok(()), |rtnl| {
+            rtnl.call(|seq| rtnl::del_link(seq, index)).map(drop)
+        })
+    }
+
     /// What DHCP gave the VM's own interface.
     pub(crate) fn uplink(&self) -> UplinkInfo {
         let state = self
@@ -227,9 +235,7 @@ impl Net {
     /// Removes a network's bridge.
     pub(crate) fn remove(&mut self, spec: &NetworkSpec) -> Result<(), Fault> {
         if let Some(bridge) = self.bridges.remove(&spec.name) {
-            let index = bridge.index;
-            self.rtnl()?
-                .call(|seq| rtnl::del_link(seq, index))
+            self.unlink(bridge.index)
                 .map_err(|e| net_fault(format!("removing the bridge {}", spec.bridge), &e))?;
         }
         Ok(())
@@ -347,9 +353,18 @@ impl Net {
 
     /// The container's first process has ended: its DNS server stops, its namespace is let go of, and no
     /// connection to it is waited for any longer.
+    ///
+    /// Its interfaces are taken off their bridges here, not left to go with the namespace: a socket in it keeps the
+    /// namespace (one carried to the Mac, whose end there is still open), and the interface would answer for an
+    /// address that is the next container's by then.
     pub(crate) fn ended(&mut self, container: &str) {
         self.dials.ended(container);
-        self.containers.remove(container);
+        if let Some(ended) = self.containers.remove(container) {
+            for (port, _) in ended.ports.values() {
+                // One that went with its namespace already is as it should be.
+                let _ = self.unlink(*port);
+            }
+        }
     }
 
     /// Replaces the firewall with the rules of `policy`, in one transaction.
@@ -398,14 +413,8 @@ impl Net {
     pub(crate) fn shutdown(&mut self) {
         self.containers.clear();
         self.dials.close_all();
-        let bridges: Vec<u32> = std::mem::take(&mut self.bridges)
-            .into_values()
-            .map(|bridge| bridge.index)
-            .collect();
-        if let Some(rtnl) = self.rtnl.as_mut() {
-            for index in bridges {
-                let _ = rtnl.call(|seq| rtnl::del_link(seq, index));
-            }
+        for bridge in std::mem::take(&mut self.bridges).values() {
+            let _ = self.unlink(bridge.index);
         }
         forward::clear();
     }
