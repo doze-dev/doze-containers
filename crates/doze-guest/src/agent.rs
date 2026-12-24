@@ -228,13 +228,7 @@ impl<R: Runtime> Agent<R> {
             Op::SetClock { unix_nanos } => self.runtime.set_clock(unix_nanos).map(|()| DONE),
             Op::Stats => self.stats(),
             Op::List => Ok(Answer::Listed(self.list())),
-            Op::Shutdown => {
-                let patience = self.ask_to_end();
-                // A shutdown goes ahead whatever the runtime says: the VM is about to be stopped anyway.
-                let _ = self.runtime.shutdown(patience);
-                self.shut_down = true;
-                Ok(DONE)
-            }
+            Op::Shutdown => Ok(self.shut_down()),
             // A held container's processes, limits and files.
             op if ops::is_ours(&op) => self.container_op(op),
             // The data disk's volumes, and its trim.
@@ -248,8 +242,16 @@ impl<R: Runtime> Agent<R> {
         }
     }
 
+    /// Ends what runs. A shutdown goes ahead whatever the runtime says: the VM is about to be stopped anyway.
+    fn shut_down(&mut self) -> Answer {
+        let patience = self.ask_to_end();
+        let _ = self.runtime.shutdown(patience);
+        self.shut_down = true;
+        DONE
+    }
+
     /// Sends every running container its own stop signal, thawed first if it is frozen. How long to wait for them: the
-    /// longest of their times, and `within_ms` at the most. With no time to give they are not asked.
+    /// longest of their times, and [`SHUTDOWN_SECS`] at the most.
     fn ask_to_end(&mut self) -> Duration {
         let mut longest = 0;
         for (pid, process) in &self.processes {
