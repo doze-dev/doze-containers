@@ -28,11 +28,22 @@ Docker's health) each had their own idea of ready.
   for a large seed or a restore on a busy laptop. One that has had its hour and does nothing sleeps after its idle time
   like any other, so that a probe that can never pass does not keep the VM up for good. One that is kept awake for its
   work says so beside what its probe was missing.
-- At work is told by the CPU time its processes used since the last look, which the agent reads for `stats` already:
-  0.5 % of one CPU or more. The kernel's figure for what a container writes is not read by the agent. Writing takes CPU
-  time, so it shows in this one, down to a plain copy of about 10 MB/s (measured below); a slower one that does nothing
-  else with its bytes cannot be told from an idle server. The time the engine's own commands run in the container (a probe, a
-  health check) is left out: one that costs a second of CPU would else keep it awake for ever.
+- At work is 0.5 % of one CPU or more since the last look, or 32 KB written to the disk each second or more. The agent
+  reads both from the container's cgroup for `stats`. The CPU alone does not do: a dump that comes over a slow line and is
+  written as it comes uses 0.1 % of one for hours (measured below). The time the engine's own commands run in the
+  container (a probe, a health check) is left out of both: one that costs a second of CPU would else keep it awake for
+  ever.
+- What is written is the kernel's `io.stat`, which needs `CONFIG_BLK_CGROUP`: the VM's kernel has it for this, for
+  there is no other figure of a container's own (`/proc/<pid>/io` is off in it too, and would miss what a killed process
+  wrote). It counts at the disk, so a write that waits in memory counts when the kernel writes it out, up to 35 s later
+  and in one go. So what is written at once counts for as long as a writer of 32 KB/s would take over it, up to two
+  minutes, and one look that falls between two bursts does not make a steady writer idle.
+- A look that has one figure and not the other: work in the one is work. Quiet in the one with the other not said is not
+  known, and not known is not idle. A guest that has never said what is written cannot (an agent or a kernel from before
+  this, a Linux host that does not hand on the `io` controller): there the CPU time decides alone, or nothing would ever
+  sleep.
+- Bytes that go to a folder of the Mac are not the guest's disk's and are not counted: a load that only writes slowly,
+  into such a folder, is told by its CPU time alone. So is one under 32 KB/s.
 - The engine decides this, in one place (`doze-containers-policy`, `ready/late.rs`), and says the outcome in the
   container's view (`ready.setting_up`). The doze daemon puts a stack's containers to sleep by the stack's idle time and
   follows that word; it has no hour of its own.
@@ -74,13 +85,34 @@ Docker's health) each had their own idea of ready.
   | `dd`, 1 MB and an `fsync` ten times a second at most | 0.53 to 0.85 % |
   | `dd` with `oflag=direct`, all the time | 11 to 26 % |
   | `dd` of 4 KiB with `oflag=dsync`, all the time | 93 to 98 % |
+- What the kernel says they write, fourteen looks 30 s apart on the kernel with `BLK_CGROUP` (24 Dec 2026, the same Mac and
+  sizes, all side by side):
+
+  | Container | KB in each look | Share of one CPU |
+  |---|---|---|
+  | `postgres:17`, idle | 0 in nine, 8 to 389 in five | 0.01 to 0.03 % |
+  | `valkey/valkey:8`, idle | 0 | 0.07 to 0.12 % |
+  | `valkey/valkey:8` that saves each minute, a key set every 10 s | 0 or 4 | not taken |
+  | `mariadb:11`, idle | 0 | 0.00 to 0.01 % |
+  | 100 KB each second, to a volume | 3,002 to 3,105 | 0.06 to 0.10 % |
+  | 100 KB each second, to its own layer | 3,002 to 3,105 | 0.06 to 0.10 % |
+  | 1 MB each second, to a volume | 20,972 to 44,040 | 0.07 to 0.11 % |
+  | 1 MB each second with an `fsync` | 30,409 to 31,457 | 0.08 to 0.12 % |
+  | 1 MB each second, to a folder of the Mac | 0 | 0.08 to 0.12 % |
+
+  32 KB/s is 983 KB in a look: two and a half times the most an idle server wrote in one, a third of what 100 KB/s does.
+  Buffered writes are the writer's own in the kernel's count, on a volume and on a layer (both ext4; overlayfs writes to
+  the file below): 46.4 MB were counted of a 47.9 MB file.
 - The hour, on the same Mac with an hour of 40 s (a debug build's `DOZE_TEST_SETTING_UP_MS`; no release reads it) and a
   stack whose idle time is 2 s (`doze-daemon`, `ready_by_hand.rs`): a Postgres whose seed is at work for 84 s, given 5 s
   to be ready, was said to be kept awake for its work at 66.6 s, was ready at 90.3 s with all 700 rows, and slept 2 s
   later. Beside it a Valkey probed on a port it does not open slept at 68.7 s. A container that did nothing, with a
   probe and a health check that used 2.3 % of a CPU between them, was said to do nothing at 63.4 s.
+- One that only writes, past an hour of 40 s (the same Mac, 30 s looks): 100 KB each second for eight minutes, then
+  nothing. It was kept at every look from 65 s to 605 s, was said to do nothing at 636 s, about two minutes after its
+  last write, and never in between. Beside it a container that did nothing was said to at 96 s and slept at 115 s.
 - `doze-containers-policy/src/ready/late.rs` and `work.rs`: every state of a late run looked at in every way, and what
-  counts as work. `doze-containers/src/tests/settingup.rs`: the same through the engine and its sleep rule.
+  counts as work, with bursts that fall anywhere between the looks. `doze-containers/src/tests/settingup.rs`: the same through the engine and its sleep rule.
 
 - `doze-containers-policy/src/ready.rs`: every phase fed everything, feeding twice, the pauses and the bound.
 - `doze-containers/src/tests/ready.rs`: the bound, each probe, a sleeping VM, a crash, a takeover, a Linux host's
