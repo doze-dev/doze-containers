@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The workspace check (ci.yml `check` on Linux, `macos-check` on macOS): format, lint, test, docs, and the repository's
-# own checks. CI_PLATFORM_ONLY=true (macOS) runs only what can differ by platform: lint and tests.
+# The workspace check (ci.yml `check` on Linux, `cargo xtask mac-check` on a Mac): format, lint, test, docs, and the
+# repository's own checks. CI_PLATFORM_ONLY=true (the Mac) runs only what can differ by platform: lint and tests.
 set -euo pipefail
 step() { echo "::endgroup::"; echo "::group::$*"; "$@"; }
 platform_only=${CI_PLATFORM_ONLY:-false}

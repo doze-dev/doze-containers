@@ -3,12 +3,13 @@
 # 1. passed `cargo xtask gates`. A passing run writes the hash of the tree it checked to <git-dir>/doze-gates-ok
 #    (xtask/src/stamp.rs; the last 20, one per line; replaced by a rename, so never read half written); this hook
 #    compares. DOZE_SKIP_GATES=1 git push bypasses it (a docs-only push; CI still runs).
-# 2. a Mac checked, when the change needs that. Pull requests and the merge queue do not run CI's macOS jobs (owner
-#    2026-12-15, MACOS_ON_PRS in tools/ci-plan/decide.ts); the nightly run does. So when the planner says the change
-#    would have run one (`bun tools/ci-plan/plan.ts --mac-jobs`), the tree must be in <git-dir>/doze-mac-ok, which
-#    `cargo xtask mac-check` writes when it passes. A stamped tree is not planned again, so a matching stamp costs
-#    nothing. Without bun or origin/main the planner cannot say, and the stamp is asked for. DOZE_SKIP_MAC=1 git push
-#    bypasses it (from a machine that is not a Mac, say): the nightly run is then the first to check it on macOS.
+# 2. a Mac checked, when the change could reach macOS. CI has no macOS job for any event (owner 2026-12-24), so the
+#    planner names the parts of `cargo xtask mac-check` the change needs (`bun tools/ci-plan/plan.ts --mac-checks`), and
+#    <git-dir>/doze-mac-ok, where mac-check writes the tree and what it ran, must have every one of them for the tree.
+#    A stamp of `mac-check --all` always passes, and is not planned again. Without bun or origin/main the planner cannot
+#    say, and only that one will do.
+#    DOZE_SKIP_MAC=1 git push bypasses it (from a machine that is not a Mac, say): then nothing has checked the change
+#    on macOS until someone runs mac-check on one.
 # Deleting a branch and pushing a tag pass. Installed by `just hooks` (git config core.hooksPath .githooks).
 gates_skipped=${DOZE_SKIP_GATES:-}
 mac_skipped=${DOZE_SKIP_MAC:-}
@@ -21,13 +22,24 @@ mac_stamps=$git_dir/doze-mac-ok
 top=$(git rev-parse --show-toplevel) || exit 1
 zero=0000000000000000000000000000000000000000
 
-# The macOS jobs the change in commit $1 would run in CI that a pull request leaves out, one a line; `unknown` when
-# the planner cannot say.
-mac_jobs() {
+# The parts of mac-check the change in commit $1 needs, a word a line (mac_left has their form); `unknown` when the planner cannot say.
+mac_checks() {
   planner=$top/tools/ci-plan/plan.ts
   if ! [ -f "$planner" ] || ! command -v bun > /dev/null 2>&1; then echo unknown; return; fi
   base=$(git merge-base origin/main "$1" 2> /dev/null) || { echo unknown; return; }
-  bun "$planner" --base "$base" --head "$1" --mac-jobs 2> /dev/null || echo unknown
+  said=$(bun "$planner" --base "$base" --head "$1" --mac-checks 2> /dev/null) || { echo unknown; return; }
+  # Its words alone: a version manager's shim in bun's place may say things of its own first.
+  echo "$said" | grep '^macos-'
+}
+
+# The words of $2 that the Mac's stamp of tree $1 does not hold, one a line. A stamp's line is the tree, then what was run:
+# `macos-check` a part whole, `macos-check:<name>` that part for one name, `all` an --all run. A line with no words (as
+# they were before 2026-12-24) holds nothing.
+mac_left() {
+  have=" $(grep "^$1 " "$mac_stamps" 2> /dev/null | tail -n 1 | cut -d ' ' -f 2-) "
+  for word in $2; do
+    case $have in *" all "* | *" $word "* | *" ${word%%:*} "*) ;; *) echo "$word" ;; esac
+  done
 }
 
 while read -r local_ref local_sha remote_ref remote_sha; do
@@ -38,14 +50,21 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     echo "pre-push: $local_ref has not passed the gates: run cargo xtask gates, commit what it changed, and push again" >&2
     exit 1
   fi
-  grep -qx "$tree" "$mac_stamps" 2>/dev/null && continue
-  jobs=$(mac_jobs "$local_sha" | tr '\n' ' ' | sed 's/ *$//')
-  [ -n "$jobs" ] || continue
+  [ -n "$(mac_left "$tree" unknown)" ] || continue
+  asked=$(mac_checks "$local_sha")
+  left=$(mac_left "$tree" "$asked")
+  [ -n "$left" ] || continue
+  checks=$(echo "$left" | sed 's/:.*//' | uniq | tr '\n' ' ' | sed 's/ *$//')
+  run="cargo xtask mac-check"
+  if [ "$left" = unknown ]; then
+    checks="the planner cannot say what it needs: no bun, planner or origin/main"
+    run="cargo xtask mac-check --all"
+  fi
   if [ "$mac_skipped" = 1 ]; then
-    echo "pre-push: bypassed (DOZE_SKIP_MAC=1): the macOS check of $local_ref ($jobs) was not run; the nightly run checks it on macOS" >&2
+    echo "pre-push: bypassed (DOZE_SKIP_MAC=1): the macOS check of $local_ref ($checks) was not run; CI has no macOS job, so nothing has checked it on macOS" >&2
     continue
   fi
-  echo "pre-push: $local_ref needs the macOS checks pull requests no longer run in CI ($jobs): run cargo xtask mac-check on a Mac, commit what it checked, and push again (DOZE_SKIP_MAC=1 git push bypasses)" >&2
+  echo "pre-push: $local_ref could reach macOS, which CI does not check ($checks): run $run on a Mac, commit what it checked, and push again (DOZE_SKIP_MAC=1 git push bypasses)" >&2
   exit 1
 done
 exit 0
