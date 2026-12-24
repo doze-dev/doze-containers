@@ -33,9 +33,9 @@ dpkg-deb --info "$deb"
 dpkg-deb --contents "$deb"
 apt-get install -y "$deb"
 [ "$(dpkg-query -W -f='${Version}' doze-containers)" = "$version" ] || fail "the installed package is not $version"
-said=$("$lib/doze-containersd" --version | head -1)
-[ "$said" = "doze-containersd $version" ] || fail "--version says '$said', not 'doze-containersd $version'"
-"$lib/doze-containersd" --version
+said=$("$lib/doze-containerd" --version | head -1)
+[ "$said" = "doze-containerd $version" ] || fail "--version says '$said', not 'doze-containerd $version'"
+"$lib/doze-containerd" --version
 if command -v dzc-test >/dev/null 2>&1; then fail "the engine's test client is on the PATH: $(command -v dzc-test)"; fi
 [ -x /usr/bin/dzc ] || fail "the package did not put dzc on the PATH as /usr/bin/dzc"
 said=$(/usr/bin/dzc --version)
@@ -48,7 +48,7 @@ systemctl is-active --quiet doze-containers.socket || fail "the socket is not li
 if systemctl is-active --quiet doze-containers.service; then fail "the engine runs before anything connected"; fi
 [ "$(stat -c '%a %G' "$sock")" = "660 doze-containers" ] || fail "the socket is not 660 and the group's"
 # What this host has and lacks, as the engine sees it: printed for whoever reads a failure below.
-"$lib/doze-containersd" --doctor --json || true
+"$lib/doze-containerd" --doctor --json || true
 
 step "a container through the socket"
 out=$(timeout 300 docker -H "unix://$sock" run --rm hello-world) || fail "docker run --rm hello-world failed"
@@ -83,7 +83,7 @@ for f in "$lib" /usr/bin/dzc /usr/lib/systemd/system/doze-containers.socket /run
   [ ! -e "$f" ] || fail "$f is left after remove"
 done
 if systemctl is-enabled doze-containers.socket 2> /dev/null; then fail "the socket is still enabled after remove"; fi
-if pgrep -f 'doze-containers[d]( |$)'; then fail "the engine still runs after remove"; fi
+if pgrep -f 'doze-containers*[d]( |$)'; then fail "the engine still runs after remove"; fi
 getent group doze-containers > /dev/null || fail "remove took the group (only purge does)"
 apt-get purge -y doze-containers
 if getent group doze-containers; then fail "the group is left after purge"; fi

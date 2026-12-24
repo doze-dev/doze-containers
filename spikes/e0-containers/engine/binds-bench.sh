@@ -17,7 +17,7 @@ bin=${DOZE_BIN:-${CARGO_TARGET_DIR:-$repo/target}/release}
 newest=$(ls -td "$repo"/target/containers-assets/*/manifest.json 2>/dev/null | head -1)
 assets=${DOZE_CONTAINERS_ASSETS:-${newest%/manifest.json}}
 client=$bin/dzc-test; [ -x "$client" ] || client=$bin/dzc
-[ -x "$bin/doze-containersd" ] && [ -x "$client" ] && [ -f "$assets/Image" ] || { echo "binds-bench.sh: set DOZE_BIN and DOZE_CONTAINERS_ASSETS"; exit 2; }
+[ -x "$bin/doze-containerd" ] && [ -x "$client" ] && [ -f "$assets/Image" ] || { echo "binds-bench.sh: set DOZE_BIN and DOZE_CONTAINERS_ASSETS"; exit 2; }
 parts=${*:-files large events wake}
 FILES=${BENCH_FILES:-10000} MB=${BENCH_MB:-1024} RUNS=${BENCH_RUNS:-3} TREE=${BENCH_TREE:-50000}
 A=public.ecr.aws/docker/library/alpine:3.20 NODE=public.ecr.aws/docker/library/node:22-alpine
@@ -55,7 +55,7 @@ image() {
 }
 trap cleanup EXIT; trap 'exit 130' INT TERM
 mkdir -p "$H/bind"
-"$bin/doze-containersd" --home "$home" --assets "$assets" --idle-exit-secs never --sleep-heavy-secs never >> "$home/daemon.out" 2>&1 &
+"$bin/doze-containerd" --home "$home" --assets "$assets" --idle-exit-secs never --sleep-heavy-secs never >> "$home/daemon.out" 2>&1 &
 daemon_pid=$!
 for _ in $(seq 1 100); do docker version >/dev/null 2>&1 && break; sleep 0.05; done
 image $A || { echo "cannot pull $A"; exit 1; }

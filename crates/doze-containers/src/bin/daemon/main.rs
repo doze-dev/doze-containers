@@ -1,17 +1,17 @@
-//! `doze-containersd`: the Doze Containers engine daemon.
+//! `doze-containerd`: the Doze Containers engine daemon.
 //!
 //! ```text
-//! doze-containersd [--home DIR] [--data DIR] [--run DIR] [--assets DIR] [--log FILE|-] [--log-bytes N]
+//! doze-containerd [--home DIR] [--data DIR] [--run DIR] [--assets DIR] [--log FILE|-] [--log-bytes N]
 //!                  [--memory MB] [--boot-memory MB] [--cpus N] [--boot-cpus N] [--disk-max-gib N] [--warm-secs N] [--pull-workers N]
 //!                  [--stream-min-mb N] [--push-chunk-mb N]
 //!                  [--heartbeat-ms N]
 //!                  [--balloon-continuous] [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net]
 //!                  [--share-root DIR]... [--names-home DIR | --no-names]
 //!                  [--inherit | --launchd] [--socket-group NAME]
-//! doze-containersd --doctor --json [the directory flags]
-//! doze-containersd --print-launchd-job --home DIR [--label LABEL] [-- FLAGS]
-//! doze-containersd --version
-//! doze-containersd --print-trust-roots
+//! doze-containerd --doctor --json [the directory flags]
+//! doze-containerd --print-launchd-job --home DIR [--label LABEL] [-- FLAGS]
+//! doze-containerd --version
+//! doze-containerd --print-trust-roots
 //! ```
 //!
 //! On macOS the directories come from Doze's home (`--home DIR`, else `$DOZE_HOME`; `doze_containers_client::dirs`):
@@ -33,7 +33,7 @@
 //! of `--names-home DIR`; `--no-names` (or `DOZE_ZONE=off`) gives none. Not on Linux.
 //!
 //! `--doctor --json` prints the host's checks as one JSON document and exits 0 when every required one passes.
-//! `--version` prints `doze-containersd X.Y.Z`, then `control protocol N, guest protocol M`, and starts nothing.
+//! `--version` prints `doze-containerd X.Y.Z`, then `control protocol N, guest protocol M`, and starts nothing.
 //! `--print-trust-roots` writes this machine's trust roots to standard output for the daemon that ran it (macOS:
 //! `doze_containers::transport::roots`) and starts nothing.
 //!
@@ -63,6 +63,6 @@ fn main() -> std::process::ExitCode {
 /// The engine runs on macOS and Linux; on Windows it is the Linux engine inside WSL.
 #[cfg(not(unix))]
 fn main() -> std::process::ExitCode {
-    eprintln!("doze-containersd: runs on macOS and Linux only (on Windows, inside WSL)");
+    eprintln!("doze-containerd: runs on macOS and Linux only (on Windows, inside WSL)");
     std::process::ExitCode::from(2)
 }

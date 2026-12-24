@@ -182,7 +182,7 @@ class Doze(Product):
     def stop(self):
         vm_event(self.name, "engine+VM stop")
         self.dzc_("engine", "stop", timeout=120)
-        subprocess.run(["pkill", "-f", f"doze-containersd --data {self.data}"])
+        subprocess.run(["pkill", "-f", f"doze-containerd --data {self.data}"])
         for _ in range(50):
             if not self.procs():
                 return
@@ -193,8 +193,8 @@ class Doze(Product):
         for pid, r in t.items():
             if is_tool(r["cmd"]):
                 continue
-            if self.rundir in r["cmd"] and ("doze-containersd" in r["cmd"] or "doze-vmm" in r["cmd"]):
-                out[pid] = "daemon" if "doze-containersd" in r["cmd"] else "vmm helper"
+            if self.rundir in r["cmd"] and ("doze-containerd" in r["cmd"] or "doze-vmm" in r["cmd"]):
+                out[pid] = "daemon" if "doze-containerd" in r["cmd"] else "vmm helper"
         for pid in vz_pids_with([self.data], t):
             out[pid] = "VM (Virtualization.framework)"
         return out
@@ -203,7 +203,7 @@ class Doze(Product):
         return [self.data]
 
     def install_paths(self):
-        return [self.assets, os.path.join(REPO, "target-h2h", "release", "dzc-test"), os.path.join(REPO, "target-h2h", "release", "doze-containersd")]
+        return [self.assets, os.path.join(REPO, "target-h2h", "release", "dzc-test"), os.path.join(REPO, "target-h2h", "release", "doze-containerd")]
 
     def version(self):
         rev = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -213,7 +213,7 @@ class Doze(Product):
             p = os.path.join(self.assets, f)
             if os.path.exists(p):
                 sums[f] = hashlib.sha256(open(p, "rb").read()).hexdigest()[:16]
-        b = os.path.join(REPO, "target-h2h", "release", "doze-containersd")
+        b = os.path.join(REPO, "target-h2h", "release", "doze-containerd")
         newest = lambda d: max((os.path.getmtime(os.path.join(r, f)) for r, _, fs in os.walk(d) for f in fs if f.endswith((".rs", ".swift"))), default=0)
         ag = os.path.join(self.assets, "initramfs.cpio")
         stale = []

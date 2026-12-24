@@ -35,8 +35,8 @@ doze_up() { # NAME SET flags...
   local name=$1 set=$2; shift 2
   local T=/tmp/dzb-$name
   mkdir -p "$T/set" "$T/data" "$T/run"
-  [[ -x $T/set/doze-containersd ]] || cp -L "$set"/{doze-containersd,doze-vmm,Image,initramfs.cpio,manifest.json} "$T/set/"
-  (env -u DOZE_HOME DOZE_ZONE=off nohup "$T/set/doze-containersd" --data "$T/data" --run "$T/run" --assets "$T/set" \
+  [[ -x $T/set/doze-containerd ]] || cp -L "$set"/{doze-containerd,doze-vmm,Image,initramfs.cpio,manifest.json} "$T/set/"
+  (env -u DOZE_HOME DOZE_ZONE=off nohup "$T/set/doze-containerd" --data "$T/data" --run "$T/run" --assets "$T/set" \
     --log "$T/engine.log" --no-names --idle-exit-secs never "$@" >"$T/stdout.log" 2>&1 & echo $! >"$T/daemon.pid")
   for _ in $(seq 1 200); do [[ -S $T/run/docker.sock ]] && break; sleep 0.05; done
   [[ -S $T/run/docker.sock ]] || { echo "doze-up $name: no socket"; return 1; }

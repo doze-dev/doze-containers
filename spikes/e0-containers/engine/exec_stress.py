@@ -38,8 +38,8 @@ RUN_KINDS = {
 }
 sh = lambda *a: subprocess.run(list(a), capture_output=True, text=True)
 LINUX = sys.platform.startswith("linux")
-daemon = (sh("pgrep", "-f", "doze-containers[d]( |$)") if LINUX else
-          sh("pgrep", "-f", "doze-containers[d] .*--run " + env["DOZE_CONTAINERS_RUN"] + "( |$)")).stdout.split()[0]
+daemon = (sh("pgrep", "-f", "doze-container[d]( |$)") if LINUX else
+          sh("pgrep", "-f", "doze-container[d] .*--run " + env["DOZE_CONTAINERS_RUN"] + "( |$)")).stdout.split()[0]
 lock = threading.Lock()
 counts = {k: [0, 0, 0] for k in list(EXEC_KINDS) + list(RUN_KINDS)}
 hangs = []; times = {"exec": [], "run": []}

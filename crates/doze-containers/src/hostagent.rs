@@ -40,7 +40,7 @@ pub const CGROUP: &str = "/sys/fs/cgroup/doze-containers";
 #[allow(clippy::print_stderr)] // WHY: what the daemon changed in another program's firewall goes to its log
 pub fn let_through() {
     if let Some(said) = crate::host::foreign::let_through() {
-        eprintln!("doze-containersd: {said}");
+        eprintln!("doze-containerd: {said}");
     }
 }
 

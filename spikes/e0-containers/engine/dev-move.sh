@@ -11,7 +11,7 @@ to="${home%/}/containers/data"
 [ -d "$from" ] || { echo "dev-move: nothing to move ($from does not exist)"; exit 0; }
 [ ! -e "$to" ] || { echo "dev-move: $to exists already; nothing moved" >&2; exit 1; }
 # A daemon is started with `--data DIR`, its helper and VM hold files under it: the store must be at rest.
-if pgrep -f "doze-containers[d] .*--data $from( |$)" > /dev/null || lsof +D "$from" > /dev/null 2>&1; then
+if pgrep -f "doze-container[d] .*--data $from( |$)" > /dev/null || lsof +D "$from" > /dev/null 2>&1; then
   echo "dev-move: $from is in use; stop its engine first (spikes/e0-containers/engine: . ./env.sh; \"\$DZC\" engine stop)" >&2
   exit 1
 fi

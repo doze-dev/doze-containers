@@ -36,7 +36,7 @@ trap stop EXIT
 
 mkdir -p "$HOME_Z"
 "$ZONE" "$HOME_Z" "127.0.0.1:$DNS" "127.0.0.1:$FRONT" > "$T/zone.log" 2>&1 & ZONE_PID=$!
-"$ASSETS/doze-containersd" --data "$T/data" --run "$T/run" --assets "$ASSETS" --log "$T/engine.log" \
+"$ASSETS/doze-containerd" --data "$T/data" --run "$T/run" --assets "$ASSETS" --log "$T/engine.log" \
   --names-home "$HOME_Z" --idle-exit-secs never --warm-secs 5 & ENGINE_PID=$!
 for _ in $(seq 1 100); do [[ -S "$SOCK" ]] && break; sleep 0.1; done
 d version --format '{{.Server.Version}}' | grep -q -- '-doze' || { echo "not our engine at $SOCK"; exit 1; }

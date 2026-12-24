@@ -54,7 +54,7 @@ pub(super) fn preflight(config: &Config) -> Result<Option<&'static str>, String>
         Err(why) => why.as_str(),
     };
     eprintln!(
-        "doze-containersd: Linux host, kernel {}, {}; layers: {layers}",
+        "doze-containerd: Linux host, kernel {}, {}; layers: {layers}",
         host::kernel_release(),
         host::os_name()
     );
@@ -81,7 +81,7 @@ pub(super) fn preflight(config: &Config) -> Result<Option<&'static str>, String>
 pub(super) fn check_assets(config: &Config) -> Result<(), String> {
     let version = env!("CARGO_PKG_VERSION");
     if let Some(warning) = doze_containers::assets::check(&config.assets, HOSTED, version)? {
-        eprintln!("doze-containersd: {warning}");
+        eprintln!("doze-containerd: {warning}");
     }
     Ok(())
 }

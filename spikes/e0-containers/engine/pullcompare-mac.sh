@@ -50,4 +50,4 @@ for p in $products; do
 done
 if [ -n "$kpid" ]; then curl -s --unix-socket "$KSOCK" -X POST http://x/kiri/sleep >/dev/null 2>&1; kill "$kpid" 2>/dev/null; fi
 grep -qw doze <<<"$products" && "$DZC" engine stop >/dev/null 2>&1
-grep -qw doze <<<"$products" && pkill -TERM -f "doze-containers[d] .*--run $DOZE_CONTAINERS_RUN( |\$)"
+grep -qw doze <<<"$products" && pkill -TERM -f "doze-container[d] .*--run $DOZE_CONTAINERS_RUN( |\$)"

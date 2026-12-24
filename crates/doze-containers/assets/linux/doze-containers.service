@@ -5,7 +5,7 @@ After=network-online.target
 
 [Service]
 # The listening socket arrives on standard input (--inherit); the daemon binds nothing itself, and exits when idle.
-ExecStart=@LIB@/doze-containersd --inherit
+ExecStart=@LIB@/doze-containerd --inherit
 StandardInput=socket
 StandardOutput=journal
 StandardError=journal

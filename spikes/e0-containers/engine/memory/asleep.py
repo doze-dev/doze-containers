@@ -38,7 +38,7 @@ for i in range(N):
     def watchdog(i=i):
         time.sleep(5)
         if not done.is_set():
-            d = sh("pgrep", "-f", "doze-containersd --data " + os.environ["DOZE_CONTAINERS_DATA"]).stdout.split()
+            d = sh("pgrep", "-f", "doze-containerd --data " + os.environ["DOZE_CONTAINERS_DATA"]).stdout.split()
             if d:
                 out = sh("sample", d[0], "2", "-mayDie").stdout
                 open(f"sample-hang-{i}.txt", "w").write(out)

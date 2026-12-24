@@ -102,7 +102,7 @@ printf "100 MiB up, loopback-only server:        "; up bridge http://host.docker
 
 echo "== the engine's sockets on the Mac that listen (none wanted)"
 helper=$(pgrep -f "doze-vmm --run $RUN " | tr '\n' ',')
-daemon=$(pgrep -f "doze-containersd.*$(dirname "$(dirname "$RUN")")" | tr '\n' ',')
+daemon=$(pgrep -f "doze-containerd.*$(dirname "$(dirname "$RUN")")" | tr '\n' ',')
 lsof -nP -a -p "${helper}${daemon%,}" -iTCP -sTCP:LISTEN 2>/dev/null
 lsof -nP -a -p "${helper}${daemon%,}" -iUDP 2>/dev/null
 echo "(end of list)"

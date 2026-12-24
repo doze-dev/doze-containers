@@ -15,14 +15,14 @@ run=/run/doze-containers
 
 # A clean stop, through the engine itself, only when something of it runs: a connection to the socket would start
 # a daemon just to stop it.
-if pgrep -f 'doze-containers[d]( |$)' >/dev/null 2>&1 || [ -f "$run/agent/agent.lock" ]; then
+if pgrep -f 'doze-containers*[d]( |$)' >/dev/null 2>&1 || [ -f "$run/agent/agent.lock" ]; then
   DOZE_CONTAINERS_RUN=$run timeout 60 "$lib/dzc-test" engine stop --exit >/dev/null 2>&1 || true
 fi
 if command -v systemctl >/dev/null 2>&1; then
   systemctl disable doze-containers.socket >/dev/null 2>&1 || true
   [ -d /run/systemd/system ] && systemctl stop doze-containers.socket doze-containers.service 2>/dev/null
 fi
-pkill -f 'doze-containers[d]( |$)' 2>/dev/null || true   # -f: the name is 16 bytes, the kernel keeps 15
+pkill -f 'doze-containers*[d]( |$)' 2>/dev/null || true   # -f: whatever arguments follow; s*: an engine up to 0.1.10 is doze-containersd
 if [ -f "$run/agent/agent.lock" ]; then
   pid=$(cat "$run/agent/agent.lock" 2>/dev/null || true)
   [ -n "$pid" ] && kill "$pid" 2>/dev/null || true

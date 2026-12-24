@@ -10,7 +10,7 @@
 #
 #   packaging/darwin/launchd-machine-test.sh --assets DIR [--with-vm] [--keep]
 #
-#   --assets DIR  a whole asset set from `cargo xtask containers-assets` (doze-containersd, doze-vmm, Image,
+#   --assets DIR  a whole asset set from `cargo xtask containers-assets` (doze-containerd, doze-vmm, Image,
 #                 initramfs.cpio, manifest.json): the daemon checks the set at start, VM or no VM. The job runs
 #                 the daemon from there. Without --with-vm no VM is started.
 #   --with-vm     also boot the VM: pull alpine, run a container, kill the daemon (its exact pid) and check that
@@ -19,7 +19,7 @@
 #   --keep        leave the directory (the daemon's log, the plist) for reading; the job is still booted out.
 #
 # What it checks, each as one line (ok or FAIL), and exits 1 if any failed:
-#   1  the plist `doze-containersd --print-launchd-job` writes is one launchd accepts (plutil, then bootstrap)
+#   1  the plist `doze-containerd --print-launchd-job` writes is one launchd accepts (plutil, then bootstrap)
 #   2  loaded, launchd holds the socket (mode 600) and nothing of ours runs
 #   3  a connection starts the daemon, which takes the socket by name (--launchd) and answers
 #   4  the Docker socket's name, a link to the engine's, answers too
@@ -46,7 +46,7 @@ done
 [ "$(id -u)" -ne 0 ] || fail "run it as the logged-in user, not as root"
 [ -n "$ASSETS" ] || fail "--assets DIR is needed"
 ASSETS=$(cd "$ASSETS" 2>/dev/null && pwd -P) || fail "no such directory: --assets"
-DAEMON="$ASSETS/doze-containersd"
+DAEMON="$ASSETS/doze-containerd"
 [ -x "$DAEMON" ] || fail "$DAEMON is not there (build the set: cargo xtask containers-assets)"
 for f in doze-vmm Image initramfs.cpio manifest.json; do
     [ -e "$ASSETS/$f" ] || fail "$ASSETS/$f is not there: the daemon refuses a set that is not whole"

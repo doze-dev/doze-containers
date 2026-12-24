@@ -6,7 +6,7 @@
 set -uo pipefail
 ASSETS=$1; DOZE=$2; PORT=${PORT:-18610}
 H=$(mktemp -d /tmp/dzw.XXXX); P="$H/proj"; mkdir -p "$P" "$H/containers"
-"$ASSETS/doze-containersd" --data "$H/containers/data" --run "$H/containers/run" --assets "$ASSETS" --log "$H/engine.log" --no-names --idle-exit-secs never & EP=$!
+"$ASSETS/doze-containerd" --data "$H/containers/data" --run "$H/containers/run" --assets "$ASSETS" --log "$H/engine.log" --no-names --idle-exit-secs never & EP=$!
 cleanup() { (cd "$P" && "$DOZE" down >/dev/null 2>&1); kill $EP 2>/dev/null; sleep 2; h=$(pgrep -f "doze-vmm --run $H/containers/run"); [[ -n "$h" ]] && kill $h; echo "dir $H"; }
 trap cleanup EXIT
 for _ in $(seq 1 100); do [[ -S "$H/containers/run/engine.sock" ]] && break; sleep 0.1; done

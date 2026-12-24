@@ -52,7 +52,7 @@ fn connect(dirs: &Dirs) -> Result<Client, String> {
     }
     let daemon = std::env::current_exe()
         .map_err(|e| e.to_string())?
-        .with_file_name("doze-containersd");
+        .with_file_name("doze-containerd");
     std::fs::create_dir_all(&dirs.run).map_err(|e| e.to_string())?;
     let log = std::fs::File::options()
         .create(true)

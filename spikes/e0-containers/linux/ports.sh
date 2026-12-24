@@ -10,7 +10,7 @@ A=public.ecr.aws/docker/library/alpine:3.20 NG=public.ecr.aws/nginx/nginx:alpine
 ok() { printf 'PASS  %s\n' "$1"; }
 no() { printf 'FAIL  %s  (%s)\n' "$1" "${2:-}"; fails=$((fails+1)); }
 check() { local n=$1; shift; if "$@" >/dev/null 2>&1; then ok "$n"; else no "$n" "$*"; fi; }
-relay_threads() { local d; d=$(pgrep -f 'doze-containers[d]( |$)' | head -1); grep -l '^relay' /proc/$d/task/*/comm 2>/dev/null | wc -l; }
+relay_threads() { local d; d=$(pgrep -f 'doze-container[d]( |$)' | head -1); grep -l '^relay' /proc/$d/task/*/comm 2>/dev/null | wc -l; }
 docker rm -f $N-web $N-lo $N-sleep $N-c >/dev/null 2>&1; docker network rm $N-net >/dev/null 2>&1
 docker run -d --name $N-web -p 18300:80 $NG >/dev/null
 docker run -d --name $N-lo -p 127.0.0.1:18301:80 $NG >/dev/null

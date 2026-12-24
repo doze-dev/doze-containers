@@ -35,8 +35,8 @@ contents:
     type: dir
     file_info:
       mode: 0755
-  - src: ${STAGE}/doze-containersd
-    dst: /usr/libexec/doze-containers/doze-containersd
+  - src: ${STAGE}/doze-containerd
+    dst: /usr/libexec/doze-containers/doze-containerd
     file_info:
       mode: 0755
   - src: ${STAGE}/doze-guest

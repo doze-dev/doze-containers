@@ -5,7 +5,7 @@
 #   DOCKER_HOST=unix://<RUN>/docker.sock spikes/e0-containers/buildkit/real-check.sh
 #
 # Start the engine for it with a short builder idle time and warm window, so that the sleep checks end soon:
-#   doze-containersd ... --builder-idle-secs 20 --warm-secs 30      (macOS: the VM then sleeps)
+#   doze-containerd ... --builder-idle-secs 20 --warm-secs 30      (macOS: the VM then sleeps)
 # BUILDER_IDLE (20) and VM_SLEEP_WAIT (120) are how long the script waits for each; AMD64=0 leaves out the amd64
 # build. On a Linux host there is no VM: "after the sleep" is after the builder stopped. Needs curl, and network for Docker Hub (alpine, busybox).
 # It makes and removes a directory under $TMPDIR (never the home) and images named dzbk-check-*; it prunes the

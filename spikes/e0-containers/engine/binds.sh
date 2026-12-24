@@ -22,7 +22,7 @@ bin=${DOZE_BIN:-${CARGO_TARGET_DIR:-$repo/target}/release}
 newest=$(ls -td "$repo"/target/containers-assets/*/manifest.json 2>/dev/null | head -1)
 assets=${DOZE_CONTAINERS_ASSETS:-${newest%/manifest.json}}
 client=$bin/dzc-test; [ -x "$client" ] || client=$bin/dzc
-[ -x "$bin/doze-containersd" ] && [ -x "$client" ] || { echo "binds.sh: no doze-containersd and test client in $bin (DOZE_BIN)"; exit 2; }
+[ -x "$bin/doze-containerd" ] && [ -x "$client" ] || { echo "binds.sh: no doze-containerd and test client in $bin (DOZE_BIN)"; exit 2; }
 [ -f "$assets/Image" ] || { echo "binds.sh: no asset set at '$assets' (DOZE_CONTAINERS_ASSETS)"; exit 2; }
 
 A=public.ecr.aws/docker/library/alpine:3.20
@@ -54,7 +54,7 @@ wait_gone() { for _ in $(seq 1 100); do gone "$1" && return 0; sleep 0.1; done; 
 
 daemon_pid=
 start_daemon() {
-  "$bin/doze-containersd" --home "$home" --assets "$assets" --idle-exit-secs never "$@" >> "$home/daemon.out" 2>&1 &
+  "$bin/doze-containerd" --home "$home" --assets "$assets" --idle-exit-secs never "$@" >> "$home/daemon.out" 2>&1 &
   daemon_pid=$!
   for _ in $(seq 1 100); do [ -S "$DOZE_CONTAINERS_RUN/docker.sock" ] && docker version >/dev/null 2>&1 && return 0; sleep 0.05; done
   echo "binds.sh: the daemon did not answer (see $home/daemon.out)"; return 1

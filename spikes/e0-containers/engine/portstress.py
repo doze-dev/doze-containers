@@ -19,8 +19,8 @@ for _ in range(100):
     except (OSError, RuntimeError):
         time.sleep(0.1)
 LINUX = sys.platform.startswith("linux")
-daemon = (sh("pgrep", "-f", "doze-containers[d]( |$)") if LINUX else
-          sh("pgrep", "-f", "doze-containers[d] .*--run " + env["DOZE_CONTAINERS_RUN"] + "( |$)")).stdout.split()[0]
+daemon = (sh("pgrep", "-f", "doze-container[d]( |$)") if LINUX else
+          sh("pgrep", "-f", "doze-container[d] .*--run " + env["DOZE_CONTAINERS_RUN"] + "( |$)")).stdout.split()[0]
 print(sh("uptime").stdout.strip(), flush=True)
 rates = []
 for i in range(RUNS):

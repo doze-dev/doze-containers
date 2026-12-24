@@ -224,7 +224,7 @@ pub(super) fn print_launchd_job(args: &[String]) -> std::process::ExitCode {
         .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     let (Some(home), Some(user_home), Some(engine)) = (home, user_home, engine) else {
         eprintln!(
-            "doze-containersd: --print-launchd-job needs --home DIR (or $DOZE_HOME) and $HOME"
+            "doze-containerd: --print-launchd-job needs --home DIR (or $DOZE_HOME) and $HOME"
         );
         return std::process::ExitCode::from(2);
     };

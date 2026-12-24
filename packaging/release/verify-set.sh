@@ -4,8 +4,8 @@
 # SET is the directory that holds `manifest.json` and the files it names: `libexec/doze-containers` of the macOS
 # tarball, `doze-containers` of a Linux one. Checked, each with the reason it failed:
 # - the manifest says engine VERSION, commit COMMIT (the full hash), `"dirty": false`, and a guest protocol;
-# - every file the platform's set must have is there and named by the manifest (darwin: doze-containersd, doze-vmm,
-#   Image, initramfs.cpio; linux: doze-containersd, doze-guest, dzc-test);
+# - every file the platform's set must have is there and named by the manifest (darwin: doze-containerd, doze-vmm,
+#   Image, initramfs.cpio; linux: doze-containerd, doze-guest, dzc-test);
 # - every file the manifest names has the size and the sha256 it says (the daemon compares only sizes at start);
 # - darwin: every line of xtask/containers-asset-limits.txt has its file, within the line. (A Linux set has no lines
 #   there: its daemon's is `cargo xtask weight doze-containers`, which CI holds.)
@@ -16,8 +16,8 @@ platform=$1 set_dir=$2 version=$3 commit=$4
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 manifest=$set_dir/manifest.json
 case "$platform" in
-  darwin) needed="doze-containersd doze-vmm Image initramfs.cpio" ;;
-  linux) needed="doze-containersd doze-guest dzc-test" ;;
+  darwin) needed="doze-containerd doze-vmm Image initramfs.cpio" ;;
+  linux) needed="doze-containerd doze-guest dzc-test" ;;
   *) echo "$0: the platform is darwin or linux, not $platform" >&2; exit 64 ;;
 esac
 fail() { echo "$0: $*" >&2; exit 1; }

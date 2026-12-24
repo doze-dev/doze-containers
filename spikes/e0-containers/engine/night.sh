@@ -10,7 +10,7 @@ export CARGO_BUILD_JOBS=4
 out="$here/out/night"; mkdir -p "$out"
 trap 'pkill -P $$ 2>/dev/null' EXIT INT TERM
 step() { name=$1; shift; echo "== $name $(date +%H:%M:%S)"; { uptime; nice -n 10 "$@"; echo "exit $?"; uptime; } > "$out/$name.out" 2>&1; tail -3 "$out/$name.out"; }
-restart() { pkill -TERM -f "target/release/doze-containersd --data $DOZE_CONTAINERS_DATA" ; sleep 2; "$DZC" engine status >/dev/null; }
+restart() { pkill -TERM -f "target/release/doze-containerd --data $DOZE_CONTAINERS_DATA" ; sleep 2; "$DZC" engine status >/dev/null; }
 
 want() { [ -z "${STEPS:-}" ] || echo " $STEPS " | grep -q " $1 "; }
 want agent && step agent sh -c "'$here/build-agent.sh' && cp '$here/out/initramfs.cpio' '$here/out/assets/initramfs.cpio' && cat '$here/out/agent.rev'"

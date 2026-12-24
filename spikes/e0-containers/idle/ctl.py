@@ -39,7 +39,7 @@ def vz_pids(marker):
 def mine():
     rows = []
     for r in ps_rows():
-        if (E["DOZE_CONTAINERS_RUN"] in r["cmd"] and ("doze-containersd" in r["cmd"] or "doze-vmm" in r["cmd"])) or \
+        if (E["DOZE_CONTAINERS_RUN"] in r["cmd"] and ("doze-containerd" in r["cmd"] or "doze-vmm" in r["cmd"])) or \
            (r["cmd"].startswith("/Applications/Kiri.app/") and "tsproxy" not in r["cmd"]) or "tsproxy.py" in r["cmd"]:
             rows.append(r)
     rows += vz_pids(E["WORK"])
@@ -108,7 +108,7 @@ def doze_up(args):
 def doze_down(_):
     subprocess.run([E["DZC"], "engine", "stop"], capture_output=True, timeout=120)
     for r in mine():
-        if "doze-containersd" in r["cmd"]:
+        if "doze-containerd" in r["cmd"]:
             os.kill(r["pid"], signal.SIGTERM)
     for _ in range(100):
         if not [r for r in mine() if "doze-" in r["cmd"] or ("Virtualization" in r["cmd"])]:

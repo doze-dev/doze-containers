@@ -16,7 +16,7 @@ lib="$prefix/lib/doze-containers"
 # the socket would start a daemon just to stop it). The test client finds the one socket under systemd (docker.sock)
 # itself. An install from before it was renamed has it as $lib/dzc.
 client="$lib/dzc-test"; [ -x "$client" ] || client="$lib/dzc"
-if [ -x "$client" ] && { pgrep -f 'doze-containers[d]( |$)' >/dev/null 2>&1 || [ -f /run/doze-containers/agent/agent.lock ]; }; then
+if [ -x "$client" ] && { pgrep -f 'doze-containers*[d]( |$)' >/dev/null 2>&1 || [ -f /run/doze-containers/agent/agent.lock ]; }; then
   DOZE_CONTAINERS_RUN=/run/doze-containers timeout 60 "$client" engine stop --exit >/dev/null 2>&1 || true
 fi
 if [ -d /run/systemd/system ]; then
@@ -24,7 +24,7 @@ if [ -d /run/systemd/system ]; then
   rm -f /etc/systemd/system/doze-containers.service /etc/systemd/system/doze-containers.socket
   systemctl daemon-reload
 fi
-pkill -f 'doze-containers[d]( |$)' 2>/dev/null || true   # -f: the name is 16 bytes, the kernel keeps 15
+pkill -f 'doze-containers*[d]( |$)' 2>/dev/null || true   # -f: whatever arguments follow; s*: an engine up to 0.1.10 is doze-containersd
 if command -v semanage >/dev/null && semanage fcontext -l 2>/dev/null | grep -q "^$lib(/\.\*)?"; then
   semanage fcontext -d "$lib(/.*)?" 2>/dev/null || true
 fi

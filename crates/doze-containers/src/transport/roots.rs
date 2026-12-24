@@ -140,6 +140,6 @@ mod tests {
     fn a_program_that_fails_or_says_nothing_leaves_the_store_to_be_read_here() {
         assert!(from_child(Path::new("/usr/bin/false")).is_none());
         assert!(from_child(Path::new("/usr/bin/true")).is_none());
-        assert!(from_child(Path::new("/nonexistent/doze-containersd")).is_none());
+        assert!(from_child(Path::new("/nonexistent/doze-containerd")).is_none());
     }
 }

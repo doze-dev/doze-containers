@@ -9,8 +9,8 @@ set -e
 source "$(dirname "$0")/env.sh"
 R=$DOZE_CONTAINERS_RUN; L=$WORK/proxy; mkdir -p "$L"
 kill_daemon() {
-  pkill -TERM -f "doze-containersd --data $DOZE_CONTAINERS_DATA" || true
-  for _ in $(seq 50); do pgrep -f "doze-containersd --data $DOZE_CONTAINERS_DATA" >/dev/null || break; sleep 0.2; done
+  pkill -TERM -f "doze-containerd --data $DOZE_CONTAINERS_DATA" || true
+  for _ in $(seq 50); do pgrep -f "doze-containerd --data $DOZE_CONTAINERS_DATA" >/dev/null || break; sleep 0.2; done
 }
 case "$1" in
 kill)

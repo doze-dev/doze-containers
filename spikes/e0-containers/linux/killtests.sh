@@ -26,7 +26,7 @@ export DOCKER_CONFIG=$W/cfg; mkdir -p "$DOCKER_CONFIG"
 log() { printf '%s\n' "$*"; }
 bad() { printf '%s\n' "$*" >>"$W/bad"; }
 agent_pid() { cat /run/doze-containers/agent/agent.lock 2>/dev/null; }
-daemon_pid() { pgrep -f 'doze-containers[d]( |$)' | head -1; }
+daemon_pid() { pgrep -f 'doze-container[d]( |$)' | head -1; }
 rand_ms() { echo $(( $1 + RANDOM % ($2 - $1 + 1) )); }
 sleep_ms() { sleep "$(awk -v m="$1" 'BEGIN{printf "%.3f", m/1000}')"; }
 

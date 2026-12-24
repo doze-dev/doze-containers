@@ -7,7 +7,7 @@
 # is not in the set's manifest, which describes the engine alone. The layout is PACKAGING.md §11's:
 #
 #   doze-containers/LICENSE, NOTICE, README.md
-#   doze-containers/libexec/doze-containers/{doze-containersd,doze-vmm,Image,initramfs.cpio,manifest.json}
+#   doze-containers/libexec/doze-containers/{doze-containerd,doze-vmm,Image,initramfs.cpio,manifest.json}
 #   doze-containers/bin/dzc
 set -eu
 [ $# -eq 4 ] || { echo "usage: $0 SET VERSION OUT DZC" >&2; exit 64; }
@@ -22,7 +22,7 @@ trap 'rm -rf "$work"' EXIT
 top=$work/doze-containers
 engine=$top/libexec/doze-containers
 mkdir -p "$engine" "$top/bin"
-for f in doze-containersd doze-vmm; do install -m 0755 "$set_dir/$f" "$engine/$f"; done
+for f in doze-containerd doze-vmm; do install -m 0755 "$set_dir/$f" "$engine/$f"; done
 for f in Image initramfs.cpio manifest.json; do install -m 0644 "$set_dir/$f" "$engine/$f"; done
 for f in LICENSE NOTICE; do install -m 0644 "$repo/$f" "$top/$f"; done
 install -m 0644 "$repo/packaging/darwin/README.md" "$top/README.md"

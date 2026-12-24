@@ -88,7 +88,7 @@ fn raise_descriptor_limit() {
         };
         if let Err(why) = setrlimit(Resource::Nofile, raised) {
             eprintln!(
-                "doze-containersd: the limit of open descriptors stays {:?}: {why}",
+                "doze-containerd: the limit of open descriptors stays {:?}: {why}",
                 limit.current
             );
         }
@@ -216,7 +216,7 @@ fn until_the_end(
                 std::thread::sleep(Duration::from_millis(50));
             }
             engine.hand_over();
-            eprintln!("doze-containersd: stopped by engine.stop, exiting");
+            eprintln!("doze-containerd: stopped by engine.stop, exiting");
             return;
         }
         if engine.may_exit() {
@@ -250,7 +250,7 @@ fn doctor(args: &[String]) -> ExitCode {
             }
         }
         Err(why) => {
-            eprintln!("doze-containersd: {why}");
+            eprintln!("doze-containerd: {why}");
             ExitCode::from(2)
         }
     }
@@ -267,7 +267,7 @@ fn start_log(args: &[String]) {
     match started {
         Ok(()) => {}
         Err(e) => eprintln!(
-            "doze-containersd: the log {} cannot be kept ({e}); this standard error is",
+            "doze-containerd: the log {} cannot be kept ({e}); this standard error is",
             path.display()
         ),
     }
@@ -277,7 +277,7 @@ fn start_log(args: &[String]) {
 /// and its asset set's manifest names as `engine`), then the two protocols it speaks. Starts nothing and reads no
 /// directory, so an installer or a release check can ask a program it has only just unpacked.
 fn version() -> ExitCode {
-    println!("doze-containersd {}", env!("CARGO_PKG_VERSION"));
+    println!("doze-containerd {}", env!("CARGO_PKG_VERSION"));
     println!(
         "control protocol {}, guest protocol {}, data format {}",
         doze_containers_proto::CONTROL_PROTO,
@@ -319,7 +319,7 @@ pub(crate) fn main() -> ExitCode {
     start_log(&args);
     raise_descriptor_limit();
     eprintln!(
-        "doze-containersd {}: starting, pid {}",
+        "doze-containerd {}: starting, pid {}",
         env!("CARGO_PKG_VERSION"),
         std::process::id()
     );
@@ -328,7 +328,7 @@ pub(crate) fn main() -> ExitCode {
         && std::env::var_os("DOZE_CONTAINERS_RUN").is_none()
     {
         eprintln!(
-            "doze-containersd: the run directory is {}: the one under the home would make a socket path longer \
+            "doze-containerd: the run directory is {}: the one under the home would make a socket path longer \
              than {} bytes",
             home.run.display(),
             doze_containers_client::dirs::MAX_SOCKET_PATH
@@ -337,7 +337,7 @@ pub(crate) fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
-            eprintln!("doze-containersd: {why}");
+            eprintln!("doze-containerd: {why}");
             ExitCode::FAILURE
         }
     }

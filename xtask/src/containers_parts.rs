@@ -1,4 +1,4 @@
-//! The macOS programs of a Doze Containers asset set (the helper `doze-vmm` and the daemon `doze-containersd`), how
+//! The macOS programs of a Doze Containers asset set (the helper `doze-vmm` and the daemon `doze-containerd`), how
 //! they are signed, and the size lines every set is held to.
 //!
 //! Signing is done here, before the set's manifest is written, and nowhere after: `cargo xtask app-bundle` and the
@@ -85,17 +85,17 @@ pub(crate) fn helper(out: &Path) -> Result<(), String> {
     sign(out, HELPER_ID, Some(&vmm.join("ent.plist")))
 }
 
-/// `doze-containersd` for this Mac (release profile), signed with no entitlements: what Doze.app and the CLI-only
+/// `doze-containerd` for this Mac (release profile), signed with no entitlements: what Doze.app and the CLI-only
 /// tarball carry, so that the set is the whole engine (`doze containers install` copies the set as it is).
 pub(crate) fn daemon(out: &Path, jobs: &str) -> Result<(), String> {
     macos_only("the daemon")?;
     let target = work().join("cargo-mac");
     sh(cargo()
         .args(["build", "--release", "-j", jobs])
-        .args(["-p", "doze-containers", "--bin", "doze-containersd"])
+        .args(["-p", "doze-containers", "--bin", "doze-containerd"])
         .arg("--target-dir")
         .arg(&target))?;
-    copy(&target.join("release/doze-containersd"), out)?;
+    copy(&target.join("release/doze-containerd"), out)?;
     sign(out, DAEMON_ID, None)
 }
 
@@ -169,7 +169,7 @@ mod tests {
         let ours =
             std::fs::read_to_string(repo().join("xtask/containers-asset-limits.txt")).unwrap();
         let names: Vec<String> = limits(&ours).unwrap().into_iter().map(|(n, _)| n).collect();
-        for name in ["Image", "initramfs.cpio", "doze-vmm", "doze-containersd"] {
+        for name in ["Image", "initramfs.cpio", "doze-vmm", "doze-containerd"] {
             assert!(names.iter().any(|n| n == name), "no line for {name}");
         }
     }

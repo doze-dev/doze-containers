@@ -13,7 +13,7 @@ sh = lambda *a, **k: subprocess.run(list(a), capture_output=True, text=True, **k
 
 def restart(cpus, mem, extra):
     sh(DZC, "engine", "stop")
-    sh("pkill", "-TERM", "-f", f"doze-containers[d] .*--run {RUN}( |$)"); time.sleep(2)
+    sh("pkill", "-TERM", "-f", f"doze-container[d] .*--run {RUN}( |$)"); time.sleep(2)
     e = dict(env); e["DOZE_CONTAINERS_DAEMON_ARGS"] = f"--idle-exit-secs never --cpus {cpus} --memory {mem} --reclaim-idle-secs never"
     e["DOZE_VMM_CMDLINE_EXTRA"] = extra
     subprocess.run([DZC, "engine", "status"], capture_output=True, env=e)
@@ -47,5 +47,5 @@ for variant in VARIANTS:
     print(f"{label:8} {cpus} CPU {mem} MB [{extra}]: cold total median {statistics.median(totals):.0f} ms {[int(x) for x in totals]}", flush=True)
     for k, v in stages.items():
         print(f"           {k:40} median {statistics.median(v):6.1f}  worst {max(v):6.1f}", flush=True)
-sh(DZC, "engine", "stop"); sh("pkill", "-TERM", "-f", f"doze-containers[d] .*--run {RUN}( |$)")
+sh(DZC, "engine", "stop"); sh("pkill", "-TERM", "-f", f"doze-container[d] .*--run {RUN}( |$)")
 print(sh("uptime").stdout.strip(), flush=True)

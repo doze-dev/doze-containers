@@ -1,7 +1,7 @@
 // idleinject.dylib: loaded with DYLD_INSERT_LIBRARIES into our daemon or helper (both ad-hoc signed, no hardened
 // runtime), so that experiments can add a tick or change thread QoS without editing the engine's crate.
 //
-//   IDLE_PROC=doze-containersd,doze-vmm   only processes whose name is listed act (the variable is inherited)
+//   IDLE_PROC=doze-containerd,doze-vmm   only processes whose name is listed act (the variable is inherited)
 //   IDLE_TICK_MS=1000                       a thread that wakes every N ms ...
 //   IDLE_TICK_KIND=sleep|syscall|spin|io    ... and does nothing / getppid+fstat / ~0.2 ms of arithmetic / a
 //                                           write+read through a pipe pair to a second thread (a cross-thread wake)

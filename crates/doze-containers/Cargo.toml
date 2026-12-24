@@ -81,7 +81,7 @@ proptest = "1"
 doze-oci-registry = { workspace = true, features = ["test-auth"] }
 
 [[bin]]
-name = "doze-containersd"
+name = "doze-containerd"
 path = "src/bin/daemon/main.rs"
 test = false
 doc = false

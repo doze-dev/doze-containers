@@ -7,9 +7,9 @@
 # - the tarball has PACKAGING.md §11's layout and nothing else;
 # - its engine set is its manifest's (version, commit, clean, every size and sha256) and within its size lines
 #   (packaging/release/verify-set.sh), after a trip through tar;
-# - the three programs (doze-containersd, doze-vmm, bin/dzc) pass `codesign --verify --strict` with the hardened
+# - the three programs (doze-containerd, doze-vmm, bin/dzc) pass `codesign --verify --strict` with the hardened
 #   runtime, and only doze-vmm carries an entitlement (virtualization);
-# - `doze-containersd --version` runs and says VERSION;
+# - `doze-containerd --version` runs and says VERSION;
 # - the daemon starts from the unpacked set under a home of its own (its start check accepts the set), and answers
 #   the Docker API's `_ping` and `/version` with VERSION. Neither wakes the VM;
 # - `bin/dzc` is signed as the engine's programs are (hardened runtime, no entitlement), says `dzc VERSION`, and
@@ -39,7 +39,7 @@ want="LICENSE
 NOTICE
 README.md
 libexec/doze-containers/Image
-libexec/doze-containers/doze-containersd
+libexec/doze-containers/doze-containerd
 libexec/doze-containers/doze-vmm
 libexec/doze-containers/initramfs.cpio
 libexec/doze-containers/manifest.json
@@ -54,29 +54,29 @@ step "the set and its manifest"
 sh "$repo/packaging/release/verify-set.sh" darwin "$engine" "$version" "$commit"
 
 step "the signatures"
-for p in libexec/doze-containers/doze-containersd libexec/doze-containers/doze-vmm bin/dzc; do
+for p in libexec/doze-containers/doze-containerd libexec/doze-containers/doze-vmm bin/dzc; do
   codesign --verify --strict "$top/$p" || fail "$p does not pass codesign --verify --strict"
   codesign -dv "$top/$p" 2>&1 | grep -q 'flags=.*runtime' || fail "$p is not signed with the hardened runtime"
   codesign -dv "$top/$p" 2>&1 | grep -E '^(Identifier|CodeDirectory|Signature|TeamIdentifier)'
 done
 codesign -d --entitlements - --xml "$engine/doze-vmm" 2> /dev/null | grep -q 'com.apple.security.virtualization' ||
   fail "doze-vmm does not carry the virtualization entitlement"
-for p in libexec/doze-containers/doze-containersd bin/dzc; do
+for p in libexec/doze-containers/doze-containerd bin/dzc; do
   if codesign -d --entitlements - --xml "$top/$p" 2> /dev/null | grep -q '<key>'; then
     fail "$p carries an entitlement; only doze-vmm may"
   fi
 done
 
 step "--version"
-said=$("$engine/doze-containersd" --version | head -1)
-[ "$said" = "doze-containersd $version" ] || fail "--version says '$said', not 'doze-containersd $version'"
-"$engine/doze-containersd" --version
+said=$("$engine/doze-containerd" --version | head -1)
+[ "$said" = "doze-containerd $version" ] || fail "--version says '$said', not 'doze-containerd $version'"
+"$engine/doze-containerd" --version
 
 step "the daemon answers (no VM)"
 # A home of its own and short: the sockets' paths have a length limit.
 home=$(mktemp -d /tmp/dzc-smoke.XXXXXX)
 sock=$home/containers/run/docker.sock
-"$engine/doze-containersd" --home "$home" --log - --idle-exit-secs never > "$work/daemon.log" 2>&1 &
+"$engine/doze-containerd" --home "$home" --log - --idle-exit-secs never > "$work/daemon.log" 2>&1 &
 pid=$!
 n=0
 while [ ! -S "$sock" ]; do

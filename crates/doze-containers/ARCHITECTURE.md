@@ -22,7 +22,7 @@ bytes, the assets beside the daemon, the log `<home>/containers/logs/engine.log`
 
 | Process | What it is | Lives |
 |---|---|---|
-| `doze-containersd` | The engine. State, blob store, image pulls and conversion, logs, timers, the sleep and wake policy, the control protocol and the Docker Engine API. Threads and blocking I/O, no async runtime | Started by the first client (`dzc-test`) or by socket activation (`--inherit` takes the listening socket on standard input; `--launchd`, macOS, takes the one launchd holds for the job's `Sockets` entry `Listener`; the job and its plist are doze's SDK's, `doze_containers_client::launchd`, installed by `dzc install` or `doze containers install`; PACKAGING.md section 4). Exits after 30 s idle (`--idle-exit-secs`), but stays while any port is published |
+| `doze-containerd` | The engine. State, blob store, image pulls and conversion, logs, timers, the sleep and wake policy, the control protocol and the Docker Engine API. Threads and blocking I/O, no async runtime | Started by the first client (`dzc-test`) or by socket activation (`--inherit` takes the listening socket on standard input; `--launchd`, macOS, takes the one launchd holds for the job's `Sockets` entry `Listener`; the job and its plist are doze's SDK's, `doze_containers_client::launchd`, installed by `dzc install` or `doze containers install`; PACKAGING.md section 4). Exits after 30 s idle (`--idle-exit-secs`), but stays while any port is published |
 | `doze-vmm` (macOS only) | A Swift helper that owns one VM through Virtualization.framework (`vmm/vmm.swift`). Holds `RUN/vmm.lock` while it lives | Outlives the daemon. A daemon that exits hands it the VM's sleep deadline; at the deadline the helper asks the agent to shut down. A daemon that starts finds it by its lock and takes the VM over |
 | `doze-guest` | The agent and the container runtime: PID 1 in the VM, or `doze-guest --host` as the daemon's root child on a Linux host. Namespaces, cgroup v2, overlayfs over EROFS, seccomp, the device filter, networking, volumes, exec, file copy. All `unsafe` is in `doze-guest/src/sys/` | As long as the VM, or until the engine stops it on a host |
 | `dzc-test` | The test client for the control protocol (`src/bin/dzc-test/`), on the light client crate `doze-containers-client` that Doze links. `dzc-test launch -- docker ...` starts the daemon and sets `DOCKER_HOST`. Not the product's command, which is `dzc` (`crates/dzc`, a main of a few lines over doze's `doze-containers-cli`); on Linux it is installed beside the daemon, off the PATH, because the install's own scripts stop the engine with it | One command |
@@ -40,7 +40,7 @@ The daemon's modules:
 | `handover.rs` | The pool of vsock connections the helper hands over |
 | `hostagent.rs`, `host.rs` | The `Vmm` of a Linux host: the agent as a child process, the host's checks and `dzc-test doctor` |
 | `remote/` | A registry that asks who is calling: one `Session` per client request (see "Registries that ask for a login") |
-| `transport.rs` | HTTPS to registries (`ureq`, `rustls`), each connection opened by `doze-dial`'s race of a host's IPv6 and IPv4 addresses (RFC 8305). The agent, and its idle connections, live while a registry session does; on macOS the trust store is read by a child of the daemon (`doze-containersd --print-trust-roots`, `transport/roots.rs`), whose Security framework work would otherwise stay in the daemon's footprint |
+| `transport.rs` | HTTPS to registries (`ureq`, `rustls`), each connection opened by `doze-dial`'s race of a host's IPv6 and IPv4 addresses (RFC 8305). The agent, and its idle connections, live while a registry session does; on macOS the trust store is read by a child of the daemon (`doze-containerd --print-trust-roots`, `transport/roots.rs`), whose Security framework work would otherwise stay in the daemon's footprint |
 | `daemonlog.rs` | The daemon's own log (`--log FILE`): its standard error through a pipe, each line stamped, in FILE and FILE.1 |
 | `host/doctor.rs` | `--doctor --json`: the host's checks as one document (Linux: the kernel's; macOS: virtualization, DATA on APFS), the asset set, the socket's path |
 | `logs.rs`, `logs/` | Containers' output on the host |
@@ -247,7 +247,7 @@ little left to write. The guest's fsync is still the framework's fsync.
 
 ## The Linux host mode
 
-On Linux there is no VM. `doze-containersd` runs as root and starts `doze-guest --host` as a child in its own
+On Linux there is no VM. `doze-containerd` runs as root and starts `doze-guest --host` as a child in its own
 process group, behind the same `Vmm` trait (`hostagent.rs`); everything above the trait is the code macOS runs.
 
 | VM piece on macOS | On a Linux host |
@@ -907,7 +907,7 @@ cargo xtask containers-assets [--out DIR] [--force] [--only kernel,agent,helper]
 | `Image` | Linux 6.18.58 from kernel.org, its sha256 checked | `allnoconfig` plus `assets/kernel/{mini,run,boundary,engine}.config`, arm64, with `assets/kernel/arm64.Kconfig` appended to `arch/arm64/Kconfig` first (the memory `probe` option, decision 0020), in a Debian 12 container pinned by digest on the local Docker engine (whatever `docker` context is current). The resulting `.config` must equal `assets/kernel/config.lock` option for option (toolchain lines aside). Cached in `target/containers-assets/kernel-<key>`, keyed by every input: about 3 minutes on this Mac (4 CPUs of Colima's VM) the first time |
 | `initramfs.cpio` | `doze-guest` for `aarch64-unknown-linux-musl` | static, `opt-level = "z"`, fat LTO, `panic = "abort"`, stripped, linked by `rust-lld`; a `newc` archive with it as `/init` and `/dev/console`, written by the xtask |
 | `doze-vmm` (macOS) | `vmm/vmm.swift` | `swiftc -O`, signed with `vmm/ent.plist` (`com.apple.security.virtualization`), ad hoc unless `DOZE_SIGN_ID` |
-| `doze-containers-linux-<arch>.tar.gz` (`--linux`) | `doze-containersd`, `dzc-test`, `doze-guest` for musl | static, `rust-lld`, ring's C by `clang` freestanding; with `assets/linux/` (install, uninstall, systemd units) and a manifest |
+| `doze-containers-linux-<arch>.tar.gz` (`--linux`) | `doze-containerd`, `dzc-test`, `doze-guest` for musl | static, `rust-lld`, ring's C by `clang` freestanding; with `assets/linux/` (install, uninstall, systemd units) and a manifest |
 | `manifest.json` | | the engine's version, the source commit and whether the tree was clean, the guest protocol, the kernel's inputs, each file's size and sha256 |
 
 The set is written to `DIR.partial` and renamed when whole; an existing `DIR` is refused without `--force`. The default

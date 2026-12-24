@@ -8,7 +8,7 @@ IMAGES = ["public.ecr.aws/docker/library/postgres:16", "public.ecr.aws/docker/li
 sh = lambda *a: subprocess.run(list(a), capture_output=True, text=True)
 print(sh("uptime").stdout.strip(), flush=True)
 for workers in [int(w) for w in sys.argv[1:]] or [1, 3, 4, 6]:
-    sh("pkill", "-TERM", "-f", "target/release/doze-containersd"); time.sleep(1)
+    sh("pkill", "-TERM", "-f", "target/release/doze-containerd"); time.sleep(1)
     env["DOZE_CONTAINERS_DAEMON_ARGS"] = f"--no-net --idle-exit-secs never --pull-workers {workers}"
     sh(env["DZC"], "engine", "status")
     for image in IMAGES:

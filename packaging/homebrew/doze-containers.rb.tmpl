@@ -34,7 +34,7 @@ class DozeContainers < Formula
   test do
     engine = libexec/"doze-containers"
     assert_path_exists engine/"manifest.json"
-    assert_match "doze-containersd #{version}", shell_output("#{engine}/doze-containersd --version")
+    assert_match "doze-containerd #{version}", shell_output("#{engine}/doze-containerd --version")
     assert_match "\"engine\": \"#{version}\"", (engine/"manifest.json").read
     assert_equal "dzc #{version}\n", shell_output("#{bin}/dzc --version")
   end

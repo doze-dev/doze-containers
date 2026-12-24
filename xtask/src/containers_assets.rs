@@ -17,10 +17,10 @@
 //!   `/dev/console` node.
 //! - **helper** (`doze-vmm`, macOS only): `vmm/vmm.swift` by `swiftc -O`, signed with `vmm/ent.plist` (the
 //!   virtualization entitlement) and the hardened runtime, ad hoc unless `DOZE_SIGN_ID` names an identity.
-//! - **daemon** (`doze-containersd`, macOS only, not built unless named): the release build, signed the same way
+//! - **daemon** (`doze-containerd`, macOS only, not built unless named): the release build, signed the same way
 //!   with no entitlements. A set with it is the whole engine, what `cargo xtask app-bundle --containers` and the
 //!   CLI-only tarball carry (containers_parts.rs; docs/port/containers/PACKAGING.md).
-//! - **linux** (`doze-containers-linux-<arch>.tar.gz`): static musl builds of `doze-containersd`, `dzc-test` and
+//! - **linux** (`doze-containers-linux-<arch>.tar.gz`): static musl builds of `doze-containerd`, `dzc-test` and
 //!   `doze-guest`, and `bin/dzc` (doze-containers' command, not in the manifest), with `assets/linux/` (install, uninstall, the systemd units) and a manifest of their own. ring's C
 //!   is compiled by `clang` freestanding; an LLVM `ar` must be on the PATH (or `LLVM_AR`). `--only "" --linux ARCH`
 //!   builds the tarball alone (no kernel, no agent for the VM), as the release's `linux-packages` job does.
@@ -191,8 +191,8 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
         manifest.file("doze-vmm", &partial.join("doze-vmm"))?;
     }
     if o.parts.iter().any(|p| p == "daemon") {
-        crate::containers_parts::daemon(&partial.join("doze-containersd"), &o.jobs)?;
-        manifest.file("doze-containersd", &partial.join("doze-containersd"))?;
+        crate::containers_parts::daemon(&partial.join("doze-containerd"), &o.jobs)?;
+        manifest.file("doze-containerd", &partial.join("doze-containerd"))?;
     }
     // Written last, over the files as they are now: the programs above are signed already and nothing signs them
     // again (containers_parts.rs).
@@ -302,7 +302,7 @@ fn linux_build(arch: &str, jobs: &str) -> Result<PathBuf, String> {
             "-p",
             "doze-containers",
             "--bin",
-            "doze-containersd",
+            "doze-containerd",
             "--bin",
             "dzc-test",
             "-p",
@@ -326,7 +326,7 @@ fn linux(arch: &str, jobs: &str, out: &Path, manifest: &Manifest) -> Result<(), 
     let stage = stage_root.join("doze-containers");
     std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
     let mut manifest = manifest.clone();
-    for bin in ["doze-containersd", "dzc-test", "doze-guest"] {
+    for bin in ["doze-containerd", "dzc-test", "doze-guest"] {
         copy(&release.join(bin), &stage.join(bin))?;
         manifest.file(bin, &stage.join(bin))?;
     }

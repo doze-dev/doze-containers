@@ -131,7 +131,7 @@ class LinuxDoze(LinuxProduct):
     DATA = "/var/lib/doze-containers"
     CGROUP = "/sys/fs/cgroup/doze-containers"
     DROPIN = "/run/systemd/system/doze-containers.service.d/h2h.conf"
-    EXES = {"doze-containersd": "daemon", "doze-guest": "agent"}
+    EXES = {"doze-containerd": "daemon", "doze-guest": "agent"}
     AGENT = ("agent",)
     cold_service_note = ("`dzc-test engine stop`, then `systemctl stop doze-containers.service` (the socket left listening): "
                          "the run's first connection starts the daemon (socket activation), which starts the agent")
@@ -151,7 +151,7 @@ class LinuxDoze(LinuxProduct):
     def prepare(self, refresh_assets=False):
         if refresh_assets:
             log("  --refresh-assets does nothing on Linux: ../linux/install.sh installs the engine")
-        for f in (os.path.join(self.LIB, "doze-containersd"), os.path.join(self.LIB, "doze-guest"), self.dzc):
+        for f in (os.path.join(self.LIB, "doze-containerd"), os.path.join(self.LIB, "doze-guest"), self.dzc):
             if not os.path.exists(f):
                 raise SystemExit(f"{f} missing: install the engine with spikes/e0-containers/linux/install.sh")
 
@@ -166,7 +166,7 @@ class LinuxDoze(LinuxProduct):
 
     def install_dropin(self):
         os.makedirs(os.path.dirname(self.DROPIN), exist_ok=True)
-        open(self.DROPIN, "w").write("[Service]\nExecStart=\nExecStart=" + os.path.join(self.LIB, "doze-containersd")
+        open(self.DROPIN, "w").write("[Service]\nExecStart=\nExecStart=" + os.path.join(self.LIB, "doze-containerd")
                                      + " --inherit --idle-exit-secs never\n")
         systemctl("daemon-reload")
 
@@ -241,7 +241,7 @@ class LinuxDoze(LinuxProduct):
         return [self.LIB]
 
     def version(self):
-        bins = {f: _sha16(os.path.join(self.LIB, f)) for f in ("doze-containersd", "doze-guest", "dzc-test")}
+        bins = {f: _sha16(os.path.join(self.LIB, f)) for f in ("doze-containerd", "doze-guest", "dzc-test")}
         dated = {f: time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(os.path.join(self.LIB, f))))
                  for f in bins if os.path.exists(os.path.join(self.LIB, f))}
         rev = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()

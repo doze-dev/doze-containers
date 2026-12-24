@@ -25,7 +25,7 @@ for(let i=0;;i++){const f="/v/r"+i;const fd=fs.openSync(f,"w");fs.writeSync(fd,B
   vz=$(for p in $(pgrep -f Virtualization.VirtualMachine); do lsof -p "$p" 2>/dev/null | grep -q "$DZT_DISK" && echo "$p"; done)
   helper=$(pgrep -f "doze-vmm --run $DZT_RUN( |$)")
   [ -n "$vz" ] && kill -9 $vz $helper 2>/dev/null
-  sleep 3; pkill -TERM -f "doze-containers[d] .*--run $DZT_RUN( |$)"; sleep 10   # one VM start per 10 s at most
+  sleep 3; pkill -TERM -f "doze-container[d] .*--run $DZT_RUN( |$)"; sleep 10   # one VM start per 10 s at most
   $DZT_RESTART >/dev/null 2>&1
   docker rm -f kt >/dev/null 2>&1
   out=$(docker run --rm -v ktv:/v $image node -e '
