@@ -24,8 +24,8 @@ fn slowly(world: &World) {
 fn a_container_taken_over_while_it_starts_is_probed_until_it_is_ready_or_late() {
     let (fs, world, engine) = up();
     let labels = |within| [(READY, "log:up"), (READY_WITHIN, within)];
-    let pg = started(&engine, spec("pg", 0, Sleep::Default, &labels("60")));
-    let never = started(&engine, spec("never", 0, Sleep::Default, &labels("2")));
+    let pg = started(&engine, spec("pg", 0, Sleep::Default, &labels("60s")));
+    let never = started(&engine, spec("never", 0, Sleep::Default, &labels("2s")));
     assert!(is(&engine, &pg, ReadyState::Starting));
     world.state.lock().unwrap().streams.clear();
     slowly(&world);
@@ -46,7 +46,7 @@ fn a_container_taken_over_while_it_starts_is_probed_until_it_is_ready_or_late() 
 #[test]
 fn a_container_that_ends_during_the_take_over_is_not_probed() {
     let (fs, world, engine) = up();
-    let labels = [(READY, "log:up"), (READY_WITHIN, "60")];
+    let labels = [(READY, "log:up"), (READY_WITHIN, "60s")];
     let id = started(&engine, spec("pg", 0, Sleep::After(60), &labels));
     let (ends, of) = (std::sync::Arc::clone(&world), id.clone());
     let then = move || {
