@@ -54,7 +54,7 @@ impl Work {
         self.read(now, cpu_usec);
     }
 
-    /// Whether it was at work in the time counted, which begins anew; `None` while that is under [`LEAST`], and what was
+    /// Whether it was at work in the time counted, which begins anew; `None` while that is under a second, and what was
     /// counted stays.
     pub fn judged(&mut self) -> Option<bool> {
         if self.over < LEAST {
