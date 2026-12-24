@@ -26,17 +26,18 @@ refuses() {
 # What a passing `cargo xtask gates` does (xtask/src/stamp.rs): the working directory's tree, from a temporary index
 # that is a copy of the real one. The copy keeps the index's time (cp -p): git reads again any file as new as its
 # index, and a copy with a new time would have it trust what the index says of a file edited since.
-# `stamp_in FILE` writes the stamp to <git-dir>/FILE: doze-gates-ok for the gates, doze-mac-ok for `cargo xtask
-# mac-check`. Here there is no planner, so the hook cannot tell what a change needs and asks for the macOS stamp too:
+# `stamp_in FILE WORD...` writes the stamp to <git-dir>/FILE: doze-gates-ok for the gates, doze-mac-ok for `cargo xtask
+# mac-check`, with the words for what it ran after the tree. Here there is no planner, so the hook cannot tell what a change needs and asks for the macOS stamp too:
 # `gates_pass` is both passing, and the macOS cases at the end stamp one at a time.
 stamp_in() {
   dir=$(git rev-parse --absolute-git-dir)
   cp -p "$dir/index" "$dir/test-index.$$" 2>/dev/null || rm -f "$dir/test-index.$$"
   tree=$(GIT_INDEX_FILE="$dir/test-index.$$" git add -A && GIT_INDEX_FILE="$dir/test-index.$$" git write-tree)
   rm -f "$dir/test-index.$$"
-  echo "$tree" >> "$dir/$1"
+  file=$1; shift
+  echo "$tree${*:+ $*}" >> "$dir/$file"
 }
-gates_pass() { stamp_in doze-gates-ok; stamp_in doze-mac-ok; }
+gates_pass() { stamp_in doze-gates-ok; stamp_in doze-mac-ok all; }
 change() { echo "$1" >> file.txt; }
 # --no-verify: pre-commit (the format check) has nothing to check here; pre-push is not a commit hook and still runs.
 commit() { git add -A && git commit -q --no-verify -m "$1"; }
@@ -123,21 +124,39 @@ echo "ok   DOZE_SKIP_MAC=1 pushes and says so"
 change mac2; commit mac2
 stamp_in doze-gates-ok
 stamp_in doze-mac-ok
+stamp_in doze-mac-ok macos-check macos-assets
+mac_refuses "no planner, and a stamp that is not an --all run's" git push -q origin main
+grep -q "mac-check --all" "$work/out" || fail "no planner: the refusal does not ask for --all"
+stamp_in doze-mac-ok all
 passes "the gates passed, the macOS check too" git push -q origin main
 
-# With a planner: a stand-in for tools/ci-plan/plan.ts that answers `--mac-jobs` as the file needs-mac says.
+# With a planner: a stand-in for tools/ci-plan/plan.ts that answers `--mac-checks` as the file needs-mac says.
 if command -v bun > /dev/null 2>&1; then
   mkdir -p tools/ci-plan
-  printf '%s\n' 'if (!process.argv.includes("--mac-jobs")) process.exit(2);' \
+  printf '%s\n' 'if (!process.argv.includes("--mac-checks")) process.exit(2);' \
+    'console.log(JSON.stringify({ type: "message", message: "a version manager, first" }));' \
     'if (require("node:fs").existsSync("needs-mac")) console.log("macos-check\nmacos-assets");' > tools/ci-plan/plan.ts
   commit planner
   stamp_in doze-gates-ok
-  passes "the planner says no macOS job would run" git push -q origin main
+  passes "the planner says no part of mac-check is reached" git push -q origin main
   : > needs-mac; commit needs-mac
   stamp_in doze-gates-ok
-  mac_refuses "the planner names macOS jobs" git push -q origin main
-  grep -q "macos-check macos-assets" "$work/out" || fail "the planner names macOS jobs: the refusal does not name them"
-  stamp_in doze-mac-ok
-  passes "the planner names macOS jobs, and the Mac checked them" git push -q origin main
+  mac_refuses "the planner names parts of mac-check" git push -q origin main
+  grep -q "(macos-check macos-assets)" "$work/out" || fail "the planner names parts of mac-check: the refusal does not name them"
+  # says WORD...: the Mac's one stamp is of this tree, with these words. (Runs that add up are xtask's to write and test.)
+  says() { echo "$(git rev-parse 'HEAD^{tree}')${*:+ $*}" > .git/doze-mac-ok; }
+  says
+  mac_refuses "a stamp from before stamps said what was run" git push -q origin main
+  says macos-check
+  mac_refuses "a stamp of some of what the planner names" git push -q origin main
+  grep -q "(macos-assets)" "$work/out" || fail "a partial stamp: the refusal does not name only what is left"
+  echo "$(git rev-parse 'HEAD^^{tree}') all" > .git/doze-mac-ok
+  mac_refuses "a stamp of another tree" git push -q origin main
+  says macos-assets macos-check
+  passes "a stamp of all the planner names" git push -q origin main
+  : > another; commit another
+  stamp_in doze-gates-ok
+  says all
+  passes "a stamp of an --all run" git push -q origin main
 fi
 echo "hooks: all passed"

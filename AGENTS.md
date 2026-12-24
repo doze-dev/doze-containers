@@ -52,7 +52,8 @@ The toolchain is pinned in `rust-toolchain.toml` (rustup installs it); `.prototo
 ```sh
 cargo xtask gates              # fmt --check, clippy --workspace --all-targets -D warnings, lint-size, docs, fuzz-check, tests
 cargo xtask gates --quick      # the same without the tests (stamps nothing)
-cargo xtask mac-check          # on a Mac: CI's macOS jobs, which pull requests and the merge queue skip
+cargo xtask mac-check          # on a Mac: what this branch needs of what CI cannot check there (below); stamps the tree
+cargo xtask mac-check --all    # the same, both parts: for `main` before a release
 just hooks                     # once per clone: the pre-commit and pre-push hooks (.githooks)
 bun test tools/ci-plan         # the CI planner's rules, and its assumptions about this tree
 bun tools/ci-plan/plan.ts      # what CI will run for this branch
@@ -68,18 +69,19 @@ A full `gates` run that passes stamps the tree it checked in `<git-dir>/doze-gat
 `pre-commit` checks the format (it never rewrites a file) and `pre-push` refuses a commit whose tree has no stamp.
 `DOZE_SKIP_GATES=1 git push` bypasses it and says so: for a docs-only push; CI still runs.
 
-Pull requests and the merge queue do not run CI's two macOS jobs (`macos-check`, `macos-assets`; owner 2026-12-15):
-GitHub's free macOS runners left merge-queue runs waiting until they were cancelled unstarted. The nightly run, a run
-by hand and the `ci-all` label still run them. In their place, `pre-push` asks for the stamp of `cargo xtask
-mac-check` (`<git-dir>/doze-mac-ok`) whenever the planner says the change would have run one of them. `mac-check` runs
-those two jobs' commands on the Mac, and stamps the tree only on macOS. `DOZE_SKIP_MAC=1 git push` bypasses it, from a
-machine that is not a Mac. The switch is `MACOS_ON_PRS` in `tools/ci-plan/decide.ts`: turn it back on before an engine
-release.
+CI has no macOS job for any event, the nightly run included (owner 2026-12-24: GitHub rarely has a Mac runner free);
+only the release workflow uses macOS runners. The two jobs it had (`macos-check`: lint and tests; `macos-assets`: the VM
+helper and the daemon, held to their size lines) are the parts of `cargo xtask mac-check`, run on a Mac. It runs those the
+planner names for the branch against `origin/main` (`bun tools/ci-plan/plan.ts --mac-checks`), says which it runs and
+which it leaves out, and writes what passed beside the tree's hash in `<git-dir>/doze-mac-ok`. `pre-push` asks the
+planner again and wants all of it there; a second run on one tree runs only what is not stamped. `DOZE_SKIP_MAC=1 git push` bypasses it, from a machine that is not a Mac: then
+nothing has checked the change on macOS, so say so in the pull request. No run looks at `main` on macOS either: run
+`mac-check --all` on `main` before an engine release.
 
 Not in gates and not in CI: running the fuzz targets themselves (they need nightly and `cargo fuzz`:
 `cd crates/doze-h2/fuzz && cargo +nightly fuzz run fuzz_endpoint`; gates and CI check only that each marked parser has
 one), `cargo deny` (`deny.toml` came with the split; no job runs it here), and the VM tests (the macOS engine
-booting its VM needs a real Mac; GitHub's macOS runners have no nested virtualisation).
+booting its VM needs a real Mac; mac-check does not run them either).
 
 ## Rules that will fail a review or CI
 
@@ -87,7 +89,7 @@ booting its VM needs a real Mac; GitHub's macOS runners have no nested virtualis
   gates can rewrite `Cargo.lock`.
 - Linux differs from macOS, and most of the engine is `cfg`-split between them. Run clippy for Linux too
   (`cargo clippy --workspace --all-targets --locked -- -D warnings` on a Linux machine or VM) when you can. CI lints and
-  tests on x86_64 Linux and on arm64 macOS: a test must not assume the host architecture.
+  tests on x86_64 Linux, and mac-check on arm64 macOS: a test must not assume the host architecture.
 - No `.rs` file over 1000 lines (`cargo xtask lint-size`; it warns from 700). A file holds one concept and is named
   for it, never split for its size: `more`, `extras`, `other`, `misc`, `*_more`, `*_rest`, `*_a`/`*_b` halves,
   `*_part<n>`, `*_second` and `r<n>`/`*_r<n>` fail the same lint (a bare `rest`, a REST protocol, does not); merge a
@@ -114,7 +116,7 @@ booting its VM needs a real Mac; GitHub's macOS runners have no nested virtualis
 A pull request. The `ci` label starts CI; after each push, take it off and put it back
 (`gh pr edit N --remove-label ci && gh pr edit N --add-label ci`). The `plan` job decides which jobs the change can
 reach (its summary says why); `ci-all` in place of `ci` runs every job. `main` changes only through the merge queue,
-which runs everything, as does the nightly run. `all-green` is the one required check. Never merge red.
+which runs everything, as does the nightly run; none of it on macOS (`cargo xtask mac-check`, above). `all-green` is the one required check. Never merge red.
 
 ## Releases
 

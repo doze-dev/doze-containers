@@ -211,6 +211,10 @@ run (`gh workflow run release -f dry_run=true` with the secrets set) before W5 m
 
 ## 6. CI (W11; on main's planned jobs since 2026-12-05)
 
+The table is as W11 built it, when the engine lived in doze-dev/doze. Since 2026-12-24 neither repository's CI has a
+macOS job: `macos-app`'s checks are doze's `cargo xtask mac-check`, and this repository's macOS checks are its own
+`cargo xtask mac-check`, both run on a Mac before a push. Only the release workflows use macOS runners.
+
 | Job | Where | What |
 |---|---|---|
 | `containers-kernel` | ubuntu-24.04-arm | the kernel (cached by its inputs' key) and the agent; `.config` against `config.lock`; the asset size lines; uploads the kernel for `macos-app`. Planned whenever `macos-app` is, and when the agent, the engine or `xtask containers-assets` changed (`tools/ci-plan`). In `all-green` |
@@ -222,7 +226,7 @@ run (`gh workflow run release -f dry_run=true` with the secrets set) before W5 m
 
 **Stays manual:** anything that boots the VM (GitHub's macOS runners have no nested virtualization **(inferred,
 the documented limit)**): `docker run`, published ports, sleep and wake, the head-to-head, the h2h memory rows. They
-run on the owner's Mac, from a bundle's own files (§2), until a self-hosted Apple-silicon runner exists. Also manual:
+run on the owner's Mac, from a bundle's own files (§2). Also manual:
 the notarised dry run (§5) and the Linux host's engine life tests (W6).
 
 ## 7. Checked on 2026-12-04 (the reference Mac, macOS 27, ad hoc)

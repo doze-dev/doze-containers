@@ -1,10 +1,10 @@
 // The planner's rules, on this repository's shape written out by hand: doze-containers is built from the policy, the
 // Docker API and ext4, and its tests use doze-guest; doze-compose stands alone.
 import { describe, expect, test } from "bun:test";
-import { decide, MACOS_JOBS, MACOS_OFF, MACOS_ON_PRS, place } from "./decide";
+import { decide, place } from "./decide";
 import { builtFrom, reached, workspace } from "./graph";
 import { DIFF } from "./plan";
-import { JOBS, type Job } from "./rules";
+import { JOBS, type Job, MAC_CHECKS, type MacCheck } from "./rules";
 
 const manifest = (name: string, deps: string[] = [], dev: string[] = [], extra = "") =>
   `[package]\nname = "${name}"\n[dependencies]\nserde = "1"\n${deps.map((d) => `${d} = { path = "../${d}" }`).join("\n")}\n[dev-dependencies]\n${dev.map((d) => `${d} = { path = "../${d}" }`).join("\n")}\n${extra}`;
@@ -21,13 +21,13 @@ const WS = workspace(
   ]),
 );
 
-const ran = (...files: string[]) => {
-  const p = decide(WS, { files });
-  return JOBS.filter((j) => p.jobs[j].run);
-};
-const ALL: Job[] = [...JOBS];
-const CHECKS: Job[] = ["check", "macos-check"];
-const DAEMON: Job[] = ["check", "macos-check", "macos-assets", "weight-containers"];
+type Part = Job | MacCheck;
+/** What checks the change: CI's jobs, then the parts of `cargo xtask mac-check` (`macos-*`). */
+const parts = (p: ReturnType<typeof decide>): Part[] => [...JOBS.filter((j) => p.jobs[j].run), ...MAC_CHECKS.filter((n) => p.mac[n].run)];
+const ran = (...files: string[]) => parts(decide(WS, { files }));
+const ALL: Part[] = [...JOBS, ...MAC_CHECKS];
+const CHECKS: Part[] = ["check", "macos-check"];
+const DAEMON: Part[] = ["check", "weight-containers", "macos-check", "macos-assets"];
 
 describe("the graph", () => {
   test("reads normal, dev, target and renamed dependencies", () => {
@@ -67,7 +67,7 @@ describe("everything", () => {
   ])("%s runs every job", (file) => {
     const p = decide(WS, { files: ["README.md", file] });
     expect(p.full).toBe(true);
-    expect(JOBS.filter((j) => p.jobs[j].run)).toEqual(ALL);
+    expect(parts(p)).toEqual(ALL);
   });
   test.each(["newdir/file.rs", "tools/other/x.ts", ".gitattributes", "crates/doze-gone/src/lib.rs", "crates/README.txt"])("%s is placed by no rule, so every job runs", (file) => {
     const p = decide(WS, { files: [file, "docs/port/containers/PLAN.md"] });
@@ -78,7 +78,7 @@ describe("everything", () => {
     const p = decide(WS, { files: [], full: "the nightly run" });
     expect(p.full).toBe(true);
     expect(p.why).toBe("the nightly run");
-    expect(Object.values(p.jobs).every((j) => j.run)).toBe(true);
+    expect(parts(p)).toEqual(ALL);
   });
 });
 
@@ -107,10 +107,10 @@ describe("a crate's source", () => {
     expect(ran(`crates/${crate}/src/lib.rs`)).toEqual(DAEMON);
   });
   test("doze-ext4 is in the daemon and makes the guest tests' disks", () => {
-    expect(ran("crates/doze-ext4/src/lib.rs")).toEqual(["check", "macos-check", "macos-assets", "containers-guest-root", "weight-containers"]);
+    expect(ran("crates/doze-ext4/src/lib.rs")).toEqual(["check", "containers-guest-root", "weight-containers", "macos-check", "macos-assets"]);
   });
   test("doze-guest: the checks, the agent's build and size line, and the guest tests; not the daemon's weight", () => {
-    const want: Job[] = ["check", "macos-check", "containers-kernel", "containers-guest-root"];
+    const want: Part[] = ["check", "containers-kernel", "containers-guest-root", "macos-check"];
     expect(ran("crates/doze-guest/src/main.rs")).toEqual(want);
     expect(ran("crates/doze-guest/seccomp/default.json")).toEqual(want);
     expect(decide(WS, { files: ["crates/doze-guest/src/main.rs"] }).crates).toEqual(["doze-containers", "doze-guest"]);
@@ -132,11 +132,11 @@ describe("a crate's tests", () => {
     expect(decide(WS, { files: ["crates/doze-dockerapi/tests/requests.rs"] }).crates).toEqual(["doze-dockerapi"]);
   });
   test("doze-guest's tests are what the guest tests run", () => {
-    expect(ran("crates/doze-guest/tests/linux/volumes.rs")).toEqual([...CHECKS, "containers-guest-root"]);
-    expect(ran("crates/doze-guest/tests/net-oracle/net-golden/a.json")).toEqual([...CHECKS, "containers-guest-root"]);
+    expect(ran("crates/doze-guest/tests/linux/volumes.rs")).toEqual(["check", "containers-guest-root", "macos-check"]);
+    expect(ran("crates/doze-guest/tests/net-oracle/net-golden/a.json")).toEqual(["check", "containers-guest-root", "macos-check"]);
   });
   test("doze-ext4's mkdisk example makes the guest tests' disks", () => {
-    expect(ran("crates/doze-ext4/examples/mkdisk.rs")).toEqual([...CHECKS, "containers-guest-root"]);
+    expect(ran("crates/doze-ext4/examples/mkdisk.rs")).toEqual(["check", "containers-guest-root", "macos-check"]);
   });
   test("a cfg(test) module under src is source: no guessing", () => {
     expect(ran("crates/doze-containers/src/tests/life.rs")).toEqual(DAEMON);
@@ -174,34 +174,20 @@ test("the diff does not follow renames: a moved file counts at its old path too"
   expect(DIFF).toContain("--no-renames");
 });
 
-describe("macOS on pull requests (MACOS_ON_PRS)", () => {
-  const daemon = "crates/doze-containers/src/main.rs";
-  test("off: a pull request and the merge queue hold the macOS jobs back and say what they would have run", () => {
-    expect(MACOS_ON_PRS).toBe(false);
-    for (const event of ["pull_request", "merge_group"]) {
-      const p = decide(WS, { files: [daemon], event, full: event === "merge_group" ? "the merge queue" : undefined });
-      expect(p.macosHeld).toEqual([...MACOS_JOBS]);
-      for (const j of MACOS_JOBS) {
-        expect(p.jobs[j].run).toBe(false);
-        expect(p.jobs[j].why).toStartWith(MACOS_OFF);
-      }
-      expect(p.jobs.check.run).toBe(true);
+describe("macOS: checked on a Mac, never in CI", () => {
+  test("no macOS part is a job of the plan, whatever changed", () => {
+    for (const p of [decide(WS, { files: ["crates/doze-containers/src/main.rs"] }), decide(WS, { files: [], full: "the nightly run" })]) {
+      expect(Object.keys(p.jobs).sort()).toEqual([...JOBS].sort());
+      expect(Object.keys(p.mac).sort()).toEqual([...MAC_CHECKS].sort());
     }
   });
-  test("only the macOS jobs the change would run are held", () => {
-    expect(decide(WS, { files: ["crates/doze-compose/src/lib.rs"], event: "pull_request" }).macosHeld).toEqual(["macos-check"]);
-    expect(decide(WS, { files: ["docs/x.md"], event: "pull_request" }).macosHeld).toEqual([]);
+  test("mac-check is asked for the parts the change reaches, each whole", () => {
+    expect(decide(WS, { files: ["crates/doze-containers/vmm/vmm.swift"] }).macWords).toEqual(["macos-assets"]);
+    expect(decide(WS, { files: ["Cargo.lock"] }).macWords).toEqual([...MAC_CHECKS]);
+    expect(decide(WS, { files: ["README.md"] }).macWords).toEqual([]);
   });
-  test("the nightly run, a run by hand and no event run them", () => {
-    for (const event of ["schedule", "workflow_dispatch", undefined]) {
-      const p = decide(WS, { files: [], full: "full", event });
-      expect(p.macosHeld).toEqual([]);
-      expect(MACOS_JOBS.every((j) => p.jobs[j].run)).toBe(true);
-    }
-  });
-  test("on: a pull request runs them again", () => {
-    const p = decide(WS, { files: [daemon], event: "pull_request", macosOnPrs: true });
-    expect(p.macosHeld).toEqual([]);
-    expect(p.jobs["macos-assets"].run).toBe(true);
+  test("a change only a Mac can check says so", () => {
+    expect(decide(WS, { files: ["crates/doze-containers/vmm/vmm.swift"] }).why).toBe("only files a Mac's check reads changed");
+    expect(decide(WS, { files: ["docs/x.md"] }).why).toContain("only files no job reads");
   });
 });
