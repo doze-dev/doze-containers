@@ -691,7 +691,10 @@ is why it matters: its image asks for SIGINT, and at SIGTERM it waits for its cl
 the crash at its next start. The agent is told the rule with each `start`, for the end that is its own to make: a VM that
 is shut down with containers running, because the Mac shuts down and ends the helper (SIGTERM), or because this daemon
 cannot reach the agent of a VM it is to stop. The helper then gives the guest 10 s: 8 for the containers to end as asked,
-2 to kill the rest, unmount and power off. Killed at once, on purpose: a running container that is removed by force, a
+2 to kill the rest, unmount and power off. It ends the daemon's control connection first, if there is one: the agent
+serves one at a time, and the daemon may end after it. (24 Dec 2026, each with a client connected: Postgres 16 and 18
+slept in 0.02 s where SIGTERM took 10 s, a kill and a recovery; MariaDB 0.06 s, MongoDB 0.03 s; the VM with Postgres in
+it ended in 0.2 s, whichever of the daemon and the helper ended first, and nothing recovered.) Killed at once, on purpose: a running container that is removed by force, a
 build step that is cancelled, and a container the agent holds and the engine has no record of.
 
 **Per-container sleep** is asked for with the label `dev.doze.sleep=<seconds>` (`Sleep::After` on the control

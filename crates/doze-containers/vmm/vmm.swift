@@ -284,6 +284,8 @@ func listenUnix(_ path: String) -> Int32 {
     chmod(path, 0o600)
     return listener
 }
+/// The daemon's control connection, while it holds one: the agent serves one at a time (`stop`). Main queue only.
+weak var daemonsControl: VZVirtioSocketConnection?
 // ---- vsock connections handed over whole ---------------------------------------------------------------------
 
 /// Sends `k` and the connection's number with `fd` as SCM_RIGHTS, or `x` alone (no descriptor).
@@ -375,6 +377,7 @@ func handOver(_ port: UInt32, _ count: Int, _ to: Handover) {
                     let number = nextHandover
                     nextHandover += 1
                     to.held[number] = connection
+                    if port == 10240 { daemonsControl = connection }
                     to.reply(fd, number)
                 case .failure(let error):
                     if failedHandovers < 3 { log("a vsock connection to port \(port) failed: \(error)") }
@@ -426,14 +429,16 @@ do {
 
 // ---- stopping ----------------------------------------------------------------------------------------------
 
-/// Asks the agent to shut down over a control connection of this process's own (the daemon has closed its own,
-/// or is gone), and stops the VM hard if the guest has not powered off after the grace. Containers that still run are
+/// Asks the agent to shut down over a control connection of this process's own, once the daemon's is ended (it closed
+/// it, or is gone, or is ended here with this process: the agent would not hear this one before), and stops the VM hard if the guest has not powered off after the grace. Containers that still run are
 /// asked to end by their own stop signals first, for 8 s at the most (`SHUTDOWN_SECS` of the guest protocol).
 func stop(graceMs: Int) {
     DispatchQueue.main.async {
         if stopping { return }
         stopping = true
         state = "stopping"
+        // Every copy of the descriptor ends with it, the daemon's too.
+        if let daemons = daemonsControl, daemons.fileDescriptor >= 0 { shutdown(daemons.fileDescriptor, SHUT_RDWR) }
         dial(10240, until: Date().addingTimeInterval(Double(graceMs) / 1000)) { connection in
             guard let connection = connection else { return }
             let fd = connection.fileDescriptor
