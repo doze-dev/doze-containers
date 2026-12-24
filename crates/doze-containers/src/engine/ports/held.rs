@@ -398,6 +398,28 @@ pub(super) fn close_cleanly(client: &TcpStream) {
     let _ = client.shutdown(Shutdown::Both);
 }
 
+/// How long a client that was told the end is still listened to.
+const LEAVE: Duration = Duration::from_millis(500);
+
+/// Closes a client's connection as [`close_cleanly`] does, but takes what it sends for a moment more: a request that
+/// arrives just after a close is answered with a reset, and most clients send theirs as soon as they are connected.
+/// Ends as soon as the client closes. For the connection's own thread: it waits.
+pub(super) fn take_leave(client: &TcpStream) {
+    let _ = client.shutdown(Shutdown::Write);
+    let until = Instant::now() + LEAVE;
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || client.set_read_timeout(Some(left)).is_err() {
+            return;
+        }
+        match std::io::Read::read(&mut &*client, &mut chunk) {
+            Ok(read) if read > 0 => {}
+            _ => return,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Input, input};

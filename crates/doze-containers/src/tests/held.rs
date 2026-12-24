@@ -103,6 +103,12 @@ fn no_more_than_so_many_wait_and_the_log_says_so_once() {
             let began = Instant::now();
             assert_eq!(end_of(client(port)).unwrap(), b"", "closed cleanly");
             assert!(began.elapsed() < MS(1_500), "at once");
+            // One whose request comes just after it was refused, as most do.
+            let mut sends = client(port);
+            std::thread::sleep(MS(20));
+            sends.write_all(b"ping").unwrap();
+            std::thread::sleep(MS(20));
+            assert_eq!(end_of(sends).unwrap(), b"", "an end, and no reset");
         }
         let line = "doze: 64 connections wait for this container to be ready: more are closed until it is\n";
         assert_eq!(log_text(engine, &id), line);

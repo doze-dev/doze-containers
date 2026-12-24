@@ -97,18 +97,19 @@ impl<F: Fs> Engine<F> {
                 engine.carrying(&id, 1);
                 engine.tell_use(&id);
                 let _ = client.set_nodelay(true);
-                match engine.relay(&id, port, host_port, &client) {
-                    Ok(()) => {}
-                    Err(why) => {
-                        if why.code != ErrorCode::Cancelled {
-                            eprintln!("published port {port} of {id}: {}", why.message);
-                        }
-                        close_cleanly(&client);
+                let carried = engine.relay(&id, port, host_port, &client);
+                if let Err(why) = &carried {
+                    if why.code != ErrorCode::Cancelled {
+                        eprintln!("published port {port} of {id}: {}", why.message);
                     }
+                    let _ = client.shutdown(Shutdown::Write);
                 }
                 engine.carrying(&id, -1);
                 engine.touch_service(&id);
                 engine.idle();
+                if carried.is_err() {
+                    held::take_leave(&client);
+                }
             });
     }
 
