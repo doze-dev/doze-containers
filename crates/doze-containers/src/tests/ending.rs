@@ -101,6 +101,26 @@ fn a_process_that_ended_before_the_signal_reached_it_is_ended_all_the_same() {
     }
 }
 
+/// The engine is stopped while a container is going to sleep and does not heed its signal: the stop waits for that ending,
+/// and then stops the VM. The container still sleeps, and its next use wakes it.
+#[test]
+fn the_engines_stop_waits_for_a_container_that_is_going_to_sleep() {
+    let (_, world, engine) = up();
+    let mut spec = spec("pg", 0, Sleep::Never, &[]);
+    spec.request.stop_timeout = Some(1);
+    let id = started(&engine, spec);
+    world.state.lock().unwrap().stubborn.push(id.clone());
+    let (sleeping, name) = (Arc::clone(&engine), id.clone());
+    let sleep = std::thread::spawn(move || sleeping.sleep_now(&name).map(|_| ()));
+    eventually("it is asked to end", || {
+        !world.state.lock().unwrap().signals.is_empty()
+    });
+    engine.engine_stop(true, false).unwrap();
+    crate::testkit::joined(sleep, "the sleep").unwrap();
+    assert!(!world.state.lock().unwrap().vm_up);
+    assert!(engine.inspect(&id).unwrap().asleep);
+}
+
 /// The agent is told with the start, for the one end that is its own to make: the VM's, with the container running.
 #[test]
 fn a_start_says_how_the_container_is_asked_to_end() {

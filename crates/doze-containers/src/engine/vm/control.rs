@@ -122,6 +122,7 @@ impl<F: Fs> Engine<F> {
                 Err(f) => return Err(f),
             }
         }
+        self.sleeps_end()?;
         let stopped = self.stop_idle_vm(asked())?;
         if !stopped && self.lock().vm.state() == VmState::Up {
             return Err(fault(
@@ -130,6 +131,31 @@ impl<F: Fs> Engine<F> {
             ));
         }
         Ok(self.engine_view())
+    }
+
+    /// Waits for every container that is going to sleep: on the record it is asleep, and its process still has its own
+    /// time to end, and the VM is held for it until it has. Whoever puts it to sleep holds its lock until then, and kills
+    /// it when its time is over.
+    fn sleeps_end(self: &Arc<Self>) -> Result<(), Fault> {
+        let ending: Vec<String> = {
+            let inner = self.lock();
+            let asleep = inner.store.containers.values().filter(|c| c.asleep);
+            let held = |id: &String| inner.runtime.get(id).is_some_and(|r| r.ticket.is_some());
+            asleep.map(|c| c.id.clone()).filter(held).collect()
+        };
+        for id in ending {
+            let lock = self.container_lock(&id);
+            let _one = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let record = self.lock().store.containers.get(&id).cloned();
+            let agent = self.lock().agent.clone();
+            // Its ending failed, or was never seen through (the daemon before this one's): it is ended here.
+            if let (Some(record), Some(agent)) = (record.filter(|r| r.asleep), agent) {
+                self.end_sleeper(&agent, &record)?;
+            }
+        }
+        Ok(())
     }
 
     /// The VM's footprint in bytes while it is awake (the VM's helper is asked); `None` while it is not.

@@ -319,11 +319,27 @@ impl<F: Fs> Engine<F> {
             let mut inner = self.lock();
             self.emit_container(&mut inner, &record, "sleep");
         }
-        // By its ticket: its record says asleep already.
-        self.end(agent, &record, None, Ending::Sleep, |inner, record| {
+        self.end_sleeper(agent, &record)
+    }
+
+    /// Ends the process of a container whose record says asleep already; nothing if it has ended.
+    pub(super) fn end_sleeper(
+        &self,
+        agent: &Arc<dyn crate::agent::Agent>,
+        record: &ContainerRecord,
+    ) -> Result<(), Fault> {
+        // By its ticket: its record says nothing of it.
+        let ended = |inner: &super::Inner<F>, record: &ContainerRecord| {
             let runtime = inner.runtime.get(&record.id);
             runtime.is_none_or(|r| r.ticket.is_none())
-        })
+        };
+        if matches!(
+            self.wait_until(&record.id, Duration::ZERO, ended),
+            Some((_, false))
+        ) {
+            self.end(agent, record, None, Ending::Sleep, ended)?;
+        }
+        Ok(())
     }
 
     /// A container's use changed (a connection came or went, its idle clock started again): everyone listening is
