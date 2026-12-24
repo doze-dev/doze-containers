@@ -24,7 +24,7 @@ import { BUILT_ON, differences, entry, MANIFEST, type MacBuild, mismatches, pars
 import { buildEnv, gather, git, refusals } from "./preflight";
 import { recipe } from "./recipe";
 import { Build, type Rules } from "./rules";
-import { hasSigner, refused, sign, SIGNERS } from "./signature";
+import { hasSigner, refused, sign, SIGNERS, unlocked } from "./signature";
 
 const repo = resolve(import.meta.dir, "../..");
 
@@ -46,7 +46,7 @@ export function args(argv: string[]): Args {
 }
 
 /** Why the files may not be uploaded: known before the build, so an hour is not spent on files that have nowhere to go. */
-export async function uploadRefusals(hub: Hub, rules: Rules, tag: string, version: string, key: { publicKey?: string; path: string }, signers: string): Promise<string[]> {
+export async function uploadRefusals(hub: Hub, rules: Rules, tag: string, version: string, key: { publicKey?: string; path: string; unlocked?: boolean }, signers: string): Promise<string[]> {
   const out: string[] = [];
   const releases = await hub.releases(tag);
   if (releases.some((r) => !r.draft)) out.push(`${tag} is already released, and a published release is never changed: release a higher version`);
@@ -63,6 +63,7 @@ export async function uploadRefusals(hub: Hub, rules: Rules, tag: string, versio
   }
   if (!key.publicKey) out.push(`there is no release key at ${key.path} (${key.path}.pub was not found): make one as the release page says, "Once: the release key"`);
   else if (!hasSigner(signers) || !signers.includes(key.publicKey.split(" ")[1])) out.push(`${key.path}.pub is not in ${SIGNERS} on origin/main, so the release workflow would refuse its signature: add it there in a pull request first`);
+  if (key.unlocked) out.push(`${key.path} has no passphrase, so any program on this Mac could sign a release as its owner: ssh-keygen -p -f ${key.path} (the public key stays the same)`);
   return out;
 }
 
@@ -196,7 +197,7 @@ async function main() {
   const signers = git(repo, "show", `refs/remotes/origin/main:${SIGNERS}`) ?? "";
   if (a.upload) {
     const publicKey = existsSync(`${key}.pub`) ? readFileSync(`${key}.pub`, "utf8").trim() : undefined;
-    const why = await uploadRefusals(hub, recipe, tag, version, { publicKey, path: key }, signers);
+    const why = await uploadRefusals(hub, recipe, tag, version, { publicKey, path: key, unlocked: unlocked(key) }, signers);
     if (why.length) return say(why);
   }
 

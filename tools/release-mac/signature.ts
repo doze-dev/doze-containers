@@ -14,6 +14,9 @@ export const NAMESPACE = "doze-release-mac";
 /** Whether any key is listed at all: an empty list is a set-up step not done, not a bad signature. */
 export const hasSigner = (signers: string) => signers.split("\n").some((l) => l.trim() !== "" && !l.trim().startsWith("#"));
 
+/** Whether anyone at this Mac could sign with the key: it opens with an empty passphrase. */
+export const unlocked = (key: string) => Bun.spawnSync(["ssh-keygen", "-y", "-P", "", "-f", key], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+
 /** Signs `file`, leaving `<file>.sig`. ssh-keygen asks for the key's passphrase on the terminal. */
 export function sign(file: string, key: string) {
   rmSync(`${file}.sig`, { force: true });

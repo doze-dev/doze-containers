@@ -8,6 +8,7 @@ import { MANIFEST, SIGNATURE } from "./manifest";
 import { buildEnv, type Facts, gather, macChecked, refusals } from "./preflight";
 import { args, kept, personalPaths, upload, uploadRefusals } from "./release-mac";
 import type { Rules } from "./rules";
+import { unlocked } from "./signature";
 
 const good: Facts = { platform: "darwin-arm64", status: "", head: COMMIT, localTag: COMMIT, remoteTag: COMMIT, onMain: true, macChecked: true, origin: "https://github.com/doze-dev/example.git" };
 const ask = { tag: "engine/v1.2.3", repository: "doze-dev/example", dryRun: false, upload: true };
@@ -113,6 +114,14 @@ describe("the upload is refused before the build", () => {
   const k = key();
   const mine = { publicKey: k.publicKey, path: k.path };
   const why = async (hub: FakeHub, r = rules, who: { publicKey?: string; path: string } = mine, signers = k.signers) => (await uploadRefusals(hub, r, "engine/v1.2.3", "1.2.3", who, signers)).join("\n");
+  test("not with a key anyone here could use", async () => {
+    expect(await why(new FakeHub(), rules, { ...mine, unlocked: true })).toContain("has no passphrase");
+    const dir = temp();
+    for (const [name, words] of [["open", ""], ["locked", "some words"]]) {
+      expect(Bun.spawnSync(["ssh-keygen", "-q", "-t", "ed25519", "-N", words, "-C", "test", "-f", join(dir, name)]).exitCode).toBe(0);
+      expect(unlocked(join(dir, name))).toBe(name === "open");
+    }
+  });
   test("not with no release, or one draft", async () => {
     const hub = new FakeHub();
     expect(await why(hub)).toBe("");
