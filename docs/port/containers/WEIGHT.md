@@ -318,3 +318,13 @@ cost: none in either (no thread, timer or loop; the settings are read when a VM 
 Work that ships: a person who hits the memory limit, sits behind a proxy or meets a VPN on the default range has a way
 out, from the command, the live view and the app. On darwin/arm64 the daemon measures 6,467,872 B unsigned on this
 change, under `doze-containersd`'s line of 6,573,100 B, which does not move. New lines: CI's measured size plus 5%.
+
+### 2026-12-24: `doze-containersd` 6,573,100 → 6,934,800 B
+
+Measured 6,595,040 B on darwin/arm64 with the readiness work (decision 0027), 21,940 B over; 6,545,568 B (27,532 B under)
+before the fixes its review asked for, which add 49,472 B (+0.8%), three 16 KiB pages. What they are: the connections that wait
+are bounded and let go of when their client leaves (`engine/ports/held.rs`), a hung probe is killed, how a container is judged
+is said and kept with `container.ready` (`engine/ready/asked.rs`, with its serde code), a late container is looked at again,
+and the daemon raises its limit of descriptors. No package is added (one more feature of rustix, `process`), and nothing runs
+while idle: the thread that watches waiting clients ends with the last of them. New line: the measured size plus 5%, plus
+10,000 B.
