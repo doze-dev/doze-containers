@@ -1,0 +1,4 @@
+# Who may sign a macOS build for a release (tools/release-mac/signature.ts): one public key a line, as
+#   owner-mac namespaces="doze-release-mac" ssh-ed25519 AAAA...
+# The release workflow reads this file from main. With no key here it publishes no release that carries macOS files.
+owner-mac namespaces="doze-release-mac" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII5XjfGwCWhX2BWp4MjdV6+Gvtqz1Rp/828H/Ck34Lyi

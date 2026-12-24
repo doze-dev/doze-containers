@@ -37,6 +37,7 @@ export const SCOPED: { path: RegExp; jobs: (Job | MacCheck)[]; why: string }[] =
     jobs: ["check"],
     why: "the Docker API compatibility page, its notes and its generator, which check.sh runs with --check",
   },
+  { path: /^tools\/release-mac\//, jobs: ["check"], why: "the macOS release's scripts, whose tests check.sh runs" },
 ];
 
 /** Paths no CI job builds, tests or reads. */

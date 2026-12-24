@@ -1,6 +1,7 @@
 #!/bin/sh
-# smoke.sh TARBALL VERSION COMMIT: the Homebrew formula, installed for real from the macOS tarball. FOR A CI RUNNER
-# ONLY: it taps, installs and uninstalls with this machine's Homebrew. The release workflow runs it in `smoke-macos`.
+# smoke.sh TARBALL VERSION COMMIT: the Homebrew formula, installed for real from the macOS tarball. It taps, installs
+# and uninstalls with the `brew` on the PATH, so NEVER RUN IT WITH A PERSON'S OWN HOMEBREW: `just release-mac` gives it
+# one cloned for the test (tools/release-mac/recipe.ts), and it refuses one with anything installed.
 #
 # The formula is rendered as the release renders it, with one change: its url is this TARBALL as a file, since a dry
 # run's release does not exist. Installed from a tap made for the test and removed after. Proves: the formula passes
@@ -17,6 +18,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 fail() { echo "formula smoke: $*" >&2; exit 1; }
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_ANALYTICS=1
 tap=doze-dev/release-smoke
+[ -z "$(brew list --full-name 2> /dev/null)" ] || fail "$(brew --prefix) has packages in it: this is somebody's Homebrew, not one made for the test"
 name=$tap/doze-containers
 work=$(mktemp -d)
 cleanup() {
