@@ -260,6 +260,14 @@ impl Agent for FakeAgent {
             Op::Signal {
                 container, signal, ..
             } => {
+                let is = state.held.get(&container).and_then(|h| h.state);
+                if !matches!(is, Some(ContainerState::Running | ContainerState::Paused)) {
+                    // As the real agent.
+                    return Err(Fault::new(
+                        ErrorCode::Conflict,
+                        format!("container {container} is not running"),
+                    ));
+                }
                 Self::signal(&mut state, &container, signal);
                 done()
             }

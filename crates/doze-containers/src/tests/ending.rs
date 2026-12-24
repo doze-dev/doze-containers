@@ -86,6 +86,21 @@ fn every_end_gives_the_containers_own_time_before_it_kills() {
     }
 }
 
+/// Its process may end by itself while it is being asked to: the agent then refuses the signal, and that is the end that
+/// was asked for, not a failure (`docker restart -t 0` answered 409 now and then).
+#[test]
+fn a_process_that_ended_before_the_signal_reached_it_is_ended_all_the_same() {
+    for (what, sleep, end) in ENDS {
+        let (_, world, engine) = up();
+        let id = started(&engine, spec("pg", 0, sleep, &[]));
+        let (ends, of) = (Arc::clone(&world), id.clone());
+        let then = Box::new(move || ends.exit(&of, 0));
+        world.state.lock().unwrap().at_call = Some(("signal", then));
+        end(&engine, &id);
+        assert!(world.state.lock().unwrap().signals.is_empty(), "{what}");
+    }
+}
+
 /// The agent is told with the start, for the one end that is its own to make: the VM's, with the container running.
 #[test]
 fn a_start_says_how_the_container_is_asked_to_end() {

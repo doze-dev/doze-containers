@@ -39,7 +39,7 @@ impl<F: Fs> Engine<F> {
 
     /// Brings the stored state and what the agent holds into agreement: what an engine that was away must do
     /// (`list`), and what a fresh VM implies (nothing runs). Answers the runs it took over, which nothing watches yet.
-    pub(crate) fn reconcile(
+    pub(super) fn reconcile(
         self: &Arc<Self>,
         agent: &Arc<dyn Agent>,
         existed: bool,

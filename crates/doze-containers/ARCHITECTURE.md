@@ -684,9 +684,14 @@ minute, and the balloon lets go at once when the guest reports memory pressure (
 with free memory nothing is compressed and nothing comes back: sleeping is what returns memory, which is why a
 heavy VM sleeps after 60 s ([memory/REPORT.md](../../spikes/e0-containers/engine/memory/REPORT.md), "1 Dec").
 
+**A run that is taken over** (the daemon was killed or replaced while the VM lived) is watched as after a start: its
+readiness, health check, sleep rule and samples begin again (`Engine::watch_taken`). They begin once the engine holds its
+agent, at the end of the take-over: the first probe is due at once, and one made before that sets no other.
+
 **A container is ended in one way**, whoever asks: a stop, a restart, the engine's stop, a sleep by its rule or by a
 client (`engine/ending.rs`). It is thawed if it is frozen, gets its own stop signal (`StopSignal` of the request, else of
-the image, else SIGTERM), and is killed after its own time (`StopTimeout`, else 10 s; a stop may name another). Postgres
+the image, else SIGTERM), and is killed after its own time (`StopTimeout`, else 10 s; a stop may name another). A signal that finds its process gone
+is no failure: its end is waited for as if it had been asked. Postgres
 is why it matters: its image asks for SIGINT, and at SIGTERM it waits for its clients until it is killed, and recovers from
 the crash at its next start. The agent is told the rule with each `start`, for the end that is its own to make: a VM that
 is shut down with containers running, because the Mac shuts down and ends the helper (SIGTERM), or because this daemon

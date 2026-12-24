@@ -15,6 +15,8 @@ use crate::agent::Agent;
 use crate::state::ContainerRecord;
 
 const SIGKILL: i32 = 9;
+/// How long the end of a process that a signal did not find is waited for.
+const ENDED: Duration = Duration::from_secs(2);
 
 /// What an end is to those who watch the container.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,11 +75,18 @@ impl<F: Fs> Engine<F> {
         let rule = self.stop_rule(record);
         let grace_secs = grace_secs.unwrap_or(rule.grace_secs);
         let signal = |signal: i32| {
-            agent.call(Op::Signal {
+            let sent = agent.call(Op::Signal {
                 container: id.clone(),
                 signal,
                 all: signal == SIGKILL,
-            })?;
+            });
+            if let Err(why) = sent {
+                // Its process may have ended just before: then its end is on its way, and is the one asked for.
+                return match self.wait_until(id, ENDED, &down) {
+                    Some((_, false)) => Err(why),
+                    _ => Ok(()),
+                };
+            }
             if ending == Ending::Stop {
                 self.emit_kill(record, signal);
             }
