@@ -91,6 +91,10 @@ impl<F: doze_fs::fs::Fs> super::Engine<F> {
         Vec::new()
     }
 
+    /// No names to claim again.
+    #[allow(clippy::unused_self)] // WHY: the same call as on macOS
+    pub(crate) fn renew_names(self: &Arc<Self>) {}
+
     /// No names to listen at.
     #[allow(clippy::unused_self)] // WHY: the same call as on macOS
     pub(crate) fn listen_learned(self: &Arc<Self>, _id: &str, _listening: &[u16]) {}

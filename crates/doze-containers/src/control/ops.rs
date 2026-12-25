@@ -104,6 +104,7 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
 
 /// `container.list`: every container but the engine's own (its builder), which no client is shown.
 fn containers<F: Fs>(engine: &Arc<Engine<F>>) -> Answer {
+    engine.renew_names();
     Answer::Containers(
         engine
             .list()

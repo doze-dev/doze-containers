@@ -9,6 +9,8 @@ line names `dzc`.
 - No behaviour lives here. Something `dzc` lacks is a change to the library in doze-dev/doze, then a new SDK tag.
 - Docker's own verbs (`run`, `ps`, `exec`, `pull`) stay Docker's: `dzc` alone is the list, `dzc env` points a `docker`
   at the engine.
+- On a Mac it is also doze's network and repair helper: `__doze-netd` and `--doze-fixd`, answered by the library before
+  its own commands (PACKAGING.md §4, "Names on a Mac without doze").
 - It never links the engine: it speaks the control protocol through `doze-containers-client`, as doze does.
 - Its version is the engine's (`crates/doze-containers/Cargo.toml`); a release holds all three to its tag.
 - Weight: its own line in `xtask/weight-limits.txt`, reasons in `docs/port/containers/WEIGHT.md`.

@@ -379,3 +379,25 @@ engine. `dzc` waits for a person, and `doze` builds the same crates at "z". The 
 built so in `Cargo.toml`; the engine is the same. The live view's CPU was not measured again: `doze containers` draws the same
 view at "z". doze's own trims (its docs/port/weight/2026-12-25-one-sort.md) take `dzc` to 2,578,608 B with the next SDK tag.
 New line: 2,704,080 B plus 5%.
+
+### 2026-12-26: `dzc` on macOS 1,969,664 → 4,142,848 B (names without doze); no line moved
+
+On a Mac without doze, `dzc` sets `.doze` names up and is their network helper (PACKAGING.md §4). Release builds of
+`dzc` on darwin/arm64, unsigned, against doze at the commit this work starts from:
+
+| | `dzc` | another file | in all |
+|---|---|---|---|
+| before | 1,969,664 B | | 1,969,664 B |
+| `dzc` answers the helpers' words itself (built) | 4,142,848 B | | 4,142,848 B |
+| the helper a file of its own | 2,635,120 B | 2,430,352 B | 5,065,472 B |
+
+`__text` 1,613,660 → 3,293,008 B. What came: the tunnel and its translation, the zone's resolver, the front door
+(hyper, rustls, ring), the certificate authority (p256, x509-cert), and the setup, its checks and their words. Building
+the certificate crates and doze-doctor at `"z"` gave back one 16 KiB page, so it is not done. macOS has no line for `dzc`.
+
+On x86_64 Linux, where nothing is set up, `dzc` gains only `Here` and its words: 2,584,568 → 2,649,808 B (a zig cross
+build on a Mac; main on sdk-v0.21.0 measures 2,707,552 B the same way), under the line of 2,840,000 B. Its tree gains one
+package of doze's own, `doze-names`, and with the same SDK tag `doze-order`.
+
+`doze-containerd` on darwin/arm64: `__text` 6,008,088 → 6,010,712 B (names renewed while containers run), the file
+6,732,816 → 6,732,832 B.

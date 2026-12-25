@@ -189,6 +189,25 @@ out, `install --previous` and forward again, uninstall, and nothing left. What l
 - On macOS 27 launchd **starts a socket job once at bootstrap**, `RunAtLoad` false or absent (seen with `/bin/sleep`
   as the job too). The daemon then exits when idle; no VM is started.
 
+### Names on a Mac without doze (built 2026-12-26)
+
+`.doze` names need two jobs of root's and a resolver rule, which doze sets up where it is installed. With this download
+alone `dzc` does, by the same code (doze's `doze-names` setup and `doze-doctor`, through doze-containers-cli):
+
+- `dzc install` offers names after the engine is in place, and `dzc doctor` offers and mends them later. The first plain
+  `dzc` never asks. Nobody is asked without a terminal.
+- **The helper is `dzc` itself.** The setup copies the running program to `/Library/PrivilegedHelperTools` and starts it
+  with `__doze-netd` and `--doze-fixd`, words `dzc` answers before anything else, as `doze` does. So the tarball has no
+  new file, the manifest is unchanged, and the copy carries `dzc`'s own signature (hardened runtime, no entitlement:
+  the helper makes a `utun` as root and needs none). The other way, a helper file of its own, was measured: 0.9 MB more in all
+  (WEIGHT.md, 2026-12-26).
+- The copy is root's and outlives an upgrade of `dzc`. A newer `dzc` replaces it only when the helper's version rose.
+- `dzc uninstall` takes the setup away unless doze or a running stack uses it. `brew uninstall` alone leaves it, as it
+  leaves the engine's job: the caveats say to run `dzc uninstall` first.
+- Names turned on while containers run reach them at the next list (`engine/names/renew.rs`); none is restarted.
+
+What a person sees is in doze's docs/containers/names.md. Not yet run on a real Mac without doze.
+
 Still not run: whether `AbandonProcessGroup` keeps the helper alive past the daemon (`launchd-machine-test.sh
 --with-vm`), and a notarised helper. Clearing `com.apple.quarantine` on the copies is done by the installer after
 each file matched the manifest (a set from a downloaded disk image would otherwise carry the mark onto the copies).
@@ -563,7 +582,8 @@ tarball's sha256 (`packaging/homebrew/render.sh`) and uploads the result as the 
 for macOS on Apple silicon only (on Linux the engine is a root system service: the deb or the rpm). It installs
 `libexec/doze-containers` whole into the keg's `libexec`, and `bin/dzc` into the keg's `bin`. Its test asks the keg's
 daemon and `dzc` for `--version` and reads the manifest. Its caveats say the first `dzc` sets the engine up (the
-launchd job, no password; the formula itself installs no job: storyboard cli-01, no init step), `dzc install` after
+launchd job, no password; the formula itself installs no job: storyboard cli-01, no init step), that `dzc install`
+offers names (one password), `dzc install` after
 `brew upgrade`, and `dzc uninstall` before removing it.
 
 `just release-mac` (§12) installs it for real, with a Homebrew cloned for the test and none of the person's own (`packaging/homebrew/smoke.sh`), from the tarball by a `file://`
