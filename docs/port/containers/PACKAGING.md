@@ -201,8 +201,10 @@ alone `dzc` does, by the same code (doze's `doze-names` setup and `doze-doctor`,
   new file, the manifest is unchanged, and the copy carries `dzc`'s own signature (hardened runtime, no entitlement:
   the helper makes a `utun` as root and needs none). The other way, a helper file of its own, was measured: 0.9 MB more in all
   (WEIGHT.md, 2026-12-26).
-- The copy is root's and outlives an upgrade of `dzc`. A newer `dzc` replaces it only when the helper's version rose.
-- `dzc uninstall` takes the setup away unless doze or a running stack uses it. `brew uninstall` alone leaves it, as it
+- The copy is root's and outlives an upgrade of `dzc`. A newer `dzc` replaces it only when the helper's version rose, and
+  never one that an older doze on the Mac put there: the two would replace each other's in turn.
+- `dzc uninstall` takes the setup away unless another program uses it (doze's docs/port/names/PLAN.md says how it is
+  known). `brew uninstall` alone leaves it, as it
   leaves the engine's job: the caveats say to run `dzc uninstall` first.
 - Names turned on while containers run reach them at the next list (`engine/names/renew.rs`); none is restarted.
 
