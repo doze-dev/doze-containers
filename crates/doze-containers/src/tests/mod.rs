@@ -12,6 +12,7 @@ mod binds;
 mod browse;
 mod build_login;
 mod builder_registry;
+mod collected;
 mod cpufit;
 mod disk;
 mod doze;
