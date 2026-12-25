@@ -40,7 +40,8 @@ fn a_body_read_through_the_stall_guard_comes_out_whole_however_it_is_cut() {
             at: 0,
             step,
         };
-        let mut guard = crate::transport::StallGuard::new(source, Duration::from_secs(5));
+        let mut guard =
+            crate::transport::StallGuard::new(source, "cdn.test", Duration::from_secs(5));
         let mut got = Vec::new();
         let mut buf = vec![0u8; ask];
         loop {

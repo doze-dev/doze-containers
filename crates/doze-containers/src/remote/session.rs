@@ -154,6 +154,12 @@ impl<'a> Session<'a> {
 
     fn plain_fault(&self, error: &Error) -> Fault {
         let mut fault = Fault::new(ErrorCode::Registry, error.to_string());
+        // The silent one may be where the registry sent the engine for a layer: the registry is named as well.
+        if let Some(silent) = crate::transport::Silent::of(error)
+            && silent.host() != self.host
+        {
+            fault.message = format!("{}: {silent}", self.host);
+        }
         if matches!(error, Error::Transport(_)) && self.origin.starts_with("https://") {
             fault.hint = Some(
                 "the engine speaks HTTPS to every registry but this machine's own (localhost, 127.0.0.1, ::1) and \

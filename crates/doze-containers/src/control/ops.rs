@@ -390,7 +390,8 @@ pub(super) fn slow<F: Fs>(
         } => {
             out.frame(id, FrameBody::Ok(done()));
             let mut seq = 0;
-            let pulled = engine.pull(&reference, platform, &mut |step| {
+            let login = doze_dockerapi::body::RegistryAuth::Anonymous;
+            let pulled = engine.pull_until(&reference, platform, &login, cancelled, &mut |step| {
                 seq += 1;
                 let event = doze_containers_proto::control::Event {
                     seq,

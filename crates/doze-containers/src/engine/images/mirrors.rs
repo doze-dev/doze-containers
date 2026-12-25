@@ -6,7 +6,7 @@
 //! failed was this machine's (the disk, a layer's conversion), which is the pull's failure (what a mirror gave
 //! whole stays in the store, so the next does not fetch it again). A mirror that did not answer at all is not
 //! asked again for [`SILENT_FOR`]: a company's mirror on a laptop that has left its network cost every pull
-//! the whole wait for a connection, under the lock all image work waits on. Docker Hub is the last, and its error is the
+//! the whole wait for a connection. Docker Hub is the last, and its error is the
 //! pull's. Only pulls: a push, a login and `docker manifest inspect` go to Docker Hub. The login a client sent
 //! for Docker Hub is not sent to a mirror: a mirror is asked without one.
 

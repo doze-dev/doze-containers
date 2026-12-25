@@ -6,22 +6,30 @@ use std::sync::Arc;
 use doze_containers_proto::control::ImageView;
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_dockerapi::body::RegistryAuth;
-use doze_fs::fs::{Fs, read_file};
+use doze_fs::fs::Fs;
 use doze_oci::{Digest, Platform, Progress, Puller, Reference};
 
 use super::convert::Converter;
 use super::{Engine, fault, host};
+use crate::cancel::Cancel;
 use crate::remote::{Refusal, Session, Wire};
 use crate::state::images::find;
 use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
 
 mod adopt;
-pub(crate) use adopt::Writing;
 mod mirrors;
+mod once;
+mod pulls;
+mod shared;
 mod told;
+mod turns;
+mod writing;
+pub(super) use once::Stopped;
+pub(crate) use pulls::Pulls;
+use pulls::Run;
+pub(crate) use writing::Writing;
 
-/// How long a tag resolved at its registry is taken as still resolved.
 /// Where a layer of a pull is. Each front door says every step in its own words, and a new step does not
 /// compile until each has words for it (as strings, an unknown one was shown as "Pull complete").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +60,7 @@ impl LayerStep {
     }
 }
 
+/// How long a tag resolved at its registry is taken as still resolved.
 const MANIFEST_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A step of a pull.
@@ -88,6 +97,14 @@ fn pull_fault(session: &Session<'_>, e: &doze_oci::Error) -> Failed {
     }
 }
 
+/// What a pull was asked for: the name as the client gave it, what it means, and the login for it.
+struct Asked {
+    reference: String,
+    parsed: Reference,
+    platform: Platform,
+    login: RegistryAuth,
+}
+
 /// Why a pull failed, and the registry's refusal if that was why.
 struct Failed {
     fault: Fault,
@@ -96,18 +113,18 @@ struct Failed {
 
 /// Why one try at a pull stopped: the registry (or the way to it), told in its session's words, or the engine
 /// itself.
-enum Stopped {
+enum Ended {
     Registry(doze_oci::Error),
     Engine(Fault),
 }
 
-impl From<Fault> for Stopped {
+impl From<Fault> for Ended {
     fn from(fault: Fault) -> Self {
         Self::Engine(fault)
     }
 }
 
-impl Stopped {
+impl Ended {
     /// Whether this machine stopped the pull, not the registry or the way to it: the engine's own refusal (a
     /// layer's conversion, the store), or the disk's. A read from the registry that failed is an I/O error too,
     /// so the disk's are told by their kind.
@@ -176,8 +193,73 @@ impl<F: Fs> Engine<F> {
         login: &RegistryAuth,
         progress: &mut dyn FnMut(PullEvent),
     ) -> Result<ImageRecord, Fault> {
-        let mut told = told::Told::new(self, reference, progress);
-        let pulled = self.pull_once(reference, platform, login, &mut |step| told.step(step));
+        self.pull_until(reference, platform, login, &Cancel::default(), progress)
+    }
+
+    /// [`Engine::pull_as`] for a client that may leave: `quit` ends its wait at once, and the pull too unless
+    /// another client asked for the same image (`images/pulls.rs`).
+    ///
+    /// # Errors
+    /// As [`Engine::pull_as`], and `cancelled`.
+    pub(crate) fn pull_until(
+        &self,
+        reference: &str,
+        platform: Option<Platform>,
+        login: &RegistryAuth,
+        quit: &Cancel,
+        progress: &mut dyn FnMut(PullEvent),
+    ) -> Result<ImageRecord, Fault> {
+        let platform = platform.unwrap_or_else(Platform::host_linux);
+        let parsed = match reference.parse::<Reference>() {
+            Ok(parsed) => parsed,
+            Err(_) => return Err(fault(ErrorCode::Invalid, "invalid reference format")),
+        };
+        if let Some(held) = self.held_without_asking(&parsed, &platform) {
+            self.pull_worked(reference);
+            return Ok(held);
+        }
+        let (run, new) = self.pulls.join(&format!("{parsed} {platform}"), login);
+        if new {
+            let asked = Asked {
+                reference: reference.to_owned(),
+                parsed,
+                platform,
+                login: login.clone(),
+            };
+            self.begin_pull(&run, asked);
+        }
+        self.pulls.follow(&run, quit, progress)
+    }
+
+    /// Starts the thread that makes `run`'s pull. It lets the engine go before it says the end: who waited for
+    /// the pull may be who closes the engine.
+    fn begin_pull(&self, run: &Arc<Run>, asked: Asked) {
+        let (pulls, mine) = (Arc::clone(&self.pulls), Arc::clone(run));
+        let engine = self.me.upgrade();
+        let spawned = std::thread::Builder::new()
+            .name("pull".into())
+            .stack_size(512 * 1024)
+            .spawn(move || {
+                let pulled = match engine {
+                    Some(engine) => engine.pull_told(&mine, &asked),
+                    None => Err(Run::ended()),
+                };
+                pulls.end(&mine, pulled);
+            });
+        if let Err(e) = spawned {
+            self.pulls.end(run, Err(host(e)));
+        }
+    }
+
+    /// One pull, told to everyone: its followers, the events, and the notices.
+    fn pull_told(&self, run: &Arc<Run>, asked: &Asked) -> Result<ImageRecord, Fault> {
+        let reference = &asked.reference;
+        let mut follow = |step| run.step(step);
+        let mut told = told::Told::new(self, reference, &mut follow);
+        let pulled = self.pull_once(asked, run, &mut |step| told.step(step));
+        if run.is_stopped() && pulled.is_err() {
+            return Err(Run::ended());
+        }
         if let Ok(image) = &pulled {
             told.ready(image);
         }
@@ -206,40 +288,39 @@ impl<F: Fs> Engine<F> {
 
     fn pull_once(
         &self,
-        reference: &str,
-        platform: Option<Platform>,
-        login: &RegistryAuth,
+        asked: &Asked,
+        run: &Run,
         progress: &mut dyn FnMut(PullEvent),
     ) -> Result<ImageRecord, Failed> {
-        let parsed: Reference = reference
-            .parse()
-            .map_err(|_| fault(ErrorCode::Invalid, "invalid reference format"))?;
-        let platform = platform.unwrap_or_else(Platform::host_linux);
-        let _one = self
-            .pulling
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Only an image of the platform asked for is a reason not to ask (`--platform` moves the name).
-        if let Some(held) = self
-            .held_without_asking(&parsed)
-            .filter(|h| h.platform.arch == platform.arch)
-        {
+        let Asked {
+            reference, parsed, ..
+        } = asked;
+        let turn = self.pulls.turns.wait(parsed.endpoint_host(), &run.stopped);
+        let Some(_turn) = turn else {
+            return Err(Run::ended().into());
+        };
+        // From before the first blob to the image's record nothing is collected.
+        let _held = self.writing();
+        // Another pull of it may have ended since it was asked for.
+        if let Some(held) = self.held_without_asking(parsed, &asked.platform) {
             return Ok(held);
         }
-        let asked = (reference, &parsed, &platform);
         // Docker Hub's images: each mirror in turn, then Docker Hub (`images/mirrors.rs`).
-        let mirrors = if mirrors::of_hub(&parsed) {
+        let mirrors = if mirrors::of_hub(parsed) {
             self.kept().mirrors
         } else {
             Vec::new()
         };
         for mirror in &mirrors {
+            if run.is_stopped() {
+                return Err(Run::ended().into());
+            }
             let mirrored = mirrors::Mirrored::new(self.wire(), mirror);
             let host = mirrored.host().to_owned();
-            if !self.mirror_has(&mirrored, mirror, reference, &parsed) {
+            if !self.mirror_has(&mirrored, mirror, reference, parsed) {
                 continue;
             }
-            match self.pull_through(&mirrored, asked, progress) {
+            match self.pull_through(&mirrored, asked, run, progress) {
                 Ok(image) => {
                     eprintln!("pull {reference}: from the mirror {host}");
                     return Ok(image);
@@ -256,8 +337,8 @@ impl<F: Fs> Engine<F> {
                 }
             }
         }
-        let session = Session::new(self.wire(), parsed.endpoint_host(), login.clone());
-        self.pull_through(&session, asked, progress)
+        let session = Session::new(self.wire(), parsed.endpoint_host(), asked.login.clone());
+        self.pull_through(&session, asked, run, progress)
             .map_err(|why| why.said(&session))
     }
 
@@ -308,17 +389,23 @@ impl<F: Fs> Engine<F> {
     fn pull_through<T: doze_oci::Transport + Sync>(
         &self,
         via: &T,
-        (reference, parsed, platform): (&str, &Reference, &Platform),
+        asked: &Asked,
+        run: &Run,
         progress: &mut dyn FnMut(PullEvent),
-    ) -> Result<ImageRecord, Stopped> {
+    ) -> Result<ImageRecord, Ended> {
         let streams = self.streams();
-        let mut converter = self.converter()?;
+        let owner = &run.stopped;
+        let shared =
+            shared::Shared::new(via, self.blobs(), (&self.pulls.downloads, owner), &streams);
+        let mut converter = self.converter(owner);
         converter.streams = Some(&streams);
         let began = std::time::Instant::now();
-        let mut puller = Puller::new(via, self.blobs()).with_tap(&streams);
+        let mut puller = Puller::new(&shared, self.blobs())
+            .with_tap(&shared)
+            .stop_when(owner);
         let pulled = puller.pull_parallel(
-            parsed,
-            platform,
+            &asked.parsed,
+            &asked.platform,
             self.config.pull_workers,
             &mut |step| match step {
                 Progress::Resolved { layers, bytes } => {
@@ -357,7 +444,10 @@ impl<F: Fs> Engine<F> {
                 }
             },
         );
-        let pulled = pulled.map_err(Stopped::Registry)?;
+        let pulled = pulled.map_err(Ended::Registry)?;
+        let Asked {
+            reference, parsed, ..
+        } = asked;
         self.log_pull(reference, began, &converter);
         if let Some(why) = converter.failed {
             return Err(why.into());
@@ -395,21 +485,18 @@ impl<F: Fs> Engine<F> {
     }
 
     /// A converter that knows which layers were converted before.
-    pub(super) fn converter(&self) -> Result<Converter<'_, F>, Fault> {
-        let known = read_file(&self.fs, &self.config.state().join("diffids.json")).map_err(host)?;
-        Ok(Converter {
+    pub(super) fn converter(&self, owner: &Stopped) -> Converter<'_, F> {
+        Converter {
             engine: self,
             layers_dir: self.config.layers(),
-            diff_ids: known
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default(),
+            owner: Arc::clone(owner),
             done: Vec::new(),
             dirs: None,
             failed: None,
             spent: std::time::Duration::ZERO,
             streams: None,
             streamed: 0,
-        })
+        }
     }
 
     /// A pull has everything: the layers converted are checked against the config, and the image is recorded.
@@ -452,7 +539,12 @@ impl<F: Fs> Engine<F> {
     /// A pull that needs no registry: the reference pins a digest and that image is here (content cannot have
     /// changed), or the same reference was resolved at its registry less than a minute ago (a script that pulls
     /// in a loop is not a reason to be rate-limited).
-    fn held_without_asking(&self, reference: &Reference) -> Option<ImageRecord> {
+    /// Only an image of the platform asked for is a reason not to ask (`--platform` moves the name).
+    fn held_without_asking(
+        &self,
+        reference: &Reference,
+        platform: &Platform,
+    ) -> Option<ImageRecord> {
         let inner = self.lock();
         let held = find(&inner.store.images, &reference.to_string())?.clone();
         let pinned = reference
@@ -462,7 +554,7 @@ impl<F: Fs> Engine<F> {
             .asked
             .get(&reference.to_string())
             .is_some_and(|at| at.elapsed() < MANIFEST_FRESH);
-        (pinned || fresh).then_some(held)
+        ((pinned || fresh) && held.platform.arch == platform.arch).then_some(held)
     }
 
     /// Records an image under a name: the name moves to it from whatever held it.

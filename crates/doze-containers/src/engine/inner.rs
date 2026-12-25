@@ -185,10 +185,11 @@ pub(crate) struct Inner<F: Fs> {
     pub asked: HashMap<String, Instant>,
     /// The containers told, in their log, that their CPU limits were brought within the VM (`cpufit.rs`).
     pub cpu_fit_said: std::collections::HashSet<String>,
-    /// The loads that are reading their archive from a client: while there is one, no blob is collected.
-    pub loads_reading: usize,
-    /// A collection of blobs was passed over for a load: the last load to end makes it.
-    pub blobs_owed: bool,
+    /// Who is writing an image's blobs and layers: while there is one, nothing is collected
+    /// (`images/writing.rs`).
+    pub writers: usize,
+    /// A collection was passed over for a writer: the last one to end makes it.
+    pub collection_owed: bool,
     /// The mirrors that did not answer, and when: not asked again for a while (`images/mirrors.rs`).
     pub silent_mirrors: HashMap<String, Instant>,
     /// Why the next wake happens, said by whoever is about to ask for the VM.
@@ -305,8 +306,8 @@ impl<F: Fs> Inner<F> {
             volume_sizes: HashMap::new(),
             asked: HashMap::new(),
             cpu_fit_said: std::collections::HashSet::new(),
-            loads_reading: 0,
-            blobs_owed: false,
+            writers: 0,
+            collection_owed: false,
             silent_mirrors: HashMap::new(),
             wake_cause: None,
             wake_client: None,

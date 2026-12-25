@@ -5,12 +5,11 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_oci::{Digest, Platform, Reference};
 
+use super::Writing;
+use super::once::Stopped;
 use crate::engine::{Engine, fault};
 use crate::state::ImageRecord;
 use crate::util::now_ms;
-
-/// The hold of a writer of blobs ([`Engine::writing`]).
-pub(crate) struct Writing<'a>(#[allow(dead_code)] std::sync::MutexGuard<'a, ()>);
 
 impl<F: Fs> Engine<F> {
     /// An image whose documents and layers are all in the store already (it was pushed to the engine's registry,
@@ -39,19 +38,6 @@ impl<F: Fs> Engine<F> {
         self.adopt_written(&held, reference, top, (parent, origin))
     }
 
-    /// The fence between whoever writes an image's blobs and the collector of blobs no image names. A blob is
-    /// written before any image names it, and an image removed meanwhile (`docker rmi`, a prune) collects every
-    /// blob no image names: a load, a commit or a build step that wrote its blobs first then failed "not found"
-    /// with no word on why. A writer holds this from before its first blob until its image is recorded
-    /// ([`Engine::adopt_written`]); the collector runs under the same lock, as a pull does.
-    pub(crate) fn writing(&self) -> Writing<'_> {
-        Writing(
-            self.pulling
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
-    }
-
     /// [`Engine::adopt_image`] by a writer that holds the fence since before its first blob; `came` is the
     /// image it was made from, if a build step, and how it came.
     ///
@@ -59,7 +45,7 @@ impl<F: Fs> Engine<F> {
     /// As [`Engine::adopt_image`].
     pub(crate) fn adopt_written(
         &self,
-        _held: &Writing<'_>,
+        _held: &Writing<'_, F>,
         reference: &str,
         top: &Digest,
         (parent, origin): (Option<Digest>, &'static str),
@@ -108,7 +94,7 @@ impl<F: Fs> Engine<F> {
                 }
             };
         let config = ImageConfig::parse(&read(&manifest.config.digest)?).map_err(registry)?;
-        let mut converter = self.converter()?;
+        let mut converter = self.converter(&Stopped::default());
         for layer in &manifest.layers {
             converter.layer(&layer.digest, &mut |_| {});
         }

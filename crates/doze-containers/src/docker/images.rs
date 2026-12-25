@@ -59,7 +59,7 @@ fn pull<F: Fs>(
     let login = super::login(&x.head)?;
     let had = engine.image(&reference.to_string()).ok().map(|i| i.digest);
     let familiar = reference.familiar();
-    x.stream("application/json", |out, _| {
+    x.stream("application/json", |out, client| {
         let tag = reference
             .tag()
             .map_or_else(|| reference.manifest_id(), str::to_owned);
@@ -69,7 +69,9 @@ fn pull<F: Fs>(
         out.write_all(&first.to_line())?;
         out.flush()?;
         let mut failed = None;
-        let pulled = engine.pull_as(&reference.to_string(), platform, &login, &mut |event| {
+        let (quit, _watch) = super::gone::cancel_of(client);
+        let name = reference.to_string();
+        let pulled = engine.pull_until(&name, platform, &login, &quit, &mut |event| {
             if let (Some(message), None) = (line(&event), &failed) {
                 failed = out
                     .write_all(&message.to_line())

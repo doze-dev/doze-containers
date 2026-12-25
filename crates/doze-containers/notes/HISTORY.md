@@ -2727,3 +2727,23 @@ hold: the daemon never takes its idle exit.
   step right, 0 of 60 dead.
 - A run that has the old one says so in its log (`engine/binds/replaced.rs`). Not done: giving a running container the
   new folder. That needs a mount made in its namespace by the agent, and a request for it in the protocol.
+
+## 2026-12-25: images pulled side by side
+
+One lock, `engine.pulling`, was held for the whole of a pull, a commit, a build step and the last part of a load, and by
+every removal of images. With a registry that took connections and never answered, a healthy image waited 72 s.
+What the lock had been protecting, found by reading every place that took it, and what does so now:
+
+- The collector (`rmi`, prune, `disk.reclaim`, `builder prune`) deletes every blob and layer file no image names, and a
+  writer's have no name until its image is recorded. Now writers are counted under the engine's lock and the
+  collection is owed until the last one ends. Loads had this already while they read their archive
+  (`loads_reading`); it is the one mechanism now, for layer files too. The price: a removal during a pull frees its disk at
+  the pull's end.
+- `diffids.json` was read at a pull's start and written whole after each conversion: two pulls would lose each other's
+  entries. Now read and written again for each entry, under a lock of its own.
+- One conversion for each layer over the same layers, and one download for each blob: each is claimed now.
+- The same image asked for twice: the second found it fresh. Now it joins the first.
+- The memory and threads of a pull were those of one. Now bounded by turns.
+- The progress events needed nothing: each names its image. There is no check of the disk's room in a pull.
+
+Tests: `tests::pulls`, and the units of `once.rs` and `turns.rs`.

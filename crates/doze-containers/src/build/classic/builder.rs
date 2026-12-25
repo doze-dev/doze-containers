@@ -83,6 +83,8 @@ pub(crate) struct Builder<'a, F: Fs> {
     pub engine: &'a Arc<Engine<F>>,
     pub out: &'a mut dyn Write,
     pub gone: &'a dyn Fn() -> bool,
+    /// The client's connection: a pull ends when it closes.
+    pub client: Option<&'a std::os::unix::net::UnixStream>,
     pub request: &'a Request,
     pub context: Tree,
     pub escape: char,

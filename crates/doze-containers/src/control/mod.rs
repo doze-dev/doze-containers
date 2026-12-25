@@ -6,14 +6,13 @@
 //! A connection whose hello carries a ticket is not a request connection at all: after the engine's hello it is
 //! the bytes the ticket stands for.
 
-mod cancel;
 mod ops;
 mod said;
 mod told;
 
 pub(crate) use told::event_of;
 
-use cancel::Cancel;
+use crate::cancel::Cancel;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};

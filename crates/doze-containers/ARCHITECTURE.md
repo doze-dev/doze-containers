@@ -32,7 +32,7 @@ The daemon's modules:
 | Module | What it is |
 |---|---|
 | `state/` | Everything remembered, through `doze_fs::fs::Fs` (see "Crash safety") |
-| `engine/` | The operations: create and start, stop and the rest of a life, exits and restart policies, exec, health, per-container sleep, the VM's wake and sleep, reconcile, pulls and conversion, volumes, networks, published ports, binds, reclaim, push, save and load, `rmi` |
+| `engine/` | The operations: create and start, stop and the rest of a life, exits and restart policies, exec, health, per-container sleep, the VM's wake and sleep, reconcile, pulls (side by side) and conversion, volumes, networks, published ports, binds, reclaim, push, save and load, `rmi` |
 | `control/` | The control protocol's server |
 | `docker/` | Our HTTP/1.1 server (`http.rs`) and `doze-dockerapi`'s routes mapped onto the engine |
 | `streams.rs`, `framed.rs` | Logs, attach and exec as byte streams; a stream session over a handed-over connection |
@@ -44,6 +44,26 @@ The daemon's modules:
 | `daemonlog.rs` | The daemon's own log (`--log FILE`): its standard error through a pipe, each line stamped, in FILE and FILE.1 |
 | `host/doctor.rs` | `--doctor --json`: the host's checks as one document (Linux: the kernel's; macOS: virtualization, DATA on APFS), the asset set, the socket's path |
 | `logs.rs`, `logs/` | Containers' output on the host |
+
+## Pulls side by side
+
+Each image is pulled by a thread of its own (`engine/images/pulls.rs`), and whoever asked for it follows. What
+pulls share is guarded by what it is, not by one lock:
+
+| Shared | Guard |
+|---|---|
+| the same image, platform and login asked for twice | one pull: the second asker is told what it has done so far, then each step, and has its outcome |
+| how many at once | six images in all, three from one registry, first come, first served (`turns.rs`): a registry that does not answer holds up its own images only |
+| a layer two images need | fetched once from one registry: the second pull waits, then reads the store (`shared.rs`). Two registries each send their own: a pull from one that answers does not wait for one that may not |
+| a layer's conversion over the same layers | done once (`once.rs`, claimed in `convert.rs`) |
+| `diffids.json` | read, added to and written under a small lock |
+| blobs and layer files no image names yet | whoever writes some (a pull, a load, a commit, a build step) is counted from before its first blob to its image's record. An image removed meanwhile leaves at once; its files go when the last writer ends (`writing.rs`) |
+
+A client that leaves (Ctrl-C, a closed connection, a cancelled control request) is let go at once, and with the last
+one the pull stops. From then on its turn and its claims count no more, though its threads may wait out a silent
+registry. What it had fetched whole stays for the next pull. Only silence ends a request, never the time a layer
+takes: 20 s for a connection, 60 s for an answer to begin or for its next bytes (`transport.rs`). A request that got no
+answer is not sent again by that pull; a layer whose bytes stopped is, twice.
 
 ## Registries that ask for a login
 
