@@ -354,3 +354,28 @@ is said and kept with `container.ready` (`engine/ready/asked.rs`, with its serde
 and the daemon raises its limit of descriptors. No package is added (one more feature of rustix, `process`), and nothing runs
 while idle: the thread that watches waiting clients ends with the last of them. New line: the measured size plus 5%, plus
 10,000 B.
+
+### 2026-12-25: `dzc` on x86_64 Linux 3,495,000 → 2,840,000 B (the command is built for size)
+
+`dzc` had grown over its line with sdk-v0.20.0. Measured with the zig cross build on a Mac (3,350,776 B at `3f68cfe`, where CI
+measured 3,328,560 B):
+
+| | x86_64 Linux | change |
+|---|---|---|
+| `3f68cfe` (sdk-v0.19.0) | 3,350,776 B | |
+| `f4c9fff` (sdk-v0.20.0) | 3,667,608 B | +316,832 B |
+| `bda9b95` (sdk-v0.21.0) | 3,745,808 B | +78,200 B |
+| its own crates at `opt-level = "z"` | 2,704,080 B | −1,041,728 B |
+
+On darwin/arm64 the last step is 3,005,088 to 2,036,352 B, `__text` 2,651,348 to 1,690,780 B.
+
+What sdk-v0.20.0 brought, of 275 KB of `.text`: 184 KB in the live view and its words (the stack's page, a container's files, the
+graphs, the palette), as thought, 21 KB for reading a container's readiness, 19 KB of sorts, and about 50 KB that nothing
+needs: an error message printed a whole answer with `{:?}` and so linked the debug printing of the protocol. sdk-v0.21.0
+brought `shared`.
+
+The larger cause was older. The profile came with the repository split and built every crate for speed, which is right for the
+engine. `dzc` waits for a person, and `doze` builds the same crates at "z". The ten it links and the engine does not are now
+built so in `Cargo.toml`; the engine is the same. The live view's CPU was not measured again: `doze containers` draws the same
+view at "z". doze's own trims (its docs/port/weight/2026-12-25-one-sort.md) take `dzc` to 2,578,608 B with the next SDK tag.
+New line: 2,704,080 B plus 5%.

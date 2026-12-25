@@ -59,5 +59,26 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
-# Cold code (the web console's pages and HTTP stack, the command line, log formatting) is built for size; the broker's
-# hot path (kafka-broker, -wire, -storage, -meta, -server, redb, tokio, the codecs) stays at opt-level 3.
+# The engine is built for speed. What only the command `dzc` links (its verbs, its live view, the flags' parser, the
+# terminal) is built for size, as doze builds the same crates in `doze` (its profile `release-doze`). Not `dzc` itself, a
+# main of a few lines: with an override on the program's own package cargo forgets this profile's `strip`.
+[profile.release.package.doze-containers-cli]
+opt-level = "z"
+[profile.release.package.doze-containers-tui]
+opt-level = "z"
+[profile.release.package.doze-containers-view]
+opt-level = "z"
+[profile.release.package.doze-display]
+opt-level = "z"
+[profile.release.package.clap]
+opt-level = "z"
+[profile.release.package.clap_builder]
+opt-level = "z"
+[profile.release.package.clap_lex]
+opt-level = "z"
+[profile.release.package.crossterm]
+opt-level = "z"
+[profile.release.package.ratatui-core]
+opt-level = "z"
+[profile.release.package.ratatui-crossterm]
+opt-level = "z"
