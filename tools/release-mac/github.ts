@@ -67,11 +67,18 @@ export function github(repository: string): Hub {
 }
 
 /** Uploads a file, over one of that name. An upload that failed half way leaves a broken asset, which blocks the next try,
- * so the old one is removed first. The release is read again each time: once published, it is left alone (`rolling` is a
+ * so the old one is removed first. A draft made a moment ago may not be in GitHub's list yet: it is looked for again for
+ * half a minute before it is said to be gone. The release is read again each time: once published, it is left alone (`rolling` is a
  * module's release, which is published and grows). */
 export async function put(hub: Hub, tag: string, release: Release, path: string, how: { rolling?: boolean; wait?: (ms: number) => Promise<void> } = {}) {
+  const wait = how.wait ?? Bun.sleep;
+  const listed = async () => (await hub.releases(tag)).find((r) => r.id === release.id);
   for (let attempt = 1; ; attempt++) {
-    const now = (await hub.releases(tag)).find((r) => r.id === release.id);
+    let now = await listed();
+    for (let look = 0; !now && look < 10; look++) {
+      await wait(3_000);
+      now = await listed();
+    }
     if (!now) throw new Error(`the release of ${tag} is gone`);
     if (!now.draft && !how.rolling) throw new Error(`the release ${tag} is published: nothing in it is changed`);
     const old = now.assets.find((a) => a.name === basename(path));
@@ -81,7 +88,7 @@ export async function put(hub: Hub, tag: string, release: Release, path: string,
     } catch (e) {
       if (attempt === 3) throw e;
       console.log(`the upload of ${basename(path)} failed (attempt ${attempt}), again in 15 s: ${(e as Error).message}`);
-      await (how.wait ?? Bun.sleep)(15_000);
+      await wait(15_000);
     }
   }
 }

@@ -54,6 +54,19 @@ describe("a tag's release", () => {
     await put(hub, TAG, r, join(dir, "linux"), { wait: async () => {} });
     expect(hub.names(TAG)).toEqual(["linux", "mac"]);
   });
+  test("a draft made just now, which the list does not show yet, is waited for; one that is gone is not", async () => {
+    const hub = hubWith({ mac: "mac" });
+    const r = structuredClone(hub.all[0]);
+    let waited = 0;
+    const wait = async (ms: number) => void (waited += ms);
+    hub.slow = 4;
+    await put(hub, TAG, r, join(dir, "linux"), { wait });
+    expect(hub.names(TAG)).toEqual(["linux", "mac"]);
+    expect(waited).toBe(12_000);
+    await hub.deleteDraft(r);
+    await expect(put(hub, TAG, r, join(dir, "linux"), { wait })).rejects.toThrow("is gone");
+    expect(waited).toBe(42_000);
+  });
   test("a tag moved meanwhile leaves a draft", async () => {
     const hub = hubWith({ mac: "mac" });
     hub.tags.set(TAG, "2".repeat(40));

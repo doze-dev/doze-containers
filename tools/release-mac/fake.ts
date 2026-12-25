@@ -17,6 +17,8 @@ export class FakeHub implements Hub {
   log: string[] = [];
   /** Uploads of a name that fail, by how many times; each leaves a broken asset, as GitHub does. */
   failing = new Map<string, number>();
+  /** How many times a new draft is left out of the list, as GitHub does for a moment. */
+  slow = 0;
   private next = 1;
 
   add(tag: string, draft: boolean, files: Record<string, string | Buffer> = {}): Release {
@@ -32,7 +34,10 @@ export class FakeHub implements Hub {
   }
   names = (tag: string) => this.all.filter((r) => r.tag_name === tag).flatMap((r) => r.assets.map((a) => a.name)).sort();
 
-  releases = async (tag: string) => structuredClone(this.all.filter((r) => r.tag_name === tag));
+  releases = async (tag: string) => {
+    if (this.all.some((r) => r.tag_name === tag) && this.slow-- > 0) return [];
+    return structuredClone(this.all.filter((r) => r.tag_name === tag));
+  };
   tagCommit = async (tag: string) => this.tags.get(tag);
   download = async (a: Asset, to: string) => writeFileSync(to, this.bytes.get(a.id)!);
   createDraft = async (tag: string) => {
