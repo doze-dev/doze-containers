@@ -85,6 +85,8 @@ fn one_that_is_never_ready_and_does_nothing_sleeps_once_it_has_had_its_time() {
     assert!(!asleep(&engine, &id), "it may be setting itself up yet");
     eventually("it has had its time", || asleep(&engine, &id));
     let looks = || wakes::of(&engine, "ready") + wakes::of(&engine, "late");
+    // The look that was set before it slept still comes, and sets no other.
+    std::thread::sleep(MS(600));
     let made = looks();
     std::thread::sleep(MS(1_000));
     assert_eq!(looks(), made, "and is looked at no more");
