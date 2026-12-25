@@ -124,7 +124,7 @@ impl<F: Fs> Engine<F> {
                 (frozen, inner.agent.clone())
             };
             if let Some(agent) = agent.filter(|_| frozen) {
-                let _ = self.put_to_sleep(id, &agent, Asked::ByItsRule);
+                let _ = self.put_to_sleep(id, &agent, Asked::IfUnused);
             }
         }
         // Used meanwhile, and so left awake with what it has.

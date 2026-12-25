@@ -342,7 +342,8 @@ fn byte_stream<F: Fs>(
         Ticket::Attach { container } => {
             let _ = engine.rouse(&container, crate::engine::Trigger::Attach);
             let hub = engine.hub_of(&container);
-            let tty = engine.inspect(&container).is_ok_and(|c| c.request.tty);
+            let request = engine.inspect(&container).map(|c| c.request);
+            let (tty, types) = request.map_or((false, false), |r| (r.tty, r.open_stdin));
             // ctrl-p, ctrl-q with a terminal, as Docker's default.
             let keys = if tty { vec![0x10, 0x11] } else { Vec::new() };
             let options = AttachOptions {
@@ -350,13 +351,12 @@ fn byte_stream<F: Fs>(
                 output: true,
                 detach_keys: keys,
             };
-            attach(
-                &hub,
-                options,
-                Box::new(to_client),
-                Box::new(reader),
-                closer(out),
-            );
+            let input: Box<dyn std::io::Read + Send> = if types {
+                Box::new(engine.typed_into(&container, reader))
+            } else {
+                Box::new(reader)
+            };
+            attach(&hub, options, Box::new(to_client), input, closer(out));
         }
         Ticket::Exec { exec } => match engine.exec_start(&exec) {
             Ok(stream) => bridge(

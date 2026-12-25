@@ -42,7 +42,7 @@ pub(crate) fn api_error(fault: Fault) -> ApiError {
     let message = format!("{}{hint}", fault.message);
     match fault.code {
         ErrorCode::NotFound => ApiError::NotFound(message),
-        ErrorCode::Conflict => ApiError::Conflict(message),
+        ErrorCode::Conflict | ErrorCode::InUse => ApiError::Conflict(message),
         ErrorCode::Invalid | ErrorCode::Protocol => ApiError::BadRequest(message),
         ErrorCode::Unchanged => ApiError::NotModified,
         ErrorCode::Unsupported => ApiError::NotImplemented(message),

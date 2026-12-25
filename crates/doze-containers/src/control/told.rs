@@ -22,9 +22,14 @@ pub(crate) fn event_of<F: Fs>(engine: &Engine<F>, happening: &Happening) -> Opti
             EventKind::Container(Box::new(engine.view(&engine.inspect(id).ok()?)))
         }
         What::ContainerRemoved { id } => EventKind::ContainerRemoved { id: id.clone() },
-        What::ExecExited { stream, exit_code } => EventKind::ExecExited {
+        What::ExecExited {
+            stream,
+            exit_code,
+            container,
+        } => EventKind::ExecExited {
             stream: stream.clone(),
             exit_code: *exit_code,
+            container: container.clone(),
         },
         What::Pull(progress) => EventKind::Pull(progress.clone()),
         What::Wake {

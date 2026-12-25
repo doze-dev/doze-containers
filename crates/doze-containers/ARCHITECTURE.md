@@ -737,7 +737,8 @@ stopped in place and it still holds its memory. Control clients read it as `dozi
 `inspect`, and a `container` event on entering and on leaving); Docker clients see `running`, with no label for
 it. Any use thaws it at once, before the use is served, and that is not a wake: nothing is counted and no `wake`
 is said. `stop` thaws it before the stop signal. A container the user paused reads `running`, as before. `exec`, `start`, `attach` or a connection to its published port wakes it. It does
-not sleep under a carried connection or a running exec, nor before it is ready or late. Restart policy `always` starts with the VM, not with the
+not sleep under a carried connection, a running exec or an attached client that can type into it (one that only watches
+its output, as `docker compose up` does, is no use), nor before it is ready or late (`in_use`, the one rule). Restart policy `always` starts with the VM, not with the
 daemon.
 
 **Containers that share a network of their own sleep and wake together** (`engine/peers.rs`). A sleeper's process
@@ -754,7 +755,9 @@ whose health check never lets it rest, keeps the rest of its network up.
 whatever its rule, exactly as the rule would put it (no frozen stretch first). doze's stack daemon makes its
 containers with `never` and sleeps them this way when its own sleep chain decides, so a stack's container reads
 `asleep`, not `exited`, and its next `start` wakes it. `unchanged` if it is asleep already, `conflict` if it does
-not run.
+not run. A client that asks because the container has been idle says `if_unused`: it is then refused with `in-use`,
+and what uses it, by the same rule the engine's own sleep goes by. The end of a command run in a container says which
+container it was a use of (`exec-exited`), so that such a client knows when to count its idle time again.
 
 **A sleeper is not removed unasked** (`engine/remove.rs`). `rm` without force refuses it with a conflict, as it does a
 running container: it reads `running` to Docker's clients, and its next connection would wake it.

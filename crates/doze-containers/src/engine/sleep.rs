@@ -21,13 +21,36 @@ use crate::util::now_ms;
 /// a web server taking requests one after another must not fill the event log. The last change waits and is told.
 pub(crate) const USE_TOLD: Duration = Duration::from_secs(5);
 
-/// Who asks for a container to be put to sleep.
+/// What a client types into the container it is attached to ([`Engine::typed_into`]).
+pub(crate) struct Typing<R, F: Fs> {
+    reader: R,
+    engine: Arc<Engine<F>>,
+    id: String,
+}
+
+impl<R: std::io::Read, F: Fs> std::io::Read for Typing<R, F> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        self.reader.read(into)
+    }
+}
+
+impl<R, F: Fs> Drop for Typing<R, F> {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.engine.lock().runtime.get_mut(&self.id) {
+            runtime.typing = runtime.typing.saturating_sub(1);
+        }
+        self.engine.touch_service(&self.id);
+    }
+}
+
+/// How a container is asked to sleep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Asked {
-    /// Its sleep rule, which found it idle: not if it is in use by the time it would be stopped.
-    ByItsRule,
-    /// A client (`container.sleep`): now, whatever uses it.
-    ByAClient,
+    /// For being idle, by its own rule or by a client's (`container.sleep` with `if_unused`): not if something uses
+    /// it by the time it would be stopped.
+    IfUnused,
+    /// By a client that wants it asleep (`container.sleep`): now, whatever uses it.
+    Now,
 }
 
 /// A use of a container whose process is up: its idle time starts now. The policy may have counted it stopped
@@ -39,18 +62,32 @@ fn used_now(service: &mut Service, now: u64) {
     let _ = service.started(now);
 }
 
-/// Whether a container is in use right now: a connection is being carried to it, an exec runs in it, or it is still
-/// setting itself up (a database making its files on a fresh volume is not idle, whoever has or has not connected yet).
-fn in_use<F: Fs>(inner: &super::Inner<F>, id: &str) -> bool {
-    let carried = inner
-        .runtime
-        .get(id)
-        .is_some_and(|r| r.carrying > 0 || r.ready.may_set_up());
-    carried
-        || inner
-            .execs
-            .values()
-            .any(|e| e.container == id && e.in_use())
+/// Who uses a container right now, in the words a refused sleep is told in: a connection is being carried to it,
+/// somebody who can type is attached to it, or a command somebody ran in it runs (the engine's own looks do not
+/// count).
+pub(super) fn user_of<F: Fs>(inner: &super::Inner<F>, id: &str) -> Option<&'static str> {
+    let runtime = inner.runtime.get(id);
+    if runtime.is_some_and(|r| r.carrying > 0) {
+        return Some("a connection to it is open");
+    }
+    if runtime.is_some_and(|r| r.typing > 0) {
+        return Some("a terminal is attached to it");
+    }
+    let mut execs = inner.execs.values();
+    execs
+        .any(|e| e.container == id && e.in_use())
+        .then_some("a command run in it has not ended")
+}
+
+/// Why a container may not be put to sleep for being idle, if it may not: somebody uses it ([`user_of`]), or it is
+/// still setting itself up (a database making its files on a fresh volume is not idle, whoever has or has not
+/// connected yet). The one rule, for its own sleep policy and for a client's.
+fn in_use<F: Fs>(inner: &super::Inner<F>, id: &str) -> Option<&'static str> {
+    user_of(inner, id).or_else(|| {
+        let runtime = inner.runtime.get(id)?;
+        let sets_up = runtime.ready.may_set_up();
+        sets_up.then_some("it is still setting itself up")
+    })
 }
 
 impl<F: Fs> Engine<F> {
@@ -143,7 +180,7 @@ impl<F: Fs> Engine<F> {
             let mut inner = self.lock();
             // In use right now (a connection being carried, an exec running, a start not over): that is activity,
             // whatever the clock says.
-            let used = in_use(&inner, id);
+            let used = in_use(&inner, id).is_some();
             if let Some(runtime) = inner.runtime.get_mut(id).filter(|_| used)
                 && let Some(service) = runtime.service.as_mut()
             {
@@ -184,7 +221,7 @@ impl<F: Fs> Engine<F> {
                 self.schedule_service(id);
             }
             Some(ServiceAction::Freeze | ServiceAction::Stop) => {
-                let _ = self.put_to_sleep(id, &agent, Asked::ByItsRule);
+                let _ = self.put_to_sleep(id, &agent, Asked::IfUnused);
                 // Left awake for a use that came meanwhile: its idle time runs again.
                 self.schedule_service(id);
             }
@@ -205,7 +242,7 @@ impl<F: Fs> Engine<F> {
         // The tick decided under the lock and the agent froze outside it. A connection accepted in between saw
         // "not frozen" and thawed nothing: it would talk to a frozen process until some other use came. It is
         // counted by now, so the freeze is taken back at once. One accepted after this reads `frozen` and thaws.
-        let used = in_use(&inner, id);
+        let used = in_use(&inner, id).is_some();
         let Some(runtime) = inner.runtime.get_mut(id) else {
             return;
         };
@@ -244,6 +281,19 @@ impl<F: Fs> Engine<F> {
     /// `unchanged` if it is asleep already; `conflict` if it does not run (made, exited, or paused by its user);
     /// the agent's fault if its process could not be asked to end.
     pub fn sleep_now(self: &Arc<Self>, name: &str) -> Result<ContainerRecord, Fault> {
+        self.sleep_asked(name, Asked::Now)
+    }
+
+    /// [`Engine::sleep_now`] for a client that found the container idle: only if nothing uses it, by the rule this
+    /// engine's own sleep policy goes by.
+    ///
+    /// # Errors
+    /// As [`Engine::sleep_now`]; `in-use` if something uses it, with what: it is left as it is.
+    pub fn sleep_if_unused(self: &Arc<Self>, name: &str) -> Result<ContainerRecord, Fault> {
+        self.sleep_asked(name, Asked::IfUnused)
+    }
+
+    fn sleep_asked(self: &Arc<Self>, name: &str, asked: Asked) -> Result<ContainerRecord, Fault> {
         let id = self.resolve(name)?;
         let lock = self.container_lock(&id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -261,14 +311,14 @@ impl<F: Fs> Engine<F> {
                 "the container is not running",
             ));
         };
-        self.put_to_sleep(&id, &agent, Asked::ByAClient)?;
+        self.put_to_sleep(&id, &agent, asked)?;
         self.inspect(&id)
     }
 
-    /// Stops a container for being idle: it is marked asleep first, so its exit is not an exit to anyone. When
-    /// its rule asks, not when it is in use by then: the tick decided before the agent was asked what the
-    /// container holds, and a connection accepted meanwhile would be dialled into a process that is then told to
-    /// end. A client that asks ([`Engine::sleep_now`]) is obeyed.
+    /// Stops a container so that its next use wakes it: it is marked asleep first, so its exit is not an exit to
+    /// anyone. For being idle ([`Asked::IfUnused`]) not when it is in use by then (`in-use`): that was decided before
+    /// the agent was asked what the container holds, and a connection accepted meanwhile would be dialled into a
+    /// process that is then told to end. A client that wants it asleep ([`Engine::sleep_now`]) is obeyed.
     pub(crate) fn put_to_sleep(
         self: &Arc<Self>,
         id: &str,
@@ -292,11 +342,15 @@ impl<F: Fs> Engine<F> {
         // written, and is not put to sleep over it. And in the same hold of the lock as the look at what uses
         // it: a connection accepted between that look and the record would be carried into a process that is
         // then told to end.
+        let mut used = None;
         let slept = self.change_seeing(id, true, |inner, record| {
             if record.phase != Phase::Running || record.asleep {
                 return false;
             }
-            if asked == Asked::ByItsRule && in_use(inner, id) {
+            if asked == Asked::IfUnused {
+                used = in_use(inner, id);
+            }
+            if used.is_some() {
                 if let Some(service) = inner.runtime.get_mut(id).and_then(|r| r.service.as_mut()) {
                     used_now(service, now_ms());
                 }
@@ -313,6 +367,9 @@ impl<F: Fs> Engine<F> {
             }
             true
         })?;
+        if let Some(why) = used {
+            return Err(Fault::new(ErrorCode::InUse, why));
+        }
         let Some(record) = slept else {
             return Ok(());
         };
@@ -371,6 +428,26 @@ impl<F: Fs> Engine<F> {
             crate::state::What::Container { id: id.to_owned() },
             None,
         );
+    }
+
+    /// `reader` as the input of a client attached to `id`, which is a use of the container until the client's input
+    /// ends or it detaches: somebody may be reading what they are about to answer. Not for one that only watches the
+    /// output (`docker compose up` does that to every container it started, for as long as it runs).
+    pub(crate) fn typed_into<R>(self: &Arc<Self>, id: &str, reader: R) -> Typing<R, F> {
+        {
+            // One not started yet too: `docker run -it` attaches before it starts it.
+            let mut inner = self.lock();
+            if inner.store.containers.contains_key(id) {
+                let runtime = inner.runtime.entry(id.to_owned()).or_default();
+                runtime.typing = runtime.typing.saturating_add(1);
+            }
+        }
+        self.tell_use(id);
+        Typing {
+            reader,
+            engine: Arc::clone(self),
+            id: id.to_owned(),
+        }
     }
 
     /// A use of a running container has ended: its idle clock starts from now.

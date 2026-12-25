@@ -158,10 +158,23 @@ fn refuse_stacked<F: Fs>(engine: &Arc<Engine<F>>, op: &Op) -> Result<(), Fault> 
     use crate::engine::Down;
     match op {
         Op::ContainerStop { container, .. } => engine.stack_guard(container, Down::Stop),
-        Op::ContainerSleep { container } => engine.stack_guard(container, Down::Sleep),
+        Op::ContainerSleep { container, .. } => engine.stack_guard(container, Down::Sleep),
         Op::ContainerSignal { container, signal } => engine.stack_guard_signal(container, signal),
         _ => Ok(()),
     }
+}
+
+/// `container.sleep`.
+fn slept<F: Fs>(
+    engine: &Arc<Engine<F>>,
+    container: &str,
+    if_unused: bool,
+) -> Result<Answer, Fault> {
+    let c = match if_unused {
+        true => engine.sleep_if_unused(container)?,
+        false => engine.sleep_now(container)?,
+    };
+    Ok(Answer::Container(Box::new(engine.view(&c))))
 }
 
 fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
@@ -195,9 +208,10 @@ fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
                 engine.view(&engine.stop_by(&container, grace_secs, by)?),
             ))
         }
-        Op::ContainerSleep { container } => {
-            Answer::Container(Box::new(engine.view(&engine.sleep_now(&container)?)))
-        }
+        Op::ContainerSleep {
+            container,
+            if_unused,
+        } => slept(engine, &container, if_unused)?,
         Op::ContainerSignal { container, signal } => engine
             .kill_by(&container, &signal, crate::asker::client())
             .map(|()| done())?,

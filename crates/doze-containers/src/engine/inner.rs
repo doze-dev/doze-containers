@@ -91,6 +91,8 @@ pub(crate) struct Runtime {
     pub frozen: bool,
     /// Connections being carried to its published ports right now: it does not sleep under them.
     pub carrying: u32,
+    /// Clients attached to it that can type into it right now: it does not sleep under them either.
+    pub typing: u32,
     /// Its failed exits, as the "keeps exiting" rule counts them.
     pub failures: doze_containers_policy::Exits,
     /// `stop` was asked and its exit has not been seen yet.

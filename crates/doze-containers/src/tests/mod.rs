@@ -64,6 +64,7 @@ mod takenover;
 mod told;
 mod told_wire;
 mod unserved;
+mod unused;
 mod vm;
 mod waking;
 mod warm;
