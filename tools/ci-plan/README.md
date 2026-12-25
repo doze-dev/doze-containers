@@ -35,7 +35,7 @@ Then, from the crates (`decide.ts`; the graph is read from the members' manifest
 |---|---|
 | check; macos-check | any crate is reached (they lint and test the whole workspace), or `.githooks/` changed |
 | weight-containers | the source of doze-containers, or of a crate it is built from, changed (today: doze-containers-policy, doze-dockerapi, doze-ext4, doze-h2; the SDK's crates move only with the root `Cargo.toml`, which runs every job) |
-| macos-assets | the same (it builds the daemon), or the VM helper changed |
+| macos-assets | the same (it builds the daemon), the source of doze-guest or of a crate it is built from (the agent), or the VM helper changed |
 | containers-kernel | the kernel's configuration changed, or the source of doze-guest (the agent in the initramfs, held to its size line there) or of a crate it is built from |
 | containers-guest-root | doze-guest or doze-ext4 is reached (its script compiles doze-guest's tests and doze-ext4's `mkdisk`), or its script changed |
 
