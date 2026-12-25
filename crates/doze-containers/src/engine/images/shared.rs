@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::ThreadId;
 
 use doze_fs::fs::Fs;
 use doze_oci::{
@@ -20,8 +21,9 @@ use crate::remote::origin;
 struct Layers {
     /// The image's layers and their sizes, once its manifest is known.
     all: BTreeMap<String, u64>,
-    /// Those this pull is fetching.
-    claims: BTreeMap<String, Claim>,
+    /// Those this pull is asking for, each by the thread that asks: a thread asks for one layer at a time, and
+    /// for whatever that needs (a token, the address the registry sends it on to).
+    claims: BTreeMap<String, (ThreadId, Claim)>,
     /// Those another pull fetched meanwhile: they are read from the store, and another converted them.
     stored: BTreeSet<String>,
 }
@@ -63,12 +65,31 @@ impl<'a, T, F: Fs> Shared<'a, T, F> {
         let size = *self.layers().all.get(digest)?;
         Some((digest.parse().ok()?, size))
     }
+
+    /// A request of this thread was answered: unless a layer's bytes may follow, nobody waits for the layer it
+    /// asked for. A pull that failed ends with its last thread, and that one may be waiting for a layer of
+    /// another pull, which may be waiting for this one.
+    fn answered(&self, answer: &Result<HttpResponse, Error>) {
+        let may_follow = answer.as_ref().is_ok_and(|a| {
+            // Where the client follows a registry to: anywhere else is an error with no request more.
+            let on = |to: &str| {
+                to.starts_with("https://") || (to.starts_with('/') && !to.starts_with("//"))
+            };
+            a.status == 200 || matches!(a.status, 300..=399) && a.header("location").is_some_and(on)
+        });
+        if !may_follow {
+            let me = std::thread::current().id();
+            self.layers().claims.retain(|_, (by, _)| *by != me);
+        }
+    }
 }
 
 impl<T: Transport, F: Fs> Transport for Shared<'_, T, F> {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, Error> {
         let Some((digest, size)) = self.layer_of(&request.url) else {
-            return self.via.send(request);
+            let answer = self.via.send(request);
+            self.answered(&answer);
+            return answer;
         };
         let name = digest.to_string();
         // Another try at a layer that is this pull's already.
@@ -86,9 +107,12 @@ impl<T: Transport, F: Fs> Transport for Shared<'_, T, F> {
                     body: Box::new(FromStart { file, at: 0 }),
                 });
             }
-            self.layers().claims.insert(name, claim);
+            let me = std::thread::current().id();
+            self.layers().claims.insert(name, (me, claim));
         }
-        self.via.send(request)
+        let answer = self.via.send(request);
+        self.answered(&answer);
+        answer
     }
 }
 
@@ -131,7 +155,7 @@ impl<T: Sync, F: Fs> LayerTap for Shared<'_, T, F> {
         let stream = (!stored).then(|| self.streams.open(layer)).flatten();
         Some(Box::new(Held {
             stream,
-            _claim: claim,
+            _claim: claim.map(|(_, claim)| claim),
         }))
     }
 }
