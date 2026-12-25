@@ -57,7 +57,7 @@ pulls share is guarded by what it is, not by one lock:
 | a layer two images need | fetched once from one registry: the second pull waits, then reads the store (`shared.rs`). Two registries each send their own: a pull from one that answers does not wait for one that may not |
 | a layer's conversion over the same layers | done once (`once.rs`, claimed in `convert.rs`) |
 | `diffids.json` | read, added to and written under a small lock |
-| blobs and layer files no image names yet | whoever writes some (a pull, a load, a commit, a build step) is counted from before its first blob to its image's record. An image removed meanwhile leaves at once; its files go when the last writer ends (`writing.rs`) |
+| blobs and layer files no image names yet | whoever writes some (a pull, a load, a commit, a build step) is counted from before its first blob to its image's record, and the builder's push for each request. An image removed meanwhile leaves at once; its files go when the last writer ends (`writing.rs`). What a pull that did not end or a killed engine left goes with the next removal, or with `disk.reclaim` though no image goes with it |
 
 A client that leaves (Ctrl-C, a closed connection, a cancelled control request) is let go at once, and with the last
 one the pull stops. From then on its turn and its claims count no more, though its threads may wait out a silent

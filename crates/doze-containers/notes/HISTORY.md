@@ -2747,3 +2747,27 @@ What the lock had been protecting, found by reading every place that took it, an
 - The progress events needed nothing: each names its image. There is no check of the disk's room in a pull.
 
 Tests: `tests::pulls`, and the units of `once.rs` and `turns.rs`.
+
+## 2026-12-25: what a review of the two changes above found
+
+Each with a test that failed first (`tests::collected`, `tests::pulls`, `tests::replaced`):
+
+- Two pulls hung for ever, with their turns and the collector held, when a registry refused them two layers they
+  share and each had claimed the one the other came to next: a claim was let go only with the bytes or with the pull.
+  Now it goes with the refusal (`shared.rs`).
+- A folder replaced between a start's look at it and the helper's open of it was shown under the name of the one
+  before; a link put there in that moment led out of what the rule of binds had passed. A start now looks again
+  until there is nothing to change.
+- The builder's pushes were not counted as writes: a collection between a blob and its link took the blob. Older
+  than the change, but a pull's end collects now, so it can come at any moment.
+- What a build pushed stayed linked for ever when the build was given up or its engine killed, and so did the parts of an
+  index beside the image. A build's whole repository goes with its end, and those of a killed engine at the next open.
+- After a kill with a collection owed, or a pull that did not end, `disk.reclaim` had no image to remove and so
+  collected nothing.
+- A container could be made of an image removed while its request was worked out, and never start.
+- A collection cut short could leave a converted layer without its directory index, and no image with a layer over it
+  could be pulled again. It is converted again. A layer whose conversion the disk stopped at its last step left the
+  file until the next start.
+
+Not changed: a pull that failed is said to its client only when its other downloads have ended, and one of those may
+be waiting for another pull's layer.
