@@ -101,6 +101,9 @@ pub fn connection<F: Fs, S: crate::docker::http::Stream>(
             }
             continue;
         }
+        // A blob is stored, or found to be there, before the repository links it: nothing is collected in between
+        // (`engine/images/writing.rs`).
+        let held = engine.writing();
         if let (Some((name, "blobs", digest)), "HEAD" | "GET") = (named, head.method.as_str()) {
             engine.offer_blob(name, digest);
         }
@@ -121,6 +124,7 @@ pub fn connection<F: Fs, S: crate::docker::http::Stream>(
             let whole = body.drain(MAX_DRAIN);
             (response, whole)
         };
+        drop(held);
         let status = response.status;
         let out: Vec<(&str, String)> = response
             .headers

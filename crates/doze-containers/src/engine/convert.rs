@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -161,6 +161,11 @@ impl<F: Fs> Converter<'_, F> {
                     .filter(|n| n.starts_with(&prefix) && n.ends_with(".erofs")),
             )
             .collect();
+        // Without its directories no layer can be converted over it: a collection cut short may leave it so.
+        let dirs = self.layers_dir.join(dirs_file(&chain));
+        if self.engine.fs.stat(&dirs).is_err() {
+            return Ok(false);
+        }
         let Some((file, stat)) = named.into_iter().find_map(|f| {
             self.engine
                 .fs
@@ -195,6 +200,21 @@ impl<F: Fs> Converter<'_, F> {
                     fault(ErrorCode::Host, message)
                 }),
         }
+    }
+
+    /// A converted layer gets its place beside its directories: the file's name.
+    fn keep(&self, chain: &str, dirs: &DirIndex, staged: &Path) -> Result<String, Fault> {
+        let fs = &self.engine.fs;
+        write_dirs(fs, &self.layers_dir.join(dirs_file(chain)), dirs).map_err(host)?;
+        // A name never used before (see `LayerRecord::file`).
+        let file = format!(
+            "{chain}.{}.erofs",
+            crate::util::random_hex(4).map_err(host)?
+        );
+        fs.rename(staged, &self.layers_dir.join(&file))
+            .map_err(host)?;
+        fs.sync_dir(&self.layers_dir).map_err(host)?;
+        Ok(file)
     }
 
     fn convert(&mut self, blob: &Digest, progress: &mut dyn FnMut(PullEvent)) -> Result<(), Fault> {
@@ -256,15 +276,10 @@ impl<F: Fs> Converter<'_, F> {
         };
         let diff_id = summary.layer.diff_id.clone();
         let chain = self.chain_over(&diff_id.to_string());
-        write_dirs(fs, &self.layers_dir.join(dirs_file(&chain)), &dirs).map_err(host)?;
-        // A name never used before (see `LayerRecord::file`).
-        let file = format!(
-            "{chain}.{}.erofs",
-            crate::util::random_hex(4).map_err(host)?
-        );
-        fs.rename(&staged, &self.layers_dir.join(&file))
-            .map_err(host)?;
-        fs.sync_dir(&self.layers_dir).map_err(host)?;
+        let file = self.keep(&chain, &dirs, &staged).inspect_err(|_| {
+            // As large as the layer, and the disk may be full.
+            let _ = fs.remove_file(&staged);
+        })?;
         self.engine.note_diff_id(blob, &diff_id)?;
         let image_bytes = summary.image_bytes;
         self.done.push(LayerRecord {

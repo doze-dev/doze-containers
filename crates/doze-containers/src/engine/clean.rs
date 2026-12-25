@@ -62,6 +62,9 @@ impl<F: Fs> Engine<F> {
                 for image in &gone {
                     self.announce(&mut inner, "delete", &image.config.to_string());
                 }
+            } else if !dry_run {
+                // What no image names may be there all the same: a pull that did not end, an engine killed first.
+                self.collect_or_owe(&mut inner)?;
             }
             priced
         };

@@ -207,6 +207,9 @@ impl<F: Fs> Solves<'_, F> {
         }
         if let Some(pushed) = pending.pushed {
             kit.pending.remove(&pushed);
+            drop(kit);
+            // Gone already if it was imported.
+            self.engine.forget_pushed(&pushed);
         }
     }
 }

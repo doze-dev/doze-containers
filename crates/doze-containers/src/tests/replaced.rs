@@ -254,3 +254,47 @@ fn an_older_agent_that_will_not_let_go_of_a_folder_is_explained() {
     engine.stop_engine().unwrap();
     engine.start(&next).unwrap();
 }
+
+/// The folder is replaced between the look at it and the helper's open of it (a `git switch` as the start runs): the
+/// name would say one folder and show another. The start looks again and binds the one that is there.
+#[test]
+fn a_folder_made_again_in_the_middle_of_a_start_is_the_one_bound() {
+    let dirs = Dirs::new("remade-midway");
+    let app = dirs.dir("app");
+    let (_fs, world, engine) = up();
+    let id = bound(&engine, "web", std::slice::from_ref(&app));
+    let again = app.clone();
+    world.state.lock().unwrap().at_binds = Some(Box::new(move || remake(&again)));
+    engine.start(&id).unwrap();
+    let shares = engine.lock().shares.clone();
+    let inode = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&app).unwrap());
+    let name = shares.get(&app).unwrap();
+    assert!(
+        name.ends_with(&format!("-{inode:x}")),
+        "{name} is for what it shows"
+    );
+    engine.look_for_replaced();
+    assert_eq!(told(&engine, &id), 0);
+}
+
+/// A link put in the folder's place in that moment leads the helper out of what the container was given: the start
+/// is refused, and the device is left without it.
+#[test]
+fn a_link_put_in_a_folders_place_in_the_middle_of_a_start_shows_nothing_of_where_it_leads() {
+    let dirs = Dirs::new("remade-link");
+    let (app, other) = (dirs.dir("app"), dirs.dir("other"));
+    let (_fs, world, engine) = up();
+    let id = bound(&engine, "web", std::slice::from_ref(&app));
+    let (at, to) = (app.clone(), other.clone());
+    world.state.lock().unwrap().at_binds = Some(Box::new(move || {
+        std::fs::remove_dir(&at).unwrap();
+        std::os::unix::fs::symlink(&to, &at).unwrap();
+    }));
+    let fault = engine.start(&id).unwrap_err();
+    assert!(
+        fault.message.contains("is now a link to"),
+        "{}",
+        fault.message
+    );
+    assert!(device(&world).0.is_empty(), "{:?}", device(&world));
+}

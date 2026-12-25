@@ -169,6 +169,10 @@ impl<F: Fs> Engine<F> {
         let plan = self.plan_for(&id, &image, &spec.request)?;
         super::ready::named(&spec.request, None, plan.process.health.is_some())?;
         let mut inner = self.lock();
+        // Removed since it was looked up: nothing kept it for a container that was not there yet.
+        if !inner.store.images.iter().any(|i| i.digest == image.digest) {
+            return Err(missing());
+        }
         let name = pick_name(&inner, &id, spec.name)?;
         let record = ContainerRecord {
             id: id.clone(),

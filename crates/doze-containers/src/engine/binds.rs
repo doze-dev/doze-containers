@@ -41,6 +41,9 @@ const AGENT_PATIENCE: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_secs(20)
 };
 
+/// How many times a start looks at its folders before it gives up on one that is replaced each time.
+const LOOKS: usize = 5;
+
 /// The directories shared through the bind device: the host directory, its name in the device.
 pub(crate) type Shares = BTreeMap<String, String>;
 
@@ -158,6 +161,10 @@ struct Change {
 }
 
 impl Change {
+    fn is_none(&self) -> bool {
+        self.add.is_empty() && self.gone.is_empty()
+    }
+
     /// What `shares` lacks to hold `source`. The share that counts is the deepest that holds it, as for the agent;
     /// one that shows a directory since taken away is shown anew if there is one in its place, and is no share if
     /// there is not.
@@ -227,6 +234,36 @@ impl<F: Fs> Engine<F> {
             .binds_sync
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let mut last = Change::default();
+        for _ in 0..LOOKS {
+            // The helper opens a folder by its path, a moment after it was looked at here. So it is looked at again,
+            // until there was nothing to change: what was shown is then what is there.
+            match self.change_for(request) {
+                Ok(change) if change.is_none() => {
+                    // Also when every source was shared already (by a daemon before this one, which the agent
+                    // remembers).
+                    self.rewatch();
+                    return Ok(());
+                }
+                Ok(change) => {
+                    self.make(agent, &change)?;
+                    last = change;
+                }
+                Err(why) => {
+                    self.take_back(agent, &last);
+                    return Err(why);
+                }
+            }
+        }
+        self.take_back(agent, &last);
+        Err(fault(
+            ErrorCode::Conflict,
+            "a folder this container binds is being replaced on the Mac again and again; start it when that has ended",
+        ))
+    }
+
+    /// What the set lacks for a start of `request`.
+    fn change_for(&self, request: &ContainerRequest) -> Result<Change, Fault> {
         let mut wanted = self.lock().shares.clone();
         let mut change = Change::default();
         for mount in &request.mounts {
@@ -250,6 +287,32 @@ impl<F: Fs> Engine<F> {
             }
             change.hold(&mut wanted, source)?;
         }
+        Ok(change)
+    }
+
+    /// The folders this start had shown are shown no more: one of them may not be what was looked at.
+    fn take_back(&self, agent: &Arc<dyn Agent>, change: &Change) {
+        if change.add.is_empty() {
+            return;
+        }
+        for (dir, _) in &change.add {
+            let _ = self.let_go(agent, dir);
+        }
+        let _ = self.vmm.set_binds(&self.without(change));
+    }
+
+    /// The set without what a change added: what the device is to show then.
+    fn without(&self, change: &Change) -> BTreeMap<String, String> {
+        let mut inner = self.lock();
+        for (dir, _) in &change.add {
+            inner.shares.remove(dir);
+        }
+        device_set(&inner.shares)
+    }
+
+    /// Makes a change of the set: the agent lets go of what is gone, and the device and then the agent are told of
+    /// what is new.
+    fn make(&self, agent: &Arc<dyn Agent>, change: &Change) -> Result<(), Fault> {
         for dir in &change.gone {
             self.let_go(agent, dir)?;
             self.lock().shares.remove(dir);
@@ -261,20 +324,11 @@ impl<F: Fs> Engine<F> {
                 device_set(&inner.shares)
             };
             if let Err(why) = self.add_shares(agent, &dirs, &change.add) {
-                let dirs = {
-                    let mut inner = self.lock();
-                    for (dir, _) in &change.add {
-                        inner.shares.remove(dir);
-                    }
-                    device_set(&inner.shares)
-                };
                 // The device may show what was just taken back: it is made the engine's set again.
-                let _ = self.vmm.set_binds(&dirs);
+                let _ = self.vmm.set_binds(&self.without(change));
                 return Err(why);
             }
         }
-        // Also when every source was shared already (by a daemon before this one, which the agent remembers).
-        self.rewatch();
         Ok(())
     }
 

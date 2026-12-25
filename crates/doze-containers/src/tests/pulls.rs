@@ -51,10 +51,22 @@ fn shared() -> Digest {
 impl Shelves {
     /// With `images` as `host/name`, each tagged 1.
     fn with(images: &[&str]) -> Arc<Self> {
+        let own = |image: &&str| {
+            let name = image.split_once('/').unwrap().1;
+            (
+                image.to_string(),
+                vec!["shared".to_owned(), name.to_owned()],
+            )
+        };
+        Self::of(images.iter().map(own).collect(), &[])
+    }
+
+    /// With each image's layers by name, but for the blobs of `lacking`: those are answered "not found".
+    fn of(images: Vec<(String, Vec<String>)>, lacking: &[&str]) -> Arc<Self> {
         let mut documents = BTreeMap::new();
-        for image in images {
+        for (image, layers) in images {
             let (host, name) = image.split_once('/').unwrap();
-            let layers = [layer("shared"), layer(name)];
+            let layers: Vec<Vec<u8>> = layers.iter().map(|l| layer(l)).collect();
             let ids: Vec<String> = layers.iter().map(|l| Digest::of(l).to_string()).collect();
             let config = serde_json::json!({
                 "architecture": "arm64", "os": "linux", "config": { "Cmd": ["/bin/true"] },
@@ -83,7 +95,8 @@ impl Shelves {
                 format!("{base}/manifests/1"),
                 manifest.to_string().into_bytes(),
             );
-            for blob in layers.into_iter().chain([config]) {
+            let lacks = |blob: &Vec<u8>| lacking.iter().any(|l| layer(l) == *blob);
+            for blob in layers.into_iter().filter(|b| !lacks(b)).chain([config]) {
                 documents.insert(format!("{base}/blobs/{}", Digest::of(&blob)), blob);
             }
         }
@@ -148,10 +161,14 @@ impl Transport for Way {
 type Engined = Arc<Engine<SimFs>>;
 
 fn engine_on(shelves: &Arc<Shelves>) -> (SimFs, Engined) {
+    engine_with(shelves, config())
+}
+
+fn engine_with(shelves: &Arc<Shelves>, config: crate::config::Config) -> (SimFs, Engined) {
     let fs = SimFs::new();
     let vmm = Arc::new(FakeVmm(Arc::new(World::default())));
     let way = Box::new(Way(Arc::clone(shelves)));
-    let engine = Engine::open(config(), fs.clone(), vmm, way).unwrap();
+    let engine = Engine::open(config, fs.clone(), vmm, way).unwrap();
     (fs, engine)
 }
 
@@ -319,4 +336,130 @@ fn a_few_images_at_once_from_one_registry_and_the_next_when_one_ends() {
         client.end().unwrap();
     }
     assert_eq!(shelves.asked("/manifests/"), 4);
+}
+
+/// Two images with the same two layers, which their registry has lost. Each pull has asked for one of them and
+/// waits to ask for the other when the answers come: neither may wait for what the other failed to fetch.
+#[test]
+fn two_pulls_that_each_fail_at_a_layer_the_other_wants_both_end() {
+    let large = |name: &str| name.repeat(2000);
+    let (first, second) = (large("p"), large("q"));
+    let layers = |all: [&str; 3]| all.map(str::to_owned).to_vec();
+    let images = vec![
+        ("r.test/a".to_owned(), layers([&first, "x", "y"])),
+        ("r.test/b".to_owned(), layers([&second, "y", "x"])),
+    ];
+    let shelves = Shelves::of(images, &["x", "y"]);
+    let blob = |name: &str| Digest::of(&layer(name)).to_string();
+    for name in [&first, &second, "x", "y"] {
+        shelves.shut(&blob(name));
+    }
+    // Two downloads at once for each: its large layer, and the first of the small ones.
+    let mut two = config();
+    two.pull_workers = 2;
+    let (_, engine) = engine_with(&shelves, two);
+    let a = pull(&engine, "r.test/a");
+    shelves.until_waiting(&blob("x"), 1);
+    let b = pull(&engine, "r.test/b");
+    shelves.until_waiting(&blob("y"), 1);
+    // With its large layer fetched, each comes to the layer the other is asking for.
+    shelves.open(&blob(&first));
+    shelves.open(&blob(&second));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    shelves.open(&blob("x"));
+    shelves.open(&blob("y"));
+    assert_eq!(a.end().unwrap_err().code, ErrorCode::Registry);
+    assert_eq!(b.end().unwrap_err().code, ErrorCode::Registry);
+}
+
+/// What one client of a busy engine does: pulls, some given up, loads, tags, removals and cleans, in an order of its
+/// own.
+fn busy(engine: &Engined, images: &[String], archive: &[u8], mut seed: u64) {
+    for _ in 0..40 {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let image = &images[(seed >> 40) as usize % images.len()];
+        match (seed >> 33) % 8 {
+            0..=2 => drop(engine.pull(&format!("{image}:1"), None, &mut |_| {})),
+            3 => {
+                let client = pull(engine, image);
+                client.quit.cancel();
+                let _ = client.end();
+            }
+            4 => drop(engine.load(&mut std::io::Cursor::new(archive))),
+            5 => drop(engine.tag(&format!("{image}:1"), "r.test/tagged:1")),
+            6 => drop(engine.reclaim_disk(false, false)),
+            _ => drop(engine.remove_image(&format!("{image}:1"), true)),
+        }
+    }
+}
+
+/// Every image the engine lists has all its files.
+fn whole(fs: &SimFs, engine: &Engined) {
+    for image in engine.images() {
+        for layer in &image.layers {
+            let name = layer.file_name();
+            assert!(
+                fs.contents(&engine.config.layers().join(&name)).is_some(),
+                "{name}"
+            );
+            assert!(engine.blobs().verify(&layer.blob).unwrap());
+        }
+        for blob in [&image.digest, &image.top, &image.config] {
+            assert!(engine.blobs().verify(blob).unwrap());
+        }
+    }
+}
+
+/// Four clients at once, each in an order of its own, the engine killed at any moment: the next one has only whole
+/// images, pulls each again, and when all are removed nothing is left on the disk.
+#[test]
+fn whatever_the_order_and_the_kill_images_are_whole_and_nothing_is_left_behind() {
+    let names = ["r.test/a", "r.test/b", "q.test/c", "q.test/d"];
+    let images = names.map(str::to_owned);
+    let shelves = Shelves::with(&names);
+    let (_, first) = engine_on(&shelves);
+    first.pull("r.test/a:1", None, &mut |_| {}).unwrap();
+    let mut archive = Vec::new();
+    first
+        .save(&["r.test/a:1".to_owned()], &mut archive)
+        .unwrap();
+    for round in 0..24_u64 {
+        let (fs, engine) = engine_on(&shelves);
+        if round > 0 {
+            fs.halt_after(round * round * 7);
+        }
+        std::thread::scope(|all| {
+            for client in 0..4 {
+                let (engine, images, archive) = (&engine, &images, &archive);
+                all.spawn(move || busy(engine, images, archive, round * 31 + client));
+            }
+        });
+        if round == 0 {
+            eventually("nobody writes", || engine.lock().writers == 0);
+            whole(&fs, &engine);
+        }
+        let fs = fs.process_restart();
+        let engine = crate::engine::Engine::open(
+            config(),
+            fs.clone(),
+            Arc::new(FakeVmm(Arc::new(World::default()))),
+            Box::new(Way(Arc::clone(&shelves))),
+        )
+        .unwrap();
+        whole(&fs, &engine);
+        for image in &images {
+            engine
+                .pull(&format!("{image}:1"), None, &mut |_| {})
+                .unwrap();
+        }
+        whole(&fs, &engine);
+        eventually("nobody writes", || engine.lock().writers == 0);
+        engine.reclaim_disk(false, false).unwrap();
+        assert_eq!(
+            fs.names(&engine.config.layers()),
+            Vec::<String>::new(),
+            "{round}"
+        );
+        assert_eq!(engine.blobs().list().unwrap(), Vec::new(), "{round}");
+    }
 }
