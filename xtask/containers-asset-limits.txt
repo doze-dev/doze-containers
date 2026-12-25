@@ -5,6 +5,6 @@
 # signature (its certificate chain and timestamp; ad hoc carries neither).
 # name             max_bytes    measured
 Image              10109039   # 9,627,656
-initramfs.cpio     1613000    # 1,608,192 (2026-12-14: loopback-only listeners, the agent's listeners op; see WEIGHT.md)
+initramfs.cpio     1620000    # 1,613,312 (2026-12-25: a bound folder made again, and sdk-v0.21.0; see WEIGHT.md)
 doze-vmm           292700     # 269,200 by CI (2026-12-08: containers reach the Mac's loopback; see WEIGHT.md)
 doze-containerd   6934800    # 6,595,040 (2026-12-24: when a container is ready, and what waits for it; see WEIGHT.md)

@@ -63,6 +63,7 @@ export const BUILDS: { job: Job | MacCheck; crate: string; what: string }[] = [
   { job: "weight-containers", crate: "doze-containers", what: "doze-containerd" },
   { job: "weight-containers", crate: "dzc", what: "dzc" },
   { job: "macos-assets", crate: "doze-containers", what: "doze-containerd" },
+  { job: "macos-assets", crate: "doze-guest", what: "the agent in the initramfs" },
   { job: "containers-kernel", crate: "doze-guest", what: "the agent in the initramfs" },
 ];
 

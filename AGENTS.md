@@ -60,7 +60,7 @@ bun tools/ci-plan/plan.ts      # what CI will run for this branch
 just release-mac --dry-run     # on a Mac: the macOS files a release of HEAD would have, built and checked
 bun tools/compat/generate.ts   # the Docker API compatibility page (--check: is it current; check.sh runs that)
 cargo xtask weight doze-containers dzc                  # the daemon and dzc against xtask/weight-limits.txt (Linux)
-cargo xtask containers-assets --only helper,daemon      # macOS; `--only kernel,agent` needs Docker
+cargo xtask containers-assets --only agent,helper,daemon   # macOS; the kernel needs Docker
 cargo xtask dzc                                         # dzc as a release carries it (signed on macOS)
 sh spikes/e0-containers/guest-boot/test-linux.sh        # doze-guest's root tests, in a privileged container
 ```
@@ -70,8 +70,8 @@ A full `gates` run that passes stamps the tree it checked in `<git-dir>/doze-gat
 `DOZE_SKIP_GATES=1 git push` bypasses it and says so: for a docs-only push; CI still runs.
 
 CI has no macOS job for any event, the nightly run included (owner 2026-12-24: GitHub rarely has a Mac runner free);
-nor has the release, whose macOS files are built on the owner's Mac ("Releases"). The two jobs CI had (`macos-check`: lint and tests; `macos-assets`: the VM
-helper and the daemon, held to their size lines) are the parts of `cargo xtask mac-check`, run on a Mac. It runs those the
+nor has the release, whose macOS files are built on the owner's Mac ("Releases"). The two jobs CI had (`macos-check`: lint and tests; `macos-assets`: the agent's
+initramfs, the VM helper and the daemon, held to their size lines) are the parts of `cargo xtask mac-check`, run on a Mac. It runs those the
 planner names for the branch against `origin/main` (`bun tools/ci-plan/plan.ts --mac-checks`), says which it runs and
 which it leaves out, and writes what passed beside the tree's hash in `<git-dir>/doze-mac-ok`. `pre-push` asks the
 planner again and wants all of it there; a second run on one tree runs only what is not stamped. `DOZE_SKIP_MAC=1 git push` bypasses it, from a machine that is not a Mac: then

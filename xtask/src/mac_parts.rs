@@ -19,7 +19,8 @@ pub(crate) const PARTS: &[Part] = &[
         args: &[],
         env: &[("CI_PLATFORM_ONLY", "true")],
     },
-    // The VM helper and the daemon, built, signed and held to their lines.
+    // What a release's set has but the kernel (which takes Docker): the agent's initramfs, the VM helper and the daemon,
+    // built, signed and held to their lines.
     Part {
         job: "macos-assets",
         program: "cargo",
@@ -27,7 +28,7 @@ pub(crate) const PARTS: &[Part] = &[
             "xtask",
             "containers-assets",
             "--only",
-            "helper,daemon",
+            "agent,helper,daemon",
             "--out",
             "{tmp}/set",
         ],
@@ -67,6 +68,29 @@ mod tests {
         asked.sort_unstable();
         run.sort_unstable();
         assert_eq!(asked, run);
+    }
+
+    /// A release's set is held to these lines on the owner's Mac, after the tag: a file over its line must be seen
+    /// here before (the initramfs was not, until 2026-12-25). Only the kernel is left out.
+    #[test]
+    fn every_file_with_a_size_line_is_built_here_but_the_kernel() {
+        let assets = PARTS.iter().find(|p| p.job == "macos-assets").unwrap();
+        let at = assets.args.iter().position(|a| *a == "--only").unwrap();
+        let built: Vec<&str> = assets.args[at + 1].split(',').collect();
+        let limits = read("xtask/containers-asset-limits.txt");
+        let files = limits
+            .lines()
+            .filter_map(|l| l.split('#').next()?.split_whitespace().next());
+        for file in files {
+            let part = match file {
+                "Image" => continue,
+                "initramfs.cpio" => "agent",
+                "doze-vmm" => "helper",
+                "doze-containerd" => "daemon",
+                other => panic!("no part of the set is known for {other}"),
+            };
+            assert!(built.contains(&part), "{file} is not built");
+        }
     }
 
     #[test]

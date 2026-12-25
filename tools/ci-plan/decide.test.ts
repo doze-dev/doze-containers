@@ -110,7 +110,7 @@ describe("a crate's source", () => {
     expect(ran("crates/doze-ext4/src/lib.rs")).toEqual(["check", "containers-guest-root", "weight-containers", "macos-check", "macos-assets"]);
   });
   test("doze-guest: the checks, the agent's build and size line, and the guest tests; not the daemon's weight", () => {
-    const want: Part[] = ["check", "containers-kernel", "containers-guest-root", "macos-check"];
+    const want: Part[] = ["check", "containers-kernel", "containers-guest-root", "macos-check", "macos-assets"];
     expect(ran("crates/doze-guest/src/main.rs")).toEqual(want);
     expect(ran("crates/doze-guest/seccomp/default.json")).toEqual(want);
     expect(decide(WS, { files: ["crates/doze-guest/src/main.rs"] }).crates).toEqual(["doze-containers", "doze-guest"]);

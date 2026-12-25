@@ -178,6 +178,15 @@ the heap was file tails kept for the inodes (`erofs::build::Builder::store`, one
 per layer, for the streamed layer and the one in order at once) and the tree beside them, freed when each layer is
 written. It goes back within about five minutes; an arena for the tails and a smaller budget are the SDK's next step.
 
+### 2026-12-25: `initramfs.cpio` 1,613,000 → 1,620,000 B (a bound folder made again)
+
+The agent takes a new name for a path it holds in the same device, lets go of a share that only ended containers bind,
+asks the Mac again for each name of a bind's source (`linux/tree.rs`, `look_again`), and says a file bound over a folder in
+words. Measured on darwin/arm64 with `cargo xtask containers-assets`: 1,610,752 B (bae8a96) → 1,612,800 B with that work
+(8c38bff) → 1,613,312 B on main (bda9b95), whose agent differs only by the SDK's move to sdk-v0.21.0: 312 B over the line, so the
+engine's set could not be built. Idle cost: none (no thread, no timer; the looks are made at a start). The line moves to
+1,620,000 B: the measured size and a little room (6,688 B).
+
 ### 2026-12-25: pulls side by side (no line moves)
 
 Images are pulled side by side now, at most three from one registry and six in all (`engine/images/turns.rs`). Three
