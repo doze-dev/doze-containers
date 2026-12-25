@@ -22,7 +22,7 @@ The engine is one **asset set**, built by `cargo xtask containers-assets --only 
 
 | File | What | Signed |
 |---|---|---|
-| `doze-containersd` | the daemon (release profile) | yes: hardened runtime, no entitlements, identifier `dev.doze.containers.daemon` |
+| `doze-containerd` | the daemon (release profile) | yes: hardened runtime, no entitlements, identifier `dev.doze.containers.daemon` |
 | `doze-vmm` | the VM helper (Swift) | yes: hardened runtime, `com.apple.security.virtualization` only, identifier `dev.doze.containers.vmm` |
 | `Image` | Linux 6.18.58, arm64 | no: data |
 | `initramfs.cpio` | the agent (`doze-guest`, static musl) | no: data |
@@ -33,12 +33,12 @@ The engine is one **asset set**, built by `cargo xtask containers-assets --only 
 **Doze.app** (`cargo xtask app-bundle --containers DIR`, `xtask/src/app_containers.rs`):
 
 ```text
-Contents/Helpers/doze-containersd
+Contents/Helpers/doze-containerd
 Contents/Helpers/doze-vmm
 Contents/Resources/containers/Image
 Contents/Resources/containers/initramfs.cpio
 Contents/Resources/containers/manifest.json
-Contents/Resources/containers/doze-containersd -> ../../Helpers/doze-containersd
+Contents/Resources/containers/doze-containerd -> ../../Helpers/doze-containerd
 Contents/Resources/containers/doze-vmm         -> ../../Helpers/doze-vmm
 ```
 
@@ -48,7 +48,7 @@ asset set, which is what the daemon's `--assets` takes (its manifest check follo
 engine copy (§4) is made from. Links inside a bundle that stay inside it pass `codesign --verify --deep --strict`.
 
 **The macOS CLI-only tarball** `doze_<v>_darwin_arm64.tar.gz` (owner, D3): `doze`, `LICENSE`, `NOTICE` and
-`libexec/doze-containers/{doze-containersd,doze-vmm,Image,initramfs.cpio,manifest.json}` (real files). The `doze` in
+`libexec/doze-containers/{doze-containerd,doze-vmm,Image,initramfs.cpio,manifest.json}` (real files). The `doze` in
 it is the one signed inside Doze.app (identifier `dev.doze.cli`, hardened runtime), so it is the notarised binary.
 
 - **Homebrew formula**: `bin.install "doze"`, and on macOS `libexec.install "libexec/doze-containers"`, so the engine
@@ -134,10 +134,16 @@ install`); packaging fixes where it comes from and what it is:
    `std::fs::copy` (which follows the links in the app's directory, and on APFS makes a clone: no disk cost, mode kept;
    the signature is inside each Mach-O, so it survives), each checked against the manifest's size and sha256, then
    renamed into place.
-4. **Run**: the job's program is `<copy>/doze-containersd` with `--assets <copy>`; the daemon's start check applies
+4. **Run**: the job's program is `<copy>/doze-containerd` with `--assets <copy>`; the daemon's start check applies
    to the copy as it does to any set.
 5. **One step back**: keep the copy in use and the one before; remove older ones not held by a running daemon or
    helper (`<run>/daemon.lock`, `vmm.lock`).
+
+**The daemon's name.** It is `doze-containerd`; in a set up to engine 0.1.10 it is `doze-containersd`. The installer finds it
+in a set of either name (`doze_containers_client::launchd::daemon_in`), so an upgrade and `install --previous` write the job
+for the daemon that copy has. A copy of a newer set also holds the old name, as a link: another front door on the same
+Mac that is not upgraded yet writes the job for the copy in use by the only name it knows, and must find it there. A set
+itself (tarball, bundle, package) has the new name alone.
 
 ### The launchd job (built 2026-12-08, run on a Mac)
 
@@ -155,12 +161,12 @@ engine copy and adoption, §10). This repository keeps the daemon's side: `--lau
 | Domain | `gui/<uid>`: the logged-in user's, no password |
 | `Sockets` entry | `Listener` (`SOCKET_NAME`): one Unix stream socket at `<run>/engine.sock`, `SockPathMode` 384 (0600) |
 | Docker's name | `<run>/docker.sock`, a symbolic link to `engine.sock` (relative), made by the install; one accept loop serves both |
-| Program | `<copy>/doze-containersd --launchd --home <home> --run <run> --assets <copy>` |
+| Program | `<copy>/doze-containerd --launchd --home <home> --run <run> --assets <copy>` |
 | Keys | `ThrottleInterval` 1, `AbandonProcessGroup` true, `ProcessType` `Background`; no `RunAtLoad`, no `KeepAlive` |
 
 `--run` is passed outright, so the path launchd listens on and the one the daemon uses are one whatever `TMPDIR`
 launchd gives the job. `--launchd` takes the socket by name (`launch_activate_socket`, through `doze-os`) before the
-daemon makes or opens anything; a daemon launchd did not start says so and exits 1. `doze-containersd
+daemon makes or opens anything; a daemon launchd did not start says so and exits 1. `doze-containerd
 --print-launchd-job --home DIR [--label L] [-- FLAGS]` prints the plist and does nothing else.
 
 **Install and remove are plans**, from what the machine has (the file absent, the same or different; the job loaded
@@ -189,7 +195,7 @@ each file matched the manifest (a set from a downloaded disk image would otherwi
 
 ## 5. Notarisation
 
-- **Every Mach-O** (`doze-app`, `doze`, `doze-containersd`, `doze-vmm`) is signed with the Developer ID, the hardened
+- **Every Mach-O** (`doze-app`, `doze`, `doze-containerd`, `doze-vmm`) is signed with the Developer ID, the hardened
   runtime and a secure timestamp: what the notary service requires. `notarise()` in `app_bundle.rs` is unchanged; it
   now runs after the engine's signatures are checked.
 - **The kernel and the initramfs are data**: not Mach-O, not signed, sealed by the bundle's `CodeResources`. The
@@ -222,7 +228,7 @@ runner, for the signed app; this repository's release does not (§12).
 | `containers-kernel` | ubuntu-24.04-arm | the kernel (cached by its inputs' key) and the agent; `.config` against `config.lock`; the asset size lines; uploads the kernel for `macos-app`. Planned whenever `macos-app` is, and when the agent, the engine or `xtask containers-assets` changed (`tools/ci-plan`). In `all-green` |
 | `containers-guest-root` | ubuntu-24.04-arm | doze-guest's ring (b) `#[ignore]` tests as root in a privileged container (`spikes/e0-containers/guest-boot/test-linux.sh`). Gating, in `all-green` since 2026-12-08 |
 | `macos-app` | macos-latest | after the screens: the whole set signed as the app is, `app-bundle --containers`, `codesign --verify --deep --strict`, the helper's entitlement, `packaging/darwin/engine-smoke.sh` (the daemon started from the bundle: ping, version, its idle memory, idle exit; no VM) |
-| `weight-containers` | ubuntu-24.04 | the `doze-containers` line (`doze-containersd`), planned when the daemon's build changed. In `all-green` |
+| `weight-containers` | ubuntu-24.04 | the `doze-containers` line (`doze-containerd`), planned when the daemon's build changed. In `all-green` |
 | `check` | ubuntu-24.04 | also `tools/check-containers-trees.ts`: fails if doze, the app, the stack daemon or doze-aws links an engine crate |
 | `check`, `windows`, `supply-chain` | as before | the ten containers crates are default members, so their unit tests (doze-guest's unprivileged ones included), clippy, docs, lint-size, `cargo deny` and the Windows check already run there |
 
@@ -252,7 +258,7 @@ the `doze` package recommends; and for script installs, `doze containers install
 
 | File | What |
 |---|---|
-| `doze-containers_<v>_linux_{amd64,arm64}.tar.gz` | `cargo xtask containers-assets --only "" --linux <x86_64\|aarch64>`'s tarball, renamed: `doze-containers/` with `doze-containersd`, `doze-guest`, `dzc-test` (static musl), `manifest.json`, `VERSION`, `install.sh`, `uninstall.sh` and the two systemd units. What a script install fetches (§9) |
+| `doze-containers_<v>_linux_{amd64,arm64}.tar.gz` | `cargo xtask containers-assets --only "" --linux <x86_64\|aarch64>`'s tarball, renamed: `doze-containers/` with `doze-containerd`, `doze-guest`, `dzc-test` (static musl), `manifest.json`, `VERSION`, `install.sh`, `uninstall.sh` and the two systemd units. What a script install fetches (§9) |
 | `doze-containers_<v>_{amd64,arm64}.deb`, `doze-containers-<v>-1.{x86_64,aarch64}.rpm` | made from that tarball by `packaging/linux/doze-containers-pkg.sh` (nfpm, as `doze`'s own packages), so the package and the tarball carry the same bytes under one manifest |
 | `doze_<v>_*.deb`, `doze-<v>-1.*.rpm` | as before, plus `Recommends: doze-containers` (unversioned: a recommends cannot hold two versions together; `doze` checks the engine's protocol at its hello) |
 
@@ -264,14 +270,14 @@ no engine running, runs `alpine echo ok` through the socket (reported only: a ru
 needs, and its `--doctor --json` is printed above it), then removes (the group stays) and purges (group and data go).
 
 `doze-containers-pkg.sh TARBALL VERSION ARCH OUT` checks before packaging that each program's sha256 is the one its
-manifest names (the daemon only compares sizes at start) and that `doze-containersd` is an ELF for ARCH, and renders
+manifest names (the daemon only compares sizes at start) and that `doze-containerd` is an ELF for ARCH, and renders
 the units from the tarball's (the files `install.sh` renders) for `/usr/libexec/doze-containers` and the group.
 
 ### The package
 
 | Path | What |
 |---|---|
-| `/usr/libexec/doze-containers/{doze-containersd,doze-guest,dzc-test,manifest.json,VERSION}` | the engine (its assets directory is its program's: `host::default_dirs`). `dzc-test`, the engine's test client, is not on the PATH: the maintainer scripts stop the engine with it; `doze containers` is the person's command |
+| `/usr/libexec/doze-containers/{doze-containerd,doze-guest,dzc-test,manifest.json,VERSION}` | the engine (its assets directory is its program's: `host::default_dirs`). `dzc-test`, the engine's test client, is not on the PATH: the maintainer scripts stop the engine with it; `doze containers` is the person's command |
 | `/usr/lib/systemd/system/doze-containers.{socket,service}` | the units: `/run/doze-containers/docker.sock`, mode 0660, group `doze-containers`; `--inherit`, `KillMode=process` |
 | `/usr/lib/sysusers.d/doze-containers.conf` | `g doze-containers -` |
 | `/etc/needrestart/conf.d/doze-containers.conf` | a conffile: Ubuntu's needrestart must not restart the engine after an upgrade (below) |
@@ -306,6 +312,10 @@ group's is, so it is the person's step (`sudo usermod -aG doze-containers $USER`
 package manager replaces files by rename) and, with containers running, keeps the agent it started. Restarting it
 under running containers would leave them with the old agent, taken over by the new daemon, so Ubuntu's needrestart
 (which restarted it after `apt install` on 24.04) is told not to.
+
+The daemon had the name `doze-containersd` up to 0.1.10. The new package replaces the unit and the file (the package
+manager removes what the new version no longer has; `install.sh` removes it itself). A daemon that runs through the
+upgrade does so under the old name until it is idle, so what stops an engine looks for both.
 
 **Beside a script install:** units in `/etc/systemd/system` (what `install.sh` writes) take precedence over the
 package's; the postinstall says so and names `doze containers uninstall`. Beside Docker: separate sockets, units and
@@ -440,7 +450,7 @@ the engine.
 | `engine.status` (`EngineView.version`) | the engine's version | the Engine page, `status`, doctor |
 | The Docker API's `/version` | `29.0.0-doze.X.Y.Z` | `docker version` |
 | `manifest.json` beside the engine | `engine` (the version), `commit`, `dirty`, `guest_proto`, the kernel's inputs, each file's size and sha256 | an installer before it copies or replaces a set; the daemon at start (`assets.rs`) |
-| `doze-containersd --version` (new with this section) | `doze-containersd X.Y.Z`, then `control protocol N, guest protocol M, data format F`; starts nothing | an installer or a release check holding a program it has only unpacked |
+| `doze-containerd --version` (new with this section) | `doze-containerd X.Y.Z`, then `control protocol N, guest protocol M, data format F`; starts nothing | an installer or a release check holding a program it has only unpacked |
 
 All of them give the one version, `crates/doze-containers/Cargo.toml`'s. What none of the running engine's answers
 carries is the commit: the daemon is not told it at build time (no crate here has a build script, and the planner's
@@ -505,7 +515,7 @@ One folder, `doze-containers/`:
 
 | Path in the tarball | What | Mode |
 |---|---|---|
-| `libexec/doze-containers/doze-containersd` | the daemon; signed, hardened runtime, no entitlements | 0755 |
+| `libexec/doze-containers/doze-containerd` | the daemon; signed, hardened runtime, no entitlements | 0755 |
 | `libexec/doze-containers/doze-vmm` | the VM helper; signed, hardened runtime, the virtualization entitlement only | 0755 |
 | `libexec/doze-containers/Image` | the guest kernel | 0644 |
 | `libexec/doze-containers/initramfs.cpio` | the agent | 0644 |
@@ -524,7 +534,7 @@ ad hoc: no Developer ID, no notarisation (§5 says what those need).
 
 ### The Linux tarballs
 
-As §8 describes, unchanged, under their release names: one folder `doze-containers/` with `doze-containersd`,
+As §8 describes, unchanged, under their release names: one folder `doze-containers/` with `doze-containerd`,
 `doze-guest`, `dzc-test`, `manifest.json`, `VERSION`, `install.sh`, `uninstall.sh`, `doze-containers.service` and
 `doze-containers.socket`. `dzc-test` at the folder's top is **the engine's test client**, which the packages'
 scripts and `uninstall.sh` stop the engine with (`dzc-test ps`, `dzc-test engine stop --exit`); it is not the
@@ -601,7 +611,8 @@ files; the owner's Mac builds the macOS tarball (owner 2026-12-24: GitHub rarely
 ### The steps
 
 ```sh
-# 1. In a pull request: the version, in crates/{doze-containers,doze-guest,dzc}/Cargo.toml. Merge it.
+# 1. In a pull request: the version, in crates/{doze-containers,doze-guest,dzc}/Cargo.toml, and what changed for
+#    users, in packaging/release/notes/X.Y.Z.md (it goes on the release's page). Merge it.
 
 #    Then main checked whole on this Mac: CI has no macOS job.
 cargo xtask mac-check --all

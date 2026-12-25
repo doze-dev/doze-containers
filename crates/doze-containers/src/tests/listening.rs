@@ -211,3 +211,33 @@ fn once_it_has_ended_its_loopback_ports_are_not_said_and_asleep_they_are_kept() 
     engine.stop(&id, Some(1)).unwrap();
     assert_eq!(view(&engine, &id).loopback_only, None);
 }
+
+/// A restart closes the listeners at the container's name with its other ports. The new run's first answer is
+/// most often the old run's (the same server on the same port), and it was compared with the answer kept from
+/// the old run: nothing had changed, so nothing was opened, and the name refused the port for the whole run.
+#[test]
+fn a_new_run_forgets_what_the_last_one_listened_on() {
+    let (_, world, engine) = up();
+    world.state.lock().unwrap().listening = Some(vec![3000]);
+    let id = on(&engine, "api", NetworkMode::Bridge, "", Sleep::Default);
+    eventually("the first look after the start", || {
+        view(&engine, &id).listening == Some(vec![3000])
+    });
+
+    engine.restart(&id, Some(1)).unwrap();
+    assert!(
+        engine.lock().runtime[&id].listening.is_none(),
+        "the old run's answer is not the new run's"
+    );
+    let (_, live) = engine.subscribe(None);
+    eventually(
+        "the new run's look is news, though it equals the old",
+        || {
+            live.try_iter().any(|h| {
+                h.docker.is_none()
+                    && matches!(&h.what, crate::state::What::Container { id: of } if *of == id)
+            })
+        },
+    );
+    assert_eq!(view(&engine, &id).listening, Some(vec![3000]));
+}

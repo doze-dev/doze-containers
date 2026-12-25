@@ -16,7 +16,7 @@ impl<F: Fs> Engine<F> {
         inner.guest_nets.clear();
         inner.policy_sent = None;
         inner.uplink = None;
-        let _ = inner.store.save_net(false);
+        crate::engine::written(inner.store.save_net(false), "the networks");
     }
 
     /// Which bridges the agent has, asked of it.
@@ -29,7 +29,7 @@ impl<F: Fs> Engine<F> {
     /// A daemon came back to a VM that kept running: which bridges the agent has is asked, not assumed, and the
     /// firewall is sent again once (what the last daemon sent is not known).
     pub(crate) fn net_adopt(self: &Arc<Self>, agent: &Arc<dyn Agent>) {
-        {
+        let running = {
             let mut inner = self.lock();
             let running: Vec<String> = inner
                 .runtime
@@ -48,10 +48,13 @@ impl<F: Fs> Engine<F> {
             for id in known.into_iter().filter(|c| !running.contains(c)) {
                 inner.store.net.state.remove_container(&id);
             }
-        }
+            running
+        };
         self.uplink(agent);
         let _ = self.firewall(agent);
-        // The listeners of published ports lived in the daemon that is gone: they are opened again.
+        // The listeners of published ports lived in the daemon that is gone: they are opened again. For every
+        // container that runs, not only those that publish a port: its name is claimed in the same step, and one
+        // started without a published port lost its name and the listeners at it until its next start.
         let published: Vec<(String, String, Vec<doze_runspec::net::Published>)> = {
             let inner = self.lock();
             let of = |id: &String| {
@@ -69,8 +72,8 @@ impl<F: Fs> Engine<F> {
                 .store
                 .containers
                 .values()
+                .filter(|c| running.contains(&c.id))
                 .map(|c| (c.id.clone(), c.name.clone(), of(&c.id)))
-                .filter(|(.., p)| !p.is_empty())
                 .collect()
         };
         for (id, name, ports) in published {

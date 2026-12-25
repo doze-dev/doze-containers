@@ -17,10 +17,41 @@ use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
 
 mod adopt;
+pub(crate) use adopt::Writing;
 mod mirrors;
 mod told;
 
 /// How long a tag resolved at its registry is taken as still resolved.
+/// Where a layer of a pull is. Each front door says every step in its own words, and a new step does not
+/// compile until each has words for it (as strings, an unknown one was shown as "Pull complete").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerStep {
+    /// The store has it already: nothing is fetched.
+    Cached,
+    /// Its download began.
+    Fetching,
+    /// Its download ended and matched its digest.
+    Fetched,
+    /// It is being converted to the form a container mounts.
+    Converting,
+    /// It is ready.
+    Done,
+}
+
+impl LayerStep {
+    /// The step's word in the control protocol.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cached => "cached",
+            Self::Fetching => "fetching",
+            Self::Fetched => "fetched",
+            Self::Converting => "converting",
+            Self::Done => "done",
+        }
+    }
+}
+
 const MANIFEST_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A step of a pull.
@@ -33,12 +64,12 @@ pub enum PullEvent {
         /// Bytes to fetch in all.
         bytes: u64,
     },
-    /// A layer moved on: `cached`, `fetching`, `fetched`, `converting` or `done`.
+    /// A layer moved on.
     Layer {
         /// The layer's blob.
         digest: Digest,
         /// Where it is.
-        state: &'static str,
+        state: LayerStep,
         /// Its size, when the step knows it.
         bytes: u64,
     },
@@ -205,8 +236,7 @@ impl<F: Fs> Engine<F> {
         for mirror in &mirrors {
             let mirrored = mirrors::Mirrored::new(self.wire(), mirror);
             let host = mirrored.host().to_owned();
-            if let Err(why) = mirrored.has(&parsed) {
-                eprintln!("pull {reference}: the mirror {host} is passed over: {why}");
+            if !self.mirror_has(&mirrored, mirror, reference, &parsed) {
                 continue;
             }
             match self.pull_through(&mirrored, asked, progress) {
@@ -229,6 +259,48 @@ impl<F: Fs> Engine<F> {
         let session = Session::new(self.wire(), parsed.endpoint_host(), login.clone());
         self.pull_through(&session, asked, progress)
             .map_err(|why| why.said(&session))
+    }
+
+    /// Whether `mirror` is to be pulled from: it answers that it has the manifest. One that did not answer a
+    /// moment ago is not asked; one that does not answer now is remembered.
+    #[allow(clippy::print_stderr)] // WHY: a mirror that is passed over is said in the daemon's log
+    fn mirror_has(
+        &self,
+        mirrored: &mirrors::Mirrored<'_>,
+        mirror: &str,
+        reference: &str,
+        parsed: &Reference,
+    ) -> bool {
+        let host = mirrored.host();
+        let silent = |inner: &super::Inner<F>| {
+            let since = inner.silent_mirrors.get(mirror);
+            since.is_some_and(|at| at.elapsed() < mirrors::SILENT_FOR)
+        };
+        if silent(&self.lock()) {
+            eprintln!(
+                "pull {reference}: the mirror {host} did not answer a moment ago and is not asked"
+            );
+            return false;
+        }
+        match mirrored.has(parsed) {
+            Ok(()) => true,
+            Err(passed) => {
+                eprintln!(
+                    "pull {reference}: the mirror {host} is passed over: {}",
+                    passed.why
+                );
+                if passed.silent {
+                    let mut inner = self.lock();
+                    inner
+                        .silent_mirrors
+                        .retain(|_, at| at.elapsed() < mirrors::SILENT_FOR);
+                    inner
+                        .silent_mirrors
+                        .insert(mirror.to_owned(), std::time::Instant::now());
+                }
+                false
+            }
+        }
     }
 
     /// One pull through `via` (a session with the registry, or with a mirror of it): what the store lacks is
@@ -255,20 +327,20 @@ impl<F: Fs> Engine<F> {
                 Progress::Cached(digest) => {
                     progress(PullEvent::Layer {
                         digest: digest.clone(),
-                        state: "cached",
+                        state: LayerStep::Cached,
                         bytes: 0,
                     });
                     converter.layer(&digest, progress);
                 }
                 Progress::Fetching(digest, bytes) => progress(PullEvent::Layer {
                     digest,
-                    state: "fetching",
+                    state: LayerStep::Fetching,
                     bytes,
                 }),
                 Progress::Fetched(digest) => {
                     progress(PullEvent::Layer {
                         digest: digest.clone(),
-                        state: "fetched",
+                        state: LayerStep::Fetched,
                         bytes: 0,
                     });
                     let converting = std::time::Instant::now();
@@ -290,7 +362,17 @@ impl<F: Fs> Engine<F> {
         if let Some(why) = converter.failed {
             return Err(why.into());
         }
-        Ok(self.pulled(reference, parsed, pulled, converter.done, (None, None))?)
+        let image = self.pulled(reference, parsed, pulled, converter.done, (None, None))?;
+        // Asked at its registry just now: the next pull within the minute need not ask again. Written here
+        // alone: an image that came by a load, a build or a commit was never asked for, and a pull of its name
+        // must ask.
+        let mut inner = self.lock();
+        inner.asked.retain(|_, at| at.elapsed() < MANIFEST_FRESH);
+        inner
+            .asked
+            .insert(parsed.to_string(), std::time::Instant::now());
+        drop(inner);
+        Ok(image)
     }
 
     fn log_pull(&self, reference: &str, began: std::time::Instant, converter: &Converter<'_, F>) {
@@ -358,9 +440,6 @@ impl<F: Fs> Engine<F> {
             parent,
             origin: origin.map(str::to_owned),
         };
-        self.lock()
-            .asked
-            .insert(parsed.to_string(), std::time::Instant::now());
         // Docker's event for an image a `docker load` brought is `load`, not `pull`.
         let action = if origin == Some("loaded") {
             "load"
@@ -437,7 +516,7 @@ impl<F: Fs> Engine<F> {
             .ok_or_else(|| fault(ErrorCode::NotFound, format!("No such image: {name}")))
     }
 
-    /// An image's config, by any of its names.
+    /// An image's config, read from the blob store.
     ///
     /// # Errors
     /// `not-found`, or the blob store refuses.

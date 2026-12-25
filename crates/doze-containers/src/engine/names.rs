@@ -162,7 +162,7 @@ impl Names {
 
     /// Moves the routes of a container's names that go to its web port to TLS: the port found speaks it.
     #[allow(clippy::print_stderr)] // WHY: a route not moved is said in the daemon's log
-    pub(crate) fn tls_routes(&self, id: &str) {
+    pub(crate) fn move_routes_to_tls(&self, id: &str) {
         let Some(h) = self.held.get(id) else { return };
         let Some(registry) = &self.registry else {
             return;
@@ -240,7 +240,7 @@ impl Names {
             https: web.is_some_and(|(_, s)| s),
             refused: None,
         }];
-        let extra = self.extra(id, &lease, labels, &mut views);
+        let extra = self.claim_label_names(id, &lease, labels, &mut views);
         let routes = std::iter::once((lease.clone(), web.map(|(p, _)| p)))
             .chain(extra.iter().cloned())
             .collect();
@@ -269,7 +269,7 @@ impl Names {
 
     /// The label's names a container may have, claimed at its own name's address; each one refused is said.
     #[allow(clippy::print_stderr)] // WHY: a name not had is said in the daemon's log, and in the views
-    fn extra(
+    fn claim_label_names(
         &self,
         id: &str,
         own: &Lease,

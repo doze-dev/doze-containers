@@ -165,12 +165,14 @@ impl<F: Fs> Engine<F> {
         spec.sleep = labelled_sleep(spec.sleep, &spec.request)?;
         let anonymous = self.name_anonymous(&image, &mut spec.request)?;
         binds::resolve(&self.config, &mut spec.request, &spec.bind_must_exist)?;
-        self.give_proxy(&image, &mut spec.request);
-        self.plan_for(&id, &image, &spec.request)?;
+        let proxy_env = self.proxy_names(&image, &spec.request);
+        let plan = self.plan_for(&id, &image, &spec.request)?;
+        super::ready::named(&spec.request, None, plan.process.health.is_some())?;
         let mut inner = self.lock();
         let name = pick_name(&inner, &id, spec.name)?;
         let record = ContainerRecord {
             id: id.clone(),
+            ready: None,
             name,
             image: spec.image,
             image_digest: image.digest,
@@ -191,6 +193,7 @@ impl<F: Fs> Engine<F> {
             ticket: None,
             bound: Vec::new(),
             anonymous_volumes: anonymous,
+            proxy_env,
             docker: spec.docker,
             layer_files: Vec::new(),
             slept_ms: None,
@@ -220,17 +223,14 @@ fn remember_volumes<F: Fs>(inner: &mut Inner<F>, record: &ContainerRecord) -> Re
             super::volumes::remember_brief(inner, name);
             continue;
         }
-        super::volumes::remember(inner, name).map_err(host)?;
-        if let Some(volume) = inner.store.volumes.get_mut(name) {
-            volume.anonymous = true;
-        }
+        super::volumes::remember(inner, name, true).map_err(host)?;
     }
     for mount in &record.request.mounts {
         if let Mount::Volume {
             name: Some(name), ..
         } = mount
         {
-            super::volumes::remember(inner, name).map_err(host)?;
+            super::volumes::remember(inner, name, false).map_err(host)?;
         }
     }
     Ok(())

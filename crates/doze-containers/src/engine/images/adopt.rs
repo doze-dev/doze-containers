@@ -9,6 +9,9 @@ use crate::engine::{Engine, fault};
 use crate::state::ImageRecord;
 use crate::util::now_ms;
 
+/// The hold of a writer of blobs ([`Engine::writing`]).
+pub(crate) struct Writing<'a>(#[allow(dead_code)] std::sync::MutexGuard<'a, ()>);
+
 impl<F: Fs> Engine<F> {
     /// An image whose documents and layers are all in the store already (it was pushed to the engine's registry,
     /// or loaded) is made runnable: its layers are converted and it is recorded under `reference`. Nothing is
@@ -25,20 +28,6 @@ impl<F: Fs> Engine<F> {
         self.adopt_came(reference, top, None, origin)
     }
 
-    /// [`Engine::adopt_image`] for a step of a classic build: `parent` is the config digest of the image the step
-    /// was made from (Moby's `Parent`), which `docker rmi` follows to delete what only the build left.
-    ///
-    /// # Errors
-    /// As [`Engine::adopt_image`].
-    pub fn adopt_built(
-        &self,
-        reference: &str,
-        top: &Digest,
-        parent: Option<Digest>,
-    ) -> Result<ImageRecord, Fault> {
-        self.adopt_came(reference, top, parent, "built")
-    }
-
     fn adopt_came(
         &self,
         reference: &str,
@@ -46,14 +35,39 @@ impl<F: Fs> Engine<F> {
         parent: Option<Digest>,
         origin: &'static str,
     ) -> Result<ImageRecord, Fault> {
+        let held = self.writing();
+        self.adopt_written(&held, reference, top, (parent, origin))
+    }
+
+    /// The fence between whoever writes an image's blobs and the collector of blobs no image names. A blob is
+    /// written before any image names it, and an image removed meanwhile (`docker rmi`, a prune) collects every
+    /// blob no image names: a load, a commit or a build step that wrote its blobs first then failed "not found"
+    /// with no word on why. A writer holds this from before its first blob until its image is recorded
+    /// ([`Engine::adopt_written`]); the collector runs under the same lock, as a pull does.
+    pub(crate) fn writing(&self) -> Writing<'_> {
+        Writing(
+            self.pulling
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    /// [`Engine::adopt_image`] by a writer that holds the fence since before its first blob; `came` is the
+    /// image it was made from, if a build step, and how it came.
+    ///
+    /// # Errors
+    /// As [`Engine::adopt_image`].
+    pub(crate) fn adopt_written(
+        &self,
+        _held: &Writing<'_>,
+        reference: &str,
+        top: &Digest,
+        (parent, origin): (Option<Digest>, &'static str),
+    ) -> Result<ImageRecord, Fault> {
         use doze_oci::{ImageConfig, Manifest};
         let parsed: Reference = reference
             .parse()
             .map_err(|_| fault(ErrorCode::Invalid, "invalid reference format"))?;
-        let _one = self
-            .pulling
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let read = |digest: &Digest| {
             self.blobs()
                 .read(digest, doze_oci::MAX_MANIFEST_BYTES)

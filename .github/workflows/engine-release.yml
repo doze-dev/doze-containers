@@ -18,7 +18,7 @@
 # manifest must say `"dirty": false`.
 #
 # What is released, per target:
-#   macOS arm64    doze-containers-<v>-darwin-arm64.tar.gz: doze-containersd, doze-vmm, Image, initramfs.cpio,
+#   macOS arm64    doze-containers-<v>-darwin-arm64.tar.gz: doze-containerd, doze-vmm, Image, initramfs.cpio,
 #                  manifest.json, and bin/dzc (the programs signed ad hoc, doze-vmm with its virtualization entitlement)
 #   Linux x86_64   doze-containers-<v>-linux-x86_64.tar.gz, doze-containers_<v>_amd64.deb, doze-containers-<v>-1.x86_64.rpm
 #   Linux arm64    doze-containers-<v>-linux-arm64.tar.gz, doze-containers_<v>_arm64.deb, doze-containers-<v>-1.aarch64.rpm
@@ -364,6 +364,7 @@ jobs:
 
           Where it was built: the Linux files and the VM's kernel by GitHub Actions; the macOS programs on the maintainer's Mac. \`mac-build.json\` says with which tools and which checks passed, and \`mac-build.json.sig\` is the maintainer's signature on it.
           NOTES
+          { echo; cat "packaging/release/notes/$VERSION.md"; } >> "$RUNNER_TEMP/notes.md"
           bun tools/release-mac/publish.ts release --tag "engine/v$VERSION" --dir dist --title "doze-containers $VERSION" --notes "$RUNNER_TEMP/notes.md"
           echo "::notice::doze-containers $VERSION: https://github.com/${{ github.repository }}/releases/tag/engine/v$VERSION"
 

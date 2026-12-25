@@ -1,13 +1,18 @@
-//! Reading a Unix socket to its end in a test, and a container's connection to the engine's socket.
+//! Reading a Unix socket to its end in a test, a container's connection to the engine's socket, and the end of a test's
+//! engine.
 
+use std::cell::RefCell;
 use std::io::Read;
 use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Weak};
 
 use doze_containers_proto::StreamTicket;
 use doze_containers_proto::guest::Event;
+use doze_fs::sim::SimFs;
 
 use super::{PATIENCE, World};
 use crate::agent::AgentEvent;
+use crate::engine::Engine;
 
 /// What `stream` carries up to its end, each read waited for with [`crate::readable::wait`] for at most
 /// [`PATIENCE`]; past it the test fails and says `what` it waited for.
@@ -34,6 +39,39 @@ pub fn read_to_end(stream: &UnixStream, what: &str) -> Vec<u8> {
             Err(e) => panic!("{what}: {e}"),
         }
     }
+}
+
+/// Ends an engine and its fake guest when dropped. The daemon has one engine, which lives as long as its process; a test
+/// process opens more than a thousand, and what one leaves running (its timers, its streams) stays to the end of them all.
+#[must_use]
+pub struct Ending(Weak<Engine<SimFs>>, Arc<World>);
+
+impl Ending {
+    pub fn of(engine: &Arc<Engine<SimFs>>, world: &Arc<World>) -> Self {
+        Self(Arc::downgrade(engine), Arc::clone(world))
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        if let Some(engine) = self.0.upgrade() {
+            engine.timers.end();
+        }
+        // Whatever the test left locked it had stopped using.
+        let mut state = self.1.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.held.clear();
+        state.streams.clear();
+        state.events = None;
+    }
+}
+
+thread_local! {
+    static ENDINGS: RefCell<Vec<Ending>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Ends `engine` with the thread that asks, which is the test's own.
+pub fn end_with_this_test(engine: &Arc<Engine<SimFs>>, world: &Arc<World>) {
+    ENDINGS.with_borrow_mut(|all| all.push(Ending::of(engine, world)));
 }
 
 impl World {

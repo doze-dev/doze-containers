@@ -26,7 +26,7 @@ export const recipe: Recipe = {
   // 26.0 is what the releases built on GitHub's macOS 26 runners ask for; xtask's containers_parts.rs sets it.
   programs: (dir, v) => [
     { name: "doze-vmm", bytes: fromTarball(join(dir, tarball(v)), `${ENGINE}/doze-vmm`), newestMacos: "26.0" },
-    { name: "doze-containersd", bytes: fromTarball(join(dir, tarball(v)), `${ENGINE}/doze-containersd`), newestMacos: "11.0" },
+    { name: "doze-containerd", bytes: fromTarball(join(dir, tarball(v)), `${ENGINE}/doze-containerd`), newestMacos: "11.0" },
     { name: "dzc", bytes: fromTarball(join(dir, tarball(v)), "doze-containers/bin/dzc"), newestMacos: "11.0" },
   ],
   env: { RUSTFLAGS: "-D warnings", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0" },

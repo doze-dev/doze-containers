@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd); source "$here/env.sh"
 # The daemon exits when idle and the Docker CLI cannot start it (in the product launchd holds the socket): for the
 # length of this script it is told to stay. The registry step pushes to a registry container; the engine's own
 # registry on localhost:5050 (`--registry-port`) was removed on 2026-12-11, and its half of the step with it.
-pkill -f "doze-containers[d] .*--run $DOZE_CONTAINERS_RUN( |$)"; while pgrep -f "doze-containers[d] .*--run $DOZE_CONTAINERS_RUN( |$)" > /dev/null; do sleep 0.05; done   # SIGTERM is a clean exit: wait for it
+pkill -f "doze-container[d] .*--run $DOZE_CONTAINERS_RUN( |$)"; while pgrep -f "doze-container[d] .*--run $DOZE_CONTAINERS_RUN( |$)" > /dev/null; do sleep 0.05; done   # SIGTERM is a clean exit: wait for it
 export DOZE_CONTAINERS_DAEMON_ARGS="--idle-exit-secs never"
 "$DZC" engine status > /dev/null || exit 1
 PTY="python3 $here/withpty.py"   # script(1) needs a terminal on its standard input, which a harness does not have

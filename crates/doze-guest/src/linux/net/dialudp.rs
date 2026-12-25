@@ -38,25 +38,26 @@ pub(super) fn socket(to: SocketAddr) -> std::io::Result<UdpSocket> {
 /// Waits until the process `pid` has a UDP socket bound to `port` in its network namespace, for at most
 /// `bound`: looked at after 2 ms, then 4, 8, up to 100 ms between looks, as `dialwait` tries a TCP port. A
 /// container just woken has not bound its port yet, and a datagram sent before it has is lost (the kernel
-/// answers "port unreachable"). Returns whether it was seen bound; when it never is, the datagrams are sent
-/// anyway, as they would be to a running container.
-pub(super) fn wait_bound(pid: u32, port: u16, bound: Duration) -> bool {
+/// answers "port unreachable"). When it is never seen bound the datagrams are sent anyway, as they would be to a
+/// running container. Returns whether the socket is still `wanted` ([`super::dialwait`]).
+pub(super) fn wait_bound(pid: u32, port: u16, bound: Duration, wanted: &dyn Fn() -> bool) -> bool {
     let deadline = Instant::now() + bound;
     let mut pause = Duration::from_millis(2);
-    loop {
+    while wanted() {
         if ["udp", "udp6"].iter().any(|table| {
             std::fs::read_to_string(format!("/proc/{pid}/net/{table}"))
                 .is_ok_and(|text| holds_port(&text, port))
         }) {
-            return true;
+            return wanted();
         }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return false;
+            return true;
         }
         std::thread::sleep(pause.min(left));
         pause = (pause * 2).min(Duration::from_millis(100));
     }
+    false
 }
 
 /// Whether a `/proc/net/udp` or `udp6` table (from the guest's own kernel) has a socket whose local port is

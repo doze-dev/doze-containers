@@ -10,7 +10,7 @@ use std::io::Read;
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_dockerapi::body::RegistryAuth;
 use doze_fs::fs::Fs;
-use doze_oci::{Algorithm, Digest, HttpResponse, Reference};
+use doze_oci::{Digest, HttpResponse, Reference, Verifier};
 use serde_json::{Map, Value, json};
 
 use super::push::refused;
@@ -26,6 +26,24 @@ const MAX_REDIRECTS: usize = 5;
 
 /// The keys of an OCI platform, in Docker's order; all but the first two are left out when empty.
 const PLATFORM_KEYS: [&str; 5] = ["architecture", "os", "os.version", "os.features", "variant"];
+
+/// The digest of the manifest `bytes` a registry answered for `reference`: the pinned one, once the bytes are
+/// found to match it, else their own. A pin is checked with its own algorithm, as a pull checks it: a `sha512`
+/// pin is a pin too.
+fn digest_of(reference: &Reference, bytes: &[u8], name: &str) -> Result<Digest, Fault> {
+    let Some(pinned) = reference.digest() else {
+        return Ok(Digest::of(bytes));
+    };
+    let mut hasher = Verifier::new(pinned.algorithm());
+    hasher.update(bytes);
+    if hasher.finish() != *pinned {
+        return Err(fault(
+            ErrorCode::Registry,
+            format!("the registry's manifest for {name} does not match its digest"),
+        ));
+    }
+    Ok(pinned.clone())
+}
 
 impl<F: Fs> Engine<F> {
     /// Docker's `DistributionInspect` of `name` at its registry, asked with `login`.
@@ -63,18 +81,7 @@ impl<F: Fs> Engine<F> {
         }
         let media_type = content_type(&response);
         let bytes = read_capped(&mut response, doze_oci::MAX_MANIFEST_BYTES)?;
-        let digest = match reference.digest() {
-            Some(pinned) => {
-                if pinned.algorithm() == Algorithm::Sha256 && Digest::of(&bytes) != *pinned {
-                    return Err(fault(
-                        ErrorCode::Registry,
-                        format!("the registry's manifest for {name} does not match its digest"),
-                    ));
-                }
-                pinned.clone()
-            }
-            None => Digest::of(&bytes),
-        };
+        let digest = digest_of(&reference, &bytes, name)?;
         let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| {
             fault(
                 ErrorCode::Registry,

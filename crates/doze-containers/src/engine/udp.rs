@@ -16,10 +16,6 @@ use doze_fs::fs::Fs;
 use super::Engine;
 use crate::agent::Duplex;
 
-/// How long the agent waits, after a wake, for the container to bind the port a datagram woke it for: as long
-/// as a TCP connection waits for its port to listen.
-const WOKEN_WAIT_MS: u64 = 30_000;
-
 /// The send buffer of a published UDP socket: room for the largest datagram, twice.
 const SEND_BUFFER: usize = 2 * 65_536;
 
@@ -33,6 +29,23 @@ struct Session {
 }
 
 type Sessions = HashMap<SocketAddr, Session>;
+
+/// How long until the first of `sessions` has been idle for [`IDLE`]: the longest the serving loop may wait
+/// for a datagram before it must look. `None` with no session: it waits for as long as none comes.
+fn next_expiry(sessions: &Sessions) -> Option<Duration> {
+    let idle = |s: &Session| {
+        s.last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .elapsed()
+    };
+    let soonest = sessions
+        .values()
+        .map(|s| IDLE.saturating_sub(idle(s)))
+        .min()?;
+    // A wait of nothing is refused by the socket; a session that is due is looked at in a moment.
+    Some(soonest.max(Duration::from_millis(10)))
+}
 
 /// A socket for `address`; an IPv6 one takes IPv6 only, as Docker's does beside its IPv4 one.
 pub(super) fn bind(address: SocketAddr) -> io::Result<UdpSocket> {
@@ -69,11 +82,34 @@ impl<F: Fs> Engine<F> {
         socket: &UdpSocket,
         closed: &AtomicBool,
     ) {
-        let _ = socket.set_read_timeout(Some(Duration::from_secs(1)));
         let mut sessions = Sessions::new();
-        let mut buf = vec![0u8; 65_536];
+        // Two bytes in front for the length the guest's stream is framed with: a datagram is received behind
+        // them and sent on from the same buffer.
+        let mut buf = vec![0u8; 65_536 + 2];
         while !closed.load(Ordering::Relaxed) {
-            let received = socket.recv_from(&mut buf);
+            // The wait is for a datagram, and ends by itself only to expire a session: with none there is no
+            // timer (a published UDP port used to wake once a second for as long as it existed, VM asleep or
+            // not). `Bound::close` wakes it with a datagram of its own.
+            let _ = socket.set_read_timeout(next_expiry(&sessions));
+            // The wait itself asks for no address. `Bound::close` also shuts the socket down, which is what wakes
+            // this thread on a Linux host, and a receive that a shutdown ends comes back with no datagram and no
+            // sender: `recv_from` then reads an address the kernel never wrote, and std panics on one that
+            // happens to look like IPv4 but is too short (the daemon aborts on a panic). So the thread waits in
+            // `peek`, looks at `closed` (set before the shutdown), and only then takes the datagram that is
+            // there with its sender.
+            let waited = socket.peek(&mut [0u8; 1]);
+            if closed.load(Ordering::Relaxed) {
+                break;
+            }
+            let received = match (waited, buf.get_mut(2..)) {
+                (Ok(_), Some(room)) => socket.recv_from(room),
+                (Err(e), Some(_)) => Err(e),
+                (_, None) => break,
+            };
+            #[cfg(test)]
+            if received.is_err() {
+                crate::testkit::wakes::woke(self, "udp");
+            }
             sessions.retain(|_, s| {
                 let live = s
                     .last
@@ -103,10 +139,12 @@ impl<F: Fs> Engine<F> {
                 }
             };
             *session.last.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
-            let mut frame = Vec::with_capacity(n + 2);
-            frame.extend_from_slice(&u16::try_from(n).unwrap_or(u16::MAX).to_be_bytes());
-            frame.extend_from_slice(buf.get(..n).unwrap_or_default());
-            if session.to_guest.write_all(&frame).is_err() {
+            let length = u16::try_from(n).unwrap_or(u16::MAX).to_be_bytes();
+            if let Some(front) = buf.get_mut(..2) {
+                front.copy_from_slice(&length);
+            }
+            let frame = buf.get(..n + 2).unwrap_or_default();
+            if session.to_guest.write_all(frame).is_err() {
                 sessions.remove(&peer);
             }
         }
@@ -134,6 +172,8 @@ impl<F: Fs> Engine<F> {
         let host_port = socket.local_addr().map_or(port, |a| a.port());
         self.rouse(id, super::Trigger::Datagram { port: host_port })?;
         let agent = self.agent()?;
+        // What is left of the time its run has to become ready, as a TCP connection waits.
+        let wait_ms = self.bound_left(id);
         let ticket = StreamTicket(format!(
             "d-{}-u{}",
             std::process::id(),
@@ -146,10 +186,10 @@ impl<F: Fs> Engine<F> {
                 address: None,
                 stdio: ticket.clone(),
                 protocol: Some("udp".into()),
-                // A container just woken has not bound its port yet: the agent sends nothing until it has (or
-                // the bound has passed), so the datagram that woke it is answered, not lost to "port
+                // A container that has just started has not bound its port yet: the agent sends nothing until it
+                // has (or the bound has passed), so the datagram that woke it is answered, not lost to "port
                 // unreachable".
-                wait_ms: if asleep { WOKEN_WAIT_MS } else { 0 },
+                wait_ms,
             })
         };
         // The agent answers before the wait; only a container whose process is not there yet refuses.
@@ -157,7 +197,7 @@ impl<F: Fs> Engine<F> {
         let mut dialled = dial();
         while asleep
             && dialled.is_err()
-            && begun.elapsed() < Duration::from_secs(30)
+            && begun.elapsed() < Duration::from_millis(wait_ms)
             && self.pid_of(id) != 0
         {
             std::thread::sleep(Duration::from_millis(10));

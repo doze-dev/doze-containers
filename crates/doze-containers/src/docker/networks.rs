@@ -175,8 +175,9 @@ fn network_prune<F: Fs>(
         .collect();
     let mut deleted = Vec::new();
     for name in unused.into_iter().filter(|n| !stopped_users.contains(n)) {
-        x.engine.network_remove(&name).map_err(api_error)?;
-        deleted.push(name);
+        if super::pruned(x.engine.network_remove(&name))?.is_some() {
+            deleted.push(name);
+        }
     }
     x.json(200, &json!({ "NetworksDeleted": deleted }))
 }

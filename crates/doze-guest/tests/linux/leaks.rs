@@ -254,3 +254,185 @@ fn more_layers_than_one_option_string_holds() {
     agent.release("c");
     agent.shutdown();
 }
+
+/// The interfaces on `bridge`, as `ip` lists them.
+fn links_on(bridge: &str) -> Vec<String> {
+    let out = std::process::Command::new("ip")
+        .args(["-o", "link", "show", "master", bridge])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A program that cannot be run (a mistyped command) fails after its network was attached. Nothing of that
+/// network may stay: an interface left on the bridge keeps answering for an address the engine has given back
+/// and will hand to the next container.
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn a_start_that_fails_leaves_no_interface_on_its_network() {
+    use doze_containers_proto::guest::NetworkSpec;
+    use doze_runspec::net::{Cidr, Interface, Mac, NetPlan};
+    let mut agent = Agent::start("failed-start-net");
+    let bridge = "dzt-failed";
+    let spec = NetworkSpec {
+        name: "n".into(),
+        bridge: bridge.into(),
+        addresses: vec![Cidr::new("10.253.0.1".parse().unwrap(), 24).unwrap()],
+        mtu: 1500,
+        inter_container: true,
+    };
+    agent.call(Op::NetworkCreate(spec)).unwrap();
+    let net = || NetPlan {
+        interfaces: vec![Interface {
+            name: "eth0".into(),
+            network: "n".into(),
+            bridge: bridge.into(),
+            mac: Mac::from_random([1, 2, 3, 4, 5, 6]),
+            mtu: 1500,
+            addresses: vec![Cidr::new("10.253.0.2".parse().unwrap(), 24).unwrap()],
+        }],
+        ..NetPlan::default()
+    };
+    let start = |agent: &mut Agent, id: &str, command: &str| {
+        let request = ContainerRequest {
+            command: Some(vec![command.into()]),
+            ..Default::default()
+        };
+        let plan = agent.spec(id, &request).with_net(net());
+        agent.prepare(id);
+        let stdio = agent.ticket();
+        agent.client.start(id, plan, &stdio).map(|_| stdio)
+    };
+
+    let fault = start(&mut agent, "bad", "nosuch").unwrap_err();
+    assert_eq!(fault.exit_code, Some(127), "{}", fault.message);
+    // The kernel takes the pair away once the namespace's last holder has let go: a moment later.
+    let mut left = links_on(bridge);
+    for _ in 0..300 {
+        if left.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        left = links_on(bridge);
+    }
+    assert_eq!(left, Vec::<String>::new(), "the failed start's interface");
+
+    // The same address, given to the next container, is that container's alone.
+    let stdio = start(&mut agent, "good", "true").unwrap();
+    let (exit, _, _) = agent.wait(&stdio);
+    assert_eq!(exit.code, 0);
+    agent.release("bad");
+    agent.release("good");
+    agent.call(Op::NetworkRemove { name: "n".into() }).unwrap();
+    agent.shutdown();
+}
+
+/// Something may hold an ended container's network namespace open for long: a socket in it whose other end, on the Mac,
+/// has not hung up. The engine has given its address back by then, and an interface that stayed on the bridge would
+/// answer for it: the next container's connections went to the dead one, and were refused.
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn an_ended_containers_interface_goes_while_its_namespace_is_still_held() {
+    use doze_containers_proto::guest::NetworkSpec;
+    use doze_runspec::net::{Cidr, Interface, Mac, NetPlan};
+    let mut agent = Agent::start("held-net");
+    let bridge = "dzt-held";
+    let spec = NetworkSpec {
+        name: "n".into(),
+        bridge: bridge.into(),
+        addresses: vec![Cidr::new("10.251.0.1".parse().unwrap(), 24).unwrap()],
+        mtu: 1500,
+        inter_container: true,
+    };
+    agent.call(Op::NetworkCreate(spec)).unwrap();
+    let net = NetPlan {
+        interfaces: vec![Interface {
+            name: "eth0".into(),
+            network: "n".into(),
+            bridge: bridge.into(),
+            mac: Mac::from_random([1, 2, 3, 4, 5, 8]),
+            mtu: 1500,
+            addresses: vec![Cidr::new("10.251.0.2".parse().unwrap(), 24).unwrap()],
+        }],
+        ..NetPlan::default()
+    };
+    let plan = agent.spec("c", &request("sleep 100")).with_net(net);
+    agent.prepare("c");
+    let stdio = agent.ticket();
+    let pid = agent.client.start("c", plan, &stdio).unwrap();
+    let held = std::fs::File::open(format!("/proc/{pid}/ns/net")).unwrap();
+    assert_eq!(links_on(bridge).len(), 1, "its interface is on the bridge");
+
+    agent.signal("c", 9, true);
+    let _ = agent.wait(&stdio);
+    // Not a moment later: the engine gives the address to the next container as soon as it hears of the exit.
+    assert_eq!(links_on(bridge), Vec::<String>::new(), "after its exit");
+
+    drop(held);
+    agent.release("c");
+    agent.call(Op::NetworkRemove { name: "n".into() }).unwrap();
+    agent.shutdown();
+}
+
+/// An exec that cannot be run (`docker exec c bash` in an image without bash, a health check whose program is
+/// missing) fails by the same road as a failed start, with no network of its own. The running container's
+/// network is not its to end: its DNS server, its address for connections and its counters stay.
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn an_exec_that_fails_leaves_the_running_containers_network_held() {
+    use doze_containers_proto::guest::NetworkSpec;
+    use doze_runspec::net::{Cidr, Interface, Mac, NetPlan};
+    let mut agent = Agent::start("failed-exec-net");
+    let bridge = "dzt-exec";
+    let spec = NetworkSpec {
+        name: "n".into(),
+        bridge: bridge.into(),
+        addresses: vec![Cidr::new("10.252.0.1".parse().unwrap(), 24).unwrap()],
+        mtu: 1500,
+        inter_container: true,
+    };
+    agent.call(Op::NetworkCreate(spec)).unwrap();
+    let net = NetPlan {
+        interfaces: vec![Interface {
+            name: "eth0".into(),
+            network: "n".into(),
+            bridge: bridge.into(),
+            mac: Mac::from_random([1, 2, 3, 4, 5, 7]),
+            mtu: 1500,
+            addresses: vec![Cidr::new("10.252.0.2".parse().unwrap(), 24).unwrap()],
+        }],
+        ..NetPlan::default()
+    };
+    let plan = agent
+        .spec("c", &request("while :; do sleep 0.05; done"))
+        .with_net(net);
+    agent.prepare("c");
+    let stdio = agent.ticket();
+    agent.client.start("c", plan, &stdio).unwrap();
+    assert!(
+        agent.stats("c").rx_bytes.is_some(),
+        "a running container on a network has counters"
+    );
+
+    let missing = ContainerRequest {
+        command: Some(vec!["nosuch".into()]),
+        ..Default::default()
+    };
+    let fault = agent.exec("c", &missing).unwrap_err();
+    assert_eq!(fault.exit_code, Some(127), "{}", fault.message);
+
+    assert!(
+        agent.stats("c").rx_bytes.is_some(),
+        "the failed exec took the container's network away"
+    );
+    assert_eq!(links_on(bridge).len(), 1, "its interface is on the bridge");
+
+    agent.signal("c", 9, true);
+    let _ = agent.wait(&stdio);
+    agent.release("c");
+    agent.call(Op::NetworkRemove { name: "n".into() }).unwrap();
+    agent.shutdown();
+}

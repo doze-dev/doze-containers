@@ -2,16 +2,15 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use doze_containers_proto::control::{
-    Answer, ContainerStatsView, Event, EventKind, FrameBody, Op, PullProgress, StatsView,
+    Answer, ContainerStatsView, Event, EventKind, FrameBody, Op, PullProgress, ReadyAsk, StatsView,
 };
 use doze_containers_proto::{ErrorCode, Fault, labels};
 use doze_fs::fs::Fs;
 
-use super::{Out, done, event_of};
+use super::{Cancel, Out, done, event_of};
 use crate::engine::{CreateSpec, Engine, Ticket};
 
 /// Ops answered from stored state, in milliseconds, without waking anything: answered on the reading thread.
@@ -268,23 +267,24 @@ pub(super) fn stats<F: Fs>(
     out: &Out,
     id: u64,
     interval_ms: Option<u32>,
-    cancelled: &AtomicBool,
+    cancelled: &Arc<Cancel>,
 ) {
     let every = Duration::from_millis(u64::from(interval_ms.unwrap_or(1000).max(250)));
     out.frame(id, FrameBody::Ok(done()));
     let mut before: HashMap<String, (u64, std::time::Instant)> = HashMap::new();
     let mut seq = 0;
-    'stream: while !cancelled.load(Ordering::Relaxed) {
-        // The wait, looked at often enough that a cancel ends the stream within 100 ms.
-        let until = std::time::Instant::now() + every;
-        while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
-            if cancelled.load(Ordering::Relaxed) {
-                break 'stream;
-            }
-            std::thread::sleep(left.min(Duration::from_millis(100)));
-        }
+    // The cancel wakes whichever of the two waits below this thread is in.
+    let waker = Arc::clone(engine);
+    cancelled.then(move || waker.wake_waiters());
+    // One sleep per sample, which the cancel ends at once.
+    while !cancelled.wait(every) {
+        #[cfg(test)]
+        crate::testkit::wakes::woke(engine, "stats");
         let Some(mut all) = engine.stats_all() else {
             before.clear();
+            // The VM sleeps: there is nothing to sample until it is up again, and nothing to wake for.
+            let over = Arc::clone(cancelled);
+            engine.wait_while_not(move |inner| inner.agent.is_some() || over.is_set());
             continue;
         };
         all.sort_by(|a, b| a.container.cmp(&b.container));
@@ -327,17 +327,43 @@ pub(super) fn stats<F: Fs>(
     out.frame(id, FrameBody::End {});
 }
 
+/// `container.ready`: the wait, which the request's cancel (or the end of its connection) ends.
+fn ready<F: Fs>(
+    engine: &Arc<Engine<F>>,
+    container: &str,
+    by: Option<&ReadyAsk>,
+    cancelled: &Arc<Cancel>,
+) -> FrameBody {
+    if let Some(Err(fault)) = by.map(|by| engine.ask_ready(container, by)) {
+        return FrameBody::Err(fault);
+    }
+    let waker = Arc::clone(engine);
+    cancelled.then(move || waker.wake_waiters());
+    match engine.wait_ready(container, &|| cancelled.is_set()) {
+        Ok((record, ready)) => {
+            // The view is made a moment later, when the run may have ended: what was waited for is the outcome.
+            let mut view = engine.view(&record);
+            view.ready = Some(ready);
+            FrameBody::Ok(Answer::Container(Box::new(view)))
+        }
+        Err(fault) => FrameBody::Err(fault),
+    }
+}
+
 /// Ops that may take time or are streams: on a thread of their own.
 pub(super) fn slow<F: Fs>(
     engine: &Arc<Engine<F>>,
     out: &Out,
     id: u64,
     op: Op,
-    cancelled: &AtomicBool,
+    cancelled: &Arc<Cancel>,
 ) {
     match op {
         Op::Events { since, stock } => {
-            let (past, live) = engine.subscribe(since);
+            let (past, live, number) = engine.subscribe_numbered(since);
+            // The cancel ends the subscription, which ends the `recv` below: nothing here wakes to look.
+            let ender = Arc::clone(engine);
+            cancelled.then(move || ender.unsubscribe(number));
             // The stock's events go only to a client that asked: one that does not know them is never sent them.
             let told = |h: &crate::state::Happening| {
                 event_of(engine, h).filter(|e| stock || !e.kind.is_stock())
@@ -346,19 +372,16 @@ pub(super) fn slow<F: Fs>(
             for event in past.iter().filter_map(&told) {
                 out.frame(id, FrameBody::Event(event));
             }
-            while !cancelled.load(Ordering::Relaxed) {
-                match live.recv_timeout(Duration::from_millis(200)) {
-                    Ok(happening) => {
-                        let sent = told(&happening)
-                            .is_none_or(|event| out.frame(id, FrameBody::Event(event)));
-                        if !sent {
-                            break;
-                        }
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            while let Ok(happening) = live.recv() {
+                #[cfg(test)]
+                crate::testkit::wakes::woke(engine, "events");
+                let sent = !cancelled.is_set()
+                    && told(&happening).is_none_or(|event| out.frame(id, FrameBody::Event(event)));
+                if !sent {
+                    break;
                 }
             }
+            engine.unsubscribe(number);
             out.frame(id, FrameBody::End {});
         }
         Op::ImagePull {
@@ -393,6 +416,9 @@ pub(super) fn slow<F: Fs>(
                     out.frame(id, FrameBody::Err(fault));
                 }
             }
+        }
+        Op::ContainerReady { container, by } => {
+            out.frame(id, ready(engine, &container, by.as_ref(), cancelled));
         }
         other => {
             let body = match unary(engine, other) {

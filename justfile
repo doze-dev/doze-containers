@@ -28,7 +28,7 @@ ci-check:
 assets *args:
     cargo xtask containers-assets {{args}}
 
-# doze-containersd against its line (xtask/weight-limits.txt).
+# doze-containerd against its line (xtask/weight-limits.txt).
 weight:
     cargo xtask weight doze-containers
 

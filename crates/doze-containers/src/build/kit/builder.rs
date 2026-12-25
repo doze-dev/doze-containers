@@ -34,16 +34,40 @@ fn state_dir(rootless: bool) -> &'static str {
 /// waiting for a program to listen, as the agent's `dial` does for a published port; nothing is tried again).
 const LISTEN_PATIENCE: Duration = Duration::from_secs(30);
 
+/// How the person's settings say registries are reached, for the builder: BuildKit fetches a `FROM` image the
+/// engine does not hold by itself, and must go the way `docker pull` goes.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Reach {
+    /// The mirrors of Docker Hub, in order, as kept (`scheme://host[:port]`).
+    pub mirrors: Vec<String>,
+    /// The registries reached without a certificate that checks out, as kept (`host[:port]`).
+    pub insecure: Vec<String>,
+}
+
+/// What `buildkitd.toml` says of one registry host.
+#[derive(Default)]
+struct Host {
+    mirrors: Vec<String>,
+    http: bool,
+    insecure: bool,
+}
+
 /// `buildkitd.toml`: BuildKit's own collection keeps its cache under `keep_bytes`, and every registry host in
 /// `mirrored` is looked for first in the engine's registry on the builder's loopback (local images), then at
-/// the registry itself.
+/// the registry itself. Docker Hub is asked at the person's mirrors between the two, and a registry they listed
+/// as insecure is reached without checking its certificate (`reach`): the same settings a pull goes by.
 ///
 /// With `router` (in the VM: the Mac), RUN steps ask it for names (`[dns]`): the agent answers what a container sends
 /// to port 53 of the router as the container's own DNS server does, so a RUN step resolves as a container does
 /// (the Mac's resolver, `.doze` names included). BuildKit drops the builder's 127.0.0.11 from RUN's
 /// `resolv.conf` (a loopback resolver) and would put public resolvers in its place.
 #[must_use]
-pub fn config(keep_bytes: u64, mirrored: &[String], router: Option<std::net::IpAddr>) -> String {
+pub fn config(
+    keep_bytes: u64,
+    mirrored: &[String],
+    router: Option<std::net::IpAddr>,
+    reach: &Reach,
+) -> String {
     let local = format!("127.0.0.1:{REGISTRY_PORT}");
     let mut text = format!(
         "# Written by doze-containers at each start of the builder.\n[worker.oci]\n  gc = true\n  maxUsedSpace = \"{}MB\"\n\n[registry.\"{local}\"]\n  http = true\n",
@@ -52,10 +76,50 @@ pub fn config(keep_bytes: u64, mirrored: &[String], router: Option<std::net::IpA
     if let Some(router) = router {
         text.push_str(&format!("\n[dns]\n  nameservers = [\"{router}\"]\n"));
     }
+    // One table per host (TOML takes each once).
+    let mut hosts: BTreeMap<String, Host> = BTreeMap::new();
     for host in mirrored {
-        text.push_str(&format!(
-            "\n[registry.\"{host}\"]\n  mirrors = [\"{local}\"]\n"
-        ));
+        hosts
+            .entry(host.clone())
+            .or_default()
+            .mirrors
+            .push(local.clone());
+    }
+    for mirror in &reach.mirrors {
+        let (scheme, at) = mirror.split_once("://").unwrap_or(("https", mirror));
+        // The engine's own registry is asked first already, and has its table above.
+        if at == local {
+            continue;
+        }
+        let hub = hosts.entry("docker.io".to_owned()).or_default();
+        hub.mirrors.push(at.to_owned());
+        if scheme == "http" {
+            hosts.entry(at.to_owned()).or_default().http = true;
+        }
+    }
+    for host in &reach.insecure {
+        hosts.entry(host.clone()).or_default().insecure = true;
+    }
+    // Its table is written above, once: TOML takes each once, and the builder would not start on two.
+    hosts.remove(&local);
+    for (name, host) in &hosts {
+        text.push_str(&table(name, host));
+    }
+    text
+}
+
+/// One registry host's table of `buildkitd.toml`.
+fn table(name: &str, host: &Host) -> String {
+    let mut text = format!("\n[registry.\"{name}\"]\n");
+    if !host.mirrors.is_empty() {
+        let quoted: Vec<String> = host.mirrors.iter().map(|m| format!("\"{m}\"")).collect();
+        text.push_str(&format!("  mirrors = [{}]\n", quoted.join(", ")));
+    }
+    if host.http {
+        text.push_str("  http = true\n");
+    }
+    if host.insecure {
+        text.push_str("  insecure = true\n");
     }
     text
 }
@@ -172,12 +236,17 @@ impl<F: Fs> Engine<F> {
                 }
             }
         }
-        // The proxy in force when the builder is made (it is made again at every start).
-        let mut env = vec![format!(
+        let kept = self.kept();
+        let reach = Reach {
+            mirrors: kept.mirrors,
+            insecure: kept.insecure,
+        };
+        // The builder is given the proxy in force at each start, by its record's names (`Engine::proxy_names`):
+        // the address, which may hold a password, is not written into its request.
+        let env = vec![format!(
             "DOZE_BUILDKITD_TOML={}",
-            config(settings.cache_keep_bytes, &mirrored, router)
+            config(settings.cache_keep_bytes, &mirrored, router, &reach)
         )];
-        env.extend(self.builder_proxy_env());
         let request = ContainerRequest {
             entrypoint: Some(command(self.config.hosted, settings.rootless)),
             command: Some(Vec::new()),
@@ -379,16 +448,73 @@ impl<F: Fs> Engine<F> {
 mod tests {
     use super::*;
 
+    /// A build's `FROM` an image the engine does not hold is fetched by BuildKit itself, which was told nothing
+    /// of the person's mirrors or insecure registries: `docker pull nginx` went to the mirror and `FROM nginx` to
+    /// Docker Hub, and `FROM registry.internal:5000/base` failed on a certificate a pull does not check.
+    #[test]
+    fn the_engines_own_registry_has_one_table_whatever_the_settings_name() {
+        let reach = Reach {
+            mirrors: vec!["http://127.0.0.1:15000".into()],
+            insecure: vec!["127.0.0.1:15000".into()],
+        };
+        let text = config(1_000_000, &["docker.io".to_owned()], None, &reach);
+        assert_eq!(
+            text.matches("[registry.\"127.0.0.1:15000\"]").count(),
+            1,
+            "TOML takes a table once: {text}"
+        );
+        assert!(
+            text.contains("[registry.\"docker.io\"]\n  mirrors = [\"127.0.0.1:15000\"]\n"),
+            "and it is asked once: {text}"
+        );
+    }
+
+    #[test]
+    fn the_configuration_reaches_registries_as_a_pull_does() {
+        let reach = Reach {
+            mirrors: vec![
+                "https://mirror.corp.test".into(),
+                "http://10.0.0.5:5000".into(),
+            ],
+            insecure: vec!["registry.internal:5000".into(), "ghcr.io".into()],
+        };
+        let hosts = ["docker.io".to_owned(), "ghcr.io".to_owned()];
+        let text = config(1_000_000, &hosts, None, &reach);
+        let local = "127.0.0.1:15000";
+        assert!(
+            text.contains(&format!(
+                "[registry.\"docker.io\"]\n  mirrors = [\"{local}\", \"mirror.corp.test\", \"10.0.0.5:5000\"]\n"
+            )),
+            "the engine's own images first, then the person's mirrors, in order: {text}"
+        );
+        assert!(
+            text.contains("[registry.\"10.0.0.5:5000\"]\n  http = true\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("[registry.\"registry.internal:5000\"]\n  insecure = true\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "[registry.\"ghcr.io\"]\n  mirrors = [\"{local}\"]\n  insecure = true\n"
+            )),
+            "one table for a host named twice: {text}"
+        );
+        assert_eq!(text.matches("[registry.\"ghcr.io\"]").count(), 1, "{text}");
+    }
+
     #[test]
     fn the_configuration_keeps_the_cache_and_mirrors_each_host_to_the_engines_registry() {
         let text = config(
             10_000_000_000,
             &["docker.io".to_owned(), "ghcr.io".to_owned()],
             None,
+            &Reach::default(),
         );
         assert!(!text.contains("[dns]"), "{text}");
         let router = std::net::IpAddr::from([192, 168, 64, 1]);
-        let with = config(1_000_000, &[], Some(router));
+        let with = config(1_000_000, &[], Some(router), &Reach::default());
         assert!(
             with.contains("[dns]\n  nameservers = [\"192.168.64.1\"]"),
             "{with}"

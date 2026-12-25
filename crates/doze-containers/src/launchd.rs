@@ -1,4 +1,4 @@
-//! The engine as a per-user launchd job on macOS: launchd holds the engine's socket and starts `doze-containersd`
+//! The engine as a per-user launchd job on macOS: launchd holds the engine's socket and starts `doze-containerd`
 //! on the first connection, and the daemon may exit when idle.
 //!
 //! The job itself (its label, socket name, plist) is defined once, in doze's SDK (`doze_containers_client::launchd`),
@@ -69,6 +69,6 @@ mod tests {
     fn the_job_is_the_sdks() {
         assert_eq!(LABEL, "dev.doze.containers");
         assert_eq!(SOCKET_NAME, "Listener");
-        assert_eq!(DAEMON, "doze-containersd");
+        assert_eq!(DAEMON, "doze-containerd");
     }
 }

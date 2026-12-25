@@ -24,12 +24,15 @@ use crate::engine::Engine;
 use crate::vmm::{VmSize, VmStatus, Vmm};
 
 mod agent;
+mod dials;
 mod ends;
+mod execs;
 pub mod guarded;
 pub mod registry;
 pub mod shares;
+pub mod wakes;
 
-pub use ends::read_to_end;
+pub use ends::{Ending, read_to_end};
 
 use agent::FakeAgent;
 pub use registry::Registry;
@@ -69,8 +72,16 @@ pub struct State {
     pub ends_racing: bool,
     /// Every exec's program cannot be run: the agent refuses it with this exit code, as for a missing `/bin/sh`.
     pub exec_fails: Option<u8>,
-    /// A container's program listens this long after its start: a dial before then is refused unless it waits.
+    /// A container's program listens this long after its start: a dial before then is refused unless it waits, and the
+    /// agent says until then that nothing listens.
     pub listens_after: Option<std::time::Duration>,
+    /// The exit codes of the next execs, each ending a moment after its start with `said` on its output; the last one
+    /// is every later exec's too. Empty: an exec runs until the test ends it.
+    pub exec_ends: std::collections::VecDeque<(i32, &'static str)>,
+    /// An exec that runs is not ended by a kill (it waits for a disk that does not answer).
+    pub exec_deaf: bool,
+    /// What a server dialled by the readiness probe answers.
+    pub http_answer: &'static str,
     /// Streams are sessions as on the agent's dial port: frames both ways, carried on the guest's side by the
     /// agent's own relay; and the guest's end of the connection is never closed (as when the framework loses a
     /// half-close), so that only the end frames can end a stream.
@@ -91,6 +102,8 @@ pub struct State {
     /// Tickets of `archive-put`s whose stream is not open yet, and every archive unpacked so far.
     unpacks: std::collections::HashSet<String>,
     pub unpacked: Vec<Vec<u8>>,
+    /// The signals sent to containers, in order.
+    pub signals: Vec<(String, i32)>,
     /// Containers whose first process ignores SIGTERM.
     pub stubborn: Vec<String>,
     /// Every request the agent got, by name.
@@ -120,6 +133,16 @@ pub struct State {
     pub loopback: Option<Vec<u16>>,
     /// How many `stats` requests the agent answered.
     pub stats_asked: u64,
+    /// The containers' programs use no CPU of their own: not even the millisecond for each `stats`.
+    pub cpu_idle: bool,
+    /// They use one CPU all the time, from the next `stats` on.
+    pub cpu_busy: bool,
+    /// The CPU time each exec takes, in microseconds, counted with its container's.
+    pub exec_cpu_usec: u64,
+    /// CPU time used so far beside a millisecond for each `stats`, and when it was last asked for.
+    pub cpu_used: (u64, Option<std::time::Instant>),
+    /// Bytes the containers have written to the disk (`None`: the guest does not count them).
+    pub written: Option<u64>,
     /// The last `start` request, as its wire JSON.
     pub last_start: Option<serde_json::Value>,
     /// The bind device and the agent's shares.
@@ -128,6 +151,13 @@ pub struct State {
     missed: Vec<Event>,
     held: BTreeMap<String, Held>,
     execs: HashMap<String, String>,
+    /// Dials made and not opened yet, by ticket.
+    dials: HashMap<String, dials::Waits>,
+    /// The agent's dial port, when it has one ([`World::give_dial_port`]).
+    dial_port: Option<std::sync::Arc<crate::handover::Handover>>,
+    /// How many dials wait in the agent for a port to listen, now and at most.
+    pub dialling: usize,
+    pub dialling_most: usize,
     pub streams: HashMap<String, UnixStream>,
     /// The engine's ends of sessions made before they are opened, by ticket (`World::socket_connection`).
     waiting: HashMap<String, UnixStream>,
@@ -227,6 +257,17 @@ impl World {
             Some(events) => drop(events.send(AgentEvent::Guest(event))),
             None => state.missed.push(event),
         }
+    }
+
+    /// The ports a container's program listens on now: none before `listens_after`.
+    fn heard(state: &State, id: &str) -> Vec<u16> {
+        let started = state.held.get(id).and_then(|h| h.started);
+        let late = state
+            .listens_after
+            .zip(started)
+            .is_some_and(|(d, at)| at.elapsed() < d);
+        let listening = state.listening.clone().unwrap_or_default();
+        if late { Vec::new() } else { listening }
     }
 
     /// What `archive-get` of `path` answers: its stat, and a tar of it (a directory with what is under it).
@@ -401,13 +442,15 @@ pub fn config() -> Config {
 
 /// An engine over a simulated disk and a fake guest.
 pub fn engine(fs: &SimFs, world: &Arc<World>, config: Config) -> Arc<Engine<SimFs>> {
-    Engine::open(
+    let engine = Engine::open(
         config,
         fs.clone(),
         Arc::new(FakeVmm(Arc::clone(world))),
         Box::new(Registry::new("no")),
     )
-    .unwrap()
+    .unwrap();
+    ends::end_with_this_test(&engine, world);
+    engine
 }
 
 /// Waits (briefly, on the wall clock: the engine's threads are real) until `done`.

@@ -84,6 +84,8 @@ pub(crate) fn commit<F: Fs>(
     created_by: &str,
 ) -> Result<(ImageRecord, Value), Fault> {
     let now = crate::util::rfc3339_nanos(crate::util::now_nanos());
+    // From the first blob to the image's record: nothing collects the blobs between.
+    let held = engine.writing();
     let layer_digest = match layer {
         Some(bytes) => Some(engine.blobs().put(bytes).map_err(host)?),
         None => None,
@@ -140,10 +142,11 @@ pub(crate) fn commit<F: Fs>(
     });
     let manifest_bytes = serde_json::to_vec(&manifest).map_err(internal)?;
     let manifest_digest = engine.blobs().put(&manifest_bytes).map_err(host)?;
-    let record = engine.adopt_built(
+    let record = engine.adopt_written(
+        &held,
         &format!("{INTERMEDIATE}@{manifest_digest}"),
         &manifest_digest,
-        parent.map(|p| p.config.clone()),
+        (parent.map(|p| p.config.clone()), "built"),
     )?;
     Ok((record, config))
 }

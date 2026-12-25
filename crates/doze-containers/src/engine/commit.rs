@@ -236,6 +236,8 @@ impl<F: Fs> Engine<F> {
                     format!("No such image: {}", record.image),
                 )
             })?;
+        // From the first blob to the image's record: nothing collects the blobs between.
+        let held = self.writing();
         let layer_digest = self.blobs().put(layer).map_err(host)?;
         let config = self.committed_config(&base.config, record, &layer_digest, spec)?;
         let config_bytes =
@@ -257,8 +259,8 @@ impl<F: Fs> Engine<F> {
         let name = spec
             .reference
             .clone()
-            .unwrap_or_else(|| format!("committed@{manifest_digest}"));
-        self.adopt_image(&name, &manifest_digest, "committed")?;
+            .unwrap_or_else(|| format!("{}@{manifest_digest}", crate::state::COMMITTED));
+        self.adopt_written(&held, &name, &manifest_digest, (None, "committed"))?;
         Ok(config_digest)
     }
 

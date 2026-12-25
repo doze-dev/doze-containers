@@ -4,7 +4,7 @@
 # wall time and the daemon's trace of the last run: every Docker API request and agent request, when and how long.
 n=${1:-5}; idle=${2:-0}
 d=/run/systemd/system/doze-containers.service.d; mkdir -p $d
-printf '[Service]\nEnvironment=DOZE_CONTAINERS_TRACE=1 DOZE_CONTAINERS_STAGES=1\nExecStart=\nExecStart=/usr/local/lib/doze-containers/doze-containersd --inherit --idle-exit-secs never\n' > $d/trace.conf
+printf '[Service]\nEnvironment=DOZE_CONTAINERS_TRACE=1 DOZE_CONTAINERS_STAGES=1\nExecStart=\nExecStart=/usr/local/lib/doze-containers/doze-containerd --inherit --idle-exit-secs never\n' > $d/trace.conf
 systemctl daemon-reload; systemctl stop doze-containers.service 2>/dev/null; systemctl start doze-containers.socket
 export DOCKER_HOST=unix:///run/doze-containers/docker.sock
 A=public.ecr.aws/docker/library/alpine:3.20

@@ -69,14 +69,25 @@ impl Conn {
 
     /// Whether the other end is gone altogether (not merely done writing).
     pub(crate) fn hung_up(&self) -> bool {
-        let mut waiting = [PollFd::new(&self.0, PollFlags::OUT)];
+        self.polled(PollFlags::empty())
+    }
+
+    /// Whether the other end will write nothing more: gone altogether, or done writing.
+    pub(crate) fn done_writing(&self) -> bool {
+        self.polled(PollFlags::RDHUP)
+    }
+
+    /// Whether the other end is gone, or `also` is true of it, now.
+    fn polled(&self, also: PollFlags) -> bool {
+        let mut waiting = [PollFd::new(&self.0, PollFlags::OUT | also)];
         let now = Timespec {
             tv_sec: 0,
             tv_nsec: 0,
         };
         let polled = poll(&mut waiting, Some(&now));
         let events = waiting.first().map_or(PollFlags::empty(), PollFd::revents);
-        polled.is_err() || events.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+        let gone = PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL;
+        polled.is_err() || events.intersects(gone | also)
     }
 
     /// Bounds how long a read may wait; `None` waits for ever. Only sockets have such a bound.

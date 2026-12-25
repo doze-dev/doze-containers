@@ -41,7 +41,7 @@ brew test "$name"
 keg=$(brew --prefix "$name")
 engine=$keg/libexec/doze-containers
 sh "$repo/packaging/release/verify-set.sh" darwin "$engine" "$version" "$commit"
-for p in "$engine/doze-containersd" "$engine/doze-vmm" "$keg/bin/dzc"; do
+for p in "$engine/doze-containerd" "$engine/doze-vmm" "$keg/bin/dzc"; do
   codesign --verify --strict "$p" || fail "$p in the keg does not pass codesign --verify --strict"
 done
 linked=$(brew --prefix)/bin/dzc

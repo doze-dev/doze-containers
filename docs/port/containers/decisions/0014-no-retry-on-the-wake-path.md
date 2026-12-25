@@ -47,3 +47,8 @@ when the program first listened (a dial-port session is handed back before the g
 time alone. Test: `a_freshly_started_containers_first_connection_waits_for_its_program_to_listen` (fails on 0.1.1);
 on a real Mac, `spikes/e0-containers/stack/first-request.sh`: 0.1.1 an empty reply in 0.04 s, now 200 in 2.1 s for a
 container whose server starts 2 s late.
+
+## Amended 23 Dec 2026 (0027)
+
+The wait is no longer 30 s from the start: it lasts while the container has time left to become ready and the port is not
+known to listen, which the engine now asks the agent.

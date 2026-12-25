@@ -30,7 +30,7 @@ use crate::engine::listen::Bound;
 
 /// How long one probe waits for a port's answer.
 const ANSWER_WAIT: Duration = Duration::from_millis(300);
-/// How long the first connection waits for a container just started (or woken) to listen at all.
+/// How long the first connection waits at least for a container just started (or woken) to listen at all.
 const LISTEN_WAIT: Duration = Duration::from_secs(5);
 /// The most ports probed.
 const PROBED_MOST: usize = 16;
@@ -177,7 +177,10 @@ impl<F: Fs> Engine<F> {
                     if stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    let Ok(connection) = connection else { continue };
+                    let Ok(connection) = connection else {
+                        crate::engine::ports::accept_failed();
+                        continue;
+                    };
                     match role {
                         Role::Port(port) => engine.carry(&id, port, 0, connection),
                         Role::Front => engine.front(&id, connection),
@@ -193,7 +196,7 @@ impl<F: Fs> Engine<F> {
     /// A connection from the front door: to the web port, found first if it is not known.
     #[allow(clippy::print_stderr)] // WHY: a connection not carried is answered in words; the log says it too
     fn front(self: &Arc<Self>, id: &str, client: TcpStream) {
-        let (engine, id) = (Arc::clone(self), id.to_owned());
+        let (engine, id, client) = (Arc::clone(self), id.to_owned(), Arc::new(client));
         let _ = std::thread::Builder::new()
             .name("name-front".into())
             .stack_size(256 * 1024)
@@ -201,7 +204,18 @@ impl<F: Fs> Engine<F> {
                 if let Some((port, _)) = engine.names_lock().web_of(&id) {
                     return engine.carry(&id, port, engine.published_at(&id, port), client);
                 }
-                match engine.find_web(&id) {
+                // It waits for the container as a published port's client does, and among them.
+                let Ok(place) = engine.place(&id, 0, &client) else {
+                    return answer(
+                        &client,
+                        "503 Service Unavailable",
+                        "Retry-After: 1\r\n",
+                        "Too many connections wait for this container.\n",
+                    );
+                };
+                let found = engine.find_web(&id);
+                drop(place);
+                match found {
                     Ok((port, false)) => {
                         engine.carry(&id, port, engine.published_at(&id, port), client)
                     }
@@ -234,7 +248,9 @@ impl<F: Fs> Engine<F> {
             .iter()
             .any(|f| f == LISTENING_FEATURE)
         {
-            let until = Instant::now() + LISTEN_WAIT;
+            // One still on its way to ready is given what is left of its bound, as a published port's connection is.
+            let starting = Duration::from_millis(self.starting_left(id));
+            let until = Instant::now() + LISTEN_WAIT.max(starting);
             loop {
                 let ports = match agent.call(Op::Listening {
                     container: id.to_owned(),
@@ -295,7 +311,7 @@ impl<F: Fs> Engine<F> {
             if https { " (https)" } else { "" }
         );
         if https {
-            names.tls_routes(id);
+            names.move_routes_to_tls(id);
         }
         (port, https)
     }

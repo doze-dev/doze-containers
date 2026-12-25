@@ -4,7 +4,7 @@
 
 ## What this repository is
 
-The container engine behind doze: a Docker-compatible daemon (`doze-containersd`) that runs images in a small VM on
+The container engine behind doze: a Docker-compatible daemon (`doze-containerd`) that runs images in a small VM on
 macOS (as root, without a VM, on Linux), sleeps when nothing uses it and wakes on the first connection. It has two
 front doors: inside doze (the app and the CLI) it is simply "Containers", and on its own it ships as
 doze-containers, a small download with a CLI and a terminal UI and no window. One engine per machine serves both; a

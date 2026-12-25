@@ -155,7 +155,7 @@ jobs:
           save-if: ${{ github.event_name == 'schedule' }}
       - run: sh spikes/e0-containers/guest-boot/test-linux.sh
 
-  # doze-containersd's line and dzc's (xtask/weight-limits.txt).
+  # doze-containerd's line and dzc's (xtask/weight-limits.txt).
   weight-containers:
     needs: plan
     if: needs.plan.outputs.run_weight_containers == 'true'

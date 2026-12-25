@@ -330,3 +330,108 @@ fn a_linux_host_shares_nothing_and_still_names_a_source_that_is_gone() {
     );
     assert!(!std::path::Path::new(&goes).exists(), "not made again");
 }
+
+fn polls(engine: &Arc<Engine<SimFs>>, over: std::time::Duration) -> u64 {
+    let before = crate::testkit::wakes::of(engine, "file-poll");
+    std::thread::sleep(over);
+    crate::testkit::wakes::of(engine, "file-poll") - before
+}
+
+/// The poller of bound folders looks once a second only while there is a VM and a small tree to look at. With
+/// the VM stopped, or the last bound folder gone, it waits to be told and wakes for nothing (it used to wake
+/// every second for the daemon's life: 2 or 3 wakes in each of the 2.5 s below).
+#[test]
+fn the_poller_of_bound_folders_waits_on_no_timer_with_no_vm_and_with_nothing_bound() {
+    let (_fs, _world, engine) = up();
+    let dirs = Dirs::new("poller");
+    let one = dirs.dir("one");
+    let id = bound(&engine, "first", std::slice::from_ref(&one));
+    engine.start(&id).unwrap();
+    let over = std::time::Duration::from_millis(2500);
+    assert!(polls(&engine, over) >= 1, "awake and bound: it looks");
+
+    engine.stop(&id, Some(1)).unwrap();
+    engine.stop_vm("the test".into()).unwrap();
+    let _ = polls(&engine, std::time::Duration::from_millis(1100));
+    assert_eq!(polls(&engine, over), 0, "no VM: nothing to tell");
+
+    // A VM again: it is told, and looks.
+    engine.start(&id).unwrap();
+    assert!(polls(&engine, over) >= 2, "awake again: it looks again");
+
+    engine.remove(&id, true, false).unwrap();
+    let _ = polls(&engine, std::time::Duration::from_millis(1100));
+    assert_eq!(polls(&engine, over), 0, "nothing bound: nothing to look at");
+}
+
+/// Every cold `compose up` starts several services at once, each binding its own folder. The helper's set is
+/// replaced whole, and each start computed "the whole set" under the lock and sent it after letting go: sent in
+/// the other order, the later set left a folder out from under a container that had just bound it, with no
+/// error. A change of the set is now one at a time, from reading it to the device showing it.
+#[test]
+fn starts_at_once_that_bind_different_folders_all_keep_theirs() {
+    let (_fs, world, engine) = up();
+    let dirs = Dirs::new("at-once");
+    for round in 0..6 {
+        let ids: Vec<String> = (0..8)
+            .map(|n| {
+                let dir = dirs.dir(&format!("r{round}-{n}"));
+                bound(
+                    &engine,
+                    &format!("c{round}-{n}"),
+                    std::slice::from_ref(&dir),
+                )
+            })
+            .collect();
+        let starts: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let (engine, id) = (Arc::clone(&engine), id.clone());
+                std::thread::spawn(move || engine.start(&id).map(|_| ()))
+            })
+            .collect();
+        for start in starts {
+            start.join().unwrap().unwrap();
+        }
+        let (shown, lost) = device(&world);
+        assert!(lost.is_empty(), "round {round}: a set left out {lost:?}");
+        assert_eq!(shown.len(), 8 * (round + 1), "every folder is shown");
+    }
+}
+
+/// One change of the shared-folder set is made at a time. An agent that stops answering a share request must
+/// not hold every later start and removal behind it: the request has a deadline, the start that made it fails
+/// and takes its share back, and the next one goes ahead.
+#[test]
+fn an_agent_that_does_not_answer_a_share_request_holds_nobody_else() {
+    let (_fs, world, engine) = up();
+    let dirs = Dirs::new("deaf-agent");
+    let (first, second) = (dirs.dir("first"), dirs.dir("second"));
+    let stuck = bound(&engine, "stuck", std::slice::from_ref(&first));
+    let next = bound(&engine, "next", std::slice::from_ref(&second));
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    world.state.lock().unwrap().at_call = Some((
+        "share-add",
+        Box::new(move || {
+            let _ = released.recv_timeout(std::time::Duration::from_secs(20));
+        }),
+    ));
+
+    let began = std::time::Instant::now();
+    let refused = engine.start(&stuck).unwrap_err();
+    assert!(
+        refused.message.contains("did not answer"),
+        "{}",
+        refused.message
+    );
+    assert!(began.elapsed() < std::time::Duration::from_secs(5));
+
+    engine.start(&next).unwrap();
+    let (shown, _) = device(&world);
+    assert_eq!(
+        shown,
+        [second],
+        "the share that was not answered is taken back"
+    );
+    drop(release);
+}

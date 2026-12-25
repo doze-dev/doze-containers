@@ -133,3 +133,23 @@ fn on_a_host_a_new_agent_releases_writable_layers_no_container_owns() {
     let _ = std::fs::remove_dir_all(&data);
     assert_eq!(released, vec![(stray, Vec::new())]);
 }
+
+/// `docker create` with no start, then a new daemon: the anonymous volume must still read as anonymous, or the
+/// guest is told to make it as a named one and `rm -v` leaves its directory on the data disk with no record.
+/// The flag was set in memory after the one save.
+#[test]
+fn an_anonymous_volume_is_written_as_anonymous_at_create() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let kept = engine.create(anonymous_volume(false, "kept")).unwrap();
+    let volume = kept.anonymous_volumes[0].clone();
+    drop(engine);
+
+    let store = Store::open(fs.process_restart(), &config().state()).unwrap();
+    assert!(
+        store.volumes[&volume].anonymous,
+        "what the next daemon reads: {:?}",
+        store.volumes[&volume]
+    );
+}

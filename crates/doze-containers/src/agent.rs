@@ -65,6 +65,9 @@ impl Duplex for UnixStream {
     }
 }
 
+/// Ends a wait for a stream.
+pub type Stop = Box<dyn Fn() + Send>;
+
 /// The agent, as the engine uses it.
 pub trait Agent: Send + Sync {
     /// Sends one request and waits for its answer.
@@ -72,11 +75,26 @@ pub trait Agent: Send + Sync {
     /// # Errors
     /// The agent's fault, or `internal` if the connection ended first.
     fn call(&self, op: Op) -> Result<Answer, Fault>;
+    /// [`Agent::call`] that gives up after `patience`: for a request made while something of the engine's is
+    /// held that others queue behind, so that an agent that has stopped answering cannot hold them all.
+    ///
+    /// # Errors
+    /// As [`Agent::call`], and `internal` when no answer came in time (an answer that comes later is dropped).
+    fn call_within(&self, op: Op, patience: Duration) -> Result<Answer, Fault>;
     /// Opens the stream of a process started with this ticket.
     ///
     /// # Errors
     /// The agent refuses the ticket, or cannot be reached.
     fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault>;
+    /// [`Agent::open_stream`] of a dial that waits: `held` is given what ends the wait from another thread.
+    ///
+    /// # Errors
+    /// As [`Agent::open_stream`], and when the wait was ended.
+    fn open_held(
+        &self,
+        ticket: &StreamTicket,
+        held: &dyn Fn(Stop),
+    ) -> Result<Box<dyn Duplex>, Fault>;
     /// A session to `port` of a container on the agent's dial port, its `PortDial` line written (with
     /// `wait_ms`, how long the port may take to listen) and `first` (the client's first bytes, if any) as its
     /// first frame: no request per connection. What it reads first is the agent's answer, [`DIAL_CONNECTED`]
@@ -122,6 +140,14 @@ impl std::fmt::Debug for AgentLink {
             .field("road", &road)
             .finish_non_exhaustive()
     }
+}
+
+/// The fault of a request the agent did not answer in the time it was given.
+pub(crate) fn unanswered(patience: Duration) -> Fault {
+    Fault::new(
+        ErrorCode::Internal,
+        format!("the agent did not answer in {} s", patience.as_secs_f32()),
+    )
 }
 
 fn gone(what: &str) -> Fault {
@@ -289,7 +315,7 @@ fn read_frames(mut reader: BufReader<UnixStream>, waiting: &Waiting, events: &Se
 }
 
 impl AgentLink {
-    fn call_untraced(&self, op: Op) -> Result<Answer, Fault> {
+    fn call_untraced(&self, op: Op, patience: Option<Duration>) -> Result<Answer, Fault> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let line = wire::encode(&Request { id, op })?;
         let (tx, rx) = mpsc::channel();
@@ -309,30 +335,34 @@ impl AgentLink {
                 .remove(&id);
             return Err(gone("before the request could be sent"));
         }
-        rx.recv()
-            .unwrap_or_else(|_| Err(gone("before it answered")))
+        let Some(patience) = patience else {
+            return rx
+                .recv()
+                .unwrap_or_else(|_| Err(gone("before it answered")));
+        };
+        match rx.recv_timeout(patience) {
+            Ok(answer) => answer,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(gone("before it answered")),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Nobody waits for it any more: a late answer finds no one and is dropped.
+                self.waiting
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&id);
+                Err(unanswered(patience))
+            }
+        }
     }
 }
 
-impl Agent for AgentLink {
-    fn call(&self, op: Op) -> Result<Answer, Fault> {
-        let began = std::time::Instant::now();
-        let name = crate::util::tracing().then(|| {
-            serde_json::to_value(&op)
-                .ok()
-                .and_then(|v| v.get("op").and_then(|o| o.as_str().map(str::to_owned)))
-                .unwrap_or_default()
-        });
-        let answer = self.call_untraced(op);
-        if let Some(name) = name {
-            crate::util::trace(format_args!("agent {name}"), began);
-        }
-        answer
-    }
-
+impl AgentLink {
     /// In the VM a session on the agent's dial port (framed: the ends do not depend on the framework's
     /// half-close; no copy of the helper's in the way); on a Linux host a connection to the stream socket.
-    fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
+    fn open(
+        &self,
+        ticket: &StreamTicket,
+        held: Option<&dyn Fn(Stop)>,
+    ) -> Result<Box<dyn Duplex>, Fault> {
         let host = |e: io::Error| {
             Fault::new(
                 ErrorCode::Internal,
@@ -353,15 +383,56 @@ impl Agent for AgentLink {
                     )
                 })?;
                 session.stream().write_all(&opening).map_err(host)?;
+                if let Some(held) = held {
+                    let conn = session.shared();
+                    held(Box::new(move || drop(conn.shutdown(Shutdown::Both))));
+                }
                 let stream = crate::framed::Framed::new(session).map_err(host)?;
                 answered(Box::new(stream), host)
             }
             Streams::Unix(path) => {
                 let mut stream = UnixStream::connect(path).map_err(host)?;
                 stream.write_all(&opening).map_err(host)?;
+                if let Some(held) = held {
+                    let conn = stream.try_clone().map_err(host)?;
+                    held(Box::new(move || drop(conn.shutdown(Shutdown::Both))));
+                }
                 answered(Box::new(stream), host)
             }
         }
+    }
+}
+
+impl Agent for AgentLink {
+    fn call(&self, op: Op) -> Result<Answer, Fault> {
+        let began = std::time::Instant::now();
+        let name = crate::util::tracing().then(|| {
+            serde_json::to_value(&op)
+                .ok()
+                .and_then(|v| v.get("op").and_then(|o| o.as_str().map(str::to_owned)))
+                .unwrap_or_default()
+        });
+        let answer = self.call_untraced(op, None);
+        if let Some(name) = name {
+            crate::util::trace(format_args!("agent {name}"), began);
+        }
+        answer
+    }
+
+    fn call_within(&self, op: Op, patience: Duration) -> Result<Answer, Fault> {
+        self.call_untraced(op, Some(patience))
+    }
+
+    fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
+        self.open(ticket, None)
+    }
+
+    fn open_held(
+        &self,
+        ticket: &StreamTicket,
+        held: &dyn Fn(Stop),
+    ) -> Result<Box<dyn Duplex>, Fault> {
+        self.open(ticket, Some(held))
     }
 
     fn dial_port(

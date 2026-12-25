@@ -7,9 +7,11 @@ mod containerfilter;
 mod containers;
 mod create;
 mod files;
+pub(crate) mod gone;
 pub mod http;
 mod imagefilter;
 mod images;
+pub(crate) use images::line as pull_line;
 pub(crate) mod inspect;
 mod login;
 mod networks;
@@ -108,7 +110,7 @@ impl<F: Fs> Exchange<'_, F> {
         self.send(status, None, b"");
     }
 
-    /// Answers with headers only and then whatever `extra` headers say (a ping).
+    /// Answers with `extra` headers after the standard ones, and `body` (a ping's "OK", an archive's stat).
     pub(crate) fn headers(&mut self, status: u16, extra: Vec<(&'static str, String)>, body: &[u8]) {
         let mut headers = standard_headers(self.version);
         headers.extend(extra);
@@ -436,10 +438,32 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     }
 }
 
-/// Docker's word for a container's state, for the tests of decision D11.
+/// Docker's word for a container's state, for the tests of "a sleeping container is `running` to Docker's
+/// clients" (`docs/port/containers/UX.md`, row D11 of its decisions table).
 #[cfg(test)]
 pub(crate) fn state_word_for_tests(record: &crate::state::ContainerRecord) -> &'static str {
     inspect::state_word(record)
+}
+
+/// One removal of a prune. A prune lists and then removes, one thing at a time, and what it listed may have
+/// gone by itself (a `--rm` container that exited) or come into use since: that one is passed over (`None`) and
+/// the prune goes on. It used to answer the whole prune with that refusal, after deleting part of the list and
+/// with no word of what went. Any other failure is still the prune's.
+pub(crate) fn pruned<T>(removed: Result<T, Fault>) -> Result<Option<T>, ApiError> {
+    match removed {
+        Ok(done) => Ok(Some(done)),
+        Err(f) if matches!(f.code, ErrorCode::NotFound | ErrorCode::Conflict) => Ok(None),
+        Err(f) => Err(api_error(f)),
+    }
+}
+
+/// What `GET /containers/<id>/json` answers for a record, for tests of what an inspect shows.
+#[cfg(test)]
+pub(crate) fn inspect_for_tests<F: Fs>(
+    engine: &Engine<F>,
+    record: &crate::state::ContainerRecord,
+) -> serde_json::Value {
+    inspect::container(engine, record)
 }
 
 /// Whether a request's body is read by its handler as a stream: an archive put into a container, an image archive,

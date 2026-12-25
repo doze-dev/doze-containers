@@ -170,17 +170,17 @@ impl<F: Fs> Engine<F> {
             if self.config.hosted {
                 // On a Linux host the agent's table translates published ports in the kernel. A container that
                 // may sleep keeps the engine's relay: a connection must reach the engine to wake it (and a
-                // frozen container would hold one it never answers).
-                let sleepers: Vec<&String> = inner
-                    .store
-                    .containers
-                    .values()
-                    .filter(|c| !matches!(c.sleep, doze_containers_proto::control::Sleep::Default))
-                    .map(|c| &c.id)
-                    .collect();
-                state
-                    .published
-                    .retain(|p| !sleepers.contains(&&p.container));
+                // frozen container would hold one it never answers). So does each port that
+                // takes no connections yet: the kernel would have them refused, and the relay holds them
+                // (`publish_in_kernel` sends this again once it does).
+                state.published.retain(|p| {
+                    let record = inner.store.containers.get(&p.container);
+                    let stays = record.is_none_or(|c| {
+                        matches!(c.sleep, doze_containers_proto::control::Sleep::Default)
+                    });
+                    let run = inner.runtime.get(&p.container);
+                    stays && run.is_some_and(|r| r.accepts(p))
+                });
             }
             for published in state.published.iter_mut().filter(|_| !self.config.hosted) {
                 if published.host_ip.is_loopback() {
@@ -344,7 +344,7 @@ impl<F: Fs> Engine<F> {
                 self.port_allocated(&mut inner, record, ports);
                 inner.store.net.state.remove_container(&record.id);
             }
-            let _ = inner.store.save_net(false);
+            super::written(inner.store.save_net(false), "the networks");
             joined?
         };
         self.firewall(agent)?;
@@ -389,7 +389,7 @@ impl<F: Fs> Engine<F> {
                 return;
             }
             inner.store.net.state.remove_container(id);
-            let _ = inner.store.save_net(false);
+            super::written(inner.store.save_net(false), "the networks");
             inner.agent.clone()
         };
         if let Some(agent) = agent {

@@ -14,7 +14,7 @@ sock() { case $1 in doze*) echo unix:///run/doze-containers/docker.sock;; kiri) 
 dropin=/run/systemd/system/doze-containers.service.d/pullcompare.conf
 doze_as() { # doze_as doze|doze-nostream: the daemon restarted with streaming as the product says
   mkdir -p "$(dirname $dropin)"; rm -f $dropin
-  [ "$1" = doze-nostream ] && printf '[Service]\nExecStart=\nExecStart=/usr/local/lib/doze-containers/doze-containersd --inherit --stream-min-mb 1000000\n' > $dropin
+  [ "$1" = doze-nostream ] && printf '[Service]\nExecStart=\nExecStart=/usr/local/lib/doze-containers/doze-containerd --inherit --stream-min-mb 1000000\n' > $dropin
   systemctl daemon-reload; systemctl stop doze-containers.service; systemctl start doze-containers.socket
   DOCKER_HOST=$(sock doze) docker version >/dev/null 2>&1; }
 kiri_pid=

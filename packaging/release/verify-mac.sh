@@ -19,7 +19,7 @@ doze-containers/NOTICE
 doze-containers/README.md
 doze-containers/bin/dzc
 doze-containers/libexec/doze-containers/Image
-doze-containers/libexec/doze-containers/doze-containersd
+doze-containers/libexec/doze-containers/doze-containerd
 doze-containers/libexec/doze-containers/doze-vmm
 doze-containers/libexec/doze-containers/initramfs.cpio
 doze-containers/libexec/doze-containers/manifest.json"

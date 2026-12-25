@@ -161,7 +161,7 @@ impl Helper {
 
     /// The helper's arguments for the size the VM about to be started gets, which is noted in the run directory before the VM is there: a size
     /// without a VM is "the last one's", a VM without its size is unknown.
-    fn size_to_start(&self) -> [String; 8] {
+    fn record_size_and_args(&self) -> [String; 8] {
         let size = self.next_size();
         if let Ok(bytes) = serde_json::to_vec(&size) {
             let _ = std::fs::write(self.path(SIZE_FILE), bytes);
@@ -221,7 +221,7 @@ impl Helper {
     /// The data disk: made the first time, a sparse file formatted as ext4 by `doze-ext4` (64 GiB, a 64 MiB
     /// journal, the real time, a random UUID). Nothing is run and nothing is copied. It is formatted under another
     /// name and renamed, so a crash in the middle leaves no half disk under the real one.
-    fn data_disk(&self) -> Result<PathBuf, Fault> {
+    fn ensure_data_disk(&self) -> Result<PathBuf, Fault> {
         use doze_fs::fs::{Fs, FsFile, RealFs};
         let disk = self.config.data_disk();
         if disk.exists() {
@@ -270,7 +270,7 @@ impl Helper {
         for name in ["vmm.sock", "vsock.sock"] {
             let _ = std::fs::remove_file(self.path(name));
         }
-        let data = self.data_disk()?;
+        let data = self.ensure_data_disk()?;
         // The device the file system may grow into in this boot: ahead of what is used, within the Mac's room.
         match crate::disksize::grow_file(&data, self.config.disk_max_bytes) {
             Ok(Some((from, to))) => eprintln!(
@@ -295,7 +295,7 @@ impl Helper {
             .arg(data)
             .arg("--layers")
             .arg(self.config.layers())
-            .args(self.size_to_start());
+            .args(self.record_size_and_args());
         if !self.config.net {
             command.arg("--no-net");
         } else if let Some(hint) = self.uplink_hint() {

@@ -22,6 +22,7 @@ fn done() -> Result<Answer, Fault> {
 
 impl FakeAgent {
     fn signal(state: &mut State, container: &str, signal: i32) {
+        state.signals.push((container.to_owned(), signal));
         let ignores = signal != 9 && state.stubborn.iter().any(|s| s == container);
         if !ignores && matches!(signal, 9 | 15 | 2 | 3) {
             World::end(state, container, 128 + signal, false);
@@ -30,6 +31,24 @@ impl FakeAgent {
 }
 
 impl FakeAgent {
+    /// A started exec writes its line and ends, once the engine has opened its stream.
+    fn end_exec(&self, stdio: StreamTicket, (code, said): (i32, &'static str)) {
+        let world = Arc::clone(&self.0);
+        std::thread::spawn(move || {
+            super::eventually("the exec's stream is opened", || {
+                world.state.lock().unwrap().streams.contains_key(&stdio.0)
+            });
+            let mut state = world.state.lock().unwrap();
+            let mut stream = state.streams[&stdio.0].try_clone().unwrap();
+            let mut frame = vec![2, 0, 0, 0];
+            frame.extend_from_slice(&u32::try_from(said.len()).unwrap().to_be_bytes());
+            frame.extend_from_slice(said.as_bytes());
+            let _ = stream.write_all(&frame);
+            World::end_one(&mut state, &stdio.0, code);
+            state.calls.push("exec-ended".into());
+        });
+    }
+
     /// A stream as the stream port gives it: the engine's end of a pair, the world holding the guest's.
     fn open_raw(&self, ticket: &StreamTicket) -> Result<UnixStream, Fault> {
         let (ours, theirs) =
@@ -58,6 +77,16 @@ impl FakeAgent {
             });
             return Ok(theirs);
         }
+        if ticket.0.starts_with("d-") && ticket.0.contains("-r") {
+            let answer = self.0.state.lock().unwrap().http_answer;
+            let mut server = ours;
+            std::thread::spawn(move || {
+                let mut request = [0u8; 1024];
+                let _ = std::io::Read::read(&mut server, &mut request);
+                let _ = server.write_all(answer.as_bytes());
+            });
+            return Ok(theirs);
+        }
         if ticket.0.starts_with("d-") {
             // A dialled connection: the "server" in the container answers once and closes.
             let mut server = ours;
@@ -68,13 +97,18 @@ impl FakeAgent {
             });
             return Ok(theirs);
         }
+        self.open_kept(ticket, ours).map(|()| theirs)
+    }
+
+    /// A stream of what the world holds under its ticket: an archive, an upload, or a process.
+    fn open_kept(&self, ticket: &StreamTicket, ours: UnixStream) -> Result<(), Fault> {
         let mut state = self.0.state.lock().unwrap();
         if let Some(archive) = state.archives.remove(&ticket.0) {
             let mut writer = ours;
             std::thread::spawn(move || {
                 let _ = writer.write_all(&archive);
             });
-            return Ok(theirs);
+            return Ok(());
         }
         if state.unpacks.remove(&ticket.0) {
             // An upload: read to its end, kept, and answered with one line as the agent answers.
@@ -88,18 +122,30 @@ impl FakeAgent {
                 };
                 let _ = reader.write_all(&doze_containers_proto::wire::encode(&ok).unwrap());
             });
-            return Ok(theirs);
+            return Ok(());
         }
         if state.ended.contains(&ticket.0) {
             drop(ours);
-            return Ok(theirs);
+            return Ok(());
         }
         state.streams.insert(ticket.0.clone(), ours);
-        Ok(theirs)
+        Ok(())
     }
 }
 
 impl Agent for FakeAgent {
+    /// As the real link: the request goes on, and its answer is dropped when it comes too late.
+    fn call_within(&self, op: Op, patience: std::time::Duration) -> Result<Answer, Fault> {
+        let (done, answered) = std::sync::mpsc::channel();
+        let agent = Self(Arc::clone(&self.0));
+        std::thread::spawn(move || {
+            let _ = done.send(agent.call(op));
+        });
+        answered
+            .recv_timeout(patience)
+            .unwrap_or_else(|_| Err(crate::agent::unanswered(patience)))
+    }
+
     // WHY: the fake agent answers every request of the guest protocol in one match, read top to bottom.
     #[allow(clippy::too_many_lines)]
     fn call(&self, op: Op) -> Result<Answer, Fault> {
@@ -192,17 +238,54 @@ impl Agent for FakeAgent {
                     let why = "exec: \"/bin/sh\": stat /bin/sh: no such file or directory";
                     return Err(Fault::new(ErrorCode::NotFound, why).with_exit_code(code));
                 }
-                state.execs.insert(stdio.0, container);
+                state.execs.insert(stdio.0.clone(), container);
+                state.cpu_used.0 += state.exec_cpu_usec;
+                let ends = if state.exec_ends.len() > 1 {
+                    state.exec_ends.pop_front()
+                } else {
+                    state.exec_ends.front().copied()
+                };
+                if let Some(end) = ends {
+                    self.end_exec(stdio, end);
+                }
                 Ok(Answer::Started { pid: 43 })
+            }
+            Op::SignalProcess { stdio, signal: 9 } => {
+                // One that cannot be killed (it waits for a disk) runs on.
+                if !state.exec_deaf {
+                    World::end_one(&mut state, &stdio.0, 137);
+                }
+                done()
             }
             Op::Signal {
                 container, signal, ..
             } => {
+                let is = state.held.get(&container).and_then(|h| h.state);
+                if !matches!(is, Some(ContainerState::Running | ContainerState::Paused)) {
+                    // As the real agent.
+                    return Err(Fault::new(
+                        ErrorCode::Conflict,
+                        format!("container {container} is not running"),
+                    ));
+                }
                 Self::signal(&mut state, &container, signal);
                 done()
             }
             Op::Freeze { container } | Op::Thaw { container } => {
                 let frozen = state.calls.last().is_some_and(|c| c == "freeze");
+                // As the real agent: a freeze of what is frozen, and a thaw of what is not, is refused.
+                let is = state.held.get(&container).and_then(|h| h.state);
+                if is.is_some_and(|is| (is == ContainerState::Paused) == frozen) {
+                    let state = if frozen {
+                        "already paused"
+                    } else {
+                        "not paused"
+                    };
+                    return Err(Fault::new(
+                        ErrorCode::Unchanged,
+                        format!("container {container} is {state}"),
+                    ));
+                }
                 if let Some(held) = state.held.get_mut(&container) {
                     held.state = Some(if frozen {
                         ContainerState::Paused
@@ -278,24 +361,22 @@ impl Agent for FakeAgent {
                 done()
             }
             Op::Dial {
-                container, wait_ms, ..
+                container,
+                port,
+                stdio,
+                wait_ms,
+                ..
             } => {
-                let refused = || Err(Fault::new(ErrorCode::Host, "connection refused"));
-                let Some(h) = state.held.get(&container).filter(|h| h.ticket.is_some()) else {
-                    return refused();
-                };
-                // A program that listens late: the dial waits for it, as the agent's does, or is refused.
-                let listens = state.listens_after.zip(h.started).map(|(d, at)| at + d);
-                if let Some(at) = listens.filter(|at| *at > std::time::Instant::now()) {
-                    let until =
-                        std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
-                    if at > until {
-                        return refused();
-                    }
-                    drop(state);
-                    std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
-                    return done();
+                let up = state
+                    .held
+                    .get(&container)
+                    .is_some_and(|h| h.ticket.is_some());
+                let dial = super::dials::Waits::new(&container, port, wait_ms);
+                if !up || wait_ms == 0 && !dial.listens(&state) {
+                    return Err(Fault::new(ErrorCode::Host, "connection refused"));
                 }
+                // As the real agent: it answers at once, and the stream opened under the ticket waits.
+                state.dials.insert(stdio.0, dial);
                 done()
             }
             // Each running container: 7 MiB, a millisecond of CPU more at each asking, and 1500 bytes in and 900
@@ -303,6 +384,13 @@ impl Agent for FakeAgent {
             Op::Stats => {
                 state.stats_asked += 1;
                 let asked = state.stats_asked;
+                let since = state.cpu_used.1.replace(std::time::Instant::now());
+                if let Some(since) = since.filter(|_| state.cpu_busy) {
+                    let busy = since.elapsed().as_micros();
+                    state.cpu_used.0 += u64::try_from(busy).unwrap_or(0);
+                }
+                let each = if state.cpu_idle { 0 } else { asked * 1000 };
+                let cpu_usec = each + state.cpu_used.0;
                 Ok(Answer::Stats(
                     state
                         .held
@@ -311,10 +399,12 @@ impl Agent for FakeAgent {
                         .map(|(id, _)| doze_containers_proto::guest::ContainerStats {
                             container: id.clone(),
                             memory_bytes: 7 << 20,
-                            cpu_usec: asked * 1000,
+                            cpu_usec,
                             pids: 1,
                             rx_bytes: Some(asked * 1500),
                             tx_bytes: Some(asked * 900),
+                            read_bytes: state.written.map(|_| 4096),
+                            written_bytes: state.written,
                         })
                         .collect(),
                 ))
@@ -351,12 +441,10 @@ impl Agent for FakeAgent {
             Op::ShareAdd(spec) => state.shares.add(spec),
             Op::ShareRemove { host_path } => Ok(state.shares.remove(&host_path)),
             Op::ShareList => Ok(state.shares.list()),
-            Op::Listening { .. } => Ok(Answer::Listening(
-                state.listening.clone().unwrap_or_default(),
-            )),
-            Op::Listeners { .. } => {
+            Op::Listening { container } => Ok(Answer::Listening(World::heard(&state, &container))),
+            Op::Listeners { container } => {
                 Ok(Answer::Listeners(doze_containers_proto::guest::Listeners {
-                    open: state.listening.clone().unwrap_or_default(),
+                    open: World::heard(&state, &container),
                     loopback: state.loopback.clone().unwrap_or_default(),
                 }))
             }
@@ -371,6 +459,7 @@ impl Agent for FakeAgent {
                 .map(|session| Box::new(session) as Box<dyn Duplex>)
                 .map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()));
         }
+        self.waited(ticket, &|| false)?;
         let raw = self.open_raw(ticket)?;
         if !self.0.state.lock().unwrap().framed {
             return Ok(Box::new(raw));
@@ -385,6 +474,30 @@ impl Agent for FakeAgent {
         Ok(Box::new(
             crate::framed::Framed::over(engine_end, None).map_err(fail)?,
         ))
+    }
+
+    fn open_held(
+        &self,
+        ticket: &StreamTicket,
+        held: &dyn Fn(crate::agent::Stop),
+    ) -> Result<Box<dyn Duplex>, Fault> {
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = Arc::clone(&ended);
+        held(Box::new(move || {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }));
+        self.waited(ticket, &|| ended.load(std::sync::atomic::Ordering::Relaxed))?;
+        self.open_stream(ticket)
+    }
+
+    fn dial_port(
+        &self,
+        container: &str,
+        port: u16,
+        first: &[u8],
+        wait_ms: u64,
+    ) -> Option<crate::handover::Handed> {
+        self.session(container, port, first, wait_ms)
     }
 
     fn capabilities(&self) -> Capabilities {

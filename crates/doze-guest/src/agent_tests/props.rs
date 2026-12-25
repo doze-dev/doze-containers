@@ -25,6 +25,8 @@ fn any_op() -> impl Strategy<Value = Op> {
             container,
             // One start in eight carries no plan: a protocol error that must change nothing.
             plan: (stdio.0 != "t3").then(|| Box::new(plan(&["sh"]))),
+            stop_signal: 15,
+            stop_secs: 0,
             stdio
         }),
         (c.clone(), t.clone()).prop_map(|(container, stdio)| Op::Exec {

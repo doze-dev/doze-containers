@@ -14,11 +14,14 @@ use crate::engine::fault;
 use crate::handover::Handed;
 
 /// Carries a connection as a session on the agent's dial port (vsock, no request per connection), both
-/// directions at once, each as frames; a session that ended whole is given back for the next connection.
+/// directions at once, each as frames; a session that ended whole is given back for the next connection. `connected`
+/// is told once the agent has answered, which it does with the program's first bytes; `sent` each time the client has sent
+/// something.
 pub(super) fn carry_session(
     client: &TcpStream,
     session: Handed,
     early: &[u8],
+    (connected, sent): (&dyn Fn(), &(dyn Fn() + Sync)),
 ) -> Result<(), Fault> {
     let conn = session.stream();
     let (up, down) = std::thread::scope(|scope| {
@@ -26,7 +29,7 @@ pub(super) fn carry_session(
             .name("relay-up".into())
             .stack_size(128 * 1024)
             .spawn_scoped(scope, || {
-                let whole = frames_up(client, conn, early);
+                let whole = frames_up(client, conn, early, sent);
                 if !whole {
                     // The client's side failed: the session ends, and the agent's side with it.
                     let _ = conn.shutdown(Shutdown::Both);
@@ -39,10 +42,10 @@ pub(super) fn carry_session(
                 Err(fault(ErrorCode::Internal, "no thread for a published port")),
             );
         };
-        let down = frames_down(conn, client);
+        let down = frames_down(conn, client, connected);
         if !matches!(down, Ok(true)) {
             // Refused, or the agent's side ended first: the client's ends too, which ends the other direction.
-            let _ = client.shutdown(Shutdown::Both);
+            super::close_cleanly(client);
         }
         (up.join().unwrap_or(false), down)
     });
@@ -68,7 +71,12 @@ pub(super) fn ready(client: &TcpStream) -> Vec<u8> {
 
 /// The client's bytes to the agent as frames (what came before the session, `early`, first), and their end as
 /// the empty frame. Whether that end was written.
-fn frames_up(client: &TcpStream, conn: &UnixStream, early: &[u8]) -> bool {
+fn frames_up(
+    client: &TcpStream,
+    conn: &UnixStream,
+    early: &[u8],
+    sent: &(dyn Fn() + Sync),
+) -> bool {
     let mut out = conn;
     let mut chunk = vec![0u8; 4 + 256 * 1024];
     let mut from = client;
@@ -84,6 +92,9 @@ fn frames_up(client: &TcpStream, conn: &UnixStream, early: &[u8]) -> bool {
             Ok(n) => n,
             Err(_) => return false,
         };
+        if read > 0 {
+            sent();
+        }
         if let Some(head) = chunk.get_mut(..4) {
             head.copy_from_slice(&header(u32::try_from(read).unwrap_or(0)));
         }
@@ -102,7 +113,7 @@ fn frames_up(client: &TcpStream, conn: &UnixStream, early: &[u8]) -> bool {
 /// The agent's answer, then the container's frames to the client until the end frame, then the client's
 /// half-close. `Ok(true)` if the session's direction ended whole; `Err` with the agent's refusal.
 #[allow(clippy::print_stderr)] // WHY: a connection cut short by bad frames is closed; the daemon's log says why
-fn frames_down(conn: &UnixStream, client: &TcpStream) -> Result<bool, Fault> {
+fn frames_down(conn: &UnixStream, client: &TcpStream, connected: &dyn Fn()) -> Result<bool, Fault> {
     let mut chunk = vec![0u8; 256 * 1024];
     let mut frames = Deframer::new();
     let (mut from, mut to) = (conn, client);
@@ -125,6 +136,7 @@ fn frames_down(conn: &UnixStream, client: &TcpStream) -> Result<bool, Fault> {
                 _ => return Err(refusal(from, data)),
             }
             answered = true;
+            connected();
         }
         match frames.feed(data, |payload| to.write_all(payload)) {
             Ok(Ok(used)) if frames.ended() => {

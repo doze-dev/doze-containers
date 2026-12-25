@@ -1,7 +1,7 @@
 //! Starting a container: the VM woken, the network joined, the root prepared, the process started.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use doze_containers_proto::guest::{Answer, LayerSource, Op};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
@@ -12,6 +12,9 @@ use super::{Engine, fault, host, hostnet, hub};
 use crate::agent::Agent;
 use crate::state::{ContainerRecord, ImageRecord, Phase};
 use crate::util::now_ms;
+
+/// How long the last run gets to let go of its network and ports: a few requests to the agent.
+const LEAVES: Duration = Duration::from_secs(10);
 
 impl<F: Fs> Engine<F> {
     /// `container.start`: wakes the VM if it sleeps, prepares the root, starts the process.
@@ -74,7 +77,9 @@ impl<F: Fs> Engine<F> {
                 format!("the image of {} is gone", record.name),
             )
         })?;
-        let plan = self.plan_for(id, &image, &record.request)?;
+        let (request, fitted) = self.request_to_run_noting(&record);
+        let plan = self.plan_for(id, &image, &request)?;
+        self.say_fitted(id, fitted);
         let health = plan.process.health.clone();
         // Counted before the wake, so the wake knows a start waits on it (its stages run on into the start's).
         // And the VM is held from here, before the agent is taken: the warm window does not end under a start in
@@ -103,7 +108,8 @@ impl<F: Fs> Engine<F> {
         };
         match started {
             Ok((ticket, pid, embedded_dns)) => {
-                let recorded = self.record_started(id, &ticket, pid, by_policy);
+                let ready = self.ready_started(&*agent, &record, health.as_ref());
+                let recorded = self.record_started(id, (&ticket, pid), by_policy, ready);
                 if recorded.is_err() {
                     self.release_vm();
                 }
@@ -132,7 +138,10 @@ impl<F: Fs> Engine<F> {
             .ok_or_else(|| fault(ErrorCode::NotFound, format!("No such container: {id}")))?;
         record.error.clone_from(&why.message);
         record.exit_code = Some(i32::from(why.exit_code.unwrap_or(125)));
-        let _ = inner.store.put_container(record.clone(), false);
+        super::written(
+            inner.store.put_container(record.clone(), false),
+            "a container's start",
+        );
         self.changed.notify_all();
         drop(inner);
         // Whoever attached before the start is let go, as Docker lets them go; a `--rm` container that never ran
@@ -198,6 +207,23 @@ impl<F: Fs> Engine<F> {
         ports
     }
 
+    /// Waits until the container's last run has let go of its network and its ports (`exits.rs`): it does so by the
+    /// container's id, after its exit is on the record, and would take this start's.
+    fn has_left(&self, record: &ContainerRecord) -> Result<(), Fault> {
+        let left =
+            |inner: &super::Inner<F>, r: &ContainerRecord| !inner.ports_closing.contains(&r.id);
+        match self.wait_until(&record.id, LEAVES, left) {
+            Some((_, false)) => Err(fault(
+                ErrorCode::Internal,
+                format!(
+                    "the last run of {} has not let go of its network",
+                    record.name
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// The network first (addresses, published ports bound on the Mac), then the process; whatever fails, the
     /// network is as it was.
     fn networked(
@@ -208,6 +234,7 @@ impl<F: Fs> Engine<F> {
         plan: RunPlan,
     ) -> Result<(StreamTicket, u32, bool), Fault> {
         self.share_binds(agent, &record.request)?;
+        self.has_left(record)?;
         let net = self.net_join(agent, record, &self.ports_of(record, image))?;
         let embedded_dns = net.dns.is_some();
         let opened = self.open_ports(&record.id, &record.name, &net.published);
@@ -242,9 +269,7 @@ impl<F: Fs> Engine<F> {
     ) -> Result<ContainerRecord, Fault> {
         let id = record.id.as_str();
         self.spawn_pump(agent, id, ticket, record.request.tty);
-        self.begin_health(id, generation, health);
-        self.begin_service(id);
-        self.first_sample(id, generation);
+        self.begin_watching(id, generation, health);
         let early = self.lock().early_exits.remove(&ticket.0);
         if let Some((code, oom)) = early {
             // On a thread of its own, as an exit from the agent is: this start holds the container's lock, and
@@ -259,14 +284,29 @@ impl<F: Fs> Engine<F> {
         Ok(record.clone())
     }
 
+    /// What every running process gets from the daemon that watches it, whether that daemon started it or found
+    /// it running: its health check, its sleep rule and its readiness begun, and its first sample asked for. These live in
+    /// memory only, so a daemon that takes a container over must begin them again or it has none.
+    pub(crate) fn begin_watching(
+        self: &Arc<Self>,
+        id: &str,
+        generation: u64,
+        health: Option<doze_runspec::HealthConfig>,
+    ) {
+        self.begin_health(id, generation, health);
+        self.begin_service(id);
+        self.begin_ready(id, generation);
+        self.first_sample(id, generation);
+    }
+
     /// A process runs: the record says so and the start is announced. The start's hold on the VM is the
     /// process's from here: its exit lets it go.
     fn record_started(
         &self,
         id: &str,
-        ticket: &StreamTicket,
-        pid: u32,
+        (ticket, pid): (&StreamTicket, u32),
         by_policy: bool,
+        ready: super::ready::Run,
     ) -> Result<(ContainerRecord, u64), Fault> {
         let mut inner = self.lock();
         let Some(mut record) = inner.store.containers.get(id).cloned() else {
@@ -296,6 +336,11 @@ impl<F: Fs> Engine<F> {
         runtime.started = Some(Instant::now());
         // A sample of an earlier run is not this one's.
         runtime.memory = None;
+        // What the last run listened on is not what this one does, and its listeners at the container's name
+        // closed with it: an answer equal to the old one must still open them again.
+        runtime.listening = None;
+        runtime.alone = super::listening::Alone::default();
+        runtime.ready = ready;
         let generation = runtime.generation;
         inner.touched = true;
         inner
@@ -367,9 +412,12 @@ impl<F: Fs> Engine<F> {
         self.stage("volumes ready");
         let generation = self.lock().runtime.get(id).map_or(0, |r| r.generation) + 1;
         let ticket = Self::ticket_for(id, generation);
+        let stop = self.stop_rule(record);
         let op = Op::Start {
             container: id.clone(),
             plan: Some(Box::new(plan)),
+            stop_signal: stop.signal,
+            stop_secs: stop.grace_secs,
             stdio: ticket.clone(),
         };
         match agent.call(op)? {
@@ -383,6 +431,18 @@ impl<F: Fs> Engine<F> {
                 format!("`start` answered {other:?}"),
             )),
         }
+    }
+
+    /// Says in the container's own log that its CPU limits were brought within the VM, once for each container
+    /// while this daemon lives (a sleeper is started at every wake).
+    fn say_fitted(&self, id: &str, fitted: Option<String>) {
+        let Some(said) = fitted else {
+            return;
+        };
+        if !self.lock().cpu_fit_said.insert(id.to_owned()) {
+            return;
+        }
+        self.say_in_log(id, &said);
     }
 
     /// One thread per running process carries its stream: output to the log and the attached, input back.

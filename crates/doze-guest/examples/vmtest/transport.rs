@@ -290,6 +290,8 @@ fn gigabyte(vm: &mut Vm, image: &Image, t: &mut Tally) {
     vm.call(Op::Start {
         container: "v-gib".into(),
         plan: Some(Box::new(plan)),
+        stop_signal: 15,
+        stop_secs: 0,
         stdio: stdio.clone(),
     })
     .unwrap();

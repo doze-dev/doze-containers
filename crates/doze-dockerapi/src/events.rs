@@ -197,6 +197,16 @@ impl EventFilter {
         self.until.is_some_and(|until| now > until)
     }
 
+    /// How long from `now` until the stream is over, for a stream with an `until`: what its reader may sleep.
+    #[must_use]
+    pub fn ends_in(&self, now: Timestamp) -> Option<std::time::Duration> {
+        let left = self.until?.as_nanos().saturating_sub(now.as_nanos());
+        // One nanosecond past it: the stream is over once `until` has passed, not at it.
+        Some(std::time::Duration::from_nanos(
+            u64::try_from(left).unwrap_or(0).saturating_add(1),
+        ))
+    }
+
     /// Whether the event's time is inside `since` and `until`, both inclusive.
     #[must_use]
     pub fn in_window(&self, event: &EventMessage) -> bool {

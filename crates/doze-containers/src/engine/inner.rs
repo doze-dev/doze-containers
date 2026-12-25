@@ -82,6 +82,11 @@ pub(crate) struct Runtime {
     pub health: Option<Health>,
     /// Its sleep policy, when it sleeps.
     pub service: Option<Service>,
+    /// When the one timer set for its sleep policy fires (milliseconds since the epoch); `None`: none is set.
+    /// A timer that fires and is not this one does nothing ([`Engine::schedule_service`]).
+    pub service_timer: Option<u64>,
+    /// Its sleep policy's timer found it in use and set no other: the end of that use starts its idle time.
+    pub used_when_due: bool,
     /// Frozen by the sleep policy (not by the user's `pause`).
     pub frozen: bool,
     /// Connections being carried to its published ports right now: it does not sleep under them.
@@ -111,6 +116,14 @@ pub(crate) struct Runtime {
     /// The TCP ports it listens on as the agent last said them, and when it was asked ([`Engine::look_listening`]).
     /// Kept while it sleeps (its last known list), and replaced at the next look of a later run.
     pub listening: Option<(super::listening::Heard, Instant)>,
+    /// The ports of this run that listen on its loopback alone, and since when.
+    pub alone: super::listening::Alone,
+    /// The run whose log says that a port listens on the loopback alone (`ports/held.rs`).
+    pub alone_told: Option<u64>,
+    /// Whether this run is ready, and what is probed until it is (`ready.rs`).
+    pub ready: super::ready::Run,
+    /// The run whose log says that no more clients may wait for it (`ports/held.rs`).
+    pub full_told: Option<u64>,
 }
 
 /// An exec: made, perhaps started, perhaps ended.
@@ -127,6 +140,15 @@ pub(crate) struct ExecState {
     pub made_ms: u64,
     /// The client asked for its standard input (Docker's `AttachStdin`); without it the process reads nothing.
     pub stdin: bool,
+    /// The engine's own look at the container (a readiness or health probe): it keeps nothing awake.
+    pub probe: bool,
+}
+
+impl ExecState {
+    /// Whether it is a use of its container right now: it runs, and somebody asked for it.
+    pub(crate) fn in_use(&self) -> bool {
+        self.running && !self.probe
+    }
 }
 
 pub(crate) struct Inner<F: Fs> {
@@ -142,7 +164,10 @@ pub(crate) struct Inner<F: Fs> {
     pub tickets: HashMap<String, Ticket>,
     /// Containers the agent holds a prepared root for.
     pub held: HashSet<String>,
-    pub subscribers: Vec<Sender<Arc<Happening>>>,
+    /// Everyone listening to events, each under the number its subscription got.
+    pub subscribers: Vec<(u64, Sender<Arc<Happening>>)>,
+    /// The number of the last subscription.
+    pub subscribed: u64,
     pub configs: HashMap<String, Arc<ImageConfig>>,
     /// Clients connected, and things in flight that are nobody's connection (a pull, a start).
     pub busy: u32,
@@ -154,8 +179,16 @@ pub(crate) struct Inner<F: Fs> {
     pub departed: HashMap<String, i32>,
     /// Each volume's size as the agent last measured it.
     pub volume_sizes: HashMap<String, u64>,
-    /// When each reference was last resolved at its registry.
+    /// When each reference was last resolved at its registry: written by a pull that asked, and by nothing else.
     pub asked: HashMap<String, Instant>,
+    /// The containers told, in their log, that their CPU limits were brought within the VM (`cpufit.rs`).
+    pub cpu_fit_said: std::collections::HashSet<String>,
+    /// The loads that are reading their archive from a client: while there is one, no blob is collected.
+    pub loads_reading: usize,
+    /// A collection of blobs was passed over for a load: the last load to end makes it.
+    pub blobs_owed: bool,
+    /// The mirrors that did not answer, and when: not asked again for a while (`images/mirrors.rs`).
+    pub silent_mirrors: HashMap<String, Instant>,
     /// Why the next wake happens, said by whoever is about to ask for the VM.
     pub wake_cause: Option<String>,
     /// The control client that said it ([`crate::asker`]), if one did.
@@ -259,6 +292,7 @@ impl<F: Fs> Inner<F> {
             tickets: HashMap::new(),
             held: HashSet::new(),
             subscribers: Vec::new(),
+            subscribed: 0,
             configs: HashMap::new(),
             busy: 0,
             last_use_ms: crate::util::now_ms(),
@@ -268,6 +302,10 @@ impl<F: Fs> Inner<F> {
             departed: HashMap::new(),
             volume_sizes: HashMap::new(),
             asked: HashMap::new(),
+            cpu_fit_said: std::collections::HashSet::new(),
+            loads_reading: 0,
+            blobs_owed: false,
+            silent_mirrors: HashMap::new(),
             wake_cause: None,
             wake_client: None,
             own: super::own::Own::default(),

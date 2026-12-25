@@ -178,6 +178,8 @@ fn on_standard_input_the_end_of_input_is_the_end_of_the_engine() {
         Op::Start {
             container: "c".into(),
             plan: Some(Box::new(plan)),
+            stop_signal: 15,
+            stop_secs: 0,
             stdio: doze_containers_proto::StreamTicket("t".into()),
         },
     );

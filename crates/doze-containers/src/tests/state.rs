@@ -67,11 +67,12 @@ fn a_power_cut_during_a_pull_a_create_and_a_remove_leaves_state_that_opens() {
         let Ok(engine) = crate::engine::Engine::open(
             config(),
             fs.clone(),
-            Arc::new(crate::testkit::FakeVmm(world)),
+            Arc::new(crate::testkit::FakeVmm(Arc::clone(&world))),
             Box::new(crate::testkit::Registry::new("no")),
         ) else {
             return false;
         };
+        let _end = crate::testkit::Ending::of(&engine, &world);
         let pulled = engine.pull(IMAGE, None, &mut |_| {}).is_ok();
         let spec = CreateSpec {
             name: Some("kept".into()),
@@ -270,11 +271,12 @@ fn one_rule_keeps_what_the_engine_or_its_registry_refers_to_across_a_power_cut()
         let Ok(engine) = crate::engine::Engine::open(
             config(),
             fs.clone(),
-            Arc::new(crate::testkit::FakeVmm(world)),
+            Arc::new(crate::testkit::FakeVmm(Arc::clone(&world))),
             Box::new(crate::testkit::Registry::new("no")),
         ) else {
             return;
         };
+        let _end = crate::testkit::Ending::of(&engine, &world);
         if engine.pull(IMAGE, None, &mut |_| {}).is_ok() && push_to_own_registry(&engine).is_some()
         {
             let _ = engine.remove_image(IMAGE, false);
@@ -321,6 +323,7 @@ fn a_power_cut_anywhere_in_a_removed_on_exit_run_loses_at_most_that_container() 
         ) else {
             return false;
         };
+        let _end = crate::testkit::Ending::of(&engine, &world);
         let kept = engine.pull(IMAGE, None, &mut |_| {}).is_ok()
             && engine
                 .create(CreateSpec {

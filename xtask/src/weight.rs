@@ -143,7 +143,7 @@ fn binary_of(package: &str) -> &str {
     match package {
         "doze-cli" => "doze",
         // The containers engine's daemon (its package also builds `dzc-test`, the test client, which is not shipped).
-        "doze-containers" => "doze-containersd",
+        "doze-containers" => "doze-containerd",
         other => other,
     }
 }
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn a_package_is_weighed_by_the_binary_it_ships() {
         assert_eq!(binary_of("doze-cli"), "doze");
-        assert_eq!(binary_of("doze-containers"), "doze-containersd");
+        assert_eq!(binary_of("doze-containers"), "doze-containerd");
         assert_eq!(binary_of("doze-kafka"), "doze-kafka");
         assert_eq!(profile_of("doze-containers"), "release");
     }

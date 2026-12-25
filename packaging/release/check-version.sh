@@ -19,10 +19,15 @@ for crate in doze-containers doze-guest dzc; do
     bad=1
   fi
 done
+# What changed, in words for whoever uses it: the release workflow puts it on the release's page.
+if [ ! -s "$repo/packaging/release/notes/$version.md" ]; then
+  echo "$0: packaging/release/notes/$version.md is missing: say there what changed since the last release" >&2
+  bad=1
+fi
 if [ "$bad" = 1 ]; then
   cat >&2 <<FIX
 fix: in a pull request, set version = "$version" in crates/doze-containers/Cargo.toml, crates/doze-guest/Cargo.toml and
-     crates/dzc/Cargo.toml,
+     crates/dzc/Cargo.toml, write packaging/release/notes/$version.md,
      run \`cargo xtask gates\` (it rewrites Cargo.lock; commit that too), merge it, and tag the merge commit:
        git tag engine/v$version <the merge commit on main> && git push origin engine/v$version
 FIX

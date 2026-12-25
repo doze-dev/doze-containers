@@ -1,5 +1,10 @@
 # 0020. Memory and CPUs on demand: a high ceiling, memory added as containers need it, every core
 
+Changed 2026-12-23 (owner): with no CPU count set, the VM gets four fifths of the Mac's cores, rounded down and never
+less than 1 (`vmsize::auto_cpus`: 18 give 14, 8 give 6), not every core, so that a container using every CPU it has
+leaves macOS a fifth. A person may still set any count from 1 to every core. Where this record says "every core"
+below, read the engine's own count. The measurements below were made with every core.
+
 Status: built for the go-live item "resources on demand" (owner, 7 Dec: "yes"; `briefs/containers-build.md`); the
 way memory grows (added blocks, not a balloon alone) is for the owner to confirm.
 

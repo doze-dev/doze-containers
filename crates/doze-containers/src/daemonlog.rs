@@ -1,4 +1,4 @@
-//! The daemon's own log (`doze-containersd --log FILE`), which `doze containers logs [-f]` reads: its standard
+//! The daemon's own log (`doze-containerd --log FILE`), which `doze containers logs [-f]` reads: its standard
 //! error, each line stamped with the time, kept in two segments as containers' logs are.
 //!
 //! ```text

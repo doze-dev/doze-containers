@@ -13,6 +13,39 @@ use super::{Engine, Inner, fault, host};
 use crate::state::ContainerRecord;
 use crate::util::now_ms;
 
+/// Notes in a container's request that it is on `name` (`connect`) or is not, for its next start.
+fn note_network(request: &mut doze_runspec::ContainerRequest, name: &str, connect: bool) {
+    let first = matches!(&request.network_mode, NetworkMode::Named(n) if n == name)
+        || (name == "bridge" && request.network_mode == NetworkMode::Bridge);
+    match (connect, first) {
+        (true, false) if !request.extra_networks.iter().any(|n| n == name) => {
+            request.extra_networks.push(name.to_owned());
+        }
+        (false, false) => request.extra_networks.retain(|n| n != name),
+        (false, true) => {
+            // Its first network goes: the next one it has becomes its first, or it has none.
+            request.network_mode = if request.extra_networks.is_empty() {
+                NetworkMode::None
+            } else {
+                NetworkMode::Named(request.extra_networks.remove(0))
+            };
+        }
+        _ => {}
+    }
+}
+
+/// The containers asleep on `network`, by name. A sleeper has left its networks (it holds no endpoint) but is
+/// running to its clients and joins them again when a connection wakes it: a network taken from under it left
+/// it unable to wake ("network not found").
+fn sleepers<F: Fs>(inner: &super::Inner<F>, network: &str) -> Vec<String> {
+    let on = |c: &&crate::state::ContainerRecord| {
+        let first = matches!(&c.request.network_mode, NetworkMode::Named(n) if n == network);
+        c.asleep && (first || c.request.extra_networks.iter().any(|n| n == network))
+    };
+    let containers = inner.store.containers.values();
+    containers.filter(on).map(|c| c.name.clone()).collect()
+}
+
 impl<F: Fs> Engine<F> {
     /// `docker network create`. The VM is not woken: the bridge is made when a container first needs it.
     ///
@@ -107,6 +140,15 @@ impl<F: Fs> Engine<F> {
                 );
                 return Err(fault(ErrorCode::Conflict, message));
             }
+            let asleep = sleepers(&inner, &network.name);
+            if !asleep.is_empty() {
+                let message = format!(
+                    "error while removing network: network {} is in use by sleeping containers ({})",
+                    network.name,
+                    asleep.join(", ")
+                );
+                return Err(fault(ErrorCode::Conflict, message));
+            }
             inner
                 .store
                 .net
@@ -181,7 +223,7 @@ impl<F: Fs> Engine<F> {
             .cloned()
             .collect();
         if published.is_empty() {
-            // A sleeping container shows exactly what a running one shows (D11): the ports its listeners hold.
+            // A sleeping container shows exactly what a running one shows (`UX.md`, row D11): the ports its listeners hold.
             published = inner
                 .store
                 .containers
@@ -213,7 +255,7 @@ impl<F: Fs> Engine<F> {
         let _one = lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut record = self.inspect(&id)?;
+        let record = self.inspect(&id)?;
         let name = self
             .lock()
             .store
@@ -230,28 +272,13 @@ impl<F: Fs> Engine<F> {
         if running {
             self.attach_running(&record, &name, connect, aliases)?;
         }
-        let first = matches!(&record.request.network_mode, NetworkMode::Named(n) if *n == name)
-            || (name == "bridge" && record.request.network_mode == NetworkMode::Bridge);
-        match (connect, first) {
-            (true, false) if !record.request.extra_networks.contains(&name) => {
-                record.request.extra_networks.push(name.clone())
-            }
-            (false, false) => record.request.extra_networks.retain(|n| *n != name),
-            (false, true) => {
-                // Its first network goes: the next one it has becomes its first, or it has none.
-                record.request.network_mode = if record.request.extra_networks.is_empty() {
-                    NetworkMode::None
-                } else {
-                    NetworkMode::Named(record.request.extra_networks.remove(0))
-                };
-            }
-            _ => {}
-        }
+        // On the record as it is now: its process may have ended while the agent was asked, and the record
+        // read before that would undo the exit.
+        self.change(&id, true, |record, _| {
+            note_network(&mut record.request, &name, connect);
+            true
+        })?;
         let mut inner = self.lock();
-        inner
-            .store
-            .put_container(record.clone(), true)
-            .map_err(host)?;
         let attributes = [
             ("container".to_owned(), id.clone()),
             ("name".to_owned(), name.clone()),
@@ -342,7 +369,7 @@ impl<F: Fs> Engine<F> {
             inner.store.net.state.disconnect(id, network);
         }
         let plan = plan_of(&inner, id, &record.request)?;
-        let _ = inner.store.save_net(false);
+        super::written(inner.store.save_net(false), "the networks");
         let (routes, hosts, resolv_conf) = (
             plan.routes.clone(),
             plan.hosts.clone(),

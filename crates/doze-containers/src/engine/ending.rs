@@ -1,0 +1,116 @@
+//! How a container's process is ended: one rule for every end that is not a kill from the start (a stop, a restart, the
+//! engine's stop, a sleep). Its own stop signal, its own time, then SIGKILL. The guest's agent is told the rule with
+//! the start, for the end that is its own to make: the VM's, with the container running.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use doze_containers_proto::guest::{Op, StopRule};
+use doze_containers_proto::{ErrorCode, Fault};
+use doze_fs::fs::Fs;
+use doze_runspec::parse_signal;
+
+use super::{Engine, Inner, fault};
+use crate::agent::Agent;
+use crate::state::ContainerRecord;
+
+const SIGKILL: i32 = 9;
+/// How long the end of a process that a signal did not find is waited for.
+const ENDED: Duration = Duration::from_secs(2);
+
+/// What an end is to those who watch the container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ending {
+    /// A stop: its signals are told as Docker's `kill` events, and a kill is noted on its record.
+    Stop,
+    /// A sleep: the container is running to Docker's clients, and nothing is told but that it sleeps.
+    Sleep,
+}
+
+impl<F: Fs> Engine<F> {
+    /// The signal that asks this container to stop and the seconds it then gets: the request's, the image's,
+    /// or SIGTERM and ten.
+    pub(super) fn stop_rule(&self, record: &ContainerRecord) -> StopRule {
+        let image = self
+            .lock()
+            .store
+            .images
+            .iter()
+            .find(|i| i.digest == record.image_digest)
+            .cloned();
+        let image = image.and_then(|i| self.image_config(&i).ok());
+        let of_image = image.as_ref().map(|c| &c.config);
+        let default = StopRule::default();
+        let named = record.request.stop_signal.as_deref();
+        let signal = named
+            .or_else(|| of_image.map(|c| c.stop_signal.as_str()))
+            .filter(|name| !name.is_empty())
+            .and_then(|name| parse_signal(name).ok())
+            .map_or(default.signal, |s| i32::from(s.number()));
+        let secs = record.request.stop_timeout;
+        let grace_secs = secs
+            .or_else(|| of_image.and_then(|c| c.stop_timeout))
+            .and_then(|secs| u32::try_from(secs).ok())
+            .unwrap_or(default.grace_secs);
+        StopRule { signal, grace_secs }
+    }
+
+    /// Asks a container's process to end by its [`Engine::stop_rule`] (`grace_secs` in place of its own time, where the
+    /// one who asks names one) and kills everything in it if it has not by then. Back once it is `down`.
+    ///
+    /// It is thawed first: paused by the user, or dozing before it sleeps, its process would take no signal but the
+    /// last.
+    ///
+    /// # Errors
+    /// The agent could not signal it, or it did not die of SIGKILL.
+    pub(super) fn end(
+        &self,
+        agent: &Arc<dyn Agent>,
+        record: &ContainerRecord,
+        grace_secs: Option<u32>,
+        ending: Ending,
+        down: impl Fn(&Inner<F>, &ContainerRecord) -> bool,
+    ) -> Result<(), Fault> {
+        let id = &record.id;
+        let rule = self.stop_rule(record);
+        let grace_secs = grace_secs.unwrap_or(rule.grace_secs);
+        let signal = |signal: i32| {
+            let sent = agent.call(Op::Signal {
+                container: id.clone(),
+                signal,
+                all: signal == SIGKILL,
+            });
+            if let Err(why) = sent {
+                // Its process may have ended just before: then its end is on its way, and is the one asked for.
+                return match self.wait_until(id, ENDED, &down) {
+                    Some((_, false)) => Err(why),
+                    _ => Ok(()),
+                };
+            }
+            if ending == Ending::Stop {
+                self.emit_kill(record, signal);
+            }
+            Ok::<(), Fault>(())
+        };
+        // One that is not frozen is refused, and is as it should be.
+        let _ = agent.call(Op::Thaw {
+            container: id.clone(),
+        });
+        signal(rule.signal)?;
+        let grace = Duration::from_secs(u64::from(grace_secs));
+        if !matches!(self.wait_until(id, grace, &down), Some((_, false))) {
+            return Ok(());
+        }
+        if ending == Ending::Stop {
+            self.forced(id, grace_secs)?;
+        }
+        signal(SIGKILL)?;
+        if let Some((_, false)) = self.wait_until(id, Duration::from_secs(10), &down) {
+            return Err(fault(
+                ErrorCode::Internal,
+                format!("the container {} did not die of SIGKILL", record.name),
+            ));
+        }
+        Ok(())
+    }
+}

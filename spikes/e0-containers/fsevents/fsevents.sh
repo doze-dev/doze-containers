@@ -15,7 +15,7 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 [ "$(uname -s)" = Darwin ] || { echo "fsevents.sh is the macOS run"; exit 2; }
 assets=${DOZE_CONTAINERS_ASSETS:?the asset set (DOZE_CONTAINERS_ASSETS)}
-daemon=${DOZE_DAEMON:-$assets/doze-containersd}
+daemon=${DOZE_DAEMON:-$assets/doze-containerd}
 [ -x "$daemon" ] && [ -f "$assets/Image" ] || { echo "fsevents.sh: no daemon and kernel in $assets"; exit 2; }
 
 home=$(mktemp -d /tmp/dzfe-home.XXXXXX)

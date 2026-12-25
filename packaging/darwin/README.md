@@ -5,7 +5,7 @@ the first connection. This download is the engine and its command, `bin/dzc`.
 
 | Path | What |
 |---|---|
-| `libexec/doze-containers/doze-containersd` | the daemon |
+| `libexec/doze-containers/doze-containerd` | the daemon |
 | `libexec/doze-containers/doze-vmm` | the VM helper (it alone carries the virtualization entitlement) |
 | `libexec/doze-containers/Image` | the guest kernel (Linux, arm64) |
 | `libexec/doze-containers/initramfs.cpio` | the agent that runs in the VM |
@@ -13,7 +13,7 @@ the first connection. This download is the engine and its command, `bin/dzc`.
 | `bin/dzc` | the command: `dzc` lists your containers, `dzc status` says what the engine is doing, `dzc top` is the live view, `dzc --help` the rest |
 
 Keep the five files together: the daemon checks them against the manifest at each start and refuses a set that was
-changed. `libexec/doze-containers/doze-containersd --version` says what it is.
+changed. `libexec/doze-containers/doze-containerd --version` says what it is.
 
 There is no install step: the first `dzc` copies the engine to `~/.doze/containers/engine/` and puts a per-user
 launchd job in place (no password) that starts it on the first docker command and lets it sleep when idle, and says

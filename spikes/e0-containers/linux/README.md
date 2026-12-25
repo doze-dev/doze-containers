@@ -1,6 +1,6 @@
 # Doze Containers on a Linux host: build, install, test
 
-The engine on Linux has no VM: `doze-containersd` starts the agent (`doze-guest --host`) on the host's kernel as a
+The engine on Linux has no VM: `doze-containerd` starts the agent (`doze-guest --host`) on the host's kernel as a
 root child, and containers run on the host. The design and how each piece of the VM maps is in
 `crates/doze-containers/ARCHITECTURE.md` and `crates/doze-containers/notes/HISTORY.md` ("Linux host"); the results are below and in `docs/port/containers/STATUS.md`.
 
@@ -12,7 +12,7 @@ LLVM_AR=$(command -v llvm-ar) cargo xtask containers-assets --only kernel,agent,
 # -> target/containers-assets/<version>-<commit>/doze-containers-linux-{aarch64,x86_64}.tar.gz (with the VM's set)
 ```
 
-Static binaries (musl, linked by rust-lld): `doze-containersd`, `dzc`, `doze-guest`, about 4.6 MB (aarch64) and
+Static binaries (musl, linked by rust-lld): `doze-containerd`, `dzc`, `doze-guest`, about 4.6 MB (aarch64) and
 5.0 MB (x86_64) per tarball. The one C dependency (ring, under rustls) is compiled by clang as freestanding code
 (`RING_CORE_NOSTDLIBINC`), so no musl C toolchain is needed; an LLVM `ar` is (`llvm-ar`, e.g. from a Swift or LLVM
 toolchain). `-j N` sets cargo's jobs; the builds go to `target/containers-assets/cargo-linux`. Each tarball holds a
@@ -34,9 +34,9 @@ sudo doze-containers/uninstall.sh [--purge]                      # --purge also 
 systemd enables `doze-containers.socket`: the socket (`/run/doze-containers/docker.sock`, mode 660, the group's)
 speaks both the Docker API and the engine's own protocol, and the first connection starts the daemon, which exits
 after 30 s with nothing running and nobody connected (containers that run keep it). Without systemd (WSL without
-it, a container): `PREFIX/lib/doze-containers/doze-containersd --socket-group doze-containers --idle-exit-secs never &`
+it, a container): `PREFIX/lib/doze-containers/doze-containerd --socket-group doze-containers --idle-exit-secs never &`
 (without `--idle-exit-secs never` it exits after 30 s idle and nothing starts it again; stop it with
-`pkill -f doze-containersd`).
+`pkill -f doze-containerd`).
 
 Where things are: data `/var/lib/doze-containers` (images, EROFS layers, state, logs; `host/` holds the containers'
 writable layers and the volumes, on the host's own file system), run directory `/run/doze-containers` (sockets,

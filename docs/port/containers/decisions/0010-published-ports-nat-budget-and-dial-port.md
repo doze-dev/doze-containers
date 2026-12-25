@@ -18,7 +18,8 @@ A vsock connection per request carries at most about 1.2 GB/s in all.
   paused 10 s after two NAT connections in a row get no answer. At most about 1,500 NAT states are held.
 - **Dial-port sessions** for everything else: kept vsock connections to the agent's port 10242, each carrying a
   `PortDial` line and then frames, one session after another (decision 0011).
-- A connection that wakes a container goes as a dial-port session with `wait_ms` 30 s.
+- A connection that wakes a container goes as a dial-port session with `wait_ms` 30 s (since 0027, what is left of its
+  time to become ready).
 
 ## Consequences
 

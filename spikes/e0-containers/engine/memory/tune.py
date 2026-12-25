@@ -24,7 +24,7 @@ def cpu():
 def guest(extra=""):
     return sh("docker", "run", "--rm", "--privileged", A, "sh", "-c", extra + "awk '/^(MemFree|Cached|Slab|PageTables|KernelStack|Percpu):/ {printf \"%s%d \", $1, $2/1024}' /proc/meminfo").stdout.strip()
 def daemon(size):
-    subprocess.run(["pkill", "-f", "doze-containers[d]"]); time.sleep(1); subprocess.run(["pkill", "-f", "doze-vm[m]"]); time.sleep(1)
+    subprocess.run(["pkill", "-f", "doze-container[d]"]); time.sleep(1); subprocess.run(["pkill", "-f", "doze-vm[m]"]); time.sleep(1)
     env["DOZE_CONTAINERS_DAEMON_ARGS"] = f"--idle-exit-secs never --reclaim-idle-secs never --memory {size}"
     sh(env["DZC"], "engine", "wake"); time.sleep(3)
 def grow():
@@ -50,5 +50,5 @@ for size in [int(s) for s in sys.argv[1:]] or [2048, 4096, 8192]:
         top = grow(); before, after, took, used = reclaim(size, **kw)
         print(f"   {label:38} postgres {top} MB, removed {before} MB -> {after} MB; {took:.1f} s; VM CPU {used:.2f} s | {guest()}", flush=True)
     t = time.perf_counter(); sh("docker", "run", "--rm", A, "true"); print(f"   next `docker run --rm alpine true`: {(time.perf_counter() - t) * 1000:.0f} ms", flush=True)
-subprocess.run(["pkill", "-f", "doze-containers[d]"])
+subprocess.run(["pkill", "-f", "doze-container[d]"])
 print("uptime:", subprocess.run(["uptime"], capture_output=True, text=True).stdout.strip())

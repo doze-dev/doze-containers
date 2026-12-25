@@ -67,7 +67,35 @@ pub struct ImageRecord {
     pub origin: Option<String>,
 }
 
+/// The name an image committed with no name is kept under (`committed@<digest>`): the engine's own, not one a
+/// client gave or sees as a name.
+pub const COMMITTED: &str = "committed";
+/// The name an image loaded with no name is kept under (`loaded@<digest>`).
+pub const LOADED: &str = "loaded";
+
+/// Whether a stored reference is one of the engine's own names for an image nobody named.
+fn unnamed(reference: &str) -> bool {
+    let Some((repository, _digest)) = reference.split_once('@') else {
+        return false;
+    };
+    [COMMITTED, LOADED]
+        .iter()
+        .any(|own| repository == *own || repository.ends_with(&format!("/library/{own}")))
+}
+
 impl ImageRecord {
+    /// Whether no client named it: no reference at all, or only the engine's own names for an unnamed commit or
+    /// load. The one meaning of "dangling", for the list's filter and for the prune alike (they disagreed: the
+    /// prune asked for no stored reference, so it never took an unnamed commit or load that the list called
+    /// dangling). An image pulled by digest has a reference a client gave and is not dangling, as in Docker:
+    /// also one pulled from a repository that happens to be called `loaded` or `committed`, whose reference
+    /// reads like the engine's own. Only an image that came by a load or a commit can have the engine's name.
+    #[must_use]
+    pub fn is_dangling(&self) -> bool {
+        let own = matches!(self.origin.as_deref(), Some(COMMITTED | LOADED));
+        self.references.iter().all(|r| own && unnamed(r))
+    }
+
     /// Bytes on disk for its layers, downloaded and converted.
     #[must_use]
     pub fn bytes(&self) -> u64 {
@@ -108,6 +136,9 @@ pub struct ContainerRecord {
     /// When it sleeps.
     #[serde(default)]
     pub sleep: Sleep,
+    /// How it is judged ready where a client said so after it was made (`container.ready`): over its labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<doze_containers_proto::control::ReadyAsk>,
     /// The stack it belongs to.
     #[serde(default)]
     pub stack: Option<String>,
@@ -118,7 +149,7 @@ pub struct ContainerRecord {
     pub created_ms: u64,
     /// Where it is.
     pub phase: Phase,
-    /// Stopped by the engine for being idle; to clients it is still running (decision D11).
+    /// Stopped by the engine for being idle; to clients it is still running (`UX.md`, row D11).
     #[serde(default)]
     pub asleep: bool,
     /// How its process last ended.
@@ -151,6 +182,11 @@ pub struct ContainerRecord {
     /// The anonymous volumes made for it, removed with it when asked.
     #[serde(default)]
     pub anonymous_volumes: Vec<String>,
+    /// The names of the proxy variables the engine gives it at each start (`HTTP_PROXY` and the rest). Only the
+    /// names: a proxy's address may hold a password, which is kept in the settings file and nowhere else, so the
+    /// values are those of the proxy in force when the process starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proxy_env: Vec<String>,
     /// What a Docker client sent at create, kept so `inspect` can give back fields the engine has no use for.
     #[serde(default)]
     pub docker: Option<serde_json::Value>,

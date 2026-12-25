@@ -21,7 +21,7 @@ use crate::testkit::World;
 const ABSENT: &str = "registry.test/absent:1";
 
 /// The engine's socket served on a real Unix socket (the engine itself on the simulated disk).
-fn listening(engine: &Arc<Engine<SimFs>>, name: &str) -> PathBuf {
+pub(super) fn listening(engine: &Arc<Engine<SimFs>>, name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("dzlate-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

@@ -174,6 +174,8 @@ fn each_thing_is_refused_in_the_wrong_state() {
     let no_command = Op::Start {
         container: "c".into(),
         plan: Some(Box::new(empty)),
+        stop_signal: 15,
+        stop_secs: 0,
         stdio: ticket("t"),
     };
     assert_eq!(

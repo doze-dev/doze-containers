@@ -60,9 +60,9 @@ export const TEST_ONLY = /^(tests|examples|benches|proptest-regressions)\//;
 
 /** The programs the jobs and mac-check build, by the crate each is built from (with its normal and build dependencies). */
 export const BUILDS: { job: Job | MacCheck; crate: string; what: string }[] = [
-  { job: "weight-containers", crate: "doze-containers", what: "doze-containersd" },
+  { job: "weight-containers", crate: "doze-containers", what: "doze-containerd" },
   { job: "weight-containers", crate: "dzc", what: "dzc" },
-  { job: "macos-assets", crate: "doze-containers", what: "doze-containersd" },
+  { job: "macos-assets", crate: "doze-containers", what: "doze-containerd" },
   { job: "containers-kernel", crate: "doze-guest", what: "the agent in the initramfs" },
 ];
 

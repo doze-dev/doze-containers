@@ -10,6 +10,7 @@ use doze_fs::fs::Fs;
 use doze_oci::{Digest, LayerKind, LayerLimits, Reference};
 use serde_json::{Value, json};
 
+use super::images::Writing;
 use super::{Engine, fault, host};
 
 /// The largest small file of an archive (a manifest, an index) that is read into memory.
@@ -42,6 +43,36 @@ fn entry(out: &mut dyn Write, name: &str, size: u64, body: &mut dyn Read) -> io:
     let copied = io::copy(body, out)?;
     let pad = (512 - copied % 512) % 512;
     out.write_all(&vec![0u8; usize::try_from(pad).unwrap_or(0)])
+}
+
+/// A load that is reading its archive. When the last one ends, a collection of blobs that a removal passed
+/// over for it is made (the blobs of a load that failed with it).
+struct Reading<'a, F: Fs>(&'a Engine<F>);
+
+impl<'a, F: Fs> Reading<'a, F> {
+    fn begin(engine: &'a Engine<F>) -> Self {
+        engine.lock().loads_reading += 1;
+        Self(engine)
+    }
+}
+
+impl<F: Fs> Drop for Reading<'_, F> {
+    #[allow(clippy::print_stderr)] // WHY: a collection that failed is said in the daemon's log; the next one makes it
+    fn drop(&mut self) {
+        // The image lock first, as every collector takes it: a pull's blobs are not collected either.
+        let _one = self.0.writing();
+        let mut inner = self.0.lock();
+        inner.loads_reading = inner.loads_reading.saturating_sub(1);
+        if inner.loads_reading == 0
+            && std::mem::take(&mut inner.blobs_owed)
+            && let Err(why) = self.0.collect(&mut inner)
+        {
+            eprintln!(
+                "images: the blobs nothing names were not collected: {}",
+                why.message
+            );
+        }
+    }
 }
 
 impl<F: Fs> Engine<F> {
@@ -115,6 +146,10 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// An archive that is not one of the two layouts, or a blob that is not its digest.
     pub fn load(&self, archive: &mut dyn Read) -> Result<Vec<String>, Fault> {
+        // The archive comes from a client at the client's pace, with no bound: nothing may wait on that. So
+        // while it is read no lock is held, and a removal that runs meanwhile leaves every blob where it is
+        // (`Inner::loads_reading`). The image lock is taken only once the archive is in the store.
+        let _reading = Reading::begin(self);
         let mut small: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let mut stored: BTreeMap<String, Digest> = BTreeMap::new();
         let limits = LayerLimits {
@@ -157,13 +192,15 @@ impl<F: Fs> Engine<F> {
                 format!("the archive could not be read: {e}"),
             )
         })?;
+        // From here to the last image's record nothing collects: the blobs are named as images.
+        let held = self.writing();
         match small.get("index.json") {
-            Some(index) => self.load_oci(index),
-            None => self.load_legacy(&small, &stored),
+            Some(index) => self.load_oci(&held, index),
+            None => self.load_legacy(&held, &small, &stored),
         }
     }
 
-    fn load_oci(&self, index: &[u8]) -> Result<Vec<String>, Fault> {
+    fn load_oci(&self, held: &Writing<'_>, index: &[u8]) -> Result<Vec<String>, Fault> {
         let index: Value = serde_json::from_slice(index)
             .map_err(|e| fault(ErrorCode::Invalid, format!("index.json: {e}")))?;
         let mut loaded = Vec::new();
@@ -189,8 +226,8 @@ impl<F: Fs> Engine<F> {
                 .and_then(|a| a.get("io.containerd.image.name"))
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            let name = name.unwrap_or_else(|| format!("loaded@{digest}"));
-            self.adopt_image(&name, &digest, "loaded")?;
+            let name = name.unwrap_or_else(|| format!("{}@{digest}", crate::state::LOADED));
+            self.adopt_written(held, &name, &digest, (None, "loaded"))?;
             loaded.push(name);
         }
         Ok(loaded)
@@ -199,6 +236,7 @@ impl<F: Fs> Engine<F> {
     /// The older layout: `manifest.json` names a config file and layer tars, which become a manifest made here.
     fn load_legacy(
         &self,
+        held: &Writing<'_>,
         small: &BTreeMap<String, Vec<u8>>,
         stored: &BTreeMap<String, Digest>,
     ) -> Result<Vec<String>, Fault> {
@@ -239,8 +277,8 @@ impl<F: Fs> Engine<F> {
             let first = tags
                 .first()
                 .cloned()
-                .unwrap_or_else(|| format!("loaded@{digest}"));
-            self.adopt_image(&first, &digest, "loaded")?;
+                .unwrap_or_else(|| format!("{}@{digest}", crate::state::LOADED));
+            self.adopt_written(held, &first, &digest, (None, "loaded"))?;
             for other in tags.iter().skip(1) {
                 self.tag(&first, other)?;
             }

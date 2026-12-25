@@ -12,7 +12,7 @@ if [ -S /run/doze-containers/docker.sock ]; then
   DOZE_CONTAINERS_RUN=/run/doze-containers timeout 30 /usr/local/lib/doze-containers/dzc-test engine stop >/dev/null 2>&1 || true
 fi
 systemctl stop doze-containers.service doze-containers.socket 2>/dev/null || true
-pkill -f 'doze-containers[d]( |$)' 2>/dev/null || true   # -f: the name is 16 bytes, the kernel keeps 15
+pkill -f 'doze-container[d]( |$)' 2>/dev/null || true   # -f: whatever arguments follow
 if [ -f /run/doze-containers/agent/agent.lock ]; then kill "$(cat /run/doze-containers/agent/agent.lock)" 2>/dev/null || true; fi
 sleep 0.5
 rm -rf /tmp/dzc-pkg && mkdir -p /tmp/dzc-pkg && tar -C /tmp/dzc-pkg -xzf "$tarball"

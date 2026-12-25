@@ -7,7 +7,6 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_runspec::net::{Cidr, DnsView, Interface, Route};
 
 use super::{Net, dns, inside, links, net_fault};
-use crate::netlink::rtnl;
 
 impl Net {
     /// One more interface for a running container.
@@ -79,8 +78,7 @@ impl Net {
             .netns
             .try_clone()
             .map_err(|e| net_fault("dup", &e))?;
-        self.rtnl()?
-            .call(|seq| rtnl::del_link(seq, port))
+        self.unlink(port)
             .map_err(|e| net_fault(format!("removing {interface} of {container}"), &e))?;
         inside(netns.as_fd(), || links::default_routes(routes))
             .map_err(|e| net_fault(format!("the routes of {container}"), &e))

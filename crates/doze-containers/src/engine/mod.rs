@@ -8,16 +8,19 @@
 pub(crate) mod balloon;
 pub use commit::CommitSpec;
 mod binds;
+mod change;
 mod clean;
 pub mod clock;
 mod commit;
 mod convert;
+mod cpufit;
 mod create;
 mod distribution;
 #[cfg(test)]
 pub(crate) use convert::STREAMED;
 pub(crate) use volumes::stacks_own;
 mod browse;
+mod ending;
 mod exec;
 mod exits;
 mod files;
@@ -46,6 +49,7 @@ pub mod own;
 mod peers;
 mod ports;
 mod push;
+mod ready;
 mod reclaim;
 mod reconcile;
 mod remove;
@@ -54,7 +58,7 @@ mod rouse;
 pub use rouse::{CONTAINER, ENGINE, Roused, Trigger, phase_of, roused};
 mod saveload;
 mod settings;
-mod sleep;
+pub(crate) mod sleep;
 mod stacked;
 mod start;
 pub(crate) use stacked::Down;
@@ -85,14 +89,14 @@ use doze_runspec::ContainerRequest;
 
 use crate::config::Config;
 use crate::logs::Logs;
-use crate::state::images::{clear_staging, settle};
+use crate::state::images::{Collect, clear_staging, settle};
 use crate::state::{ContainerRecord, DockerEvent, Happening, Store, What};
 use crate::util::now_nanos;
 use crate::vmm::Vmm;
 
 pub use exec::{ExecView, HangsUp};
 pub use hub::Hub;
-pub use images::PullEvent;
+pub use images::{LayerStep, PullEvent};
 pub use inner::Calibration;
 pub(crate) use inner::{ExecState, Inner, Runtime};
 pub use push::PushEvent;
@@ -135,7 +139,7 @@ pub struct Engine<F: Fs> {
     pub(crate) transport: crate::remote::GetOnly,
     /// The way out the daemon gave: every method a login or a push needs.
     pub(crate) wire: std::sync::OnceLock<Box<dyn crate::remote::Wire>>,
-    pub(crate) timers: Arc<Timers>,
+    pub(crate) timers: Timers,
     pub(crate) inner: Mutex<Inner<F>>,
     pub(crate) changed: Condvar,
     /// Whether requests may be served: false from `hold_until_resumed` until `resume` has ended.
@@ -147,14 +151,23 @@ pub struct Engine<F: Fs> {
     /// What times a wake and its stages.
     pub clock: clock::Clock,
     pub(crate) pulling: Mutex<()>,
+    /// The agent's last answer about every container, for askers of one container each (`views.rs`).
+    pub(crate) shared_stats: Mutex<views::SharedStats>,
+    /// Held from a change of the set of shared folders until the helper's device shows it: the helper's set is
+    /// replaced whole, so two changes that each sent "the whole set" in the other order took a folder away from
+    /// under a container (`binds.rs`). Taken before `inner`, never with it held.
+    pub(crate) binds_sync: Mutex<()>,
     /// FSEvents on the shared directories, told to the agent.
     pub(crate) watch: Mutex<watch::Watch>,
     /// The builder BuildKit builds are relayed to (`build/kit`).
     pub(crate) kit: crate::build::kit::Kit,
-    /// The `.doze` names of containers with published ports (`names.rs`). Taken after `inner`, never before it.
+    /// The `.doze` names of every named container, published ports or not (`names.rs`). Taken after `inner`,
+    /// never before it.
     pub(crate) names: Mutex<names::Names>,
     /// The settings a person changes, as kept in `settings.json` (`settings.rs`). Never taken with `inner` held.
     pub(crate) settings: Mutex<crate::settings::Settings>,
+    /// The clients that wait for a container (`ports/held.rs`). Taken after `inner`, never before it.
+    pub(crate) holds: ports::Holds,
     /// What of them the way out to registries reads before each request.
     pub(crate) outbound: Arc<crate::settings::outbound::Outbound>,
 }
@@ -164,6 +177,45 @@ impl<F: Fs> std::fmt::Debug for Engine<F> {
         f.debug_struct("Engine")
             .field("config", &self.config)
             .finish_non_exhaustive()
+    }
+}
+
+/// The default bridge in the network state takes its record's id when it has no full one of its own.
+fn give_bridge_its_id<F: Fs>(store: &mut Store<F>) -> io::Result<()> {
+    let bridge_id = store
+        .networks
+        .get("bridge")
+        .map(|n| n.id.clone())
+        .unwrap_or_default();
+    let networks = &mut store.net.state.networks;
+    let Some(bridge) = networks
+        .iter_mut()
+        .find(|n| n.is_default_bridge() && n.id.len() != 64)
+    else {
+        return Ok(());
+    };
+    bridge.id = bridge_id;
+    store.save_net(true)
+}
+
+/// What a follower of a log does when the log's process has ended ([`Engine::log_goes_on`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Following {
+    /// The container has stopped: the follower is done.
+    Ended,
+    /// The container sleeps: the follower waits for its next process.
+    Asleep,
+    /// The container is up and its output is not carried yet, or its exit is not recorded yet.
+    Between,
+}
+
+/// A write of the engine's state whose failure does not fail what was being done (an exit is recorded whatever
+/// the disk says): it is said in the daemon's log. Memory then holds the change and the disk does not, and
+/// without a word a daemon that comes back reads the older state with nothing to say why.
+#[allow(clippy::print_stderr)] // WHY: the daemon's log is its standard error
+pub(crate) fn written(result: std::io::Result<()>, what: &str) {
+    if let Err(e) = result {
+        eprintln!("state: {what} could not be written ({e}): memory holds it, the disk does not");
     }
 }
 
@@ -198,7 +250,7 @@ impl<F: Fs> Engine<F> {
         let blobs = registry.blobs();
         doze_fs::fs::create_dirs_durably(&fs, &config.layers())?;
         clear_staging(&fs, &config.layers())?;
-        settle(&mut store, blobs, &config.layers(), None)?;
+        settle(&mut store, blobs, &config.layers(), Collect::Nothing)?;
         volumes::default_networks(&mut store)?;
         // On a Linux host the default bridge is moved off Docker's name and range, once.
         if config.hosted
@@ -206,21 +258,7 @@ impl<F: Fs> Engine<F> {
         {
             store.save_net(true)?;
         }
-        let bridge_id = store
-            .networks
-            .get("bridge")
-            .map(|n| n.id.clone())
-            .unwrap_or_default();
-        if let Some(bridge) = store
-            .net
-            .state
-            .networks
-            .iter_mut()
-            .find(|n| n.is_default_bridge() && n.id.len() != 64)
-        {
-            bridge.id = bridge_id;
-            store.save_net(true)?;
-        }
+        give_bridge_its_id(&mut store)?;
         let logs = Logs::open(fs.clone(), &config.logs(), config.log_bytes)?;
         let calibration = doze_fs::fs::read_file(&fs, &config.state().join("calibration.json"))?
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -246,6 +284,8 @@ impl<F: Fs> Engine<F> {
             waking: Mutex::new(()),
             stages: Mutex::new(Vec::new()),
             clock: clock::Clock::default(),
+            shared_stats: Mutex::new(None),
+            binds_sync: Mutex::new(()),
             watch: Mutex::new(watch::Watch::default()),
             kit: crate::build::kit::Kit::default(),
             names: Mutex::new(names::Names::new(
@@ -253,10 +293,13 @@ impl<F: Fs> Engine<F> {
                 &config.control_socket(),
             )),
             pulling: Mutex::new(()),
+            holds: ports::Holds::default(),
             outbound: crate::settings::outbound::Outbound::new(config.system_proxy, &kept),
             settings: Mutex::new(kept),
             config,
         });
+        #[cfg(test)]
+        crate::testkit::wakes::begin(&engine);
         Ok(engine)
     }
 
@@ -299,7 +342,7 @@ impl<F: Fs> Engine<F> {
     }
 
     /// `resume` has ended: requests are served.
-    pub(crate) fn resumed(&self) {
+    pub(crate) fn mark_resumed(&self) {
         self.resumed
             .store(true, std::sync::atomic::Ordering::Release);
         let _inner = self.lock();
@@ -327,7 +370,7 @@ impl<F: Fs> Engine<F> {
         let event = Arc::new(event);
         inner
             .subscribers
-            .retain(|tx| tx.send(Arc::clone(&event)).is_ok());
+            .retain(|(_, tx)| tx.send(Arc::clone(&event)).is_ok());
         if stock::touches(event.docker.as_ref()) {
             self.retell(inner);
         }
@@ -371,13 +414,30 @@ impl<F: Fs> Engine<F> {
 
     /// Everything that happens from now on, and what the log still holds from `since` on.
     pub fn subscribe(&self, since: Option<u64>) -> (Vec<Happening>, Receiver<Arc<Happening>>) {
+        let (past, live, _) = self.subscribe_numbered(since);
+        (past, live)
+    }
+
+    /// [`Engine::subscribe`], with the subscription's number: what [`Engine::unsubscribe`] ends it by. A reader
+    /// that blocks in `recv` with no timeout is ended that way, from another thread.
+    pub fn subscribe_numbered(
+        &self,
+        since: Option<u64>,
+    ) -> (Vec<Happening>, Receiver<Arc<Happening>>, u64) {
         let (tx, rx) = channel();
         let mut inner = self.lock();
         let past = since
             .map(|s| inner.store.events.since(s))
             .unwrap_or_default();
-        inner.subscribers.push(tx);
-        (past, rx)
+        inner.subscribed += 1;
+        let number = inner.subscribed;
+        inner.subscribers.push((number, tx));
+        (past, rx, number)
+    }
+
+    /// Ends a subscription: its receiver reads what was already sent and then finds the channel closed.
+    pub fn unsubscribe(&self, number: u64) {
+        self.lock().subscribers.retain(|(n, _)| *n != number);
     }
 
     /// The id of the container a client names: its id, its name (with or without Docker's slash), or a prefix

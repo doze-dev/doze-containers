@@ -49,13 +49,16 @@ impl<F: Fs> Engine<F> {
             return Err(fault(ErrorCode::Conflict, message));
         }
         if up {
-            let mut stopping = record.clone();
-            stopping.user_stopped = true;
-            stopping.stopped_by = Some(super::stacked::who(by));
-            self.lock()
-                .store
-                .put_container(stopping, false)
-                .map_err(host)?;
+            // On the record as it is now; one that has ended by itself since is left as its exit wrote it.
+            let by = Some(super::stacked::who(by));
+            self.change(&id, false, |record, _| {
+                if !Self::is_up(record) {
+                    return false;
+                }
+                record.user_stopped = true;
+                record.stopped_by = by;
+                true
+            })?;
             // The guard must not outlive this line: the wait below takes the lock again.
             let agent = self.lock().agent.clone();
             if let Some(agent) = agent {
@@ -136,6 +139,10 @@ impl<F: Fs> Engine<F> {
         self.close_ports(id);
         self.net_leave(id);
         self.needs_gone(&mut self.lock(), id);
+        // A follower of the log of a container that slept waits for a process that will not come.
+        if let Ok(log) = self.logs.of(id) {
+            log.nudge();
+        }
         let _ = self.logs.remove(id);
         let mut inner = self.lock();
         Self::note_volumes_used(&mut inner, id);
@@ -219,7 +226,7 @@ impl<F: Fs> Engine<F> {
                 }
             }
             if written {
-                let _ = inner.store.save_volumes();
+                super::written(inner.store.save_volumes(), "the volumes");
             }
         }
     }
@@ -242,6 +249,6 @@ impl<F: Fs> Engine<F> {
                 volumes: item.volumes.clone(),
             });
         }
-        let _ = self.lock().store.save_garbage();
+        super::written(self.lock().store.save_garbage(), "the layers to release");
     }
 }

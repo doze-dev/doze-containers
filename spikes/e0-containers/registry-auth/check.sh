@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Private registries, checked for real: the stock docker CLI against a real doze-containersd, against
+# Private registries, checked for real: the stock docker CLI against a real doze-containerd, against
 #   (a) doze-oci-registry's `serve` example (doze's SDK, built from a doze checkout) over TLS with a test CA,
 #       asking with Bearer and then with Basic, and
 #   (b) Docker Hub and ghcr.io, public images: the 401, the anonymous token, the pull.
@@ -73,7 +73,7 @@ if [ -z "${SKIP_BUILD:-}" ]; then
   cargo build -p doze-containers --bins || exit 99
   CARGO_TARGET_DIR="$TARGET" cargo build --manifest-path "${DOZE_CORE:-$repo/../doze}/Cargo.toml" -p doze-oci-registry --example serve || exit 99
 fi
-DAEMON="$TARGET/debug/doze-containersd"
+DAEMON="$TARGET/debug/doze-containerd"
 SERVE="$TARGET/debug/examples/serve"
 [ -x "$DAEMON" ] && [ -x "$SERVE" ] || { echo "no $DAEMON or $SERVE"; exit 99; }
 

@@ -1,4 +1,4 @@
-//! `doze-containersd --doctor --json`: what this host has for the engine, as one JSON document, so that `doze
+//! `doze-containerd --doctor --json`: what this host has for the engine, as one JSON document, so that `doze
 //! doctor` can show it without linking the engine. On a Linux host the checks the daemon refuses to start without
 //! (`checks`); on macOS virtualization and the data directory's file system. Both add the asset set and the
 //! socket's path.
@@ -144,7 +144,7 @@ pub fn report(config: &Config) -> Value {
         mac_checks(config)
     };
     let version = env!("CARGO_PKG_VERSION");
-    // The program and its set: the board's row (cli-10), `doze-containersd 0.1.2, files match the manifest`, for
+    // The program and its set: the board's row (cli-10), `doze-containerd 0.1.2, files match the manifest`, for
     // which every file is hashed (the start checks sizes only).
     checks.push(
         match crate::assets::check(&config.assets, config.hosted, version).and_then(|warned| {
@@ -156,7 +156,7 @@ pub fn report(config: &Config) -> Value {
             Ok(None) => check(
                 "program",
                 Found::Yes,
-                format!("doze-containersd {version}, files match the manifest"),
+                format!("doze-containerd {version}, files match the manifest"),
             ),
             Ok(Some(warning)) => Check {
                 required: false,

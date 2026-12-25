@@ -176,6 +176,8 @@ fn a_plan_with_a_volume_nobody_named_is_refused_and_says_what_to_do() {
     let start = Op::Start {
         container: "c".into(),
         plan: Some(Box::new(plan)),
+        stop_signal: 15,
+        stop_secs: 0,
         stdio: StreamTicket("raw".into()),
     };
     let fault = agent.client.call_as_it_is(start).unwrap_err();

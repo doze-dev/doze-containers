@@ -87,7 +87,8 @@ fn a_session_carries_both_ways_ends_with_the_end_frames_and_its_connection_carri
         opening(&session, 80, b"GET / HTTP/1.0\r\n");
         user.write_all(b"\r\n").unwrap();
         user.shutdown(Shutdown::Write).unwrap();
-        let carried = std::thread::spawn(move || carry_session(&accepted, session, &[]));
+        let carried =
+            std::thread::spawn(move || carry_session(&accepted, session, &[], (&|| {}, &|| {})));
         // Whichever guest end it is (the first round's is used again after: it ended whole).
         let mut guest = with_line(&mut guests, &helper.guest);
         let (line, sent) = agent_session(&mut guest, &reply);
@@ -117,7 +118,8 @@ fn a_refused_session_is_the_agents_fault_and_its_connection_is_closed() {
     let session = handover.take(Duration::from_secs(5)).unwrap();
     opening(&session, 81, b"");
     user.shutdown(Shutdown::Write).unwrap();
-    let carried = std::thread::spawn(move || carry_session(&accepted, session, &[]));
+    let carried =
+        std::thread::spawn(move || carry_session(&accepted, session, &[], (&|| {}, &|| {})));
     let refusal = wire::encode(&Frame::Err {
         id: 0,
         fault: doze_containers_proto::Fault::new(

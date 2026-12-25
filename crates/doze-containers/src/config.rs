@@ -17,7 +17,7 @@ pub struct Config {
     /// What of it the VM's kernel starts with, in MiB; the agent adds the rest as containers need it. All of it when
     /// this is not under `memory_mb`.
     pub boot_memory_mb: u32,
-    /// The guest's CPUs: the daemon gives it every core of the Mac unless told.
+    /// The guest's CPUs: the daemon gives it four fifths of the Mac's cores ([`crate::vmsize::auto_cpus`]) unless told.
     pub cpus: u32,
     /// What of them the VM's kernel brings up; the agent puts the rest online while containers wait for a CPU and
     /// takes them offline when nothing runs (decision 0020). All of them when this is not under `cpus`.
@@ -33,6 +33,11 @@ pub struct Config {
     pub net: bool,
     /// The most bytes of log kept per container, over its two segments.
     pub log_bytes: u64,
+    /// How long after its start a container that is not ready is left alone by its sleep rule whatever it does, in
+    /// milliseconds ([`doze_containers_policy::SETTING_UP`]; a test's is shorter).
+    pub setting_up_ms: u64,
+    /// How often one that was not ready in time is looked at again: its probe, and whether it is at work.
+    pub late_look_ms: u64,
     /// How long a wake may take before a browser's request to a published port is answered with the waking page
     /// (UX section 8: the "needs feedback" tier), in milliseconds.
     pub waking_page_ms: u64,
@@ -94,6 +99,16 @@ pub struct Config {
 }
 
 impl Config {
+    /// The VM's size as the engine chooses it for this machine (decision 0020), from `machine_memory_mb` and
+    /// `machine_cpus`: most of the memory as the ceiling, four fifths of the cores. What a flag or a kept setting
+    /// says comes after and wins. Not for a Linux host, where there is no VM to size.
+    pub fn size_to_machine(&mut self) {
+        if self.machine_memory_mb > 0 {
+            self.memory_mb = crate::vmsize::ceiling_mb(u64::from(self.machine_memory_mb) << 20);
+        }
+        self.cpus = crate::vmsize::auto_cpus(self.machine_cpus);
+    }
+
     /// The defaults over three directories.
     #[must_use]
     pub fn new(data: &Path, run: &Path, assets: &Path) -> Self {
@@ -110,6 +125,8 @@ impl Config {
             idle_exit_ms: Some(30_000),
             net: true,
             log_bytes: 512 << 20,
+            setting_up_ms: doze_containers_policy::SETTING_UP,
+            late_look_ms: 30_000,
             waking_page_ms: 1000,
             reclaim_idle_ms: Some(10_000),
             relay_via_vm: true,

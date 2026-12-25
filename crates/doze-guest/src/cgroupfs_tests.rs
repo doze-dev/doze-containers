@@ -174,6 +174,8 @@ fn stats_oom_and_pids_read_back() {
             pids: 0,
             rx_bytes: None,
             tx_bytes: None,
+            read_bytes: None,
+            written_bytes: None,
         }
     );
     fs::write(dir.join("memory.current"), "4096\n").unwrap();
@@ -188,8 +190,30 @@ fn stats_oom_and_pids_read_back() {
             pids: 2,
             rx_bytes: None,
             tx_bytes: None,
+            read_bytes: None,
+            written_bytes: None,
         }
     );
+    // The disk's: nothing yet, then one device, then two, summed; a line without the figure counts for nothing.
+    for (text, disk) in [
+        ("", (0, 0)),
+        (
+            "254:16 rbytes=4096 wbytes=8192 rios=1 wios=2 dbytes=0 dios=0\n",
+            (4096, 8192),
+        ),
+        (
+            "254:16 rbytes=1 wbytes=2\n254:0 \n8:0 rbytes=10 wbytes=20 rios=1\n",
+            (11, 22),
+        ),
+    ] {
+        fs::write(dir.join("io.stat"), text).unwrap();
+        let s = stats(dir, "c").unwrap();
+        assert_eq!(
+            (s.read_bytes, s.written_bytes),
+            (Some(disk.0), Some(disk.1)),
+            "{text}"
+        );
+    }
     assert!(stats(&dir.join("nope"), "c").is_err());
     kill_all(dir).unwrap();
     assert_eq!(fs::read_to_string(dir.join("cgroup.kill")).unwrap(), "1");

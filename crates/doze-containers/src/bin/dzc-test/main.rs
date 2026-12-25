@@ -14,7 +14,7 @@
 //! ```
 //!
 //! The directories come from `DOZE_CONTAINERS_DATA`, `DOZE_CONTAINERS_RUN` and `DOZE_CONTAINERS_ASSETS`. If no
-//! daemon answers on the socket, `dzc-test` starts one (`doze-containersd`, beside this binary) and goes on.
+//! daemon answers on the socket, `dzc-test` starts one (`doze-containerd`, beside this binary) and goes on.
 #![allow(clippy::print_stdout, clippy::print_stderr)] // WHY: a command-line tool's output
 
 #[cfg(unix)]

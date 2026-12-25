@@ -7,7 +7,7 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_runspec::parse_signal;
 
-use super::{Engine, fault, host};
+use super::{Engine, fault};
 use crate::state::{ContainerRecord, Phase};
 
 /// The signal's number.
@@ -39,7 +39,7 @@ impl<F: Fs> Engine<F> {
         signal: &str,
     ) -> Result<bool, Fault> {
         let number = number(signal)?;
-        Ok(matches!(number, 2 | 3 | 9 | 15) || number == self.stop_rule(record).0)
+        Ok(matches!(number, 2 | 3 | 9 | 15) || number == self.stop_rule(record).signal)
     }
 
     /// [`Engine::kill`], saying who, when the signal stops it (`by`, else the control client, else the engine).
@@ -66,12 +66,17 @@ impl<F: Fs> Engine<F> {
         }
         let agent = self.lock().agent.clone().ok_or_else(|| refused(&record))?;
         if self.signal_stops(&record, signal)? {
-            record.user_stopped = true;
-            record.stopped_by = Some(super::stacked::who(by));
-            self.lock()
-                .store
-                .put_container(record.clone(), false)
-                .map_err(host)?;
+            // On the record as it is now: it may have ended by itself since it was read.
+            let by = Some(super::stacked::who(by));
+            let stopping = self.change(&record.id, false, |record, _| {
+                if !Self::is_up(record) {
+                    return false;
+                }
+                record.user_stopped = true;
+                record.stopped_by = by;
+                true
+            })?;
+            record = stopping.ok_or_else(|| refused(&record))?;
         }
         if record.phase == Phase::Paused && number == 9 {
             let _ = agent.call(Op::Thaw {

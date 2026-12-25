@@ -6,8 +6,9 @@
 //! everything it learns (a token, when it expires) dies with it. Nothing here is written to disk, to the log or
 //! into an error.
 //!
-//! The session sits between the engine and the wire. `doze-oci`'s puller sends its `GET`s through it and never
-//! sees a 401: the session answers a registry's challenge itself (Basic, or Bearer with a token from the realm
+//! The session sits between the engine and the wire. `doze-oci`'s puller sends its `GET`s through it and sees no
+//! 401 from the registry (it may see one from a host the registry redirected to, where the session sends no
+//! login): the session answers a registry's challenge itself (Basic, or Bearer with a token from the realm
 //! the challenge names), sends the request again once, and turns what is left (the registry wants a login, the
 //! login is wrong, the login may not do this, the registry is limiting requests) into a [`Refusal`] in words.
 //! Pushes and `POST /auth` use the same session.

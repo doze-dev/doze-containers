@@ -8,13 +8,15 @@ use doze_fs::fs::Fs;
 use serde_json::{Value, json};
 
 use super::{Exchange, api_error, inspect};
-use crate::engine::PullEvent;
+use crate::engine::{LayerStep, PullEvent};
 
 fn short(digest: &doze_oci::Digest) -> String {
     digest.hex().get(..12).unwrap_or_default().to_owned()
 }
 
-fn line(event: &PullEvent) -> Option<ProgressMessage> {
+/// A layer's step of a pull as Docker's progress line; a pull's other events have none. The one wording, for
+/// `docker pull` and for a classic build's `FROM`.
+pub(crate) fn line(event: &PullEvent) -> Option<ProgressMessage> {
     let PullEvent::Layer {
         digest,
         state,
@@ -26,11 +28,11 @@ fn line(event: &PullEvent) -> Option<ProgressMessage> {
     let id = short(digest);
     let total = i64::try_from(*bytes).unwrap_or(0);
     Some(match *state {
-        "cached" => ProgressMessage::layer_status(&id, "Already exists"),
-        "fetching" => ProgressMessage::layer_progress(&id, "Downloading", 0, total),
-        "fetched" => ProgressMessage::layer_status(&id, "Download complete"),
-        "converting" => ProgressMessage::layer_progress(&id, "Extracting", 0, total),
-        _ => ProgressMessage::layer_status(&id, "Pull complete"),
+        LayerStep::Cached => ProgressMessage::layer_status(&id, "Already exists"),
+        LayerStep::Fetching => ProgressMessage::layer_progress(&id, "Downloading", 0, total),
+        LayerStep::Fetched => ProgressMessage::layer_status(&id, "Download complete"),
+        LayerStep::Converting => ProgressMessage::layer_progress(&id, "Extracting", 0, total),
+        LayerStep::Done => ProgressMessage::layer_status(&id, "Pull complete"),
     })
 }
 
@@ -148,7 +150,7 @@ fn list<F: Fs>(
         .filter(|i| intermediate_too || !crate::build::classic::only_intermediate(i))
         .filter(|i| {
             let tags = inspect::names(i).0;
-            filter.dangling().is_none_or(|d| d == tags.is_empty())
+            filter.dangling().is_none_or(|d| d == i.is_dangling())
                 && filter.keeps(&tags, &labels_of(engine, i), i.pulled_ms)
         })
         .map(|i| inspect::image_summary(engine, i))
@@ -220,10 +222,11 @@ fn prune<F: Fs>(
             &labels_of(engine, &image),
             image.pulled_ms,
         );
-        if !used.contains(&image.digest) && (all || image.references.is_empty()) && keeps {
-            let done = engine
-                .remove_image(&image.digest.to_string(), false)
-                .map_err(api_error)?;
+        if !used.contains(&image.digest) && (all || image.is_dangling()) && keeps {
+            let removed = engine.remove_image(&image.digest.to_string(), false);
+            let Some(done) = super::pruned(removed)? else {
+                continue;
+            };
             deleted.extend(done.into_iter().map(|(gone, what)| {
                 if gone {
                     json!({ "Deleted": what })

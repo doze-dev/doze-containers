@@ -14,6 +14,13 @@ use crate::util::now_ms;
 /// How long an exit waits for the process's last output to reach the log.
 const LAST_OUTPUT: Duration = Duration::from_secs(10);
 
+/// Whether the run an exit is of is still the container's, once its last output has been waited for. Meanwhile the VM may
+/// have gone away, which ended the run, and the container may have been started since: that run is not this exit's to end.
+fn still_its_run(record: &crate::state::ContainerRecord, ticket: Option<&StreamTicket>) -> bool {
+    matches!(record.phase, Phase::Running | Phase::Paused)
+        && ticket.is_none_or(|t| record.ticket.as_deref() == Some(t.0.as_str()))
+}
+
 impl<F: Fs> Engine<F> {
     /// A process ended. `ticket` says which one when the agent reported it; `None` is "whatever ran in this
     /// container" (the VM went away, or a reconcile found it gone). Does nothing for a container that is not
@@ -38,7 +45,7 @@ impl<F: Fs> Engine<F> {
         let Some(mut record) = inner.store.containers.get(id).cloned() else {
             return;
         };
-        if !matches!(record.phase, Phase::Running | Phase::Paused) {
+        if !still_its_run(&record, ticket) {
             return;
         }
         let slept = record.asleep;
@@ -46,6 +53,8 @@ impl<F: Fs> Engine<F> {
         let had_process = runtime.ticket.take().is_some();
         runtime.exits += 1;
         runtime.health = None;
+        runtime.ready.ended();
+        self.close_held(self.holds.waiting(id));
         let generation = runtime.generation;
         let ran_for = runtime.started.map_or(Duration::ZERO, |at| at.elapsed());
         let exit = Exit {
@@ -70,7 +79,10 @@ impl<F: Fs> Engine<F> {
             record.oom = oom;
             record.finished_ms = Some(now_ms());
         }
-        let _ = inner.store.put_container(record.clone(), false);
+        super::written(
+            inner.store.put_container(record.clone(), false),
+            "a container's exit",
+        );
         if !slept {
             self.announce_exit(&mut inner, &record);
         }
@@ -80,8 +92,8 @@ impl<F: Fs> Engine<F> {
         if !slept {
             self.oom_noted(&mut inner, &record, code, oom);
         }
-        // Until its network is let go too, `stop` waits (`holds_ports`): a restart's start must not join the
-        // network before this exit has left it, or the leaving takes the new run's addresses and ports away.
+        // Until its network is let go too, `stop` waits (`holds_ports`), and so does the next start (`has_left`): one
+        // that joined the network before this exit has left it would have its addresses and ports taken away.
         inner.ports_closing.insert(id.to_owned());
         drop(inner);
         // Its addresses are free again. Its listeners on the Mac stay while it only sleeps: a connection wakes it.
@@ -206,7 +218,10 @@ impl<F: Fs> Engine<F> {
                 return;
             }
             record.restart_count = restarts;
-            let _ = inner.store.put_container(record, false);
+            super::written(
+                inner.store.put_container(record, false),
+                "a container's record",
+            );
         }
         let _ = self.start_locked(id, true);
     }

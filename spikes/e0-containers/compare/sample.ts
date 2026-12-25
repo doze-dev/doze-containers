@@ -73,8 +73,8 @@ function processes(engine: string): { own: Proc[]; shared: Proc[] } {
         ? "ssh"
         : /doze-vmm/.test(c)
           ? "doze-vmm"
-          : /doze-containersd/.test(c)
-            ? "doze-containersd"
+          : /doze-containerd/.test(c)
+            ? "doze-containerd"
             : /colima/.test(c)
               ? "colima"
               : c.split(" ")[0]!.split("/").pop()!;

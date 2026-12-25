@@ -311,7 +311,7 @@ fn pump<R: Read>(mut reader: Reader<R>, mut each: impl FnMut(Event)) -> String {
 }
 
 /// Relays between a client (`down`) and a server (`up`) until either closes, with `tap` shown the messages of
-/// the streams it wants. `shut_*` ends a side's writes, so its peer sees the end. Answers why each side's
+/// the streams it wants. `shut.0` ends the client side's writes and `shut.1` the server side's, so each peer sees the end. Answers why each side's
 /// reading stopped.
 pub fn relay<DR, DW, UR, UW, T>(
     down: (DR, DW),

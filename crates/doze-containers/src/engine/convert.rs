@@ -178,14 +178,14 @@ impl<F: Fs> Converter<'_, F> {
         if self.cached(blob, blob_bytes)? {
             progress(PullEvent::Layer {
                 digest: blob.clone(),
-                state: "done",
+                state: super::images::LayerStep::Done,
                 bytes: blob_bytes,
             });
             return Ok(());
         }
         progress(PullEvent::Layer {
             digest: blob.clone(),
-            state: "converting",
+            state: super::images::LayerStep::Converting,
             bytes: blob_bytes,
         });
         let mut dirs = self.dirs_below()?;
@@ -241,7 +241,7 @@ impl<F: Fs> Converter<'_, F> {
         self.dirs = Some(dirs);
         progress(PullEvent::Layer {
             digest: blob.clone(),
-            state: "done",
+            state: super::images::LayerStep::Done,
             bytes: blob_bytes,
         });
         Ok(())

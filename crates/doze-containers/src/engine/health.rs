@@ -5,10 +5,27 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use doze_containers_proto::control::Exec;
+use doze_containers_proto::guest::Op;
 use doze_fs::fs::Fs;
 use doze_runspec::{Health, HealthConfig, HealthEvent, ProbeResult};
 
 use super::Engine;
+
+const SIGKILL: i32 = 9;
+/// How long the end of a killed probe is waited for.
+const KILLED: Duration = Duration::from_secs(1);
+
+/// The exec of a command whose output is collected: no terminal, the container's own user and environment.
+fn captured(id: &str, argv: Vec<String>) -> Exec {
+    Exec {
+        container: id.to_owned(),
+        argv,
+        env: Vec::new(),
+        user: None,
+        working_dir: None,
+        tty: false,
+    }
+}
 
 impl<F: Fs> Engine<F> {
     /// The daemon's own monotonic clock, as the health machine wants time: a duration since a fixed point.
@@ -60,7 +77,7 @@ impl<F: Fs> Engine<F> {
             health.config().clone()
         };
         let start = Self::mono();
-        let result = self.run_probe(id, &config, start);
+        let result = self.run_probe(id, generation, &config, start);
         let mut inner = self.lock();
         let Some(runtime) = inner
             .runtime
@@ -87,10 +104,11 @@ impl<F: Fs> Engine<F> {
     fn run_probe(
         self: &Arc<Self>,
         id: &str,
+        generation: u64,
         config: &HealthConfig,
         start: Duration,
     ) -> ProbeResult {
-        match self.capture(id, config.argv.clone(), config.timeout) {
+        match self.probed(id, generation, &config.argv, config.timeout) {
             Ok((Some(code), output)) => ProbeResult::finished(start, Self::mono(), code, &output),
             Ok((None, output)) => {
                 ProbeResult::timed_out(start, Self::mono(), config.timeout, &output)
@@ -100,7 +118,7 @@ impl<F: Fs> Engine<F> {
     }
 
     /// Runs a command in a container and collects what it writes: its exit code (`None` if it was still running
-    /// after `patience`; nothing can stop it but the container's end) and its output, both streams together.
+    /// after `patience`, and it runs on) and its output, both streams together.
     ///
     /// # Errors
     /// The container is not running, or the program cannot be run.
@@ -110,15 +128,86 @@ impl<F: Fs> Engine<F> {
         argv: Vec<String>,
         patience: Duration,
     ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
-        let spec = Exec {
-            container: id.to_owned(),
-            argv,
-            env: Vec::new(),
-            user: None,
-            working_dir: None,
-            tty: false,
+        let exec = self.exec_make(captured(id, argv))?;
+        self.capture_exec(exec, patience)
+    }
+
+    /// A probe's command, run in run `generation` of the container and no other: nothing is woken for it, a container
+    /// that has ended or gone to sleep since is refused, and it is no use of the container. One that takes longer than
+    /// `patience` is killed, and until it is gone the same command is not run again: `None`, as if this one had
+    /// taken too long.
+    ///
+    /// # Errors
+    /// The container is not running, or the program cannot be run.
+    pub(super) fn probed(
+        self: &Arc<Self>,
+        id: &str,
+        generation: u64,
+        argv: &[String],
+        patience: Duration,
+    ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
+        let still =
+            |e: &super::ExecState| e.probe && e.running && e.container == id && e.spec.argv == argv;
+        if self.lock().execs.values().any(still) {
+            return Ok((None, Vec::new()));
+        }
+        let exec = self.exec_of_the_awake(captured(id, argv.to_vec()), true)?;
+        let same = {
+            let inner = self.lock();
+            let run = inner.runtime.get(id);
+            run.is_some_and(|r| r.generation == generation && r.ticket.is_some())
         };
-        let exec = self.exec_make(spec)?;
+        if !same {
+            self.lock().execs.remove(&exec);
+            return Err(super::fault(
+                doze_containers_proto::ErrorCode::Conflict,
+                format!("Container {id} is not running"),
+            ));
+        }
+        let owed = self.command_begins(id, generation);
+        let found = self.capture_or_kill(&exec, patience);
+        if owed {
+            self.command_ended(id, generation);
+        }
+        found
+    }
+
+    fn capture_or_kill(
+        self: &Arc<Self>,
+        exec: &str,
+        patience: Duration,
+    ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
+        let found = self.capture_exec(exec.to_owned(), patience)?;
+        if found.0.is_none() {
+            self.exec_kill(exec);
+            if self.wait_exec(exec, KILLED).is_some() {
+                self.lock().execs.remove(exec);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Kills an exec that took too long.
+    fn exec_kill(&self, exec: &str) {
+        let (agent, ticket) = {
+            let inner = self.lock();
+            let running = inner.execs.get(exec).filter(|e| e.running);
+            (inner.agent.clone(), running.map(|e| e.ticket.clone()))
+        };
+        if let (Some(agent), Some(stdio)) = (agent, ticket) {
+            // Ended already, or the VM went: there is nothing to kill.
+            let _ = agent.call(Op::SignalProcess {
+                stdio,
+                signal: SIGKILL,
+            });
+        }
+    }
+
+    fn capture_exec(
+        self: &Arc<Self>,
+        exec: String,
+        patience: Duration,
+    ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
         let mut stream = match self.exec_start(&exec) {
             Ok(stream) => stream,
             Err(why) => {
@@ -150,7 +239,12 @@ impl<F: Fs> Engine<F> {
             (_, Ok(closer), _) => closer.close(),
             _ => {}
         }
-        self.lock().execs.remove(&exec);
+        // One that has ended is forgotten. One that still runs is kept: it holds the VM and counts as a use of
+        // its container until the agent reports its exit, and that report must find it (forgotten here, its
+        // hold on the VM was never given back and the idle time it stood in the way of never started again).
+        if code.is_some() {
+            self.lock().execs.remove(&exec);
+        }
         let raw = raw.lock().unwrap_or_else(PoisonError::into_inner).clone();
         // Docker's frames: 8 bytes of header before each piece of output.
         let (mut output, mut rest) = (Vec::new(), raw.as_slice());

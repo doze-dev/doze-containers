@@ -20,7 +20,7 @@ describe("verify-mac.sh", () => {
   /** A tarball with the release's layout: small files, and a manifest that is true of them. */
   function tarball(change: (files: Record<string, string>) => void = () => {}, after: (top: string) => void = () => {}) {
     const dir = temp();
-    const set: Record<string, string> = { "doze-containersd": "d", "doze-vmm": "v", Image: "kernel", "initramfs.cpio": "i" };
+    const set: Record<string, string> = { "doze-containerd": "d", "doze-vmm": "v", Image: "kernel", "initramfs.cpio": "i" };
     const listed = Object.entries(set).map(([n, t]) => `    "${n}": {"bytes": ${t.length}, "sha256": "${sha256(t)}"}`);
     const manifest = `{\n  "format": 1,\n  "engine": "1.2.3",\n  "commit": "${COMMIT}",\n  "dirty": false,\n  "guest_proto": 2,\n  "kernel": {"version": "6.1", "source_sha256": "${"0".repeat(64)}", "inputs_sha256": "${"0".repeat(64)}"},\n  "files": {\n${listed.join(",\n")}\n  }\n}\n`;
     const files: Record<string, string> = { LICENSE: "l", NOTICE: "n", "README.md": "r", "bin/dzc": "z", "libexec/doze-containers/manifest.json": manifest };

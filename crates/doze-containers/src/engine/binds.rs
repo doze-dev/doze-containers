@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use doze_containers_proto::guest::{Op, ShareSpec};
 use doze_containers_proto::{ErrorCode, Fault};
@@ -26,6 +26,15 @@ pub(crate) use rule::asked_for;
 
 /// The device the helper shows bound directories through.
 pub(crate) const TAG: &str = "doze-binds";
+
+/// How long the agent has to answer a share request. One change of the set is made at a time
+/// ([`Engine::binds_sync`]), so an agent that has stopped answering would hold every later start with a bind
+/// and every removal behind the first: the change gives up, takes back what it did, and lets the next one in.
+const AGENT_PATIENCE: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(300)
+} else {
+    std::time::Duration::from_secs(20)
+};
 
 /// The directories shared through the bind device: the host directory, its name in the device.
 pub(crate) type Shares = BTreeMap<String, String>;
@@ -176,6 +185,11 @@ impl<F: Fs> Engine<F> {
             });
             return missing.map_or(Ok(()), Err);
         }
+        // One change of the set at a time, from reading it to the device showing it (`Engine::binds_sync`).
+        let _one = self
+            .binds_sync
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut new: Vec<(String, String)> = Vec::new();
         for mount in &request.mounts {
             let Mount::Bind { source, .. } = mount else {
@@ -210,10 +224,15 @@ impl<F: Fs> Engine<F> {
                 device_set(&inner.shares)
             };
             if let Err(why) = self.add_shares(agent, &dirs, &new) {
-                let mut inner = self.lock();
-                for (dir, _) in &new {
-                    inner.shares.remove(dir);
-                }
+                let dirs = {
+                    let mut inner = self.lock();
+                    for (dir, _) in &new {
+                        inner.shares.remove(dir);
+                    }
+                    device_set(&inner.shares)
+                };
+                // The device may show what was just taken back: it is made the engine's set again.
+                let _ = self.vmm.set_binds(&dirs);
                 return Err(why);
             }
         }
@@ -236,7 +255,7 @@ impl<F: Fs> Engine<F> {
                 name: Some(name.clone()),
                 read_only: false,
             };
-            match agent.call(Op::ShareAdd(spec)) {
+            match agent.call_within(Op::ShareAdd(spec), AGENT_PATIENCE) {
                 Ok(_) => {}
                 Err(f) if f.code == ErrorCode::Unchanged => {}
                 Err(f) => return Err(f),
@@ -263,6 +282,11 @@ impl<F: Fs> Engine<F> {
 
     /// After a container is removed: shares that no remaining container binds from are taken away.
     pub(crate) fn unshare_unused(self: &Arc<Self>) {
+        // One change of the set at a time, from reading it to the device showing it (`Engine::binds_sync`).
+        let _one = self
+            .binds_sync
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let (unused, agent) = {
             let inner = self.lock();
             let sources: Vec<String> = inner
@@ -292,9 +316,16 @@ impl<F: Fs> Engine<F> {
         }
         if let Some(agent) = &agent {
             for dir in &unused {
-                let _ = agent.call(Op::ShareRemove {
-                    host_path: dir.clone(),
-                });
+                // An agent that does not answer is not asked for the rest: each would wait as long again.
+                let removed = agent.call_within(
+                    Op::ShareRemove {
+                        host_path: dir.clone(),
+                    },
+                    AGENT_PATIENCE,
+                );
+                if removed.is_err_and(|f| f.message.contains("did not answer")) {
+                    break;
+                }
             }
         }
         let dirs = {

@@ -168,6 +168,21 @@ pub(crate) fn take_fd(number: RawFd) -> OwnedFd {
     unsafe { OwnedFd::from_raw_fd(number) }
 }
 
+/// Kills every process of the group `leader` leads.
+///
+/// # Errors
+/// No such group.
+pub(crate) fn kill_group(leader: u32) -> io::Result<()> {
+    let leader = i32::try_from(leader)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw);
+    let leader = leader.ok_or(io::ErrorKind::InvalidInput)?;
+    Ok(rustix::process::kill_process_group(
+        leader,
+        rustix::process::Signal::KILL,
+    )?)
+}
+
 /// `kill`: sends `signal` to the process `pid`.
 ///
 /// # Errors

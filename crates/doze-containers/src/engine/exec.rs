@@ -84,12 +84,18 @@ impl<F: Fs> Engine<F> {
     }
 
     /// [`Engine::exec_create`] for the engine's own commands (a health probe), which leave the neighbours be.
-    pub(super) fn exec_make(self: &Arc<Self>, mut spec: Exec) -> Result<String, Fault> {
+    pub(super) fn exec_make(self: &Arc<Self>, spec: Exec) -> Result<String, Fault> {
         let record = self.inspect(&spec.container)?;
         self.rouse_alone(&record.id, super::Trigger::Exec { tty: spec.tty })?;
-        let record = self.inspect(&record.id)?;
+        self.exec_of_the_awake(spec, false)
+    }
+
+    /// An exec made without waking anything: a container that sleeps is refused, as one that does not run is. With
+    /// `probe` it is the engine's own look, and no use of the container.
+    pub(super) fn exec_of_the_awake(&self, mut spec: Exec, probe: bool) -> Result<String, Fault> {
+        let record = self.inspect(&spec.container)?;
         match record.phase {
-            Phase::Running => {}
+            Phase::Running if !record.asleep => {}
             Phase::Paused => {
                 return Err(fault(
                     ErrorCode::Conflict,
@@ -121,6 +127,7 @@ impl<F: Fs> Engine<F> {
             detach_keys: Vec::new(),
             made_ms: now_ms(),
             stdin: true,
+            probe,
         };
         self.lock().execs.insert(id.clone(), state);
         Ok(id)
@@ -161,7 +168,7 @@ impl<F: Fs> Engine<F> {
             .find(|i| i.digest == record.image_digest)
             .cloned()
             .ok_or_else(|| fault(ErrorCode::NotFound, "the container's image is gone"))?;
-        let mut request = record.request.clone();
+        let mut request = self.request_to_run(&record);
         request.command = Some(state.spec.argv.clone());
         request.entrypoint = Some(Vec::new());
         request.env.extend(state.spec.env.iter().cloned());
@@ -205,7 +212,7 @@ impl<F: Fs> Engine<F> {
         agent.open_stream(&state.ticket)
     }
 
-    /// An exec's process runs: it is marked running and holds the VM, unless it has ended already (its `exited`
+    /// An exec's process runs: it is marked running and holds the VM (a probe does not), unless it has ended already (its `exited`
     /// comes right after the answer to `exec`, on another thread).
     fn exec_began(&self, exec: &str, pid: u32) {
         let mut inner = self.lock();
@@ -213,11 +220,13 @@ impl<F: Fs> Engine<F> {
             .execs
             .get(exec)
             .is_some_and(|state| state.exit_code.is_some());
+        let mut used = false;
         if let Some(state) = inner.execs.get_mut(exec) {
             state.running = !ended;
             state.pid = pid;
+            used = state.in_use();
         }
-        if !ended {
+        if used {
             let _ = inner.vm.hold(now_ms());
         }
     }
@@ -229,9 +238,11 @@ impl<F: Fs> Engine<F> {
             return false;
         };
         let (id, container) = (id.clone(), state.container.clone());
-        let was_running = std::mem::take(&mut state.running);
+        let owner = container.clone();
+        let was_used = state.in_use();
+        state.running = false;
         state.exit_code = Some(code);
-        if was_running {
+        if was_used {
             // Without deciding, as a container's exit: the tick set below stops a VM whose window is over.
             inner.vm.let_go(now_ms());
         }
@@ -272,6 +283,9 @@ impl<F: Fs> Engine<F> {
         }
         self.changed.notify_all();
         drop(inner);
+        if was_used {
+            self.exec_ended(&owner);
+        }
         self.schedule_vm_tick();
         true
     }
@@ -279,18 +293,21 @@ impl<F: Fs> Engine<F> {
     /// The VM died: every exec that ran in it has ended, and lets go of its hold on the VM. Nothing reports their
     /// exits (the agent that would is gone), and before, each kept its hold for good: the next VM never slept.
     pub(crate) fn execs_lost(&self, inner: &mut super::Inner<F>) {
-        let lost: Vec<StreamTicket> = inner
+        let lost: Vec<(StreamTicket, bool)> = inner
             .execs
             .values_mut()
             .filter_map(|e| {
+                let used = e.in_use();
                 std::mem::take(&mut e.running).then(|| {
                     e.exit_code = Some(super::vm::LOST);
-                    e.ticket.clone()
+                    (e.ticket.clone(), used)
                 })
             })
             .collect();
-        for stream in lost {
-            inner.vm.let_go(now_ms());
+        for (stream, used) in lost {
+            if used {
+                inner.vm.let_go(now_ms());
+            }
             let exit_code = super::vm::LOST;
             self.emit(inner, What::ExecExited { stream, exit_code }, None);
         }

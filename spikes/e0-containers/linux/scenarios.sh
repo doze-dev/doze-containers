@@ -13,7 +13,7 @@ ok() { printf 'PASS  %s\n' "$1"; }
 no() { printf 'FAIL  %s  (%s)\n' "$1" "${2:-}"; fails=$((fails+1)); }
 check() { local name=$1; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else no "$name" "$*"; fi; }
 agent_pid() { cat /run/doze-containers/agent/agent.lock 2>/dev/null; }
-daemon_pid() { pgrep -f 'doze-containers[d]( |$)' | head -1; }
+daemon_pid() { pgrep -f 'doze-container[d]( |$)' | head -1; }
 wait_for() { local n=$1; shift; for _ in $(seq 1 "$n"); do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
 cleanup() { docker rm -f $(docker ps -aq --filter name=$N) >/dev/null 2>&1; docker volume rm $N-vol >/dev/null 2>&1; rm -rf /var/tmp/$N; }
 cleanup
@@ -101,9 +101,9 @@ check "engine stopped: no loop device of ours" sh -c "! losetup -l -n -O BACK-FI
 #    agent; the next connection starts both again.
 systemctl restart doze-containers.socket; systemctl stop doze-containers.service 2>/dev/null
 docker run --rm $A true >/dev/null
-check "idle: a daemon and an agent run after a container" sh -c "pgrep -f 'doze-containers[d]( |\$)' && pgrep -x doze-guest"
+check "idle: a daemon and an agent run after a container" sh -c "pgrep -f 'doze-container[d]( |\$)' && pgrep -x doze-guest"
 sleep 40
-check "idle: after 30 s with nothing running, no daemon and no agent" sh -c "! pgrep -f 'doze-containers[d]( |\$)' && ! pgrep -x doze-guest"
+check "idle: after 30 s with nothing running, no daemon and no agent" sh -c "! pgrep -f 'doze-container[d]( |\$)' && ! pgrep -x doze-guest"
 t0=$(date +%s%N); docker run --rm $A true; t1=$(date +%s%N)
 check "idle: the next run starts them again ($(( (t1-t0)/1000000 )) ms)" true
 

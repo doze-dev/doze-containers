@@ -36,6 +36,8 @@ fn start_on(c: &str, t: &str, interfaces: Vec<Interface>) -> Op {
     Op::Start {
         container: c.to_owned(),
         plan: Some(Box::new(plan(&["sh"]).with_net(net))),
+        stop_signal: 15,
+        stop_secs: 0,
         stdio: ticket(t),
     }
 }

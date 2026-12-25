@@ -40,7 +40,9 @@ impl LinuxRuntime {
     }
 
     /// A signal to the one process a `start` or an `exec` made. For an `exec` the process the agent tracks
-    /// is its own helper, which only waits; the program is the helper's child.
+    /// is its own helper, which only waits; the program is the helper's child. A kill (`SIGKILL`) of an exec takes its
+    /// whole process group: what its shell started would otherwise run on, and holding its output, keep its end
+    /// from being reported.
     fn signal_one(
         &self,
         container: &str,
@@ -58,7 +60,12 @@ impl LinuxRuntime {
             return Err(gone());
         }
         for target in targets {
-            match sys::kill(target, signal) {
+            let group = !first && signal == libc::SIGKILL && sys::kill_group(target).is_ok();
+            match if group {
+                Ok(())
+            } else {
+                sys::kill(target, signal)
+            } {
                 Ok(()) => {}
                 Err(e) if e.raw_os_error() == Some(libc::ESRCH) => return Err(gone()),
                 Err(e) => {

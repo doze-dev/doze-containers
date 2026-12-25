@@ -36,7 +36,8 @@ use serde::de::DeserializeOwned;
 
 pub use events::{DockerEvent, EventLog, Happening, KEPT, What};
 pub use records::{
-    ContainerRecord, ImageRecord, LayerRecord, NetworkRecord, Phase, VolumeRecord, WakeRecord,
+    COMMITTED, ContainerRecord, ImageRecord, LOADED, LayerRecord, NetworkRecord, Phase,
+    VolumeRecord, WakeRecord,
 };
 
 /// Everything the engine remembers.

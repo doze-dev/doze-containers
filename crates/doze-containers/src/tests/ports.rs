@@ -422,3 +422,28 @@ fn a_freshly_started_containers_first_connection_waits_for_its_program_to_listen
     assert_eq!(ask(port).unwrap(), b"pong");
     assert_eq!(calls(&world, "dial"), 2);
 }
+
+/// A published UDP port's thread waits for a datagram and nothing else while no client has a session: it used
+/// to come back from its wait every second for as long as the port existed (2 or 3 times in the 2.5 s here).
+#[test]
+fn a_published_udp_port_with_no_client_wakes_for_nothing() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    let port = free_port();
+    let id = on(
+        &engine,
+        "quiet",
+        NetworkMode::Bridge,
+        &format!("127.0.0.1:{port}:53/udp"),
+        Sleep::Default,
+    );
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    assert_eq!(crate::testkit::wakes::of(&engine, "udp"), 0);
+    // And it still ends when its container does.
+    world.exit(&id, 0);
+    eventually("the port is given back", || {
+        std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok()
+    });
+}

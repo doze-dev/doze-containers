@@ -175,6 +175,11 @@ fn a_signal_by_ticket_reaches_that_process_and_no_other() {
     std::thread::sleep(std::time::Duration::from_millis(200));
     signal(&mut agent, &deaf, 9).unwrap();
     assert_eq!(agent.wait(&deaf).0.code, 137);
+    // A kill takes what the exec's shell started too, though it holds the exec's output: the end is reported.
+    let shell = agent.exec("c", &request("sleep 7000; true")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    signal(&mut agent, &shell, 9).unwrap();
+    assert_eq!(agent.wait(&shell).0.code, 137);
     // Everything else runs on: the first process, the other exec, and the child the hung exec left.
     let commands: Vec<String> = top(&mut agent, "c")
         .iter()
@@ -186,6 +191,7 @@ fn a_signal_by_ticket_reaches_that_process_and_no_other() {
     );
     assert!(commands.contains(&"sleep 6000".to_owned()), "{commands:?}");
     assert!(commands.contains(&"sleep 5000".to_owned()), "{commands:?}");
+    assert!(!commands.contains(&"sleep 7000".to_owned()), "{commands:?}");
     // A number that is no signal, and a ticket that is nobody's.
     assert_eq!(
         signal(&mut agent, &other, 9999).unwrap_err().code,

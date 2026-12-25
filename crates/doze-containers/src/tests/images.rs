@@ -49,8 +49,8 @@ fn an_interrupted_pull_resumes_from_the_blobs_and_conversions_it_finished() {
         "only the manifest is asked for again: {asked:?}"
     );
     assert!(
-        steps.iter().any(|s| s.contains("cached"))
-            && !steps.iter().any(|s| s.contains("converting")),
+        steps.iter().any(|s| s.contains("Cached"))
+            && !steps.iter().any(|s| s.contains("Converting")),
         "{steps:?}"
     );
     assert_eq!(second.image(IMAGE).unwrap().layers, image.layers);
@@ -331,7 +331,7 @@ fn a_layer_converted_again_gets_a_new_name_and_a_prepared_container_keeps_its_fi
             &mut inner.store,
             &blobs,
             &settings.layers(),
-            Some(&std::collections::BTreeSet::new()),
+            crate::state::images::Collect::All(&std::collections::BTreeSet::new()),
         )
         .unwrap();
     }
@@ -348,7 +348,7 @@ fn a_layer_converted_again_gets_a_new_name_and_a_prepared_container_keeps_its_fi
             &mut inner.store,
             &blobs,
             &settings.layers(),
-            Some(&std::collections::BTreeSet::new()),
+            crate::state::images::Collect::All(&std::collections::BTreeSet::new()),
         )
         .unwrap();
     }
@@ -356,4 +356,84 @@ fn a_layer_converted_again_gets_a_new_name_and_a_prepared_container_keeps_its_fi
         !on_disk(&second),
         "and it goes with the last record that names it"
     );
+}
+
+/// An archive whose reading stops, once its blobs have been read and before its end, to let `then` happen.
+struct PausedNearEnd<'a> {
+    bytes: &'a [u8],
+    at: usize,
+    then: Option<Box<dyn FnOnce() + 'a>>,
+}
+
+impl std::io::Read for PausedNearEnd<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // The archive ends with two empty blocks: everything it holds has been read by then.
+        let end = self.bytes.len() - 1024;
+        if self.at >= end
+            && let Some(then) = self.then.take()
+        {
+            then();
+        }
+        let until = if self.at < end { end } else { self.bytes.len() };
+        let n = buf.len().min(until - self.at);
+        buf[..n].copy_from_slice(&self.bytes[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+/// A load writes its blobs first and names them as an image afterwards. An image removed in between collects
+/// every blob no image names: the load then failed "not found", with no word on why. And the archive comes at
+/// its client's pace (`slow | docker load`), so the removal must not wait for it either: it runs to its end
+/// while the load reads, leaves the blobs alone, and the load collects what the removal left when it ends.
+#[test]
+fn an_image_removed_while_another_loads_neither_waits_for_it_nor_takes_its_blobs() {
+    let fs = SimFs::new();
+    let world = Arc::new(World::default());
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let mut archive = Vec::new();
+    engine.save(&[IMAGE.to_owned()], &mut archive).unwrap();
+    engine.remove_image(IMAGE, false).unwrap();
+    // Another image, with nothing to do with the one that loads.
+    let (manifest, config_bytes, layer) = crate::testkit::registry::image("other");
+    for blob in [&layer, &config_bytes, &manifest] {
+        engine.blobs().put(blob).unwrap();
+    }
+    let other = doze_oci::Digest::of(&manifest);
+    engine
+        .adopt_image("registry.test/other:1", &other, "loaded")
+        .unwrap();
+
+    let remover = Arc::clone(&engine);
+    let waited = std::sync::Mutex::new(None);
+    let mut reader = PausedNearEnd {
+        bytes: &archive,
+        at: 0,
+        then: Some(Box::new(|| {
+            let (done, ended) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let removed = remover.remove_image("registry.test/other:1", false);
+                let _ = done.send(removed.map(|_| ()));
+            });
+            // The load is "waiting for its client" here: the removal ends all the same.
+            *waited.lock().unwrap() = Some(ended.recv_timeout(std::time::Duration::from_secs(3)));
+        })),
+    };
+    let loaded = engine.load(&mut reader);
+    drop(reader);
+
+    let removal = waited.lock().unwrap().take().unwrap();
+    removal
+        .expect("the removal waited for the load's client")
+        .unwrap();
+    assert_eq!(loaded.unwrap().len(), 1, "the load has its blobs");
+    assert!(engine.image(IMAGE).is_ok());
+    assert!(
+        engine.image("registry.test/other:1").is_err(),
+        "and the other image went"
+    );
+    // (Its layer is the loaded image's too; its manifest is its own.)
+    let left = engine.blobs().size(&other).unwrap();
+    assert_eq!(left, None, "its blobs went when the load ended");
 }

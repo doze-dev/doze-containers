@@ -5,7 +5,7 @@
 //! <logs>/<container id>/previous   the segment before it, when there is one
 //! ```
 //!
-//! A record is `[stream: 1 byte (1 stdout, 2 stderr)] [unix nanoseconds: 8 bytes BE] [length: 4 bytes BE] [bytes]`.
+//! A record is `[stream: 1 byte (1 stdout, 2 stderr, 3 the engine's own line, read as stderr)] [unix nanoseconds: 8 bytes BE] [length: 4 bytes BE] [bytes]`.
 //! Output is cut into records at line ends, as Docker's json-file log is: a line is one record with its newline;
 //! a line longer than [`MAX_RECORD`] is cut there; what is left without a newline when the process ends is a
 //! record too. So `--tail` counts what Docker counts and `--timestamps` stamps what Docker stamps.
@@ -28,6 +28,8 @@ pub use all::Logs;
 /// The longest record's payload: Docker's own limit for one log entry.
 pub const MAX_RECORD: usize = 16 * 1024;
 const HEADER: usize = 13;
+/// The stream byte of a line the engine wrote ([`ContainerLog::say`]).
+const OWN: u8 = 3;
 /// Pending bytes are written to the file once there are this many, and whenever a reader asks.
 const FLUSH_AT: usize = 256 * 1024;
 
@@ -51,6 +53,8 @@ struct Inner<F: Fs> {
     partial: [(Vec<u8>, u64); 2],
     /// A process is writing; when false a follower has nothing more to wait for.
     live: bool,
+    /// How many times the followers were told to look ([`ContainerLog::nudge`]).
+    nudges: u64,
 }
 
 /// One container's log.
@@ -112,6 +116,7 @@ impl<F: Fs> ContainerLog<F> {
                 has_previous,
                 partial: [(Vec::new(), 0), (Vec::new(), 0)],
                 live: false,
+                nudges: 0,
             }),
             changed: Condvar::new(),
         })
@@ -172,6 +177,13 @@ impl<F: Fs> ContainerLog<F> {
         Ok(())
     }
 
+    /// A line of the engine's own, a record by itself whatever the program has left unfinished: readers have it as
+    /// standard error, and it says it is not the program's ([`Record::own`]).
+    pub fn say(&self, line: &str, at_nanos: u64) {
+        self.lock().record(OWN, at_nanos, line.as_bytes());
+        self.changed.notify_all();
+    }
+
     fn rotate_if_full(&self, inner: &mut Inner<F>) -> io::Result<()> {
         if inner.written < self.half {
             return Ok(());
@@ -217,6 +229,19 @@ impl<F: Fs> ContainerLog<F> {
             segment: inner.segment - u64::from(inner.has_previous),
             offset: 0,
         }
+    }
+
+    /// The position after the newest record.
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn end(&self) -> io::Result<Position> {
+        let mut inner = self.lock();
+        inner.flush()?;
+        Ok(Position {
+            segment: inner.segment,
+            offset: inner.written,
+        })
     }
 
     /// The position `count` records before the end: where `--tail` starts.
@@ -317,6 +342,32 @@ impl<F: Fs> ContainerLog<F> {
         inner.live || has_more(&inner)
     }
 
+    /// Waits until a process writes to the log again ([`ContainerLog::begin`]) or somebody says to look
+    /// ([`ContainerLog::nudge`]) after `nudges` was read, for at most `patience`: a follower of a container that
+    /// sleeps waits here.
+    pub fn wait_begun(&self, nudges: u64, patience: Duration) {
+        let inner = self.lock();
+        let _ = self
+            .changed
+            .wait_timeout_while(inner, patience, |i| !i.live && i.nudges == nudges)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// How many times the followers were told to look, for [`ContainerLog::wait_begun`].
+    #[must_use]
+    pub fn nudges(&self) -> u64 {
+        self.lock().nudges
+    }
+
+    /// Tells the followers that wait for a process to look now: their container has ended while it slept, or
+    /// a client of theirs has left.
+    pub fn nudge(&self) {
+        let mut inner = self.lock();
+        inner.nudges = inner.nudges.wrapping_add(1);
+        drop(inner);
+        self.changed.notify_all();
+    }
+
     /// Bytes this log holds on disk.
     #[must_use]
     pub fn bytes(&self) -> u64 {
@@ -374,6 +425,8 @@ fn read_records<T: FsFile>(
 pub struct Record<'a> {
     /// 1 for standard output, 2 for standard error.
     pub stream: u8,
+    /// The engine wrote it, not the program.
+    pub own: bool,
     /// When it was written: nanoseconds since the Unix epoch.
     pub at_nanos: u64,
     /// Its bytes: a line with its newline, or a piece of one.
@@ -391,7 +444,8 @@ pub fn records(mut buffer: &[u8]) -> impl Iterator<Item = Record<'_>> {
         let data = buffer.get(HEADER..HEADER + size)?;
         buffer = buffer.get(HEADER + size..)?;
         Some(Record {
-            stream,
+            stream: if stream == OWN { 2 } else { stream },
+            own: stream == OWN,
             at_nanos,
             data,
         })

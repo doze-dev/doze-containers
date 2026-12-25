@@ -35,7 +35,7 @@
 set -uo pipefail
 
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS only"; exit 2; }
-ASSETS=${1:?usage: names-e2e-darwin.sh ASSETS (doze-containersd, doze-vmm, Image, initramfs.cpio, manifest.json)}
+ASSETS=${1:?usage: names-e2e-darwin.sh ASSETS (doze-containerd, doze-vmm, Image, initramfs.cpio, manifest.json)}
 ASSETS=$(cd "$ASSETS" && pwd)
 NAMES_HOME=${DOZE_HOME:-$HOME/.doze}
 PORT=${PORT:-18480}
@@ -71,7 +71,7 @@ gone() { # check name
 helper() { pgrep -f "doze-vmm --run $T/run" || true; }
 
 start_engine() {
-  "$ASSETS/doze-containersd" --data "$T/data" --run "$T/run" --assets "$ASSETS" --log "$T/engine.log" \
+  "$ASSETS/doze-containerd" --data "$T/data" --run "$T/run" --assets "$ASSETS" --log "$T/engine.log" \
     --names-home "$NAMES_HOME" --idle-exit-secs never --warm-secs "${1:-600}" &
   ENGINE_PID=$!
   for _ in $(seq 1 100); do [[ -S "$SOCK" ]] && break; sleep 0.1; done

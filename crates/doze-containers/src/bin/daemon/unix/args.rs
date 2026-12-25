@@ -70,12 +70,9 @@ fn base_config(args: &[String], home: Option<&Dirs>) -> Result<Config, String> {
     config.system_proxy = doze_containers::proxy::system::system;
     config.machine_routes = doze_containers::settings::pool::machine;
     if !HOSTED {
-        // Every core, and most of the Mac's memory as the ceiling (decision 0020), until a setting says another.
-        if config.machine_memory_mb > 0 {
-            config.memory_mb =
-                doze_containers::vmsize::ceiling_mb(u64::from(config.machine_memory_mb) << 20);
-        }
-        config.cpus = doze_containers::vmsize::mac_cpus();
+        // Four fifths of the cores, and most of the Mac's memory as the ceiling (decision 0020), until a flag or a
+        // setting says another.
+        config.size_to_machine();
     }
     Ok(config)
 }
@@ -155,6 +152,15 @@ pub(super) fn config(args: &[String]) -> Result<Config, String> {
     if let Some(ms) = number("--waking-page-ms")? {
         config.waking_page_ms = ms;
     }
+    // For the proof on a real VM that a container at work outlives the hour it is given: a shorter hour. Only in a build
+    // with debug assertions, which no release is.
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("DOZE_TEST_SETTING_UP_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        config.setting_up_ms = ms;
+    }
     config.share_roots = share_roots(args)?;
     config.names_home = names_home(args);
     config.builder = builder(args, config.builder.clone())?;
@@ -218,7 +224,7 @@ pub(super) fn print_launchd_job(args: &[String]) -> std::process::ExitCode {
         .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     let (Some(home), Some(user_home), Some(engine)) = (home, user_home, engine) else {
         eprintln!(
-            "doze-containersd: --print-launchd-job needs --home DIR (or $DOZE_HOME) and $HOME"
+            "doze-containerd: --print-launchd-job needs --home DIR (or $DOZE_HOME) and $HOME"
         );
         return std::process::ExitCode::from(2);
     };

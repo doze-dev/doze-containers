@@ -3,7 +3,7 @@
 # from the engine's Linux tarball (`cargo xtask containers-assets --linux`, doze-containers-linux-<arch>.tar.gz) by
 # nfpm, into OUT. Run from anywhere; nfpm must be on the PATH. The release workflow's `linux-packages` job runs it.
 #
-# Checks before packaging: the tarball is for ARCH (its doze-containersd is an ELF of that machine), and each
+# Checks before packaging: the tarball is for ARCH (its doze-containerd is an ELF of that machine), and each
 # program's sha256 is the one its manifest names (the daemon checks only sizes at start; this is where the bytes are
 # held to the build). The systemd units are rendered from the tarball's (the same files install.sh renders), for
 # /usr/libexec/doze-containers and the group doze-containers.
@@ -33,7 +33,7 @@ stage=$work/stage
 mkdir -p "$stage"
 
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -c1-64; }
-for f in doze-containersd doze-guest dzc-test; do
+for f in doze-containerd doze-guest dzc-test; do
   [ -f "$set_dir/$f" ] || { echo "$0: $tarball has no doze-containers/$f" >&2; exit 1; }
   sum=$(sha "$set_dir/$f")
   # The manifest is one file per line: "name": {"bytes": N, "sha256": "..."} (xtask containers_manifest.rs).
@@ -41,8 +41,8 @@ for f in doze-containersd doze-guest dzc-test; do
     { echo "$0: $f's sha256 is not the one its manifest names" >&2; exit 1; }
   cp "$set_dir/$f" "$stage/$f"
 done
-file "$stage/doze-containersd" | grep -q "ELF 64-bit.*$machine" ||
-  { echo "$0: doze-containersd is not a $machine program: $(file -b "$stage/doze-containersd")" >&2; exit 1; }
+file "$stage/doze-containerd" | grep -q "ELF 64-bit.*$machine" ||
+  { echo "$0: doze-containerd is not a $machine program: $(file -b "$stage/doze-containerd")" >&2; exit 1; }
 cp "$set_dir/manifest.json" "$set_dir/VERSION" "$stage/"
 sed -e "s#@LIB@#$lib#g" -e "s#@GROUP@#$group#g" "$set_dir/doze-containers.service" > "$stage/doze-containers.service"
 sed -e "s#@GROUP@#$group#g" "$set_dir/doze-containers.socket" > "$stage/doze-containers.socket"

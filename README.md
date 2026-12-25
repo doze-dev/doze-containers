@@ -7,7 +7,7 @@ bundles a pinned release of it.
 
 | Crate | What it is |
 |---|---|
-| `doze-containers` | the daemon (`doze-containersd`), its macOS VM helper (Swift, `vmm/`) and kernel configs (`assets/kernel`) |
+| `doze-containers` | the daemon (`doze-containerd`), its macOS VM helper (Swift, `vmm/`) and kernel configs (`assets/kernel`) |
 | `doze-guest` | PID 1 inside the VM and the container runtime |
 | `doze-dockerapi` | the Docker Engine API wire contract |
 | `doze-ext4` | the ext4 formatter for volumes |
