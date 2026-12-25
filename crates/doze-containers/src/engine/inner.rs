@@ -124,6 +124,8 @@ pub(crate) struct Runtime {
     pub ready: super::ready::Run,
     /// The run whose log says that no more clients may wait for it (`ports/held.rs`).
     pub full_told: Option<u64>,
+    /// What this run binds from the Mac (`binds/replaced.rs`).
+    pub binds: Vec<super::binds::Bound>,
 }
 
 /// An exec: made, perhaps started, perhaps ended.

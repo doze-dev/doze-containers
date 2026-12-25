@@ -278,6 +278,7 @@ fn tell<F: Fs>(engine: &Weak<Engine<F>>, rx: &Receiver<PathBuf>) {
         let Some(engine) = engine.upgrade() else {
             return;
         };
+        engine.look_for_replaced();
         let agent = engine.lock().agent.clone();
         let watched = engine.watched();
         drop(engine);

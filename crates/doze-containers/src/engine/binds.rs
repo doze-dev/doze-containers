@@ -4,13 +4,14 @@
 //!
 //! What a container can reach of the Mac is what it was given; what the VM can reach is the union of what its
 //! containers were given. A share is the directory bound (a file's directory for a file), or one already shared
-//! that holds it; it is taken away when no container that may run again binds from it.
+//! that holds it; it is taken away when no container that may run again binds from it. A directory that was taken
+//! away on the Mac and made again is another one, and is shared as such at the next start ([`folder`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
-use doze_containers_proto::guest::{Op, ShareSpec};
+use doze_containers_proto::guest::{Answer, Op, ShareSpec};
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_runspec::{ContainerRequest, Mount};
@@ -18,10 +19,14 @@ use doze_runspec::{ContainerRequest, Mount};
 use super::{Engine, fault};
 use crate::agent::Agent;
 use crate::config::Config;
+use crate::state::Phase;
 
+mod folder;
+mod replaced;
 mod rule;
 mod slow;
 
+pub(crate) use replaced::Bound;
 pub(crate) use rule::asked_for;
 
 /// The device the helper shows bound directories through.
@@ -143,13 +148,45 @@ fn share_dir(source: &str) -> PathBuf {
     }
 }
 
-/// The name a directory has in the bind device: stable, short, and not the path.
-fn name_of(dir: &Path) -> String {
-    doze_oci::Digest::of(dir.display().to_string().as_bytes())
-        .hex()
-        .get(..16)
-        .unwrap_or_default()
-        .to_owned()
+/// How the set changes for a start.
+#[derive(Default)]
+struct Change {
+    /// The directories to show, and their names.
+    add: Vec<(String, String)>,
+    /// Those shared before and no directory any more.
+    gone: Vec<String>,
+}
+
+impl Change {
+    /// What `shares` lacks to hold `source`. The share that counts is the deepest that holds it, as for the agent;
+    /// one that shows a directory since taken away is shown anew if there is one in its place, and is no share if
+    /// there is not.
+    fn hold(&mut self, shares: &mut Shares, source: &str) -> Result<(), Fault> {
+        loop {
+            let deepest = shares
+                .iter()
+                .filter(|(dir, _)| Path::new(source).starts_with(dir))
+                .max_by_key(|(dir, _)| dir.len());
+            let (dir, held) = match deepest {
+                Some((dir, name)) if folder::shows(name, Path::new(dir)) => return Ok(()),
+                Some((dir, _)) => (PathBuf::from(dir), true),
+                None => (share_dir(source), false),
+            };
+            let path = dir.display().to_string();
+            match folder::name_of(&dir) {
+                Some(name) => {
+                    shares.insert(path.clone(), name.clone());
+                    self.add.push((path, name));
+                    return Ok(());
+                }
+                None if held => {
+                    shares.remove(&path);
+                    self.gone.push(path);
+                }
+                None => return Err(gone(source)),
+            }
+        }
+    }
 }
 
 impl<F: Fs> Engine<F> {
@@ -190,7 +227,8 @@ impl<F: Fs> Engine<F> {
             .binds_sync
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let mut new: Vec<(String, String)> = Vec::new();
+        let mut wanted = self.lock().shares.clone();
+        let mut change = Change::default();
         for mount in &request.mounts {
             let Mount::Bind { source, .. } = mount else {
                 continue;
@@ -210,23 +248,22 @@ impl<F: Fs> Engine<F> {
                 rule::check(&self.config, source, &real)?;
                 return Err(moved(source, &real));
             }
-            let held = |dir: &str| Path::new(source).starts_with(dir);
-            if self.lock().shares.keys().any(|d| held(d)) || new.iter().any(|(d, _)| held(d)) {
-                continue;
-            }
-            let dir = share_dir(source);
-            new.push((dir.display().to_string(), name_of(&dir)));
+            change.hold(&mut wanted, source)?;
         }
-        if !new.is_empty() {
+        for dir in &change.gone {
+            self.let_go(agent, dir)?;
+            self.lock().shares.remove(dir);
+        }
+        if !change.add.is_empty() {
             let dirs = {
                 let mut inner = self.lock();
-                inner.shares.extend(new.iter().cloned());
+                inner.shares.extend(change.add.iter().cloned());
                 device_set(&inner.shares)
             };
-            if let Err(why) = self.add_shares(agent, &dirs, &new) {
+            if let Err(why) = self.add_shares(agent, &dirs, &change.add) {
                 let dirs = {
                     let mut inner = self.lock();
-                    for (dir, _) in &new {
+                    for (dir, _) in &change.add {
                         inner.shares.remove(dir);
                     }
                     device_set(&inner.shares)
@@ -255,7 +292,14 @@ impl<F: Fs> Engine<F> {
                 name: Some(name.clone()),
                 read_only: false,
             };
-            match agent.call_within(Op::ShareAdd(spec), AGENT_PATIENCE) {
+            let mut added = agent.call_within(Op::ShareAdd(spec.clone()), AGENT_PATIENCE);
+            if added.as_ref().is_err_and(|f| f.code == ErrorCode::Conflict) {
+                // An agent from before 0.1.11, in a VM taken over: it holds the directory under the name of the
+                // one that was there, and takes another only once it has let go of that.
+                self.let_go(agent, dir)?;
+                added = agent.call_within(Op::ShareAdd(spec), AGENT_PATIENCE);
+            }
+            match added {
                 Ok(_) => {}
                 Err(f) if f.code == ErrorCode::Unchanged => {}
                 Err(f) => return Err(f),
@@ -264,12 +308,51 @@ impl<F: Fs> Engine<F> {
         Ok(())
     }
 
+    /// The agent forgets a directory that is not there any more, or is another now. It does not while a container
+    /// runs from the old one: the start says which.
+    fn let_go(&self, agent: &Arc<dyn Agent>, dir: &str) -> Result<(), Fault> {
+        let host_path = dir.to_owned();
+        match agent.call_within(Op::ShareRemove { host_path }, AGENT_PATIENCE) {
+            Ok(_) => Ok(()),
+            Err(f) if f.code == ErrorCode::NotFound => Ok(()),
+            Err(f) if f.code == ErrorCode::Conflict => {
+                let users = match agent.call_within(Op::ShareList, AGENT_PATIENCE) {
+                    Ok(Answer::Shares(all)) => all
+                        .into_iter()
+                        .find(|s| s.spec.host_path == dir)
+                        .map(|s| s.used_by)
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let inner = self.lock();
+                let mut names = Vec::new();
+                for user in users.iter().filter_map(|id| inner.store.containers.get(id)) {
+                    if matches!(user.phase, Phase::Running | Phase::Paused) {
+                        names.push(user.name.as_str());
+                    }
+                }
+                // An agent from before 0.1.11 also keeps it for a container that has ended.
+                let first = if names.is_empty() {
+                    "stop the engine".to_owned()
+                } else {
+                    format!("stop {}", names.join(" and "))
+                };
+                Err(fault(
+                    ErrorCode::Conflict,
+                    format!(
+                        "{dir} was taken away or replaced on the Mac while a container was using it: {first}, then start this one again"
+                    ),
+                ))
+            }
+            Err(f) => Err(f),
+        }
+    }
+
     /// A daemon that takes over a VM another daemon left: the device still shows what that daemon shared, and
     /// the agent knows each share. They are this daemon's from now on; without them its first `binds` op would
     /// take every running container's directory away.
     pub(crate) fn adopt_shares(&self, agent: &Arc<dyn Agent>) {
-        let Ok(doze_containers_proto::guest::Answer::Shares(listed)) = agent.call(Op::ShareList)
-        else {
+        let Ok(Answer::Shares(listed)) = agent.call(Op::ShareList) else {
             return;
         };
         let mut inner = self.lock();

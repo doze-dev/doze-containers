@@ -67,7 +67,10 @@ impl<R: Runtime> Agent<R> {
                     let text = format!("{host_path} is not shared");
                     return Err(fault(ErrorCode::NotFound, text));
                 };
-                let users = self.host.users_of(&spec.host_path);
+                // Of those that hold it, the ones that run: a container that has ended has no mount left, and
+                // its next start finds its folder anew.
+                let mut users = self.host.users_of(&spec.host_path);
+                users.retain(|c| self.running(c).is_ok());
                 if !users.is_empty() {
                     let text = format!(
                         "remove share {host_path}: it is in use - [{}]",

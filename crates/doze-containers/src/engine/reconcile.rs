@@ -231,6 +231,7 @@ impl<F: Fs> Engine<F> {
         let generation = runtime.generation;
         let _ = inner.vm.hold(now_ms());
         drop(inner);
+        self.note_bound(&id, &record.request);
         self.spawn_pump(agent, &id, &first.stdio, tty);
         let health = self.health_config(&record);
         let ready = self.ready_adopted(&**agent, &record, health.as_ref());

@@ -234,6 +234,7 @@ impl<F: Fs> Engine<F> {
         plan: RunPlan,
     ) -> Result<(StreamTicket, u32, bool), Fault> {
         self.share_binds(agent, &record.request)?;
+        self.note_bound(&record.id, &record.request);
         self.has_left(record)?;
         let net = self.net_join(agent, record, &self.ports_of(record, image))?;
         let embedded_dns = net.dns.is_some();

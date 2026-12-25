@@ -192,7 +192,10 @@ impl World {
     }
 
     pub fn running(&self) -> Vec<String> {
-        let state = self.state.lock().unwrap();
+        Self::running_in(&self.state.lock().unwrap())
+    }
+
+    fn running_in(state: &State) -> Vec<String> {
         state
             .held
             .iter()

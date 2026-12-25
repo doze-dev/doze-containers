@@ -2705,3 +2705,25 @@ hold: the daemon never takes its idle exit.
   event; one that lands during the wait ends it); `tests::enginesock`: 50 connections from a container each end
   and give back their hold, and a connection whose end came before any read still gives back its hold and the
   daemon may exit. A lost wake-up itself cannot be made to happen on demand: the stress is its proof.
+
+## 2026-12-25: a bound folder taken away and made again
+
+- The fault, on 0.1.10 and 0.1.11 alike (real VM, busybox, `git switch` away from and back to a branch with the
+  folder): every start after it, of a container that existed before, had an **empty folder** and no error, as long as
+  the VM stayed up. With the old folder moved instead of deleted, the start failed: "its share: operation not
+  permitted". Removing the container and making it again hid it (its share went with it), and so did a new VM.
+- Who refuses: macOS's file server behind the bind device. It opens a `VZSharedDirectory` once and keeps to that
+  folder. In a second mount of the device, in a privileged container, the share's name showed the deleted folder (0
+  entries), or the moved one ("Permission denied" for what is in it), while the path on the Mac held the new one.
+  The helper's `binds` op keeps the object of a path that stays (it must: a new one cuts running binds), and the
+  daemon named a share by its path alone, so nobody saw a difference. Moving the first folder back revived it.
+- Not `e8eac2e` (one change of the set at a time): the two versions answered the same in every step.
+- A second fault beside it: a file replaced by a rename, or a folder made again inside a shared folder, was bound as
+  the dead one by a start within about 0.3 s: 52 of 60 on 0.1.10, 60 of 60 on 0.1.11. The guest
+  remembers names, and the file event that makes it look again came later than the start.
+- The mend: a share's name holds the folder's device and inode (`engine/binds/folder.rs`), a start shares anew what is
+  another folder now, the agent takes the new name for the path and lets a share go that only ended containers bind,
+  and it has the host asked again for each name of a source (`linux/tree.rs`, `look_again`). Measured after it: every
+  step right, 0 of 60 dead.
+- A run that has the old one says so in its log (`engine/binds/replaced.rs`). Not done: giving a running container the
+  new folder. That needs a mount made in its namespace by the agent, and a request for it in the protocol.

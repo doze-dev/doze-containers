@@ -178,11 +178,12 @@ impl<F: Fs> Engine<F> {
             return;
         };
         match action {
-            Some(ServiceAction::Freeze) => {
+            // One that binds a folder replaced on the Mac is not kept as it is: its wake is a start, with the new one.
+            Some(ServiceAction::Freeze) if !self.has_replaced(id) => {
                 self.freeze_idle(id, &agent);
                 self.schedule_service(id);
             }
-            Some(ServiceAction::Stop) => {
+            Some(ServiceAction::Freeze | ServiceAction::Stop) => {
                 let _ = self.put_to_sleep(id, &agent, Asked::ByItsRule);
                 // Left awake for a use that came meanwhile: its idle time runs again.
                 self.schedule_service(id);

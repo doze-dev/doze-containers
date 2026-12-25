@@ -14,17 +14,17 @@ use crate::engine::{CreateSpec, Engine};
 use crate::testkit::{IMAGE, World, config};
 
 /// Real directories (a bind's source is resolved on the real disk), removed when the test ends.
-struct Dirs(PathBuf);
+pub(super) struct Dirs(pub(super) PathBuf);
 
 impl Dirs {
-    fn new(test: &str) -> Self {
+    pub(super) fn new(test: &str) -> Self {
         let root = std::env::temp_dir().join(format!("doze-binds-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         Self(std::fs::canonicalize(&root).unwrap())
     }
 
-    fn dir(&self, name: &str) -> String {
+    pub(super) fn dir(&self, name: &str) -> String {
         let dir = self.0.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         dir.display().to_string()
@@ -37,7 +37,7 @@ impl Drop for Dirs {
     }
 }
 
-fn bound(engine: &Arc<Engine<SimFs>>, name: &str, sources: &[String]) -> String {
+pub(super) fn bound(engine: &Arc<Engine<SimFs>>, name: &str, sources: &[String]) -> String {
     let mounts = sources
         .iter()
         .enumerate()
@@ -61,7 +61,7 @@ fn bound(engine: &Arc<Engine<SimFs>>, name: &str, sources: &[String]) -> String 
 }
 
 /// The host directories the device shows, and those a set dropped under a container.
-fn device(world: &World) -> (Vec<String>, Vec<String>) {
+pub(super) fn device(world: &World) -> (Vec<String>, Vec<String>) {
     let state = world.state.lock().unwrap();
     (
         state.shares.device.values().cloned().collect(),
