@@ -222,7 +222,9 @@ fn attach_to<F: Fs>(
     params: &doze_dockerapi::route::AttachParams,
 ) -> Result<(), ApiError> {
     let record = x.engine.inspect(id).map_err(api_error)?;
-    if record.asleep {
+    let types = params.stream && params.stdin && record.request.open_stdin;
+    // One asleep is woken; one that is only frozen is thawed for somebody who can type into it.
+    if record.asleep || types {
         x.engine
             .rouse(&record.id, crate::engine::Trigger::Attach)
             .map_err(api_error)?;
@@ -251,11 +253,16 @@ fn attach_to<F: Fs>(
             Vec::new()
         };
         let options = AttachOptions {
-            stdin: params.stdin && record.request.open_stdin,
+            stdin: types,
             output: params.stdout || params.stderr,
             detach_keys: keys,
         };
-        attach(&hub, options, to_client, from_client, close);
+        let input = if types {
+            Box::new(engine.typed_into(&record.id, from_client))
+        } else {
+            from_client
+        };
+        attach(&hub, options, to_client, input, close);
     }
     Ok(())
 }

@@ -21,7 +21,7 @@ fn level(full: bool, disk_bytes: u64, disk_free_bytes: u64) -> Event {
 #[test]
 fn asking_what_a_clean_would_remove_does_not_wait_for_a_pull() {
     let (_, _, engine) = up();
-    let pull = engine.pulling.lock().unwrap();
+    let pull = engine.writing();
     let (tx, rx) = std::sync::mpsc::channel();
     let asking = engine.clone();
     std::thread::spawn(move || tx.send(asking.reclaim_disk(true, true).map(|r| r.dry_run)));

@@ -95,9 +95,13 @@ pub fn share_root(spec: &ShareSpec) -> String {
 impl Shares {
     /// Adds a share. Says whether it was new (`false`: the very same share is held already).
     ///
+    /// A host path held under another name of the same device takes the new name: the folder was taken away and
+    /// made again on the host, and the engine shows the one that is there now under a name of its own. Later
+    /// starts bind from that; a container that runs keeps the mount it has.
+    ///
     /// # Errors
     /// A tag or name that is not one path component; a host path that is not absolute and clean; a host
-    /// path held with another device or name; a device and name that already show another host path.
+    /// path held with another device; a device and name that already show another host path.
     pub fn add(&mut self, spec: &ShareSpec) -> Result<bool, Fault> {
         // A virtio-fs tag is at most 36 bytes with its NUL.
         component("tag", &spec.tag, 35)?;
@@ -113,7 +117,8 @@ impl Shares {
             if *held == spec {
                 return Ok(false);
             }
-            if share_root(held) != share_root(&spec) {
+            let renamed = held.tag == spec.tag && held.name.is_some() && spec.name.is_some();
+            if share_root(held) != share_root(&spec) && !renamed {
                 let text = format!("{path} is already shared as {}", share_root(held));
                 return Err(Fault::new(ErrorCode::Conflict, text));
             }

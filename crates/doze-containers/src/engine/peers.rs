@@ -99,12 +99,8 @@ pub(super) fn held_until<F: Fs>(inner: &Inner<F>, id: &str, now: u64) -> Option<
             let Some(runtime) = inner.runtime.get(other) else {
                 return Some(now + LOOK_AGAIN);
             };
-            let exec = inner
-                .execs
-                .values()
-                .any(|e| e.container == *other && e.in_use());
             let starting = runtime.ready.may_set_up() || runtime.waking.is_some();
-            if runtime.carrying > 0 || exec || starting {
+            if starting || super::sleep::user_of(inner, other).is_some() {
                 return Some(now + SECOND);
             }
             let Some(service) = runtime.service.as_ref() else {

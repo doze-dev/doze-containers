@@ -150,7 +150,10 @@ pub struct Engine<F: Fs> {
     pub(crate) stages: Mutex<Vec<(&'static str, Instant)>>,
     /// What times a wake and its stages.
     pub clock: clock::Clock,
-    pub(crate) pulling: Mutex<()>,
+    /// The pulls under way, and what they share (`images/pulls.rs`).
+    pub(crate) pulls: Arc<images::Pulls>,
+    /// The engine itself: a pull runs on a thread of its own.
+    me: std::sync::Weak<Self>,
     /// The agent's last answer about every container, for askers of one container each (`views.rs`).
     pub(crate) shared_stats: Mutex<views::SharedStats>,
     /// Held from a change of the set of shared folders until the helper's device shows it: the helper's set is
@@ -247,6 +250,7 @@ impl<F: Fs> Engine<F> {
             doze_oci_registry::SystemClock,
         )
         .map_err(io::Error::other)?;
+        Self::forget_builds(&fs, &config.store(), &registry)?;
         let blobs = registry.blobs();
         doze_fs::fs::create_dirs_durably(&fs, &config.layers())?;
         clear_staging(&fs, &config.layers())?;
@@ -267,7 +271,7 @@ impl<F: Fs> Engine<F> {
         let vm = Vm::new(vm::initial(&kept, &config));
         // The next VM starts with the kept size; one that is up keeps its own.
         vmm.set_size(settings::size_of(&kept, &config));
-        let engine = Arc::new(Self {
+        let engine = Arc::new_cyclic(|me| Self {
             fs,
             registry,
             logs,
@@ -292,7 +296,8 @@ impl<F: Fs> Engine<F> {
                 config.names_home.as_deref(),
                 &config.control_socket(),
             )),
-            pulling: Mutex::new(()),
+            pulls: Arc::default(),
+            me: std::sync::Weak::clone(me),
             holds: ports::Holds::default(),
             outbound: crate::settings::outbound::Outbound::new(config.system_proxy, &kept),
             settings: Mutex::new(kept),

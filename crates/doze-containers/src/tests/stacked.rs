@@ -172,7 +172,10 @@ fn by_control(socket: &Path, who: &str, verb: Verb, name: &str) -> Option<Said> 
             container,
             signal: "SIGKILL".into(),
         },
-        Verb::Sleep => Op::ContainerSleep { container },
+        Verb::Sleep => Op::ContainerSleep {
+            container,
+            if_unused: false,
+        },
         Verb::Remove => Op::ContainerRemove {
             container,
             force: true,

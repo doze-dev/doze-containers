@@ -176,10 +176,6 @@ impl<F: Fs> Engine<F> {
         force: bool,
         prune: bool,
     ) -> Result<Vec<(bool, String)>, Fault> {
-        let _one = self
-            .pulling
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut inner = self.lock();
         let image = find(&inner.store.images, name)
             .cloned()
@@ -196,7 +192,6 @@ impl<F: Fs> Engine<F> {
             .collect();
         if !by_name && !others.is_empty() {
             drop(inner);
-            drop(_one);
             return self.remove_shared_id(&image, others, force, prune);
         }
         let visible: Vec<String> = image
@@ -273,10 +268,6 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// The state or the blob store refuses.
     pub fn prune_build_cache(&self, prune: &BuildCachePrune) -> Result<(Vec<String>, u64), Fault> {
-        let _one = self
-            .pulling
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut inner = self.lock();
         let doomed = prunable(&inner, prune);
         let freed: u64 = doomed.iter().map(|(_, bytes)| *bytes).sum();
@@ -326,20 +317,7 @@ impl<F: Fs> Engine<F> {
         for image in gone {
             inner.configs.remove(&image.config.to_string());
         }
-        // A load that is still reading its archive has written blobs that no image names yet: they stay, and
-        // the load collects what is owed when it ends (`Engine::load`).
-        if inner.loads_reading > 0 {
-            inner.blobs_owed = true;
-            settle(
-                &mut inner.store,
-                self.blobs(),
-                &self.config.layers(),
-                Collect::Layers,
-            )
-            .map_err(host)?;
-        } else {
-            self.collect(inner)?;
-        }
+        self.collect_or_owe(inner)?;
         let configs: Vec<String> = gone.iter().map(|i| i.config.to_string()).collect();
         crate::build::classic::forget_cached(&self.fs, &self.config.state(), &configs);
         Ok(())

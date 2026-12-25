@@ -104,7 +104,7 @@ fn what_cannot_be_added() {
     assert!(shares.get("/a").unwrap().read_only);
     // One host path, one place; one place, one host path; a device shows one directory or several.
     assert_eq!(
-        code(shares.add(&share("/a", "t", Some("two")))),
+        code(shares.add(&share("/a", "u", Some("one")))),
         ErrorCode::Conflict
     );
     assert_eq!(
@@ -118,6 +118,17 @@ fn what_cannot_be_added() {
     assert!(shares.remove("/a").is_some());
     assert!(shares.remove("/a").is_none());
     assert!(shares.is_empty());
+}
+
+#[test]
+fn a_folder_made_again_on_the_host_takes_its_new_name() {
+    let mut shares = Shares::default();
+    shares.add(&share("/a", "t", Some("one"))).unwrap();
+    assert!(shares.add(&share("/a", "t", Some("two"))).unwrap());
+    assert_eq!(located(&shares, "/a/x"), Some(("t/two".into(), "x".into())));
+    // The name it had is free, and is one share, not two.
+    assert_eq!(shares.iter().count(), 1);
+    assert!(shares.add(&share("/b", "t", Some("one"))).unwrap());
 }
 
 #[test]

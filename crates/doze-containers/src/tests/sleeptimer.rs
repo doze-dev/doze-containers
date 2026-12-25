@@ -8,6 +8,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use doze_containers_proto::ErrorCode;
 use doze_containers_proto::control::{Exec, Sleep};
 use doze_fs::sim::SimFs;
 use doze_runspec::NetworkMode;
@@ -134,10 +135,11 @@ fn the_rule_does_not_stop_a_container_a_connection_reached_first() {
     let agent = engine.agent().unwrap();
     held(&engine, &id, 1);
 
-    engine.put_to_sleep(&id, &agent, Asked::ByItsRule).unwrap();
+    let refused = engine.put_to_sleep(&id, &agent, Asked::IfUnused);
+    assert_eq!(refused.unwrap_err().code, ErrorCode::InUse);
     assert!(!asleep(&engine, &id), "a connection is being carried to it");
 
-    engine.put_to_sleep(&id, &agent, Asked::ByAClient).unwrap();
+    engine.put_to_sleep(&id, &agent, Asked::Now).unwrap();
     assert!(asleep(&engine, &id));
 }
 

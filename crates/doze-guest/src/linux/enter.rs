@@ -204,6 +204,19 @@ impl Walk<'_> {
         // The mount point is made as what the source is: a file (or a device node) goes over a file.
         let file = file || !is_dir(tree.as_fd()).map_err(|e| refused(&what, e))?;
         let place = ensure(self.root()?.as_fd(), at, file, false).map_err(|e| refused(&what, e))?;
+        // The kernel's word for one over the other is "invalid argument". Met when a folder is replaced by a file
+        // on the host, and the container has the folder it was given before.
+        if is_dir(place.as_fd()).map_err(|e| refused(&what, e))? == file {
+            let (bound, there) = if file {
+                ("file", "folder")
+            } else {
+                ("folder", "file")
+            };
+            let text = format!(
+                "what is bound is a {bound} and the container has a {there} there; make the container again if that changed"
+            );
+            return Err(ChildError::other(&what, text));
+        }
         attach(tree, place).map_err(|e| refused(&what, e))
     }
 

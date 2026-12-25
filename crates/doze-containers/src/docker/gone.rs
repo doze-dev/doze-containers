@@ -6,11 +6,13 @@
 //! nobody expected), that pair's end is the stream's own end.
 
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use rustix::event::{PollFd, PollFlags, poll};
 
 use super::http::peer_gone;
+use crate::cancel::Cancel;
 
 /// The watch on one connection. Dropped, it ends the watching thread and waits for it, so that the thread never
 /// reads a connection that has gone back to serving requests.
@@ -27,6 +29,13 @@ impl Drop for Watch {
             let _ = thread.join();
         }
     }
+}
+
+/// A cancel that is set if the peer of `stream` closes it while the watch beside it is held.
+pub(crate) fn cancel_of(stream: &UnixStream) -> (Arc<Cancel>, Option<Watch>) {
+    let cancel = Arc::new(Cancel::default());
+    let set = Arc::clone(&cancel);
+    (cancel, when_gone(stream, move || set.cancel()))
 }
 
 /// Runs `then` once, on a thread of its own, if the peer of `stream` closes it while the watch is held. `None`

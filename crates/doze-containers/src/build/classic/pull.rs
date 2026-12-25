@@ -5,6 +5,7 @@ use doze_fs::fs::Fs;
 use doze_oci::{Platform, Reference};
 
 use super::builder::{Builder, Failure, Step};
+use crate::cancel::Cancel;
 use crate::state::ImageRecord;
 
 use crate::docker::pull_line as line;
@@ -33,10 +34,14 @@ pub(crate) fn pull<F: Fs>(
         .get(reference.endpoint_host())
         .cloned()
         .unwrap_or(doze_dockerapi::body::RegistryAuth::Anonymous);
-    let pulled = engine.pull_as(
+    let watched = builder.client.map(crate::docker::gone::cancel_of);
+    let never = Cancel::default();
+    let quit = watched.as_ref().map_or(&never, |(quit, _)| &**quit);
+    let pulled = engine.pull_until(
         &reference.to_string(),
         Some(platform.clone()),
         &login,
+        quit,
         &mut |event| {
             if let (Some(message), false) = (line(&event), quiet) {
                 builder.send(&message);

@@ -198,8 +198,12 @@ impl Agent for FakeAgent {
                 done()
             }
             Op::Start {
-                container, stdio, ..
+                container,
+                stdio,
+                plan,
+                ..
             } => {
+                state.shares.bind(&container, plan.as_deref())?;
                 let held = state
                     .held
                     .get_mut(&container)
@@ -439,7 +443,10 @@ impl Agent for FakeAgent {
                 done()
             }
             Op::ShareAdd(spec) => state.shares.add(spec),
-            Op::ShareRemove { host_path } => Ok(state.shares.remove(&host_path)),
+            Op::ShareRemove { host_path } => {
+                let running = World::running_in(&state);
+                state.shares.remove(&host_path, &running)
+            }
             Op::ShareList => Ok(state.shares.list()),
             Op::Listening { container } => Ok(Answer::Listening(World::heard(&state, &container))),
             Op::Listeners { container } => {

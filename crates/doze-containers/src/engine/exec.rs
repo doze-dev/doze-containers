@@ -92,7 +92,7 @@ impl<F: Fs> Engine<F> {
 
     /// An exec made without waking anything: a container that sleeps is refused, as one that does not run is. With
     /// `probe` it is the engine's own look, and no use of the container.
-    pub(super) fn exec_of_the_awake(&self, mut spec: Exec, probe: bool) -> Result<String, Fault> {
+    pub(crate) fn exec_of_the_awake(&self, mut spec: Exec, probe: bool) -> Result<String, Fault> {
         let record = self.inspect(&spec.container)?;
         match record.phase {
             Phase::Running if !record.asleep => {}
@@ -262,6 +262,7 @@ impl<F: Fs> Engine<F> {
             What::ExecExited {
                 stream: ticket.clone(),
                 exit_code: code,
+                container: was_used.then(|| owner.clone()),
             },
             Some(docker),
         );
@@ -293,23 +294,27 @@ impl<F: Fs> Engine<F> {
     /// The VM died: every exec that ran in it has ended, and lets go of its hold on the VM. Nothing reports their
     /// exits (the agent that would is gone), and before, each kept its hold for good: the next VM never slept.
     pub(crate) fn execs_lost(&self, inner: &mut super::Inner<F>) {
-        let lost: Vec<(StreamTicket, bool)> = inner
+        let lost: Vec<(StreamTicket, Option<String>)> = inner
             .execs
             .values_mut()
             .filter_map(|e| {
-                let used = e.in_use();
+                let used = e.in_use().then(|| e.container.clone());
                 std::mem::take(&mut e.running).then(|| {
                     e.exit_code = Some(super::vm::LOST);
                     (e.ticket.clone(), used)
                 })
             })
             .collect();
-        for (stream, used) in lost {
-            if used {
+        for (stream, container) in lost {
+            if container.is_some() {
                 inner.vm.let_go(now_ms());
             }
-            let exit_code = super::vm::LOST;
-            self.emit(inner, What::ExecExited { stream, exit_code }, None);
+            let ended = What::ExecExited {
+                stream,
+                exit_code: super::vm::LOST,
+                container,
+            };
+            self.emit(inner, ended, None);
         }
     }
 

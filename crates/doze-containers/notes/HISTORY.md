@@ -2705,3 +2705,69 @@ hold: the daemon never takes its idle exit.
   event; one that lands during the wait ends it); `tests::enginesock`: 50 connections from a container each end
   and give back their hold, and a connection whose end came before any read still gives back its hold and the
   daemon may exit. A lost wake-up itself cannot be made to happen on demand: the stress is its proof.
+
+## 2026-12-25: a bound folder taken away and made again
+
+- The fault, on 0.1.10 and 0.1.11 alike (real VM, busybox, `git switch` away from and back to a branch with the
+  folder): every start after it, of a container that existed before, had an **empty folder** and no error, as long as
+  the VM stayed up. With the old folder moved instead of deleted, the start failed: "its share: operation not
+  permitted". Removing the container and making it again hid it (its share went with it), and so did a new VM.
+- Who refuses: macOS's file server behind the bind device. It opens a `VZSharedDirectory` once and keeps to that
+  folder. In a second mount of the device, in a privileged container, the share's name showed the deleted folder (0
+  entries), or the moved one ("Permission denied" for what is in it), while the path on the Mac held the new one.
+  The helper's `binds` op keeps the object of a path that stays (it must: a new one cuts running binds), and the
+  daemon named a share by its path alone, so nobody saw a difference. Moving the first folder back revived it.
+- Not `e8eac2e` (one change of the set at a time): the two versions answered the same in every step.
+- A second fault beside it: a file replaced by a rename, or a folder made again inside a shared folder, was bound as
+  the dead one by a start within about 0.3 s: 52 of 60 on 0.1.10, 60 of 60 on 0.1.11. The guest
+  remembers names, and the file event that makes it look again came later than the start.
+- The mend: a share's name holds the folder's device and inode (`engine/binds/folder.rs`), a start shares anew what is
+  another folder now, the agent takes the new name for the path and lets a share go that only ended containers bind,
+  and it has the host asked again for each name of a source (`linux/tree.rs`, `look_again`). Measured after it: every
+  step right, 0 of 60 dead.
+- A run that has the old one says so in its log (`engine/binds/replaced.rs`). Not done: giving a running container the
+  new folder. That needs a mount made in its namespace by the agent, and a request for it in the protocol.
+
+## 2026-12-25: images pulled side by side
+
+One lock, `engine.pulling`, was held for the whole of a pull, a commit, a build step and the last part of a load, and by
+every removal of images. With a registry that took connections and never answered, a healthy image waited 72 s.
+What the lock had been protecting, found by reading every place that took it, and what does so now:
+
+- The collector (`rmi`, prune, `disk.reclaim`, `builder prune`) deletes every blob and layer file no image names, and a
+  writer's have no name until its image is recorded. Now writers are counted under the engine's lock and the
+  collection is owed until the last one ends. Loads had this already while they read their archive
+  (`loads_reading`); it is the one mechanism now, for layer files too. The price: a removal during a pull frees its disk at
+  the pull's end.
+- `diffids.json` was read at a pull's start and written whole after each conversion: two pulls would lose each other's
+  entries. Now read and written again for each entry, under a lock of its own.
+- One conversion for each layer over the same layers, and one download for each blob: each is claimed now.
+- The same image asked for twice: the second found it fresh. Now it joins the first.
+- The memory and threads of a pull were those of one. Now bounded by turns.
+- The progress events needed nothing: each names its image. There is no check of the disk's room in a pull.
+
+Tests: `tests::pulls`, and the units of `once.rs` and `turns.rs`.
+
+## 2026-12-25: what a review of the two changes above found
+
+Each with a test that failed first (`tests::collected`, `tests::pulls`, `tests::replaced`):
+
+- Two pulls hung for ever, with their turns and the collector held, when a registry refused them two layers they
+  share and each had claimed the one the other came to next: a claim was let go only with the bytes or with the pull.
+  Now it goes with the refusal (`shared.rs`).
+- A folder replaced between a start's look at it and the helper's open of it was shown under the name of the one
+  before; a link put there in that moment led out of what the rule of binds had passed. A start now looks again
+  until there is nothing to change.
+- The builder's pushes were not counted as writes: a collection between a blob and its link took the blob. Older
+  than the change, but a pull's end collects now, so it can come at any moment.
+- What a build pushed stayed linked for ever when the build was given up or its engine killed, and so did the parts of an
+  index beside the image. A build's whole repository goes with its end, and those of a killed engine at the next open.
+- After a kill with a collection owed, or a pull that did not end, `disk.reclaim` had no image to remove and so
+  collected nothing.
+- A container could be made of an image removed while its request was worked out, and never start.
+- A collection cut short could leave a converted layer without its directory index, and no image with a layer over it
+  could be pulled again. It is converted again. A layer whose conversion the disk stopped at its last step left the
+  file until the next start.
+
+Not changed: a pull that failed is said to its client only when its other downloads have ended, and one of those may
+be waiting for another pull's layer.

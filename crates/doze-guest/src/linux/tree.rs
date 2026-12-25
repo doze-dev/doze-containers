@@ -4,7 +4,8 @@
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 use rustix::fs::{
-    CWD, FileType, Mode, OFlags, ResolveFlags, fstat, mkdirat, openat, openat2, readlinkat,
+    CWD, FileType, Mode, OFlags, RenameFlags, ResolveFlags, fstat, mkdirat, openat, openat2,
+    readlinkat, renameat_with,
 };
 use rustix::io::Errno;
 use rustix::mount::{
@@ -198,6 +199,7 @@ pub(crate) fn shared(
     let what = "invalid mount config for type \"bind\"";
     let top = std::fs::File::open(root)
         .map_err(|e| failed(format!("bind source {host}: its share"), &e))?;
+    look_again(top.as_fd(), relative);
     let path = if relative.is_empty() { "." } else { relative };
     let flags = OFlags::PATH | OFlags::CLOEXEC;
     let found = openat2(&top, path, flags, Mode::empty(), ResolveFlags::BENEATH);
@@ -214,4 +216,25 @@ pub(crate) fn shared(
         other => refused(format!("bind source {host}"), other),
     })?;
     grab_fd(found.as_fd(), recursive).map_err(|e| refused(format!("bind source {host}"), e))
+}
+
+/// Has the kernel ask the host again for each name on a path beneath a share.
+///
+/// The guest keeps what a name led to for about a second, and is not told when the host changes it: a start
+/// just after a save by rename, or a `git switch`, would bind the file or folder that is gone, for as long as the
+/// container runs. A rename that must not replace anything asks the host for its target whatever is remembered,
+/// and renaming a name to itself changes nothing, there or not, so nothing can come of it on the host.
+/// Whatever fails here is left to the open that follows, which says it.
+fn look_again(top: BorrowedFd<'_>, relative: &str) {
+    let mut at: Option<OwnedFd> = None;
+    for name in relative.split('/').filter(|n| !n.is_empty()) {
+        let dir = at.as_ref().map_or(top, AsFd::as_fd);
+        let _ = renameat_with(dir, name, dir, name, RenameFlags::NOREPLACE);
+        let flags = OFlags::PATH | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY;
+        match openat(dir, name, flags, Mode::empty()) {
+            Ok(next) => at = Some(next),
+            // A file, the last name of a path; a link; or nothing.
+            Err(_) => return,
+        }
+    }
 }

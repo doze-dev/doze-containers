@@ -156,11 +156,12 @@ impl Https {
             .max_redirects_will_error(false)
             .timeout_connect(Some(CONNECT))
             // A registry or CDN connection that stops sending must not hold a pull for ever (seen: a stalled
-            // IPv6 connection to a CDN, no bytes for minutes). ureq has no per-read timeout, so the bound is on
-            // the whole: the head within a minute, a body within half an hour (a 1 GiB layer at 0.6 MB/s).
+            // IPv6 connection to a CDN, no bytes for minutes). The bound is on silence, never on the whole of a
+            // layer, however slow the line: an answer's head within a minute, and a body's next bytes within
+            // the stall guard's minute. The bound on a read ends the guard's thread after that.
             // What was fetched whole before stays in the store, and the pull asked again starts from there.
-            .timeout_recv_response(Some(std::time::Duration::from_secs(60)))
-            .timeout_recv_body(Some(std::time::Duration::from_secs(1800)))
+            .timeout_recv_response(Some(STALL))
+            .timeout_per_read(Some(STALL + std::time::Duration::from_secs(10)))
             .user_agent(concat!("doze-containers/", env!("CARGO_PKG_VERSION")))
             // What goes out is a request's head (a token is a few KiB) and a push's body in TLS records of 16 KiB:
             // ureq's 128 KiB output buffer per connection was 0.9 MB of a pull's peak across its seven
@@ -200,6 +201,15 @@ impl Https {
         let proxies: Vec<&str> = route.proxy.as_deref().into_iter().collect();
         let wire = |e: ureq::Error| {
             let how = route::Unanswered::of(&e);
+            // It took the connection and then said nothing for the whole wait. Not asked again by this pull.
+            if let ureq::Error::Timeout(what) = &e {
+                let waited = match what {
+                    ureq::Timeout::Connect | ureq::Timeout::Resolve => CONNECT,
+                    _ => STALL,
+                };
+                let silent = Silent::new(route::host_of(url), waited);
+                return (Error::Io(std::io::Error::other(silent)), how);
+            }
             let said = crate::proxy::scrub(&e.to_string(), &proxies);
             (Error::Transport(said), how)
         };
@@ -241,7 +251,7 @@ impl Https {
             }
             wire(e)
         })?;
-        Ok(answer(response))
+        Ok(answer(response, route::host_of(url)))
     }
 
     /// A request to an insecure registry: over TLS without checking the certificate, and when the registry does
@@ -289,7 +299,7 @@ impl Https {
 
 /// ureq's response as the engine's: its status, its headers and its body behind the stall guard.
 #[cfg(feature = "tls")]
-fn answer(response: ureq::http::Response<ureq::Body>) -> HttpResponse {
+fn answer(response: ureq::http::Response<ureq::Body>, host: &str) -> HttpResponse {
     let status = response.status().as_u16();
     let headers = response
         .headers()
@@ -304,7 +314,11 @@ fn answer(response: ureq::http::Response<ureq::Body>) -> HttpResponse {
     HttpResponse {
         status,
         headers,
-        body: Box::new(StallGuard::new(response.into_body().into_reader(), STALL)),
+        body: Box::new(StallGuard::new(
+            response.into_body().into_reader(),
+            host,
+            STALL,
+        )),
     }
 }
 
@@ -369,13 +383,51 @@ impl Transport for NoNetwork {
     }
 }
 
-/// How long a response body may send nothing before it is given up (the pull asks for the blob again).
+/// Why a request was given up: the other side sent no byte for the whole of the wait.
+#[derive(Debug)]
+pub(crate) struct Silent {
+    host: String,
+    waited: std::time::Duration,
+}
+
+impl Silent {
+    fn new(host: &str, waited: std::time::Duration) -> Self {
+        Self {
+            host: host.to_owned(),
+            waited,
+        }
+    }
+
+    /// Who was silent, if that is what `error` says.
+    pub(crate) fn of(error: &Error) -> Option<&Self> {
+        match error {
+            Error::Io(e) => e.get_ref()?.downcast_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn host(&self) -> &str {
+        &self.host
+    }
+}
+
+impl std::fmt::Display for Silent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let waited = self.waited.as_secs();
+        write!(f, "{} sent nothing for {waited} seconds", self.host)
+    }
+}
+
+impl std::error::Error for Silent {}
+
+/// How long a registry may send nothing, an answer's head or a body's next bytes, before it is given up (a layer
+/// whose bytes stopped is asked for again).
 #[cfg(feature = "tls")]
 const STALL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A body read on a thread of its own, so that a read that waits longer than the stall gives up with `TimedOut`
-/// (ureq has no per-read timeout). The thread ends when the body does or when the transport's bound on the whole
-/// body (30 min) ends it; nothing waits on it after a stall.
+/// and the name of who went silent. The thread ends when the body does or when the transport's own bound on a read,
+/// a little longer, ends it; nothing waits on it after a stall.
 ///
 /// The thread fills buffers that the reader hands back once it has read them, so a body of any size is read
 /// through at most `BUFFERS` buffers of `BUFFER` bytes. A new buffer for every read (as it was) made a pull's
@@ -387,6 +439,8 @@ pub struct StallGuard {
     spent: std::sync::mpsc::SyncSender<Vec<u8>>,
     /// The buffer being read, how much of it holds the body, and how much of that was read.
     pending: (Vec<u8>, usize, usize),
+    /// Who sends the body.
+    host: String,
     stall: std::time::Duration,
     ended: bool,
 }
@@ -399,7 +453,11 @@ const BUFFERS: usize = 6;
 
 impl StallGuard {
     /// Starts reading `body`.
-    pub fn new(mut body: impl std::io::Read + Send + 'static, stall: std::time::Duration) -> Self {
+    pub fn new(
+        mut body: impl std::io::Read + Send + 'static,
+        host: &str,
+        stall: std::time::Duration,
+    ) -> Self {
         let (tx, chunks) = std::sync::mpsc::sync_channel(BUFFERS - 2);
         let (spent, returned) = std::sync::mpsc::sync_channel::<Vec<u8>>(BUFFERS);
         let _ = std::thread::Builder::new()
@@ -422,6 +480,7 @@ impl StallGuard {
             chunks,
             spent,
             pending: (Vec::new(), 0, 0),
+            host: host.to_owned(),
             stall,
             ended: false,
         }
@@ -444,7 +503,7 @@ impl std::io::Read for StallGuard {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::TimedOut,
-                        "the registry sent nothing for a minute",
+                        Silent::new(&self.host, self.stall),
                     ));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => self.ended = true,

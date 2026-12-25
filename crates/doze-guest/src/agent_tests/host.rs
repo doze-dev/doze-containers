@@ -130,6 +130,30 @@ fn a_read_only_share_gives_read_only_binds_only() {
     .unwrap();
 }
 
+/// The folder is made again while one container runs from the old one: another start binds from the new one.
+#[test]
+fn a_share_in_use_takes_a_new_name_for_the_next_start() {
+    let mut agent = vm();
+    for c in ["a", "b"] {
+        ask(&mut agent, prepare(c)).unwrap();
+    }
+    let binds = [("/Users/me/app", "/app", false)];
+    ask(&mut agent, share("/Users/me/app", "s1", false)).unwrap();
+    ask(&mut agent, start_with("a", "t1", &binds)).unwrap();
+    ask(&mut agent, share("/Users/me/app", "s2", false)).unwrap();
+    ask(&mut agent, start_with("b", "t2", &binds)).unwrap();
+    let told = agent.runtime().host_binds.get("b").unwrap().clone();
+    assert!(
+        matches!(told.binds.get("/app"), Some(HostBind::Shared { root, .. }) if root == "binds/s2"),
+        "{told:?}"
+    );
+    let Ok(Answer::Shares(listed)) = ask(&mut agent, Op::ShareList) else {
+        panic!()
+    };
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].used_by, ["a", "b"]);
+}
+
 #[test]
 fn a_share_in_use_is_not_removed_and_the_list_says_who() {
     let mut agent = vm();
@@ -178,15 +202,11 @@ fn a_share_in_use_is_not_removed_and_the_list_says_who() {
         code(remove(&mut agent, "/Users/me/other")),
         ErrorCode::NotFound
     );
-    // Exited is still held; released is not.
+    // One that has ended has no mount of it left.
     agent.runtime().running.remove(&pid);
     agent.exited(pid, crate::runtime::ExitStatus::Code(0));
-    assert_eq!(
-        code(remove(&mut agent, "/Users/me/app")),
-        ErrorCode::Conflict
-    );
-    ask(&mut agent, release("a")).unwrap();
     remove(&mut agent, "/Users/me/app").unwrap();
+    ask(&mut agent, release("a")).unwrap();
     // A share the runtime could not mount is not held.
     agent.runtime().refuse.insert("share_add");
     assert_eq!(

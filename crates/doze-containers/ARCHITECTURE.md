@@ -32,7 +32,7 @@ The daemon's modules:
 | Module | What it is |
 |---|---|
 | `state/` | Everything remembered, through `doze_fs::fs::Fs` (see "Crash safety") |
-| `engine/` | The operations: create and start, stop and the rest of a life, exits and restart policies, exec, health, per-container sleep, the VM's wake and sleep, reconcile, pulls and conversion, volumes, networks, published ports, binds, reclaim, push, save and load, `rmi` |
+| `engine/` | The operations: create and start, stop and the rest of a life, exits and restart policies, exec, health, per-container sleep, the VM's wake and sleep, reconcile, pulls (side by side) and conversion, volumes, networks, published ports, binds, reclaim, push, save and load, `rmi` |
 | `control/` | The control protocol's server |
 | `docker/` | Our HTTP/1.1 server (`http.rs`) and `doze-dockerapi`'s routes mapped onto the engine |
 | `streams.rs`, `framed.rs` | Logs, attach and exec as byte streams; a stream session over a handed-over connection |
@@ -44,6 +44,26 @@ The daemon's modules:
 | `daemonlog.rs` | The daemon's own log (`--log FILE`): its standard error through a pipe, each line stamped, in FILE and FILE.1 |
 | `host/doctor.rs` | `--doctor --json`: the host's checks as one document (Linux: the kernel's; macOS: virtualization, DATA on APFS), the asset set, the socket's path |
 | `logs.rs`, `logs/` | Containers' output on the host |
+
+## Pulls side by side
+
+Each image is pulled by a thread of its own (`engine/images/pulls.rs`), and whoever asked for it follows. What
+pulls share is guarded by what it is, not by one lock:
+
+| Shared | Guard |
+|---|---|
+| the same image, platform and login asked for twice | one pull: the second asker is told what it has done so far, then each step, and has its outcome |
+| how many at once | six images in all, three from one registry, first come, first served (`turns.rs`): a registry that does not answer holds up its own images only |
+| a layer two images need | fetched once from one registry: the second pull waits, then reads the store (`shared.rs`). Two registries each send their own: a pull from one that answers does not wait for one that may not |
+| a layer's conversion over the same layers | done once (`once.rs`, claimed in `convert.rs`) |
+| `diffids.json` | read, added to and written under a small lock |
+| blobs and layer files no image names yet | whoever writes some (a pull, a load, a commit, a build step) is counted from before its first blob to its image's record, and the builder's push for each request. An image removed meanwhile leaves at once; its files go when the last writer ends (`writing.rs`). What a pull that did not end or a killed engine left goes with the next removal, or with `disk.reclaim` though no image goes with it |
+
+A client that leaves (Ctrl-C, a closed connection, a cancelled control request) is let go at once, and with the last
+one the pull stops. From then on its turn and its claims count no more, though its threads may wait out a silent
+registry. What it had fetched whole stays for the next pull. Only silence ends a request, never the time a layer
+takes: 20 s for a connection, 60 s for an answer to begin or for its next bytes (`transport.rs`). A request that got no
+answer is not sent again by that pull; a layer whose bytes stopped is, twice.
 
 ## Registries that ask for a login
 
@@ -232,7 +252,7 @@ holding the agent, and these devices:
 |---|---|
 | data disk | `DATA/vm/data.img`, read-write, serial `doze-data`, `.cached` with `.fsync` (a guest fsync is an fsync of the image). A sparse file made larger before each boot, as far as the Mac's free space allows, and its ext4 grown while mounted when it nears full (decision 0021) |
 | `doze-layers` | the converted-layers directory, a read-only virtio-fs share, mounted at `/layers` |
-| `doze-binds` | a second virtio-fs share holding the host directories containers bind; starts empty and its set is replaced at run time (`binds` admin op, then `share-add` to the agent). The helper keeps the framework's object for each directory that stays: a new object for the same path cuts every bind made from it. A daemon that takes a VM over asks the agent for its shares (`share-list`) before it changes the set |
+| `doze-binds` | a second virtio-fs share holding the host directories containers bind; starts empty and its set is replaced at run time (`binds` admin op, then `share-add` to the agent). A name in it is for one folder, not for a path (`engine/binds/folder.rs`): it holds the folder's device and inode, since the framework opens a folder once and goes on showing that one when another is made in its place. The helper keeps the framework's object for each directory that stays: a new object for the same path cuts every bind made from it. A daemon that takes a VM over asks the agent for its shares (`share-list`) before it changes the set |
 | Rosetta | a share at `/run/rosetta` with its binfmt_misc entry, for `linux/amd64` images |
 | network | Virtualization.framework's NAT; the agent runs DHCP. The VM keeps one Ethernet address (`DATA/vm/mac`), so the Mac gives it the same IP address each boot. The last lease is kept (`state/uplink.json`), used by the engine at once on later boots, and put on the VM's interface from its first moment (`doze-vmm --uplink`, the kernel's `doze.uplink=`, the agent's `uplink/hint.rs`): a container started before the Mac's DHCP answer has a way out (decision 0018) |
 | vsock, balloon, entropy, console | |
@@ -358,6 +378,7 @@ prompts for the Desktop folder; what follows the answer was not checked (it need
 | a `-v` source that is missing | made as a directory (and its parents), owned by the Mac user |
 | a `--mount` source that is missing | refused: `bind source path does not exist: PATH`; made instead when `BindOptions.CreateMountpoint` is set, which Compose's long syntax sends (`create_host_path`, on by default) |
 | a source deleted after create | the start fails by name at once; nothing is made, shared or tried again (Docker makes a `-v` source again at every start: not matched on purpose) |
+| a source taken away and made again, or replaced (`git switch`, an editor's save by rename) | the next start, wake or restart has what is there then; the agent asks the Mac again for each name on the way, since the guest remembers names for about a second. A run keeps what it was started with, and reads an empty folder or "No such file or directory": its log says so once for each bind (`engine/binds/replaced.rs`, asked when the watcher reports a change). A container frozen for being idle is put to sleep instead, so that its wake has the new one |
 | `:ro`, `readonly` | a read-only mount |
 | `:cached`, `:delegated`, `:consistent` | accepted, no meaning (as on Docker Desktop today) |
 | `:z`, `:Z` | accepted, no meaning: neither the Mac nor the VM labels files; on a Linux host containers are not SELinux-labelled yet |
@@ -716,7 +737,8 @@ stopped in place and it still holds its memory. Control clients read it as `dozi
 `inspect`, and a `container` event on entering and on leaving); Docker clients see `running`, with no label for
 it. Any use thaws it at once, before the use is served, and that is not a wake: nothing is counted and no `wake`
 is said. `stop` thaws it before the stop signal. A container the user paused reads `running`, as before. `exec`, `start`, `attach` or a connection to its published port wakes it. It does
-not sleep under a carried connection or a running exec, nor before it is ready or late. Restart policy `always` starts with the VM, not with the
+not sleep under a carried connection, a running exec or an attached client that can type into it (one that only watches
+its output, as `docker compose up` does, is no use), nor before it is ready or late (`in_use`, the one rule). Restart policy `always` starts with the VM, not with the
 daemon.
 
 **Containers that share a network of their own sleep and wake together** (`engine/peers.rs`). A sleeper's process
@@ -733,7 +755,9 @@ whose health check never lets it rest, keeps the rest of its network up.
 whatever its rule, exactly as the rule would put it (no frozen stretch first). doze's stack daemon makes its
 containers with `never` and sleeps them this way when its own sleep chain decides, so a stack's container reads
 `asleep`, not `exited`, and its next `start` wakes it. `unchanged` if it is asleep already, `conflict` if it does
-not run.
+not run. A client that asks because the container has been idle says `if_unused`: it is then refused with `in-use`,
+and what uses it, by the same rule the engine's own sleep goes by. The end of a command run in a container says which
+container it was a use of (`exec-exited`), so that such a client knows when to count its idle time again.
 
 **A sleeper is not removed unasked** (`engine/remove.rs`). `rm` without force refuses it with a conflict, as it does a
 running container: it reads `running` to Docker's clients, and its next connection would wake it.

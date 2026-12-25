@@ -11,6 +11,7 @@ pub(crate) mod asker;
 pub mod assets;
 #[cfg(unix)]
 pub mod build;
+pub(crate) mod cancel;
 pub mod config;
 #[cfg(unix)]
 pub mod control;

@@ -110,7 +110,7 @@ pub(crate) fn build<F: Fs>(
     gone: &dyn Fn() -> bool,
 ) -> Result<Result<doze_oci::Digest, builder::Failure>, ApiError> {
     let (file, tree) = prepare(request, dockerfile_name, context)?;
-    Ok(run(engine, request, &file, tree, out, gone))
+    Ok(run(engine, request, &file, tree, out, (gone, None)))
 }
 
 fn run<F: Fs>(
@@ -119,12 +119,13 @@ fn run<F: Fs>(
     file: &dockerfile::Dockerfile,
     tree: tree::Tree,
     out: &mut dyn std::io::Write,
-    gone: &dyn Fn() -> bool,
+    (gone, client): (&dyn Fn() -> bool, Option<&std::os::unix::net::UnixStream>),
 ) -> Result<doze_oci::Digest, builder::Failure> {
     let mut builder = builder::Builder {
         engine,
         out,
         gone,
+        client,
         request,
         context: tree,
         escape: file.escape,
@@ -216,7 +217,7 @@ pub(crate) fn answer<F: Fs>(x: &mut Exchange<'_, F>, params: BuildParams) -> Res
             &file,
             tree.take().unwrap_or_default(),
             out,
-            &gone,
+            (&gone, Some(probe)),
         );
         Ok(())
     });

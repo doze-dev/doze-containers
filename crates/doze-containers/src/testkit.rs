@@ -111,6 +111,8 @@ pub struct State {
     /// Run once, in the middle of the agent's next request of this name (before it answers): what happens to the
     /// engine while a request is in flight, without a clock.
     pub at_call: Option<(&'static str, Then)>,
+    /// Run once, as the helper is told of the bind device's next set and before it opens any folder of it.
+    pub at_binds: Option<Then>,
     /// Run once, in the middle of the helper's next stop of the VM (before it is down).
     pub at_stop: Option<Then>,
     /// The firewall policy the agent holds (the last one it applied), and how long applying one takes.
@@ -192,7 +194,10 @@ impl World {
     }
 
     pub fn running(&self) -> Vec<String> {
-        let state = self.state.lock().unwrap();
+        Self::running_in(&self.state.lock().unwrap())
+    }
+
+    fn running_in(state: &State) -> Vec<String> {
         state
             .held
             .iter()
@@ -420,6 +425,10 @@ impl Vmm for FakeVmm {
         self.0.state.lock().unwrap().balloons.push(target_mb);
     }
     fn set_binds(&self, dirs: &BTreeMap<String, String>) -> Result<(), Fault> {
+        let then = self.0.state.lock().unwrap().at_binds.take();
+        if let Some(then) = then {
+            then();
+        }
         self.0.state.lock().unwrap().shares.set(dirs);
         Ok(())
     }

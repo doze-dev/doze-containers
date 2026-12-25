@@ -178,6 +178,23 @@ the heap was file tails kept for the inodes (`erofs::build::Builder::store`, one
 per layer, for the streamed layer and the one in order at once) and the tree beside them, freed when each layer is
 written. It goes back within about five minutes; an arena for the tails and a smaller budget are the SDK's next step.
 
+### 2026-12-25: pulls side by side (no line moves)
+
+Images are pulled side by side now, at most three from one registry and six in all (`engine/images/turns.rs`). Three
+images of about 160 MB each, from a local registry that sends 15 MB/s a connection
+(`spikes/e0-containers/pullmem/side-by-side.ts`; three rounds each, a new engine each time):
+
+| | Time | Peak phys_footprint | Most threads |
+|---|---|---|---|
+| before, one after the other | 20.1, 20.1, 20.3 s | 25.1, 24.4, 23.9 MB | 15 |
+| before, asked for at once | 20.0, 20.4, 20.0 s | 23.7, 24.4, 24.9 MB | 17 |
+| after, one after the other | 20.3, 20.2, 20.1 s | 27.7, 31.8, 26.6 MB | 17 |
+| after, asked for at once | 6.9, 6.9, 7.0 s | 51.7, 42.6, 44.0 MB | 41 |
+| a good image asked for beside a registry that never answers | 65.8 → 6.7 s | | |
+
+Side by side, each more image adds about 10 MB to the peak while it is pulled: its connections, its body readers and its
+conversion. Six at once was not measured. Nothing is kept or runs after the last pull. `doze-containerd` grows by 49,376 B (6,627,968 → 6,677,344 B, line 6,934,800 B).
+
 ### 2026-12-11: `dzc` on x86_64 Linux 2,443,800 → 2,845,300 B
 
 Measured 2,709,824 B by CI's `weight-containers` on doze-containers#78, which moves the SDK from sdk-v0.10.0 to

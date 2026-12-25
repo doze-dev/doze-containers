@@ -40,10 +40,9 @@ pub(super) fn priced(gone: &[ImageRecord], kept: &[ImageRecord]) -> Vec<ImageGon
 }
 
 impl<F: Fs> Engine<F> {
-    /// `disk.reclaim {dry_run, volumes}`. Images go as one change of the state, under the same locks as `rmi`
-    /// (no pull or create can start using one in between). Volumes go one by one, as `docker volume prune --all`.
-    /// A dry run takes nothing, so it does not wait for a pull: `doze containers disk` and the live view ask one
-    /// before they show anything.
+    /// `disk.reclaim {dry_run, volumes}`. Images go as one change of the state, under the engine's lock, as
+    /// `rmi` takes it (no create can start using one in between). Volumes go one by one, as `docker volume prune --all`.
+    /// Neither waits for a pull: what a pull under way may use stays until it ends (`images/writing.rs`).
     ///
     /// # Errors
     /// The state, the blob store or the agent refuses; what went before the refusal stays gone.
@@ -53,11 +52,6 @@ impl<F: Fs> Engine<F> {
         volumes: bool,
     ) -> Result<DiskReclaimView, Fault> {
         let images = {
-            let _one = (!dry_run).then(|| {
-                self.pulling
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-            });
             let mut inner = self.lock();
             let (gone, kept) = super::stock::unused_images(&inner);
             let priced = priced(&gone, &kept);
@@ -68,6 +62,9 @@ impl<F: Fs> Engine<F> {
                 for image in &gone {
                     self.announce(&mut inner, "delete", &image.config.to_string());
                 }
+            } else if !dry_run {
+                // What no image names may be there all the same: a pull that did not end, an engine killed first.
+                self.collect_or_owe(&mut inner)?;
             }
             priced
         };

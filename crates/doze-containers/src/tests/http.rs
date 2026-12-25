@@ -224,13 +224,24 @@ fn a_body_that_stops_sending_is_given_up_after_the_stall_and_one_that_flows_is_r
             Ok(1)
         }
     }
-    let mut stalled = crate::transport::StallGuard::new(Slow(3), Duration::from_millis(100));
+    let mut stalled =
+        crate::transport::StallGuard::new(Slow(3), "cdn.test", Duration::from_millis(100));
     let mut got = Vec::new();
     let err = stalled.read_to_end(&mut got).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    // Named, with the registry that sent the engine there.
+    let wire = crate::transport::NoNetwork;
+    let wire = crate::remote::GetOnly(Box::new(wire));
+    let anyone = doze_dockerapi::body::RegistryAuth::Anonymous;
+    let session = crate::remote::Session::new(&wire, "registry.test", anyone);
+    let (fault, _) = session.failure(&doze_oci::Error::Io(err));
+    assert_eq!(
+        fault.message,
+        "registry.test: cdn.test sent nothing for 0 seconds"
+    );
     assert_eq!(got, b"xxx", "what came before the stall was read");
     let mut whole = Vec::new();
-    crate::transport::StallGuard::new(&b"all of it"[..], Duration::from_millis(100))
+    crate::transport::StallGuard::new(&b"all of it"[..], "cdn.test", Duration::from_millis(100))
         .read_to_end(&mut whole)
         .unwrap();
     assert_eq!(whole, b"all of it");

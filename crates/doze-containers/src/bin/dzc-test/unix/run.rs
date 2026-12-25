@@ -180,7 +180,9 @@ pub(super) fn exec(dirs: &Dirs, client: &mut Client, f: &Flags) -> Result<u8, St
                 stock: false,
             },
             |event| match event.kind {
-                EventKind::ExecExited { stream, exit_code } if stream == ticket => {
+                EventKind::ExecExited {
+                    stream, exit_code, ..
+                } if stream == ticket => {
                     code = exit_code;
                     false
                 }

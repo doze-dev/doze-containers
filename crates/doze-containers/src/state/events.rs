@@ -38,6 +38,8 @@ pub enum What {
         stream: StreamTicket,
         /// Its exit code.
         exit_code: i32,
+        /// The container it was a use of; none for the engine's own look.
+        container: Option<String>,
     },
     /// A pull moved on.
     Pull(PullProgress),
