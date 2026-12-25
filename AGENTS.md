@@ -36,6 +36,7 @@ engine has a release of its own (below), and `dzc` is in every file of it.
 | `crates/doze-compose` | the Compose file reader (no other crate here uses it yet) |
 | `xtask` | `gates`, `lint-size`, `fuzz-check`, `weight`, `containers-assets` (kernel, initramfs, helper, daemon), `dzc` (the command, signed on macOS) and the size lines |
 | `tools/ci-plan` | what CI runs for a change (bun/TypeScript) |
+| `tools/release-mac` | the macOS files of a release: built on the owner's Mac, checked and published by the release workflow (bun). The same in doze, doze-cloud and doze-broker, apart from `recipe.ts` and its test |
 | `tools/compat` | the generator of `docs/port/containers/COMPATIBILITY.md`, the Docker API compatibility page, from the specification, the router's answers and `docs/port/containers/compatibility-notes.toml` |
 | `.githooks` | the opt-in hooks and their test |
 | `spikes/e0-containers` | the measurements behind the design; `guest-boot/test-linux.sh` runs doze-guest's root tests |
@@ -51,10 +52,12 @@ The toolchain is pinned in `rust-toolchain.toml` (rustup installs it); `.prototo
 ```sh
 cargo xtask gates              # fmt --check, clippy --workspace --all-targets -D warnings, lint-size, docs, fuzz-check, tests
 cargo xtask gates --quick      # the same without the tests (stamps nothing)
-cargo xtask mac-check          # on a Mac: CI's macOS jobs, which pull requests and the merge queue skip
+cargo xtask mac-check          # on a Mac: what this branch needs of what CI cannot check there (below); stamps the tree
+cargo xtask mac-check --all    # the same, both parts: for `main` before a release
 just hooks                     # once per clone: the pre-commit and pre-push hooks (.githooks)
 bun test tools/ci-plan         # the CI planner's rules, and its assumptions about this tree
 bun tools/ci-plan/plan.ts      # what CI will run for this branch
+just release-mac --dry-run     # on a Mac: the macOS files a release of HEAD would have, built and checked
 bun tools/compat/generate.ts   # the Docker API compatibility page (--check: is it current; check.sh runs that)
 cargo xtask weight doze-containers dzc                  # the daemon and dzc against xtask/weight-limits.txt (Linux)
 cargo xtask containers-assets --only helper,daemon      # macOS; `--only kernel,agent` needs Docker
@@ -66,18 +69,19 @@ A full `gates` run that passes stamps the tree it checked in `<git-dir>/doze-gat
 `pre-commit` checks the format (it never rewrites a file) and `pre-push` refuses a commit whose tree has no stamp.
 `DOZE_SKIP_GATES=1 git push` bypasses it and says so: for a docs-only push; CI still runs.
 
-Pull requests and the merge queue do not run CI's two macOS jobs (`macos-check`, `macos-assets`; owner 2026-12-15):
-GitHub's free macOS runners left merge-queue runs waiting until they were cancelled unstarted. The nightly run, a run
-by hand and the `ci-all` label still run them. In their place, `pre-push` asks for the stamp of `cargo xtask
-mac-check` (`<git-dir>/doze-mac-ok`) whenever the planner says the change would have run one of them. `mac-check` runs
-those two jobs' commands on the Mac, and stamps the tree only on macOS. `DOZE_SKIP_MAC=1 git push` bypasses it, from a
-machine that is not a Mac. The switch is `MACOS_ON_PRS` in `tools/ci-plan/decide.ts`: turn it back on before an engine
-release.
+CI has no macOS job for any event, the nightly run included (owner 2026-12-24: GitHub rarely has a Mac runner free);
+nor has the release, whose macOS files are built on the owner's Mac ("Releases"). The two jobs CI had (`macos-check`: lint and tests; `macos-assets`: the VM
+helper and the daemon, held to their size lines) are the parts of `cargo xtask mac-check`, run on a Mac. It runs those the
+planner names for the branch against `origin/main` (`bun tools/ci-plan/plan.ts --mac-checks`), says which it runs and
+which it leaves out, and writes what passed beside the tree's hash in `<git-dir>/doze-mac-ok`. `pre-push` asks the
+planner again and wants all of it there; a second run on one tree runs only what is not stamped. `DOZE_SKIP_MAC=1 git push` bypasses it, from a machine that is not a Mac: then
+nothing has checked the change on macOS, so say so in the pull request. No run looks at `main` on macOS either: run
+`mac-check --all` on `main` before an engine release.
 
 Not in gates and not in CI: running the fuzz targets themselves (they need nightly and `cargo fuzz`:
 `cd crates/doze-h2/fuzz && cargo +nightly fuzz run fuzz_endpoint`; gates and CI check only that each marked parser has
 one), `cargo deny` (`deny.toml` came with the split; no job runs it here), and the VM tests (the macOS engine
-booting its VM needs a real Mac; GitHub's macOS runners have no nested virtualisation).
+booting its VM needs a real Mac; mac-check does not run them either).
 
 ## Rules that will fail a review or CI
 
@@ -85,7 +89,7 @@ booting its VM needs a real Mac; GitHub's macOS runners have no nested virtualis
   gates can rewrite `Cargo.lock`.
 - Linux differs from macOS, and most of the engine is `cfg`-split between them. Run clippy for Linux too
   (`cargo clippy --workspace --all-targets --locked -- -D warnings` on a Linux machine or VM) when you can. CI lints and
-  tests on x86_64 Linux and on arm64 macOS: a test must not assume the host architecture.
+  tests on x86_64 Linux, and mac-check on arm64 macOS: a test must not assume the host architecture.
 - No `.rs` file over 1000 lines (`cargo xtask lint-size`; it warns from 700). A file holds one concept and is named
   for it, never split for its size: `more`, `extras`, `other`, `misc`, `*_more`, `*_rest`, `*_a`/`*_b` halves,
   `*_part<n>`, `*_second` and `r<n>`/`*_r<n>` fail the same lint (a bare `rest`, a REST protocol, does not); merge a
@@ -112,12 +116,13 @@ booting its VM needs a real Mac; GitHub's macOS runners have no nested virtualis
 A pull request. The `ci` label starts CI; after each push, take it off and put it back
 (`gh pr edit N --remove-label ci && gh pr edit N --add-label ci`). The `plan` job decides which jobs the change can
 reach (its summary says why); `ci-all` in place of `ci` runs every job. `main` changes only through the merge queue,
-which runs everything, as does the nightly run. `all-green` is the one required check. Never merge red.
+which runs everything, as does the nightly run; none of it on macOS (`cargo xtask mac-check`, above). `all-green` is the one required check. Never merge red.
 
 ## Releases
 
 A tag `engine/vX.Y.Z` on a commit of main releases the engine, which is also the standalone product doze-containers
-(`.github/workflows/engine-release.yml`): the macOS arm64 tarball, the Linux x86_64 and arm64 tarballs, debs and rpms,
+(`.github/workflows/engine-release.yml`), with the macOS files built on the owner's Mac by `just release-mac engine/vX.Y.Z
+--upload` (`docs/port/containers/PACKAGING.md` §12, the steps). It publishes the macOS arm64 tarball, the Linux x86_64 and arm64 tarballs, debs and rpms,
 the Homebrew formula and `SHA256SUMS`, on a GitHub release, each with `dzc`. After a real release the workflow proposes
 the formula to doze-dev/homebrew-tap with the secret `HOMEBREW_TAP_TOKEN`, and says so and skips without it.
 **Pushing that tag is the owner's or the coordinator's call, never a pull request's or an agent's.**
@@ -125,17 +130,19 @@ the formula to doze-dev/homebrew-tap with the secret `HOMEBREW_TAP_TOKEN`, and s
 - The version is the tag's and must be the tree's (`crates/doze-containers/Cargo.toml`, `crates/doze-guest/Cargo.toml`
   and `crates/dzc/Cargo.toml`): bump all three in a pull request first. The workflow refuses a mismatch and names the
   fix, refuses a commit that is not on main, and refuses a set built from a tree with uncommitted changes.
-- A dry run publishes nothing: the label `engine-release-dry-run` on a pull request (after a new push, take it off and
-  put it back), or `gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true`. A change to the
+- A dry run publishes nothing. Linux: the label `engine-release-dry-run` on a pull request (after a new push, take it off and
+  put it back), or `gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true`. macOS, on a Mac:
+  `just release-mac --dry-run`. A change to the
   workflow or to `packaging/` needs one: ci.yml runs none of it. ci.yml answers any label but `ci` with a red
   `all-green` (it must: that check is required), so put `ci` back after the dry-run label, not before.
 - Nothing is published unless the smoke jobs pass: on Linux the deb is installed, a container runs through the
-  engine's socket and `dzc` reads it; on macOS the tarball is checked and its daemon answers `dzc`, but **no VM boots there** (GitHub's runners
-  cannot), so a container on macOS is checked on a real Mac.
+  engine's socket and `dzc` reads it; on the owner's Mac the tarball is checked, its daemon answers `dzc` and the formula
+  installs, but **no VM boots**, so a container on macOS is checked by hand. The macOS files must be signed by a key
+  `tools/release-mac/allowed-signers` on main lists; an agent never signs or uploads them.
 - The programs are signed ad hoc; there is no Developer ID or notarisation yet.
 
 The layout of every released file, where an installer puts it, and how doze pins and ships the engine:
-`docs/port/containers/PACKAGING.md` (§11 "The release set", §10 for versions and the two front doors).
+`docs/port/containers/PACKAGING.md` (§11 "The release set", §12 "Cutting a release", §10 for versions and the two front doors).
 
 ## Where to read more
 

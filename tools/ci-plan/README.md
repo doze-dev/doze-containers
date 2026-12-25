@@ -7,6 +7,7 @@ the nightly run and a run started by hand run everything, and so does a pull req
 ```sh
 bun tools/ci-plan/plan.ts                     # what CI will run for this branch (against origin/main)
 bun tools/ci-plan/plan.ts --base A --head B   # between two commits
+bun tools/ci-plan/plan.ts --mac-checks        # the parts of `cargo xtask mac-check` it needs
 bun tools/ci-plan/replay.ts 200               # what it would have run for the last 200 commits on main
 bun test tools/ci-plan                        # the rules' tests, and the rules' assumptions checked against the tree
 ```
@@ -32,17 +33,16 @@ Then, from the crates (`decide.ts`; the graph is read from the members' manifest
 
 | Job | Runs when |
 |---|---|
-| check, macos-check | any crate is reached (they lint and test the whole workspace), or `.githooks/` changed |
+| check; macos-check | any crate is reached (they lint and test the whole workspace), or `.githooks/` changed |
 | weight-containers | the source of doze-containers, or of a crate it is built from, changed (today: doze-containers-policy, doze-dockerapi, doze-ext4, doze-h2; the SDK's crates move only with the root `Cargo.toml`, which runs every job) |
 | macos-assets | the same (it builds the daemon), or the VM helper changed |
 | containers-kernel | the kernel's configuration changed, or the source of doze-guest (the agent in the initramfs, held to its size line there) or of a crate it is built from |
 | containers-guest-root | doze-guest or doze-ext4 is reached (its script compiles doze-guest's tests and doze-ext4's `mkdisk`), or its script changed |
 
-Last, the macOS policy (`MACOS_ON_PRS` in `decide.ts`, off since 2026-12-15): on a pull request (`--event
-pull_request`) and in the merge queue (`--event merge_group`), the two macOS jobs are skipped even when the change
-reaches them. The plan names them in `macosHeld`, and each one's reason says what it would have run. `.githooks/pre-push`
-asks `plan.ts --mac-jobs` for that list, and wants `cargo xtask mac-check`'s stamp when it is not empty. The nightly
-run, a run by hand and the `ci-all` label run them on macOS as before.
+**The `macos-*` names are not CI jobs.** CI has no macOS job for any event (owner 2026-12-24). They are the parts of
+`cargo xtask mac-check` (`MAC_CHECKS` in `rules.ts`), planned by the same rules into the plan's `mac`, apart from its
+`jobs`, so `all-green` never looks for them. mac-check runs the ones `plan.ts --mac-checks` prints and stamps those that
+passed, and `.githooks/pre-push` wants every one of them in the stamp.
 
 "Built from" follows normal and build dependencies only: a test, an example or a dev-dependency never reaches a built
 program. "Reached" follows every kind of dependency. The kernel job's own inputs outside the crates

@@ -19,7 +19,7 @@ for crate in doze-containers doze-guest dzc; do
     bad=1
   fi
 done
-# What changed, in words for whoever uses it: the release workflow puts it at the top of the release's page.
+# What changed, in words for whoever uses it: the release workflow puts it on the release's page.
 if [ ! -s "$repo/packaging/release/notes/$version.md" ]; then
   echo "$0: packaging/release/notes/$version.md is missing: say there what changed since the last release" >&2
   bad=1

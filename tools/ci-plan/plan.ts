@@ -3,14 +3,15 @@
 //   bun tools/ci-plan/plan.ts                     what this branch changes against origin/main
 //   bun tools/ci-plan/plan.ts --base A --head B   between two commits
 //   bun tools/ci-plan/plan.ts --full "reason"     everything
-//   --event pull_request|merge_group|...          as CI plans for that event (macOS jobs are held on the first two)
-//   --mac-jobs                                    only the macOS jobs a pull request would leave to a Mac
+//   --mac-checks                                  only the parts of `cargo xtask mac-check` the change reaches, one a
+//                                                 line (mac-check and .githooks/pre-push; no macOS in CI)
 //
 // In CI it also writes the plan to $GITHUB_OUTPUT (`plan`, and `run_<job>` for each job) and a table to
 // $GITHUB_STEP_SUMMARY.
 import { resolve } from "node:path";
 import { decide, type Plan } from "./decide";
 import { type Workspace, workspace } from "./graph";
+import { MAC_CHECKS } from "./rules";
 
 const root = resolve(import.meta.dir, "../..");
 
@@ -44,25 +45,20 @@ export const DIFF = ["diff", "--name-only", "--no-renames"];
 
 /** The plan for the commits on `head` since it left `base`. The graph is the head's; a file of a crate the head no longer
  * has is placed by no rule, so it runs everything. */
-export function planFor(
-  base: string,
-  head: string,
-  full?: string,
-  ws: Workspace = workspace(manifestsAt(head)),
-  event?: string,
-): Plan {
+export function planFor(base: string, head: string, full?: string, ws: Workspace = workspace(manifestsAt(head))): Plan {
   const files = full || base === head ? [] : git(...DIFF, `${base}...${head}`).split("\n").filter(Boolean);
-  return decide(ws, { files, full, event });
+  return decide(ws, { files, full });
 }
 
 function summary(p: Plan): string {
   const rows = Object.entries(p.jobs).map(([name, j]) => `| ${name} | ${j.run ? "runs" : "skipped"} | ${j.why} |`);
+  const mac = MAC_CHECKS.filter((n) => p.mac[n].run);
   const more = p.unplaced.length > 20 ? ` and ${p.unplaced.length - 20} more` : "";
   const notes = [
     p.source.length ? `Crates whose source changed: ${p.source.join(", ")}` : "",
     p.tests.length ? `Crates whose tests changed: ${p.tests.join(", ")}` : "",
     p.unplaced.length ? `Files no rule places (so everything runs): ${p.unplaced.slice(0, 20).join(", ")}${more}` : "",
-    p.macosHeld.length ? `Held back for a Mac's local check (cargo xtask mac-check): ${p.macosHeld.join(", ")}` : "",
+    mac.length ? `On a Mac before the push, not in CI (\`cargo xtask mac-check\`): ${mac.map((n) => `${n} (${p.mac[n].why})`).join("; ")}` : "Nothing here needs a Mac's check.",
   ].filter(Boolean);
   return [
     `### CI plan: ${p.full ? "everything" : "selective"}`,
@@ -86,12 +82,11 @@ if (import.meta.main) {
   const head = opt("--head") ?? "HEAD";
   const full = opt("--full");
   const base = opt("--base") ?? (full ? head : git("merge-base", "origin/main", head).trim());
-  // `--mac-jobs` (.githooks/pre-push): the macOS jobs a pull request of this change leaves to a Mac, one a line.
-  if (args.includes("--mac-jobs")) {
-    for (const j of planFor(base, head, full, undefined, "pull_request").macosHeld) console.log(j);
+  const p = planFor(base, head, full);
+  if (args.includes("--mac-checks")) {
+    for (const w of p.macWords) console.log(w);
     process.exit(0);
   }
-  const p = planFor(base, head, full, undefined, opt("--event"));
   const out = process.env.GITHUB_OUTPUT;
   if (out) {
     // all-green reads the plan from an environment variable, whose size is bounded: the unplaced files are cut to 20.

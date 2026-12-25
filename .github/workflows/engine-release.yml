@@ -1,12 +1,17 @@
 # Release the engine, which is also the standalone product doze-containers (docs/port/containers/PACKAGING.md §11).
 #
-# - A tag `engine/v<version>` (engine/v0.1.0) pushed here releases that version: it builds the release set for each
-#   target, checks it, proves it (the smoke jobs) and publishes a GitHub release on that tag.
+# - A tag `engine/v<version>` (engine/v0.1.0) pushed here releases that version: it builds the kernel and the Linux
+#   files, proves them (the smoke job), checks the macOS files, and publishes a GitHub release on that tag.
+# - The macOS files are built on the owner's Mac (owner 2026-12-24: GitHub rarely has a Mac runner free), by `just
+#   release-mac engine/v<version> --upload`, which leaves them on the tag's draft release. `mac-files` checks them. Until
+#   they are there it fails and says what to type, and nothing is published; then `gh run rerun <run> --failed` goes on
+#   from there without building the rest again (within 30 days).
 # - A manual run (`gh workflow run engine-release --ref <branch> -f version=0.1.0 -f dry_run=true`) builds, checks and
 #   proves, and keeps the result as this run's artifacts. `dry_run` defaults to true; with `dry_run=false` it publishes
 #   only if the tag `engine/v<version>` already exists on the commit it runs on (a release that failed half way).
 # - The label `engine-release-dry-run` on a pull request: a dry run of that pull request's code (a manual run can only
 #   start a workflow that is already on main). It publishes nothing, whatever the pull request changes.
+# - A dry run has no macOS files: `just release-mac --dry-run`, on a Mac, is that half of it.
 #
 # The version is the tag's, and must be the tree's (crates/doze-containers/Cargo.toml): packaging/release/check-version.sh
 # fails otherwise and names the fix. A real release is refused from a commit that is not on main, and every set's
@@ -27,8 +32,11 @@
 # the secret HOMEBREW_TAP_TOKEN (contents and pull-requests write there). Without that secret it says so and skips:
 # the release is not held back by it, and the formula is still the release's asset.
 #
-# Signing: ad hoc. A Developer ID signature and notarisation need the owner's certificate as secrets and a keychain
-# step before `containers-assets` (which signs with `DOZE_SIGN_ID` when it is set); none of that is here.
+# Signing: ad hoc, on the Mac. A Developer ID signature and notarisation would be made there too.
+#
+# Trust: GitHub does not see the macOS build. What stands in for that is the owner's signature on mac-build.json, by a
+# key tools/release-mac/allowed-signers on main lists (docs/port/containers/PACKAGING.md §12). Both are published with
+# the release, so its files say where each was built.
 name: engine-release
 
 on:
@@ -73,6 +81,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      # The scripts that decide whether this is published, before anything is built.
+      - run: bun test ./tools/release-mac
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
@@ -99,9 +112,9 @@ jobs:
           { echo "version=$version"; echo "dry_run=$dry_run"; } >> "$GITHUB_OUTPUT"
           echo "doze-containers $version · commit $GITHUB_SHA · dry run: $dry_run" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The VM's kernel: Linux built in a container on Docker, which GitHub's macOS runners do not have, so here, natively
-  # on arm64. The steps and the cache key are ci.yml's `containers-kernel`, so a release whose kernel inputs are the
-  # ones main last built takes the kernel from the cache (about 10 seconds) instead of building it (about 10 minutes).
+  # The VM's kernel: Linux built in a container on Docker, natively on arm64. The Mac takes it from here for the macOS
+  # tarball, and `mac-files` holds the tarball to it. The steps and the cache key are ci.yml's `containers-kernel`, so a
+  # release whose kernel inputs are the ones main last built takes the kernel from the cache (about 10 seconds) instead of building it (about 10 minutes).
   # The cache a tag can read is main's, which ci.yml's nightly run saves; a pull request's dry run also reads its own.
   kernel:
     needs: plan
@@ -127,49 +140,7 @@ jobs:
           name: containers-kernel
           path: target/containers-assets/kernel-*/
           if-no-files-found: error
-          retention-days: 7
-
-  # macOS arm64: the whole engine set in one tarball. The kernel comes from `kernel` (by the key of its inputs); the
-  # agent, the helper and the daemon are built here, and signed here before the manifest is written (PACKAGING.md §3).
-  macos:
-    needs: [plan, kernel]
-    runs-on: macos-latest
-    timeout-minutes: 60
-    env:
-      VERSION: ${{ needs.plan.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          cache: false
-          # The agent (initramfs.cpio) is a static Linux build, linked by the toolchain's rust-lld.
-          target: aarch64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: macos-release
-          cache-directories: ~/.cargo/git/db
-          save-if: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: containers-kernel
-          path: target/containers-assets
-      - name: The engine set (Image, initramfs.cpio, doze-vmm, doze-containerd, manifest.json)
-        run: cargo xtask containers-assets --only kernel,agent,helper,daemon --out "$RUNNER_TEMP/set"
-      - name: The set is its manifest's, and within its size lines
-        run: sh packaging/release/verify-set.sh darwin "$RUNNER_TEMP/set" "$VERSION" "$GITHUB_SHA"
-      # The product's command, signed as the daemon is (xtask/src/dzc.rs); not part of the set or its manifest.
-      - name: dzc, built and signed
-        run: |
-          cargo xtask dzc --out "$RUNNER_TEMP/dzc"
-          "$RUNNER_TEMP/dzc" --version
-      - name: doze-containers-<version>-darwin-arm64.tar.gz
-        run: sh packaging/release/darwin-tarball.sh "$RUNNER_TEMP/set" "$VERSION" dist "$RUNNER_TEMP/dzc"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-darwin-arm64
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
   # Linux, natively per architecture: the tarball (static musl programs, the units, install.sh, a manifest of its own;
   # no kernel: on Linux the engine runs on the host's) and the deb and rpm made from that tarball, so that the three
@@ -241,7 +212,7 @@ jobs:
           name: release-linux-${{ matrix.name }}
           path: dist/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
   # The proof before anything is published, on a fresh runner, from the files the build jobs uploaded: the deb is
   # installed, its socket unit activated as a person's machine would have it, and the runner's own docker command,
@@ -270,36 +241,55 @@ jobs:
           docker --version
           sudo sh packaging/linux/smoke.sh "dist/doze-containers_${VERSION}_${{ matrix.deb }}.deb" "$VERSION"
 
-  # macOS, on a fresh runner, from the tarball `macos` uploaded. GitHub's macOS runners cannot boot the engine's VM
-  # (they are VMs themselves, with no nested virtualisation), so NO CONTAINER RUNS HERE and this job does not pretend
-  # one did: it proves the tarball is whole and is what it says, and that its daemon starts and answers
-  # (packaging/darwin/smoke.sh). A container on macOS is proved on a real Mac, by hand, until there is a self-hosted
-  # Apple-silicon runner.
-  smoke-macos:
-    needs: [plan, macos]
-    runs-on: macos-latest
+  # The macOS tarball, built, signed and smoke-tested on the owner's Mac, checked here before anything is published
+  # (tools/release-mac/check.ts says what it refuses; packaging/release/verify-mac.sh looks inside). It never waits: it
+  # comes after the Linux jobs, and without the Mac's files it fails at once, with what to type. The jobs after it take
+  # the files it checked from this run, never from the draft again. `contents: write` is only because GitHub shows a
+  # draft release to no lesser token.
+  mac-files:
+    needs: [plan, kernel, smoke-linux]
+    if: needs.plan.outputs.dry_run != 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      - name: The owner's signature, the tag, the commit, the checks that passed, and each sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun tools/release-mac/check.ts --tag "engine/v$VERSION" --out dist
       - uses: actions/download-artifact@v4
         with:
+          name: containers-kernel
+          path: kernel
+      - name: The tarball's layout, its set and manifest, and this run's kernel in it
+        run: sh packaging/release/verify-mac.sh "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" "$VERSION" "$GITHUB_SHA" "$(find kernel -name Image)"
+      - uses: actions/upload-artifact@v4
+        with:
           name: release-darwin-arm64
-          path: dist
-      - name: The tarball's layout and manifest, the signatures, --version, and the daemon answering (no VM)
-        run: sh packaging/darwin/smoke.sh "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" "$VERSION" "$GITHUB_SHA"
-      # The formula the release will carry, installed by this runner's Homebrew from that tarball, dzc linked onto the
-      # PATH (packaging/homebrew/smoke.sh).
-      - name: The Homebrew formula installs, and dzc is on the PATH
-        run: sh packaging/homebrew/smoke.sh "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" "$VERSION" "$GITHUB_SHA"
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
 
-  # Everything in one place, once every target is built and proved: the files and SHA256SUMS over them.
+  # Everything in one place, once every target is built and proved: the files and SHA256SUMS over them. A dry run
+  # assembles the Linux files alone, and says so.
   assemble:
-    needs: [plan, macos, linux, smoke-linux, smoke-macos]
+    needs: [plan, linux, smoke-linux, mac-files]
+    if: >-
+      !cancelled() && needs.linux.result == 'success' && needs.smoke-linux.result == 'success' &&
+      (needs.mac-files.result == 'success' || (needs.plan.outputs.dry_run == 'true' && needs.mac-files.result == 'skipped'))
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.plan.outputs.version }}
+      DRY_RUN: ${{ needs.plan.outputs.dry_run }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -310,6 +300,7 @@ jobs:
       # The Homebrew formula for this release (the url of the tag's release, the tarball's sha256), as a release asset;
       # after a real release the `tap` job proposes it to doze-dev/homebrew-tap (PACKAGING.md §11, "Homebrew").
       - name: doze-containers.rb
+        if: env.DRY_RUN != 'true'
         run: |
           sh packaging/homebrew/render.sh "$VERSION" "dist/doze-containers-$VERSION-darwin-arm64.tar.gz" dist/doze-containers.rb
           ruby -c dist/doze-containers.rb
@@ -317,8 +308,13 @@ jobs:
       - name: SHA256SUMS, and the list
         run: |
           cd dist
-          want="doze-containers-$VERSION-darwin-arm64.tar.gz doze-containers-$VERSION-linux-x86_64.tar.gz doze-containers-$VERSION-linux-arm64.tar.gz
-            doze-containers_${VERSION}_amd64.deb doze-containers_${VERSION}_arm64.deb doze-containers-$VERSION-1.x86_64.rpm doze-containers-$VERSION-1.aarch64.rpm doze-containers.rb"
+          want="doze-containers-$VERSION-linux-x86_64.tar.gz doze-containers-$VERSION-linux-arm64.tar.gz
+            doze-containers_${VERSION}_amd64.deb doze-containers_${VERSION}_arm64.deb doze-containers-$VERSION-1.x86_64.rpm doze-containers-$VERSION-1.aarch64.rpm"
+          if [ "$DRY_RUN" = true ]; then
+            echo "::notice::A dry run: the Linux files only. The macOS half is \`just release-mac --dry-run\` on a Mac."
+          else
+            want="$want doze-containers-$VERSION-darwin-arm64.tar.gz doze-containers.rb mac-build.json mac-build.json.sig"
+          fi
           for f in $want; do [ -f "$f" ] || { echo "::error::$f was not built"; exit 1; }; done
           sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
@@ -336,6 +332,7 @@ jobs:
           name: doze-containers-${{ env.VERSION }}
           path: dist/*
           if-no-files-found: error
+          retention-days: 30
 
   # The GitHub release on the tag. Real runs only: `plan` has already refused one that is not on main at its tag.
   publish:
@@ -347,31 +344,29 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v4 # what changed: packaging/release/notes
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          path: tree
+          bun-version: 1.4.0
       - uses: actions/download-artifact@v4
         with:
           name: doze-containers-${{ env.VERSION }}
           path: dist
+      # The tag's draft gets every file, is read back, and only then is published; a published release is never changed
+      # (tools/release-mac/publish.ts).
       - name: Release engine/v${{ env.VERSION }}
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
         run: |
-          tag="engine/v$VERSION"
           (cd dist && sha256sum -c SHA256SUMS)
-          { echo "doze-containers $VERSION: a Docker-compatible container engine that sleeps when nothing uses it and wakes on the first connection. This release is the engine: macOS on Apple silicon (a tarball; the programs are signed ad hoc and not notarised), Linux x86_64 and arm64 (a tarball, a deb and an rpm each); \`doze-containers.rb\` is the Homebrew formula for the macOS tarball. You bring your own \`docker\` command. \`SHA256SUMS\` holds the SHA-256 of each file. Commit $GITHUB_SHA."; echo; cat "tree/packaging/release/notes/$VERSION.md"; } > notes.md
-          gh release view "$tag" -R "$REPO" > /dev/null 2>&1 || \
-            gh release create "$tag" -R "$REPO" --verify-tag --title "doze-containers $VERSION" \
-              --notes-file notes.md
-          for attempt in 1 2 3; do
-            gh release upload "$tag" -R "$REPO" dist/* --clobber && break
-            [ "$attempt" = 3 ] && exit 1
-            echo "upload failed (attempt $attempt), retrying in 15s"
-            sleep 15
-          done
-          echo "::notice::doze-containers $VERSION: https://github.com/$REPO/releases/tag/$tag"
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          doze-containers $VERSION: a Docker-compatible container engine that sleeps when nothing uses it and wakes on the first connection. This release is the engine: macOS on Apple silicon (a tarball; the programs are signed ad hoc and not notarised), Linux x86_64 and arm64 (a tarball, a deb and an rpm each); \`doze-containers.rb\` is the Homebrew formula for the macOS tarball. You bring your own \`docker\` command. \`SHA256SUMS\` holds the SHA-256 of each file. Commit $GITHUB_SHA.
+
+          Where it was built: the Linux files and the VM's kernel by GitHub Actions; the macOS programs on the maintainer's Mac. \`mac-build.json\` says with which tools and which checks passed, and \`mac-build.json.sig\` is the maintainer's signature on it.
+          NOTES
+          { echo; cat "packaging/release/notes/$VERSION.md"; } >> "$RUNNER_TEMP/notes.md"
+          bun tools/release-mac/publish.ts release --tag "engine/v$VERSION" --dir dist --title "doze-containers $VERSION" --notes "$RUNNER_TEMP/notes.md"
+          echo "::notice::doze-containers $VERSION: https://github.com/${{ github.repository }}/releases/tag/engine/v$VERSION"
 
   # The formula, as a pull request on doze-dev/homebrew-tap (merged by the owner, never pushed to its main here), as
   # doze's own release does for doze.rb. Real runs only, after the release exists (the formula's url is the release's).

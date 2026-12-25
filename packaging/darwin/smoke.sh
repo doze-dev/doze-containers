@@ -1,9 +1,9 @@
 #!/bin/sh
-# smoke.sh TARBALL VERSION COMMIT: the macOS download, unpacked on this Mac and asked what it is. The release workflow
-# runs it on a fresh runner before anything is published; a failure here stops the release.
+# smoke.sh TARBALL VERSION COMMIT: the macOS download, unpacked on this Mac and asked what it is. `just release-mac`
+# runs it on the owner's Mac before anything is uploaded; a failure here stops the release.
 #
-# NO VM IS BOOTED AND NO CONTAINER RUNS. GitHub's macOS runners are VMs without nested virtualisation, so the engine's
-# VM cannot start there. What this proves:
+# NO VM IS BOOTED AND NO CONTAINER RUNS, and nothing outside its own temporary folders is touched: the daemon has a home
+# of its own, and dzc is told where that daemon is, so it sets no engine and no launchd job up. What this proves:
 # - the tarball has PACKAGING.md §11's layout and nothing else;
 # - its engine set is its manifest's (version, commit, clean, every size and sha256) and within its size lines
 #   (packaging/release/verify-set.sh), after a trip through tar;
@@ -74,7 +74,9 @@ said=$("$engine/doze-containerd" --version | head -1)
 
 step "the daemon answers (no VM)"
 # A home of its own and short: the sockets' paths have a length limit.
-home=$(mktemp -d /tmp/dzc-smoke.XXXXXX)
+base=${TMPDIR:-/tmp}
+[ "${#base}" -le 60 ] || base=/tmp
+home=$(mktemp -d "${base%/}/dzs.XXXXXX")
 sock=$home/containers/run/docker.sock
 "$engine/doze-containerd" --home "$home" --log - --idle-exit-secs never > "$work/daemon.log" 2>&1 &
 pid=$!
@@ -98,7 +100,7 @@ said=$("$dzc" --version)
 # words: a line naming `doze containers` is the other front door's, said in the wrong place.
 for args in "" "status" "-a" "status -o json"; do
   # shellcheck disable=SC2086 # the words are separate arguments
-  DOZE_HOME=$home "$dzc" $args > "$work/dzc.out" 2>&1 || { cat "$work/dzc.out" >&2; fail "dzc $args failed"; }
+  DOZE_HOME=$home DOZE_CONTAINERS_RUN=$home/containers/run "$dzc" $args > "$work/dzc.out" 2>&1 || { cat "$work/dzc.out" >&2; fail "dzc $args failed"; }
   echo "\$ dzc $args"; cat "$work/dzc.out"
   if grep -q 'doze containers' "$work/dzc.out"; then fail "dzc $args names \`doze containers\`"; fi
 done
@@ -109,4 +111,4 @@ pid=
 cat "$work/daemon.log"
 rm -rf "$home"
 echo
-echo "smoke: doze-containers $version for macOS is whole, signed, says what it is, and dzc reads its engine. No container ran here: this runner cannot boot the VM."
+echo "smoke: doze-containers $version for macOS is whole, signed, says what it is, and dzc reads its engine. No container ran here."

@@ -82,7 +82,8 @@ the bundle's bytes.
 arm64; the kernel is cached by the key of its inputs) uploads the kernel's cache directory; `app-macos` downloads it
 into `target/containers-assets/`, so `containers-assets` takes the kernel from the cache and builds the agent, the
 helper and the daemon itself, signing them with the release identity; then `app-bundle --containers`, the DMG, and the
-macOS tarball from the same set. GitHub's macOS runners have no Docker, which is why the kernel alone is built on Linux.
+macOS tarball from the same set. Neither GitHub's macOS runners nor the build on the owner's Mac (§12) uses Docker, which is why the
+kernel alone is built on Linux.
 `cli` no longer makes the macOS tarball (only the binary `app-bundle --cli` takes).
 
 ## 3. Signing, and the manifest's size check
@@ -108,7 +109,7 @@ Why this and not "re-sign in app-bundle and rewrite the manifest": the set is th
 true record of every byte, the same in Doze.app, the Homebrew tarball and install.sh's install (a rewrite would give
 the app a different helper from the tarball's, under two manifests); the manifest has one writer (xtask has no JSON
 parser to edit one safely); and the daemon's check needs no change. The cost: the asset set must be built with the
-release identity, which the release workflow does in the job that holds it.
+release identity, which would then be on the Mac that builds the release (§12).
 
 `containers-assets` signs with `--options runtime` always (ad hoc too, so a dev set runs as the shipped one does:
 checked, the VM boots from an ad hoc hardened helper) and adds `--timestamp` with a real identity. The `doze` and
@@ -217,6 +218,11 @@ run (`gh workflow run release -f dry_run=true` with the secrets set) before W5 m
 
 ## 6. CI (W11; on main's planned jobs since 2026-12-05)
 
+The table is as W11 built it, when the engine lived in doze-dev/doze. Since 2026-12-24 neither repository's CI has a
+macOS job: `macos-app`'s checks are doze's `cargo xtask mac-check`, and this repository's macOS checks are its own
+`cargo xtask mac-check`, both run on a Mac before a push. Only doze's release uses a macOS
+runner, for the signed app; this repository's release does not (§12).
+
 | Job | Where | What |
 |---|---|---|
 | `containers-kernel` | ubuntu-24.04-arm | the kernel (cached by its inputs' key) and the agent; `.config` against `config.lock`; the asset size lines; uploads the kernel for `macos-app`. Planned whenever `macos-app` is, and when the agent, the engine or `xtask containers-assets` changed (`tools/ci-plan`). In `all-green` |
@@ -228,7 +234,7 @@ run (`gh workflow run release -f dry_run=true` with the secrets set) before W5 m
 
 **Stays manual:** anything that boots the VM (GitHub's macOS runners have no nested virtualization **(inferred,
 the documented limit)**): `docker run`, published ports, sleep and wake, the head-to-head, the h2h memory rows. They
-run on the owner's Mac, from a bundle's own files (§2), until a self-hosted Apple-silicon runner exists. Also manual:
+run on the owner's Mac, from a bundle's own files (§2). Also manual:
 the notarised dry run (§5) and the Linux host's engine life tests (W6).
 
 ## 7. Checked on 2026-12-04 (the reference Mac, macOS 27, ad hoc)
@@ -560,7 +566,7 @@ daemon and `dzc` for `--version` and reads the manifest. Its caveats say the fir
 launchd job, no password; the formula itself installs no job: storyboard cli-01, no init step), `dzc install` after
 `brew upgrade`, and `dzc uninstall` before removing it.
 
-`smoke-macos` installs it for real on the runner (`packaging/homebrew/smoke.sh`), from the tarball by a `file://`
+`just release-mac` (§12) installs it for real, with a Homebrew cloned for the test and none of the person's own (`packaging/homebrew/smoke.sh`), from the tarball by a `file://`
 url: once as released, checking afterwards that the keg's set is still its manifest's byte for byte and its
 signatures valid (§5 had this as inferred: Homebrew rewrites only programs that link its own libraries), and that
 `dzc` is linked onto Homebrew's PATH, still signed, and says the release's version.
@@ -597,37 +603,108 @@ place and the engine changes programs when idle (§8, "Upgrades"); the step back
 Steps 1 to 4 are designed, not built: the copy is track P1's, the launchd job track E1's. What the release fixes
 today is the layout above, and that every set carries the manifest those steps read.
 
-### Cutting a release, and the dry run
+## 12. Cutting a release
 
-A release is cut by the owner or the coordinator, never by a pull request:
+A release is cut by the owner or the coordinator, never by a pull request. GitHub builds the kernel and the Linux
+files; the owner's Mac builds the macOS tarball (owner 2026-12-24: GitHub rarely has a Mac runner free).
+
+### The steps
 
 ```sh
-# 1. In a pull request: the version, in crates/doze-containers/Cargo.toml and crates/doze-guest/Cargo.toml; merge it.
-# 2. A dry run of main, to see every job green and read the artefact list in the run's summary:
-gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true
-# 3. The tag, on that commit of main. This publishes.
+# 1. In a pull request: the version, in crates/{doze-containers,doze-guest,dzc}/Cargo.toml, and what changed for
+#    users, in packaging/release/notes/X.Y.Z.md (it goes on the release's page). Merge it.
+
+#    Then main checked whole on this Mac: CI has no macOS job.
+cargo xtask mac-check --all
+
+# 2. If you like, a dry run of each half. Neither publishes anything.
+gh workflow run engine-release --ref main -f version=X.Y.Z -f dry_run=true     # Linux, on GitHub
+just release-mac --dry-run                                                     # macOS, here
+
+# 3. The tag, on that commit of main. This starts the workflow.
+git fetch origin
 git tag engine/vX.Y.Z <commit> && git push origin engine/vX.Y.Z
+
+# 4. The macOS files, on the Mac, in a clean checkout of the tag. The build has the kernel from the workflow's `kernel`
+#    job, so give that job a few minutes if the kernel changed since the last release.
+git switch --detach engine/vX.Y.Z
+just release-mac engine/vX.Y.Z --upload
+
+# 5. If the workflow finished before the upload, it is red at `mac-files` and has published nothing. Go on from there
+#    (step 4 prints this line with the run's number):
+gh run rerun <run> --failed -R doze-dev/doze-containers
 ```
 
-The workflow refuses a tag whose version is not the tree's (and names the fix), a commit that is not on main, and
-a set whose manifest says the tree had uncommitted changes. A pull request that changes the workflow or
-`packaging/` is proved by the label `engine-release-dry-run` (after a new push, take it off and put it back): a
-dry run of that pull request's code, which publishes nothing.
+The release is public once `publish` is green, and not before. Until then it is a draft that only the repository's
+writers see. `just release-mac engine/vX.Y.Z` without `--upload` builds and checks and sends nothing;
+`--upload` afterwards sends those same files without building again.
 
-Jobs: `kernel` (ubuntu-24.04-arm; the same cache key as ci.yml's `containers-kernel`, so unchanged kernel inputs
-are not rebuilt once main's nightly run has saved them), `macos` (the set, `packaging/release/verify-set.sh`,
-`packaging/release/darwin-tarball.sh`), `linux` for each architecture (the tarball, `verify-set.sh`,
-`packaging/linux/doze-containers-pkg.sh`), then the proof on fresh runners, and `assemble` (the formula, `SHA256SUMS`, the list)
-and `publish` only after it:
+A rerun keeps what the first run built. GitHub allows one for 30 days, and keeps the files as long. After that, start
+the workflow by hand on the tag: `gh workflow run engine-release --ref engine/vX.Y.Z -f version=X.Y.Z -f dry_run=false`.
 
-- `smoke-linux` (x86_64 and arm64; `packaging/linux/smoke.sh`): installs the deb, checks the socket unit is enabled
-  and listening with no engine running, then with the runner's own `docker` pointed at
-  `/run/doze-containers/docker.sock` runs `docker run --rm hello-world` and `docker ps`, asks the engine its version
-  both ways (§10), runs `/usr/bin/dzc` against it (`--version`, the list with a container docker made, `status`,
-  `status -o json`, none naming `doze containers`), removes and purges.
-  Not proved there: the rpm (same staged files, never installed), an upgrade, published ports, `dzc top`.
-- `smoke-macos` (`packaging/darwin/smoke.sh`): the tarball's layout, the set against its manifest and size lines,
-  the signatures and the entitlement, `doze-containerd --version`, and the daemon started from the unpacked set
-  answering `_ping` and `/version`, then `dzc` (`--version`, the list, `status`, `status -o json`) reading it in its own
-  name. **No VM boots and no container runs**: GitHub's macOS runners have no nested
-  virtualisation. A container on macOS from a release's files is checked on a real Mac, by hand (§6).
+A Mac needs, once: Xcode, `gh auth login`, `rustup target add aarch64-unknown-linux-musl` in this repository, and the
+release key.
+
+### Once: the release key
+
+```sh
+ssh-keygen -t ed25519 -f ~/.ssh/doze-release -C "doze release, owner's Mac"     # give it a passphrase
+echo "owner-mac namespaces=\"doze-release-mac\" $(cut -d' ' -f1,2 ~/.ssh/doze-release.pub)" >> tools/release-mac/allowed-signers
+```
+
+Then merge that line in a pull request here, and the same line in doze, doze-cloud and doze-broker. The passphrase is
+the point: a program running as you, an agent included, cannot sign a release without it. To take a key back, delete
+its line from main; the check reads main, so it stops working at once, for old tags too. **Until a key is on main, no
+release can be published.**
+
+### What the Mac does
+
+`tools/release-mac/release-mac.ts` refuses unless the tree is clean, HEAD is the commit the tag names here and on
+GitHub, and that commit is on origin/main. With `--upload` it also refuses when the release is already published, and
+when the key is not on main. Then, in a fresh clone in a temporary folder, with a cargo home, a home and a target
+folder of its own and none of the shell's variables, it runs what the workflow's macOS jobs ran: the engine set,
+`verify-set.sh`, `dzc`, `darwin-tarball.sh`, `packaging/darwin/smoke.sh` and `packaging/homebrew/smoke.sh`. Two
+checks are new: no program asks for a newer macOS than before (26.0 for `doze-vmm`, 11.0 for the others), and none
+holds a path under the owner's home.
+
+It leaves the tarball and `mac-build.json` in `target/release-mac/<tag>/`: the tag, the commit, the versions of the
+tools, the checks that passed, and the file's size and sha256. `--upload` signs that manifest and puts everything on
+the tag's draft release. It never publishes. **No VM boots**: a container on macOS from a release's files is still
+checked by hand (§6).
+
+### What GitHub does
+
+- `kernel`, `linux` and `smoke-linux` (x86_64 and arm64; `packaging/linux/smoke.sh`): the deb is installed, the socket
+  unit is enabled and listening with no engine running, the runner's own `docker` pointed at
+  `/run/doze-containers/docker.sock` runs `docker run --rm hello-world` and `docker ps`, the engine says its version
+  both ways (§10), `/usr/bin/dzc` reads it (`--version`, the list, `status`, `status -o json`, none naming `doze
+  containers`), and it is removed and purged. Not proved: the rpm (same staged files, never installed), an upgrade,
+  published ports, `dzc top`.
+- `mac-files` downloads the draft once and checks it (`tools/release-mac/check.ts`): the signature, by a key on main;
+  the repository, tag, version and commit; that every check is there and passed; each size and sha256; the oldest macOS
+  each program runs on. Then `packaging/release/verify-mac.sh` opens the tarball: its layout, the set against its
+  manifest and size lines, and its kernel, which must be this run's own byte for byte.
+- `assemble` makes the formula and `SHA256SUMS`, from the files `mac-files` checked and not from the draft.
+- `publish` (`tools/release-mac/publish.ts`) puts every file on the draft, takes out any it does not know, reads the
+  draft back, and publishes it only if each file is the one built. A published release is never changed.
+- `tap` opens the formula's pull request, after `publish`.
+
+A pull request that changes the workflow or `packaging/` is proved by the label `engine-release-dry-run` (after a new
+push, take it off and put it back). It covers the Linux half; `just release-mac --dry-run` is the macOS half.
+
+### Who vouches for what
+
+| | Before (GitHub's Mac runner) | Now |
+|---|---|---|
+| Built from the tag's commit | the workflow's log | `mac-build.json`, under the owner's signature. GitHub did not see the build and says so in the run's summary and the release's notes |
+| Not changed on the way | GitHub's own artifact store | the sha256 in that signed manifest, checked before publishing |
+| The kernel | built by GitHub | still built by GitHub, and compared byte for byte |
+| `codesign` | ad hoc: says the file is whole, not who made it | the same |
+| `SHA256SUMS`, the formula, doze's pin | sums of what was published | the same; the pin also lists `mac-build.json` and its signature |
+| Attestations, cosign | none | none |
+
+Who can push a tag or edit a draft cannot, by that alone, get a macOS file of their own published by the workflow:
+they do not have the key, and the list of keys is on main, which changes only through the merge queue. What this does
+not stop, before or now: someone with write access to the repository can publish a release by hand, or push a tag on a
+commit whose workflow they rewrote. Only GitHub's own settings can: a rule on who may create `engine/v*` tags, and
+immutable releases. Neither is on (2026-12-24).
