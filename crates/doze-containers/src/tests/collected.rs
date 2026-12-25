@@ -1,11 +1,15 @@
 //! What nothing needs any more is thrown away, whatever left it: a pull that did not end, an engine killed before it
 //! collected, a full disk, a build that came to nothing. And what is on its way in is not.
 
+use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use doze_fs::sim::{Failure, Op, SimFs};
+use doze_oci::Digest;
 
 use super::life::up;
+use crate::engine::Engine;
 use crate::state::images::{STAGING, dirs_file};
 use crate::testkit::{IMAGE, World, config, engine};
 
@@ -94,4 +98,93 @@ fn a_container_is_not_made_of_an_image_removed_meanwhile() {
     drop(settings);
     let fault = crate::testkit::joined(made, "the create").unwrap_err();
     assert_eq!(fault.message, format!("No such image: {IMAGE}"));
+}
+
+/// The builder's connection: one request, whose last byte is read only after `then` has run.
+struct Slow {
+    bytes: Vec<u8>,
+    at: usize,
+    then: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl crate::docker::http::Stream for Slow {}
+
+impl Read for Slow {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let last = self.bytes.len() - 1;
+        if self.at == last
+            && let Some(then) = self.then.take()
+        {
+            then();
+        }
+        let until = if self.at < last {
+            last
+        } else {
+            self.bytes.len()
+        };
+        let n = buf.len().min(until - self.at);
+        buf[..n].copy_from_slice(&self.bytes[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+impl Write for Slow {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The builder sends `blob` to the repository of build `id`.
+fn push(engine: &Arc<Engine<SimFs>>, id: &str, blob: &[u8], then: Box<dyn FnOnce() + Send>) {
+    let digest = Digest::of(blob);
+    let head = format!(
+        "POST /v2/doze-build/{id}/blobs/uploads/?digest={digest} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        blob.len()
+    );
+    let bytes = [head.as_bytes(), blob].concat();
+    let stream = Slow {
+        bytes,
+        at: 0,
+        then: Some(then),
+    };
+    crate::build::kit::registry::connection(engine, stream).unwrap();
+    assert!(engine.blobs().size(&digest).unwrap().is_some());
+}
+
+/// A layer the builder pushes is stored before its repository links it: a removal in between must not collect.
+#[test]
+fn a_layer_the_builder_is_pushing_counts_as_being_written() {
+    let (fs, _world, engine) = up();
+    let remover = Arc::clone(&engine);
+    let seen = fs.clone();
+    let then = move || {
+        remover.remove_image(IMAGE, false).unwrap();
+        assert!(
+            !layers(&seen).is_empty(),
+            "nothing is collected during the push"
+        );
+    };
+    push(&engine, "ab12", b"a layer", Box::new(then));
+    assert!(layers(&fs).is_empty(), "the push's end collects");
+    assert_eq!(blobs(&fs), 1);
+}
+
+/// What a build pushed is held by its repository alone until it is imported. A build that ends without an import, or
+/// whose engine was killed, has nobody to take the repository away.
+#[test]
+fn what_a_build_pushed_that_was_never_imported_goes_with_the_next_engine() {
+    let (fs, _world, first) = up();
+    push(&first, "ab12", b"a layer", Box::new(|| ()));
+    first.remove_image(IMAGE, false).unwrap();
+    assert_eq!(blobs(&fs), 1);
+    let killed = fs.process_restart();
+    let next = engine(&killed, &Arc::new(World::default()), config());
+    let repos: PathBuf = config().store().join("repos");
+    assert!(killed.names(&repos).is_empty());
+    next.reclaim_disk(false, false).unwrap();
+    assert_eq!(blobs(&killed), 0);
 }

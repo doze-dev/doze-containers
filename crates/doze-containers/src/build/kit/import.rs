@@ -6,10 +6,13 @@
 //! `docker load`), records the image under the names the CLI asked for, and takes the
 //! repository away again, so that what keeps the blobs from then on is the image, as for any other.
 
+use std::io;
+use std::path::Path;
+
 use doze_containers_proto::{ErrorCode, Fault};
-use doze_fs::fs::Fs;
+use doze_fs::fs::{Fs, read_file};
 use doze_oci::Digest;
-use doze_oci_registry::{Method, Request};
+use doze_oci_registry::{Method, Registry, Request};
 
 use super::PUSHED_REPOSITORY;
 use super::solve::{Import, Made};
@@ -20,11 +23,16 @@ use crate::engine::{Engine, fault};
 /// (`127.0.0.1:PORT/doze-build/<id>:latest`).
 fn repository(pushed: &str) -> Option<&str> {
     let (_, path) = pushed.split_once('/')?;
-    let repository = path.strip_suffix(":latest")?;
-    let id = repository
-        .strip_prefix(PUSHED_REPOSITORY)?
-        .strip_prefix('/')?;
-    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(repository)
+    path.strip_suffix(":latest")
+        .filter(|name| is_a_builds(name))
+}
+
+/// Whether a repository is one that a build pushes to.
+fn is_a_builds(name: &str) -> bool {
+    let id = name
+        .strip_prefix(PUSHED_REPOSITORY)
+        .and_then(|rest| rest.strip_prefix('/'));
+    id.is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 impl<F: Fs> Engine<F> {
@@ -85,7 +93,7 @@ impl<F: Fs> Engine<F> {
             made = Some(record);
         }
         let record = made.ok_or_else(missing)?;
-        self.forget_pushed(repository, &digest, &record);
+        self.forget_pushed(&import.pushed);
         Ok(Made {
             id: record.config.to_string(),
             names: if import.names.is_empty() {
@@ -96,19 +104,30 @@ impl<F: Fs> Engine<F> {
         })
     }
 
-    /// Takes a build's repository away: its manifest and every blob link. The blobs stay while an image names them.
-    fn forget_pushed(
-        &self,
-        repository: &str,
-        manifest: &Digest,
-        record: &crate::state::ImageRecord,
-    ) {
-        let delete = |path: String| drop(self.registry.handle(Request::new(Method::Delete, &path)));
-        delete(format!("/v2/{repository}/manifests/{manifest}"));
-        delete(format!("/v2/{repository}/blobs/{}", record.config));
-        for layer in &record.layers {
-            delete(format!("/v2/{repository}/blobs/{}", layer.blob));
+    /// Takes a build's repository away, with everything it links (an index holds more than the image taken from
+    /// it), whether the build was imported or came to nothing. The blobs stay while an image names them.
+    #[allow(clippy::print_stderr)] // WHY: the daemon's log says what the disk refused; the next engine tries again
+    pub(crate) fn forget_pushed(&self, pushed: &str) {
+        let gone = repository(pushed).map(|name| self.registry.remove_repository(name));
+        if let Some(Err(why)) = gone {
+            eprintln!("buildkit: {pushed} was not taken away: {why}");
         }
+    }
+
+    /// The repositories of builds that a killed engine never imported: no build outlives its engine, and what one
+    /// pushed would be held for ever.
+    pub(crate) fn forget_builds(fs: &F, store: &Path, registry: &Registry<F>) -> io::Result<()> {
+        let repos = store.join("repos");
+        for repo in fs.list_dir(&repos)? {
+            let name = read_file(fs, &repos.join(&repo.name).join("name"))?.unwrap_or_default();
+            let name = String::from_utf8(name).unwrap_or_default();
+            if is_a_builds(&name) {
+                registry
+                    .remove_repository(&name)
+                    .map_err(io::Error::other)?;
+            }
+        }
+        Ok(())
     }
 }
 

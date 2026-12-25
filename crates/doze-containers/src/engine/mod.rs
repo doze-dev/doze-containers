@@ -250,6 +250,7 @@ impl<F: Fs> Engine<F> {
             doze_oci_registry::SystemClock,
         )
         .map_err(io::Error::other)?;
+        Self::forget_builds(&fs, &config.store(), &registry)?;
         let blobs = registry.blobs();
         doze_fs::fs::create_dirs_durably(&fs, &config.layers())?;
         clear_staging(&fs, &config.layers())?;
