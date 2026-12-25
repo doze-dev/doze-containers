@@ -24,7 +24,7 @@ impl<F: Fs> Engine<F> {
     /// with Docker's exit code in it.
     pub fn start(self: &Arc<Self>, name: &str) -> Result<ContainerRecord, Fault> {
         let id = self.resolve(name)?;
-        self.rouse_group(&id, super::Trigger::Start);
+        let _kept = self.rouse_group(&id, super::Trigger::Start);
         let lock = self.container_lock(&id);
         let _one = lock
             .lock()

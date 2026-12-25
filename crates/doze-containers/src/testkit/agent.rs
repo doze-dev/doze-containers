@@ -23,7 +23,8 @@ fn done() -> Result<Answer, Fault> {
 impl FakeAgent {
     fn signal(state: &mut State, container: &str, signal: i32) {
         state.signals.push((container.to_owned(), signal));
-        let ignores = signal != 9 && state.stubborn.iter().any(|s| s == container);
+        let mut ignoring = state.stubborn.iter().chain(&state.deaf);
+        let ignores = signal != 9 && ignoring.any(|s| s == container);
         if !ignores && matches!(signal, 9 | 15 | 2 | 3) {
             World::end(state, container, 128 + signal, false);
         }
@@ -273,6 +274,9 @@ impl Agent for FakeAgent {
                     ));
                 }
                 Self::signal(&mut state, &container, signal);
+                if signal != 9 && state.deaf.contains(&container) {
+                    return Ok(Answer::Processes(vec![super::first_process()]));
+                }
                 done()
             }
             Op::Freeze { container } | Op::Thaw { container } => {

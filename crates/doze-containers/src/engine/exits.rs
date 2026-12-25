@@ -198,9 +198,7 @@ impl<F: Fs> Engine<F> {
             let down = inner.store.containers.get(id);
             same && down.is_some_and(|c| c.phase == Phase::Exited && !c.user_stopped)
         };
-        if wanted {
-            self.rouse_group(id, super::Trigger::Start);
-        }
+        let _kept = wanted.then(|| self.rouse_group(id, super::Trigger::Start));
         let lock = self.container_lock(id);
         let _one = lock
             .lock()

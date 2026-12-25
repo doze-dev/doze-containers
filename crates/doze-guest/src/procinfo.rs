@@ -38,6 +38,34 @@ pub fn status(text: &str) -> Option<Status> {
     })
 }
 
+/// Whether the kernel throws `signal` away when it is sent to the process this `/proc/PID/status` is of, so that the
+/// process never knows of it: it is ignored, or the process is the first of its process-id namespace (a container's is)
+/// and has no handler for it; a signal's default action is not taken on such a process, whoever sends it. A blocked
+/// signal is kept for it (`sigwait`), and so counts as heard, as does whatever cannot be read here.
+#[must_use]
+pub fn unheard(status: &str, signal: i32) -> bool {
+    // SIGKILL and SIGSTOP are always obeyed.
+    if !(1..=64).contains(&signal) || signal == 9 || signal == 19 {
+        return false;
+    }
+    let line = |key: &str| {
+        let found = status.lines().find_map(|line| line.strip_prefix(key));
+        found?.strip_prefix(':').map(str::trim)
+    };
+    // The sets are of sixteen hexadecimal digits, the first signal in the lowest bit.
+    let has = |key: &str| {
+        let set = u64::from_str_radix(line(key)?, 16).ok()?;
+        Some(set >> (signal - 1) & 1 == 1)
+    };
+    let (Some(blocked), Some(ignored), Some(caught)) =
+        (has("SigBlk"), has("SigIgn"), has("SigCgt"))
+    else {
+        return false;
+    };
+    let first = line("NSpid").and_then(|ids| ids.split_whitespace().last()) == Some("1");
+    !blocked && (ignored || first && !caught)
+}
+
 /// What `/proc/PID/stat` says that is used here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stat {
@@ -195,6 +223,48 @@ mod tests {
         assert!(info(1, ("", STAT, b""), 0).is_none());
         assert!(info(1, (STATUS, "", b""), 0).is_none());
         assert!(info(1, (STATUS, "1 (x) S 1", b""), 0).is_none());
+    }
+
+    /// Every (set, first or not) for SIGTERM: what the kernel does with it, written out.
+    #[test]
+    fn a_signal_is_unheard_when_the_kernel_throws_it_away() {
+        const TERM: u64 = 1 << 14;
+        let of = |ns: &str, (blocked, ignored, caught): (u64, u64, u64)| {
+            format!(
+                "Name:\tbun\nNSpid:\t{ns}\nSigPnd:\t0000000000000000\nSigBlk:\t{blocked:016x}\n\
+                 SigIgn:\t{ignored:016x}\nSigCgt:\t{caught:016x}\n"
+            )
+        };
+        let table = [
+            // The first process of a container (its last id is 1), and another one.
+            ((0, 0, 0), true, false),
+            ((0, 0, TERM), false, false),
+            ((0, TERM, 0), true, true),
+            ((TERM, 0, 0), false, false),
+            ((TERM, TERM, 0), false, false),
+            ((!TERM, 0, !TERM), true, false),
+        ];
+        for (sets, first, other) in table {
+            assert_eq!(unheard(&of("4242\t1", sets), 15), first, "{sets:x?}");
+            assert_eq!(unheard(&of("4242\t27", sets), 15), other, "{sets:x?}");
+            assert_eq!(
+                unheard(&of("4242", sets), 15),
+                other,
+                "in the agent's own namespace"
+            );
+        }
+        let deaf = of("4242\t1", (0, 0, 0));
+        assert!(unheard(&deaf, 1) && unheard(&deaf, 64));
+        for always in [9, 19, 0, -1, 65] {
+            assert!(!unheard(&deaf, always), "{always}");
+        }
+        for unread in [
+            "",
+            "NSpid:\t4242\t1\n",
+            "SigBlk:\tx\nSigIgn:\t0\nSigCgt:\t0\n",
+        ] {
+            assert!(!unheard(unread, 15), "{unread:?}");
+        }
     }
 
     #[test]

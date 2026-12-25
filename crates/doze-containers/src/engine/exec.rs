@@ -79,7 +79,7 @@ impl<F: Fs> Engine<F> {
     /// `not-found`; `conflict` if the container is not running, in Docker's words.
     pub fn exec_create(self: &Arc<Self>, spec: Exec) -> Result<String, Fault> {
         let id = self.inspect(&spec.container)?.id;
-        self.rouse_group(&id, super::Trigger::Exec { tty: spec.tty });
+        let _kept = self.rouse_group(&id, super::Trigger::Exec { tty: spec.tty });
         self.exec_make(spec)
     }
 

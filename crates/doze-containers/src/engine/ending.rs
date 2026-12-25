@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use doze_containers_proto::guest::{Op, StopRule};
+use doze_containers_proto::guest::{Answer, Op, StopRule};
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_runspec::parse_signal;
@@ -61,6 +61,11 @@ impl<F: Fs> Engine<F> {
     /// It is thawed first: paused by the user, or dozing before it sleeps, its process would take no signal but the
     /// last.
     ///
+    /// A sleep does not wait for a process the signal never reached: the first process of a container that has no handler
+    /// for it (`sh -c`, a program run by `node`, `bun` or `python`) has it thrown away by the kernel, and would run on
+    /// untold until it is killed. The agent says so with its answer. Killed at once it ends no differently, and whoever uses
+    /// it meanwhile does not wait out its ten seconds. A stop keeps Docker's rule, and gives the time.
+    ///
     /// # Errors
     /// The agent could not signal it, or it did not die of SIGKILL.
     pub(super) fn end(
@@ -74,30 +79,38 @@ impl<F: Fs> Engine<F> {
         let id = &record.id;
         let rule = self.stop_rule(record);
         let grace_secs = grace_secs.unwrap_or(rule.grace_secs);
+        // Whether the process hears it.
         let signal = |signal: i32| {
             let sent = agent.call(Op::Signal {
                 container: id.clone(),
                 signal,
                 all: signal == SIGKILL,
             });
-            if let Err(why) = sent {
-                // Its process may have ended just before: then its end is on its way, and is the one asked for.
-                return match self.wait_until(id, ENDED, &down) {
-                    Some((_, false)) => Err(why),
-                    _ => Ok(()),
-                };
-            }
+            let heard = match sent {
+                Ok(Answer::Processes(unheard)) => unheard.is_empty(),
+                Ok(_) => true,
+                Err(why) => {
+                    // Its process may have ended just before: then its end is on its way, and is the one asked for.
+                    return match self.wait_until(id, ENDED, &down) {
+                        Some((_, false)) => Err(why),
+                        _ => Ok(true),
+                    };
+                }
+            };
             if ending == Ending::Stop {
                 self.emit_kill(record, signal);
             }
-            Ok::<(), Fault>(())
+            Ok::<bool, Fault>(heard)
         };
         // One that is not frozen is refused, and is as it should be.
         let _ = agent.call(Op::Thaw {
             container: id.clone(),
         });
-        signal(rule.signal)?;
-        let grace = Duration::from_secs(u64::from(grace_secs));
+        let heard = signal(rule.signal)?;
+        let grace = match ending {
+            Ending::Sleep if !heard => Duration::ZERO,
+            _ => Duration::from_secs(u64::from(grace_secs)),
+        };
         if !matches!(self.wait_until(id, grace, &down), Some((_, false))) {
             return Ok(());
         }

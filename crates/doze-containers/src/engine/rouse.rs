@@ -135,13 +135,19 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// What waking it refuses.
     pub fn rouse(self: &Arc<Self>, id: &str, by: Trigger) -> Result<(), Fault> {
-        self.rouse_group(id, by);
-        self.rouse_alone(id, by)
+        // The wait is the caller's: it begins here, before its neighbours are woken.
+        let began = self.clock.now();
+        let _kept = self.rouse_group(id, by);
+        self.rouse_since(id, by, began)
     }
 
     /// [`Engine::rouse`] without the rest of its group: the engine's own use (a health probe), which must not
     /// keep or wake anyone's neighbours.
     pub(super) fn rouse_alone(self: &Arc<Self>, id: &str, by: Trigger) -> Result<(), Fault> {
+        self.rouse_since(id, by, self.clock.now())
+    }
+
+    fn rouse_since(self: &Arc<Self>, id: &str, by: Trigger, began: Instant) -> Result<(), Fault> {
         let phase = {
             let inner = self.lock();
             let Some(record) = inner.store.containers.get(id) else {
@@ -154,7 +160,7 @@ impl<F: Fs> Engine<F> {
         match roused(phase, by) {
             Roused::Pass => Ok(()),
             // A use that joins a wake waits on the container's lock, and finds it awake.
-            Roused::Wake | Roused::Join => self.wake_sleeper(id, by),
+            Roused::Wake | Roused::Join => self.wake_sleeper(id, by, began),
             Roused::Touch | Roused::Thaw => self.touch_running(id),
         }
     }
@@ -201,13 +207,19 @@ impl<F: Fs> Engine<F> {
         self.changed.notify_all();
     }
 
-    pub(super) fn wake_sleeper(self: &Arc<Self>, id: &str, by: Trigger) -> Result<(), Fault> {
-        // The wait is the caller's: it begins when the use arrives, before the container's lock is waited for.
-        let began = self.clock.now();
+    /// Wakes a sleeper for a use that arrived at `began`: before its neighbours were woken for it, and before the
+    /// container's lock is waited for.
+    pub(super) fn wake_sleeper(
+        self: &Arc<Self>,
+        id: &str,
+        by: Trigger,
+        began: Instant,
+    ) -> Result<(), Fault> {
         let lock = self.container_lock(id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.inspect(id)?.asleep {
-            return Ok(());
+            // Woken by another use, or left up by a sleep that found it wanted: frozen still, then.
+            return self.touch_running(id);
         }
         let cause = by.cause();
         // If the VM sleeps too, its wake has the same cause.

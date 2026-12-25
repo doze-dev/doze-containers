@@ -8,6 +8,32 @@ use crate::agent::{Agent, Phase};
 use crate::plan::tests::plan;
 use crate::runtime::ExitStatus;
 
+/// A signal the kernel throws away is sent all the same, and the answer says which process did not hear it: whoever waits
+/// for the process to act on it need not. One sent to every process is `done`.
+#[test]
+fn a_signal_its_process_cannot_hear_is_answered_with_the_process() {
+    let mut agent = Agent::new(Fake::default());
+    ask(&mut agent, prepare("c1")).unwrap();
+    let pid = started(ask(&mut agent, start("c1", "t1")));
+    let term = |all| Op::Signal {
+        container: "c1".into(),
+        signal: 15,
+        all,
+    };
+    assert_eq!(ask(&mut agent, term(false)), Ok(Answer::Done {}));
+    agent.runtime().deaf.insert(pid);
+    let Ok(Answer::Processes(unheard)) = ask(&mut agent, term(false)) else {
+        panic!("the process that did not hear it")
+    };
+    assert_eq!(unheard.iter().map(|p| p.pid).collect::<Vec<_>>(), [pid]);
+    assert_eq!(ask(&mut agent, term(true)), Ok(Answer::Done {}));
+    let sent = agent.runtime().calls.iter();
+    assert_eq!(
+        sent.filter(|c| **c == format!("signal {pid} 15")).count(),
+        2
+    );
+}
+
 #[test]
 #[allow(clippy::too_many_lines)] // WHY: one scripted life of a container, read top to bottom
 fn a_container_lives_and_dies_in_order() {

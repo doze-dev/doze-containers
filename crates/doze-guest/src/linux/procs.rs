@@ -47,21 +47,38 @@ pub(crate) fn list(cgroup: &Path) -> Vec<ProcessInfo> {
     pids(cgroup, 0, &mut all);
     all.sort_unstable();
     all.dedup();
-    let boot = fs::read_to_string("/proc/stat")
+    let boot = boot_time();
+    all.into_iter().filter_map(|pid| read(pid, boot)).collect()
+}
+
+fn boot_time() -> u64 {
+    fs::read_to_string("/proc/stat")
         .ok()
         .and_then(|text| procinfo::boot_time(&text))
-        .unwrap_or(0);
-    let read = |pid: u32| {
-        let file = |name: &str| fs::read(format!("/proc/{pid}/{name}")).ok();
-        let (status, stat) = (file("status")?, file("stat")?);
-        let (status, stat) = (
-            String::from_utf8_lossy(&status),
-            String::from_utf8_lossy(&stat),
-        );
-        let command = file("cmdline").unwrap_or_default();
-        procinfo::info(pid, (&status, &stat, &command), boot)
-    };
-    all.into_iter().filter_map(read).collect()
+        .unwrap_or(0)
+}
+
+/// A file of a process's in `/proc`, as text; a program's name in it may be any bytes.
+fn text(pid: u32, name: &str) -> Option<String> {
+    let bytes = fs::read(format!("/proc/{pid}/{name}")).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn read(pid: u32, boot: u64) -> Option<ProcessInfo> {
+    let command = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    procinfo::info(
+        pid,
+        (&text(pid, "status")?, &text(pid, "stat")?, &command),
+        boot,
+    )
+}
+
+/// The process `pid`, if the kernel would throw `signal` away on its way to it.
+pub(crate) fn unheard(pid: u32, signal: i32) -> Option<ProcessInfo> {
+    if !procinfo::unheard(&text(pid, "status")?, signal) {
+        return None;
+    }
+    read(pid, boot_time())
 }
 
 /// The program an `exec` ran: the children, in the container, of the agent's helper `helper`, which waits

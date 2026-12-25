@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use doze_containers_proto::ErrorCode;
-use doze_containers_proto::guest::Op;
+use doze_containers_proto::guest::{Answer, Op};
 use doze_runspec::{ContainerRequest, Resources};
 
 use crate::{Agent, lines, request};
@@ -75,6 +75,16 @@ fn exit_codes_signals_and_failures_to_start() {
             .code,
         ErrorCode::Conflict
     );
+    // No handler: as the first process of its namespace it never gets SIGTERM, and the answer names it.
+    let unheard = agent.call(Op::Signal {
+        container: "c".into(),
+        signal: 15,
+        all: false,
+    });
+    assert!(
+        matches!(&unheard, Ok(Answer::Processes(p)) if p.len() == 1 && p[0].container_pid == 1),
+        "{unheard:?}"
+    );
     agent.signal("c", 9, false);
     assert_eq!(agent.wait(&spin).0.code, 137);
     let trap = agent
@@ -87,7 +97,12 @@ fn exit_codes_signals_and_failures_to_start() {
         .client
         .wait_output(&trap, |o| o.stdout.starts_with(b"up"))
         .unwrap();
-    agent.signal("c", 15, false);
+    let heard = agent.call(Op::Signal {
+        container: "c".into(),
+        signal: 15,
+        all: false,
+    });
+    assert_eq!(heard, Ok(Answer::Done {}), "it has a handler");
     let (exit, out, _) = agent.wait(&trap);
     assert_eq!((exit.code, out.as_str()), (3, "up\ngot\n"));
     assert_eq!(

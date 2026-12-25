@@ -211,10 +211,14 @@ impl<R: Runtime> Agent<R> {
                 let pid = self.running(&container)?.0;
                 if all {
                     self.runtime.signal_all(&container, signal)?;
-                } else {
-                    self.runtime.signal(pid, signal)?;
+                    return Ok(DONE);
                 }
-                Ok(DONE)
+                // Asked before it is sent: a process that hears it may be gone right after. Sent whatever the answer.
+                let unheard = self.runtime.unheard(pid, signal);
+                self.runtime.signal(pid, signal)?;
+                // The process, for the engine that would wait for it to act on the signal: an engine that does not
+                // know of this takes any `ok` as done.
+                Ok(unheard.map_or(DONE, |process| Answer::Processes(vec![process])))
             }
             Op::Freeze { container } => self.freeze(&container, true),
             Op::Thaw { container } => self.freeze(&container, false),

@@ -719,7 +719,12 @@ socket in it did, and answered for an address the next container had by then.
 **A container is ended in one way**, whoever asks: a stop, a restart, the engine's stop, a sleep by its rule or by a
 client (`engine/ending.rs`). It is thawed if it is frozen, gets its own stop signal (`StopSignal` of the request, else of
 the image, else SIGTERM), and is killed after its own time (`StopTimeout`, else 10 s; a stop may name another). A signal that finds its process gone
-is no failure: its end is waited for as if it had been asked. Postgres
+is no failure: its end is waited for as if it had been asked. A signal that is not heard is not waited for by a sleep: the
+kernel throws away one sent to the first process of a container that has no handler for it (`bun server.ts`, `node`,
+`python`, `sh -c`; `docker run --init` is Docker's cure), the agent looks (`doze-guest`, `procinfo::unheard`) and answers
+`signal` with that process in place of `done`, and the sleep kills it there and then. It would have been killed ten seconds
+later having heard nothing, and whoever used it meanwhile waited those seconds out, for the wake waits for the end. A stop,
+a restart and the engine's stop give the whole time, as Docker does. Postgres
 is why it matters: its image asks for SIGINT, and at SIGTERM it waits for its clients until it is killed, and recovers from
 the crash at its next start. The agent is told the rule with each `start`, for the end that is its own to make: a VM that
 is shut down with containers running, because the Mac shuts down and ends the helper (SIGTERM), or because this daemon
@@ -736,7 +741,8 @@ with `dev.doze.state=sleeping`. **The frozen stretch** lasts the idle time again
 stopped in place and it still holds its memory. Control clients read it as `dozing` (`container.list`,
 `inspect`, and a `container` event on entering and on leaving); Docker clients see `running`, with no label for
 it. Any use thaws it at once, before the use is served, and that is not a wake: nothing is counted and no `wake`
-is said. `stop` thaws it before the stop signal. A container the user paused reads `running`, as before. `exec`, `start`, `attach` or a connection to its published port wakes it. It does
+is said. A use that comes while the agent is freezing it takes the freeze back: a connection is counted, and any other use
+(a neighbour's, an exec) has told the policy, which then no longer reads frozen (`freeze_idle`). `stop` thaws it before the stop signal. A container the user paused reads `running`, as before. `exec`, `start`, `attach` or a connection to its published port wakes it. It does
 not sleep under a carried connection, a running exec or an attached client that can type into it (one that only watches
 its output, as `docker compose up` does, is no use), nor before it is ready or late (`in_use`, the one rule). Restart policy `always` starts with the VM, not with the
 daemon.
@@ -747,7 +753,12 @@ for the running containers joined by user-defined networks (`docker network crea
 or through others: none is put to sleep while another is in use, is still within its own idle time or never sleeps;
 and a use of one (any wake trigger, a start, a restart, a `network connect`) first wakes the sleepers among the
 others, oldest first, waiting up to 10 s for each to listen where it listened before, thaws the frozen and starts
-every idle clock again. The default bridge (no names), a stack's containers and the builder are left out, and the
+every idle clock again. Where it listened is the list from before its sleep: a look while it is ending does not count, for a
+server closes its ports first. A port in Linux's range for "any port" that the container neither exposes nor publishes may
+be another number in each run (a worker's, a debugger's), so it gets 1 s after the others; the log names what did not come
+back in 10 s. **Until the use has its own container running, none of the group freezes or sleeps** (`peers::Kept`, counted
+in `Runtime::wanted`), however short its idle time: what was woken first is up when what needs it runs. A program that
+hears its stop signal and takes long over it is waited for by a use that comes meanwhile, up to its stop time. The default bridge (no names), a stack's containers and the builder are left out, and the
 engine's own commands (a health probe, `docker top`) keep and wake no one. The cost: one neighbour with no rule, or
 whose health check never lets it rest, keeps the rest of its network up.
 
@@ -774,7 +785,7 @@ attached: a shell a person opened), `start`, `attach`. The VM's `wake` then has 
 ` of <id, 12 digits>` after it.
 
 **The whole wait, then its parts** (`engine/rouse/parts.rs`). A container's wake takes `took_ms` from the use
-arriving (before its lock is waited for) to its process running: the wait the caller had. Its stages say where
+arriving (before its neighbours are woken and its lock is waited for) to its process running: the wait the caller had. Its stages say where
 that went: `engine`, the VM's wake, only when the VM slept too, followed by the VM's own stages; then
 `container`, the rest, followed by the start's own stages. The two parts always add up to `took_ms`. When the VM
 was woken for this use the engine's part is the figure of the VM's own `wake` event, to the millisecond; when the

@@ -5,7 +5,7 @@
 //! records, so the rules are tested on any system.
 
 use doze_containers_proto::guest::{
-    Answer, ContainerStats, LayerSource, NetworkSpec, VolumeListing,
+    Answer, ContainerStats, LayerSource, NetworkSpec, ProcessInfo, VolumeListing,
 };
 use doze_containers_proto::{Fault, StreamTicket};
 use doze_runspec::RunPlan;
@@ -78,6 +78,12 @@ pub trait Runtime {
     /// # Errors
     /// The kernel refused (a number that is no signal).
     fn signal(&mut self, pid: u32, signal: i32) -> Result<(), Fault>;
+
+    /// The process as `top` lists it if the kernel throws `signal` away when it is sent to it, so that it never knows
+    /// of it (`procinfo::unheard`); `None` for one that hears it, and where that cannot be told.
+    fn unheard(&mut self, _pid: u32, _signal: i32) -> Option<ProcessInfo> {
+        None
+    }
 
     /// Sends a signal to every process in the container's cgroup.
     ///

@@ -86,6 +86,28 @@ fn every_end_gives_the_containers_own_time_before_it_kills() {
     }
 }
 
+/// A process the signal never reaches (the first of a container, with no handler for it: `bun server.ts`) is not waited for
+/// by a sleep: nothing uses it, and it does not know it is to end. Whoever does come to use it waited out the ten seconds.
+/// To a stop it is as Docker has it.
+#[test]
+fn a_sleep_does_not_wait_for_a_process_that_cannot_hear_its_signal() {
+    for (what, sleep, end) in ENDS {
+        let (_, world, engine) = up();
+        let mut spec = spec("api", 0, sleep, &[]);
+        spec.request.stop_timeout = Some(3);
+        let id = started(&engine, spec);
+        world.state.lock().unwrap().deaf.push(id.clone());
+        let from = Instant::now();
+        end(&engine, &id);
+        let (took, sleeps) = (from.elapsed(), what.contains("sleep"));
+        let state = world.state.lock().unwrap();
+        let sent: Vec<i32> = state.signals.iter().map(|(_, s)| *s).collect();
+        assert_eq!(sent, [SIGTERM, SIGKILL], "{what}: it is asked all the same");
+        let waited = took >= Duration::from_secs(3);
+        assert_eq!(waited, !sleeps, "{what}: {took:?}");
+    }
+}
+
 /// Its process may end by itself while it is being asked to: the agent then refuses the signal, and that is the end that
 /// was asked for, not a failure (`docker restart -t 0` answered 409 now and then).
 #[test]
