@@ -114,11 +114,11 @@ fn a_sleep_does_not_wait_for_a_process_that_cannot_hear_its_signal() {
 #[test]
 fn a_sleep_gives_a_process_its_time_unless_it_surely_cannot_hear_its_signal() {
     let (no, unsure) = (Some(false), None);
-    let rows: [(&str, Vec<Option<bool>>, bool); 8] = [
-        ("sure at once", vec![no, no, no, no], false),
+    let rows: [(&str, Vec<Option<bool>>, bool); 9] = [
+        ("sure at once", vec![no; 6], false),
         (
             "sure after a while",
-            vec![unsure, no, unsure, no, no, no, no],
+            vec![unsure, no, unsure, no, no, no, no, no, no],
             false,
         ),
         ("it would hear it", vec![Some(true)], true),
@@ -128,7 +128,16 @@ fn a_sleep_gives_a_process_its_time_unless_it_surely_cannot_hear_its_signal() {
             vec![no, no, no, Some(true)],
             true,
         ),
-        ("unsure once it was sent", vec![no, no, no, unsure], true),
+        (
+            "unsure for a moment once it was sent",
+            vec![no, no, no, unsure, no, no, no],
+            false,
+        ),
+        (
+            "unsure ever after it was sent",
+            [vec![no; 3], vec![unsure; 500]].concat(),
+            true,
+        ),
         ("never sure", vec![unsure; 500], true),
         (
             "never sure for long enough",

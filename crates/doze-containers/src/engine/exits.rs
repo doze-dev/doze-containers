@@ -223,6 +223,6 @@ impl<F: Fs> Engine<F> {
                 "a container's record",
             );
         }
-        let _ = self.start_locked(id, true);
+        let _ = self.start_locked(id, true, came);
     }
 }

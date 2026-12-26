@@ -185,6 +185,31 @@ fn a_restart_that_was_under_way_when_the_engine_stopped_is_refused() {
     assert_eq!(engine.inspect(&web).unwrap().phase, Phase::Exited);
 }
 
+/// The start of a container that did not run is under way when the engine is asked to stop: nothing said that it was to be
+/// stopped, the VM was still in use, and the engine's stop failed.
+#[test]
+fn a_start_under_way_when_the_engine_is_stopped_is_stopped_with_the_rest() {
+    let (_, world, engine) = up();
+    let shop = network(&engine, "shop");
+    let web = on(&engine, "web", shop, "", Sleep::After(3600));
+    engine.stop(&web, Some(1)).unwrap();
+    let (told, begun) = std::sync::mpsc::channel();
+    world.state.lock().unwrap().at_call = Some((
+        "start",
+        Box::new(move || {
+            told.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        }),
+    ));
+    let (user, of) = (Arc::clone(&engine), web.clone());
+    let start = std::thread::spawn(move || user.start(&of).map(drop));
+    begun.recv_timeout(PATIENCE).unwrap();
+    let stopped = engine.stop_engine().unwrap().vm;
+    joined(start, "the start").unwrap();
+    assert_eq!(engine.inspect(&web).unwrap().phase, Phase::Exited);
+    assert_eq!(engine.engine_view().vm, stopped);
+}
+
 /// A start is a use too; one of a container that is not asleep.
 #[test]
 fn a_start_that_was_waiting_when_the_engine_stopped_is_refused() {

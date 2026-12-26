@@ -16,6 +16,14 @@ use crate::util::now_ms;
 /// How long the last run gets to let go of its network and ports: a few requests to the agent.
 const LEAVES: Duration = Duration::from_secs(10);
 
+/// A start whose process runs, and whose record says so.
+struct Begun {
+    agent: Arc<dyn Agent>,
+    record: ContainerRecord,
+    ticket: StreamTicket,
+    generation: u64,
+}
+
 impl<F: Fs> Engine<F> {
     /// `container.start`: wakes the VM if it sleeps, prepares the root, starts the process.
     ///
@@ -38,10 +46,7 @@ impl<F: Fs> Engine<F> {
         let _one = lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !came.holds(&self.lock()) {
-            return Err(super::rouse::stopped_since());
-        }
-        self.start_locked(&id, false)
+        self.start_locked(&id, false, came)
     }
 
     /// `DOZE_CONTAINERS_STAGES=1`: every start's stages go to the log, not only a cold one's (measurements).
@@ -58,11 +63,12 @@ impl<F: Fs> Engine<F> {
     }
 
     /// The start itself, with the container's lock held. `by_policy` is a restart or a wake from sleep: the
-    /// user's stop is then not forgotten by it.
-    pub(crate) fn start_locked(
+    /// user's stop is then not forgotten by it. Refused if the engine was asked to stop since it `came`.
+    pub(super) fn start_locked(
         self: &Arc<Self>,
         id: &str,
         by_policy: bool,
+        came: super::Came,
     ) -> Result<ContainerRecord, Fault> {
         let gone = || fault(ErrorCode::NotFound, format!("No such container: {id}"));
         self.begin_stages();
@@ -93,43 +99,60 @@ impl<F: Fs> Engine<F> {
         let plan = self.plan_for(id, &image, &request)?;
         self.say_fitted(id, fitted);
         let health = plan.process.health.clone();
-        // Counted before the wake, so the wake knows a start waits on it (its stages run on into the start's).
-        // And the VM is held from here, before the agent is taken: the warm window does not end under a start in
-        // flight (`Engine::settle_vm`). The hold becomes the running process's, or is let go if there is none.
-        {
-            let mut inner = self.lock();
-            inner.starting += 1;
-            let _ = inner.vm.hold(now_ms());
+        self.count_start(came)?;
+        let begun = self.start_counted((&record, &image), plan, by_policy);
+        self.lock().starting -= 1;
+        self.changed.notify_all();
+        let begun = begun?;
+        self.after_started(
+            &begun.agent,
+            &begun.record,
+            &begun.ticket,
+            begun.generation,
+            health,
+        )
+    }
+
+    /// Counts a start in flight, if the engine was not asked to stop since it `came`: in one hold of the lock, for that
+    /// stop waits for those that are counted. Before the VM's wake, so the wake knows a start waits on it (its stages run
+    /// on into the start's). And the VM is held from here, before the agent is taken: the warm window does not end under a
+    /// start in flight (`Engine::settle_vm`). The hold becomes the running process's, or is let go if there is none.
+    fn count_start(&self, came: super::Came) -> Result<(), Fault> {
+        let mut inner = self.lock();
+        if !came.holds(&inner) {
+            return Err(super::rouse::stopped_since());
         }
-        let started = self.agent().map(|agent| {
-            self.refresh_clock(&agent);
-            self.before_start();
-            let started = self.networked(&agent, &record, &image, plan);
-            (agent, started)
-        });
-        {
-            let mut inner = self.lock();
-            inner.starting = inner.starting.saturating_sub(1);
-        }
-        let (agent, started) = match started {
-            Ok(woken) => woken,
-            Err(fault) => {
-                self.release_vm();
-                return Err(fault);
-            }
-        };
-        match started {
+        inner.starting += 1;
+        let _ = inner.vm.hold(now_ms());
+        Ok(())
+    }
+
+    /// The start from the VM's wake until its record says that it runs, or why not.
+    fn start_counted(
+        self: &Arc<Self>,
+        (record, image): (&ContainerRecord, &ImageRecord),
+        plan: RunPlan,
+        by_policy: bool,
+    ) -> Result<Begun, Fault> {
+        let id = record.id.as_str();
+        let health = plan.process.health.clone();
+        let agent = self.agent().inspect_err(|_| self.release_vm())?;
+        self.refresh_clock(&agent);
+        self.before_start();
+        match self.networked(&agent, record, image, plan) {
             Ok((ticket, pid, embedded_dns)) => {
-                let ready = self.ready_started(&*agent, &record, health.as_ref());
+                let ready = self.ready_started(&*agent, record, health.as_ref());
                 let recorded = self.record_started(id, (&ticket, pid), by_policy, ready);
-                if recorded.is_err() {
-                    self.release_vm();
-                }
-                let (record, generation) = recorded?;
+                let (record, generation) = recorded.inspect_err(|_| self.release_vm())?;
                 if let Some(runtime) = self.lock().runtime.get_mut(id) {
                     runtime.embedded_dns = embedded_dns;
                 }
-                self.after_started(&agent, &record, &ticket, generation, health)
+                Ok(Begun {
+                    agent,
+                    record,
+                    ticket,
+                    generation,
+                })
             }
             Err(why) => {
                 let recorded = self.record_failed(id, &why);

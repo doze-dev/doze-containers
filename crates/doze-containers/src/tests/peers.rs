@@ -757,7 +757,8 @@ fn a_use_that_needs_a_health_check_waits_for_it_beside_one_that_does_not() {
         compose(&engine, &cache, "cache", "db:service_healthy:false");
         // Through another.
         compose(&engine, &api, "api", "cache:service_started:false");
-        sleep_and_ail(&world, &engine, &[&api, &cache, &mail, &db]);
+        // The API is up: were it to be woken as well, the database would be waited for on its behalf.
+        sleep_and_ail(&world, &engine, &[&mail, &db]);
         let using = |id: &String| {
             let (engine, id) = (Arc::clone(&engine), id.clone());
             std::thread::spawn(move || took(|| engine.rouse(&id, USE).unwrap()))
@@ -782,7 +783,6 @@ fn a_use_that_needs_a_health_check_waits_for_it_beside_one_that_does_not() {
         world.state.lock().unwrap().exec_ends = [(0, "")].into();
         let needs = joined(needs, "the use that needs it");
         assert!(needs < Duration::from_secs(9), "{needs:?}");
-        assert!(!asleep(&engine, &api));
     }
 }
 
@@ -809,9 +809,9 @@ fn what_is_woken_after_the_use_has_all_it_needs() {
 }
 
 /// Mail is used, which needs nothing by its labels. The API does need the database, and is not woken beside one that is not
-/// healthy yet: it is once that is, after the use.
+/// healthy yet; and mail may need the API without saying so, so it is there when the use is served.
 #[test]
-fn what_needs_a_late_neighbour_is_left_for_after_the_use() {
+fn what_another_neighbour_needs_is_waited_for_in_full() {
     let (_, world, engine) = up();
     let db = healthy(&world, &engine, "db");
     let shop = || NetworkMode::Named("shop".into());
@@ -820,12 +820,36 @@ fn what_needs_a_late_neighbour_is_left_for_after_the_use() {
     compose(&engine, &db, "db", "");
     compose(&engine, &api, "api", "db:service_healthy:false");
     sleep_and_ail(&world, &engine, &[&api, &mail, &db]);
-    let used = took(|| engine.rouse(&mail, USE).unwrap());
-    assert!(used < Duration::from_secs(3), "{used:?}");
-    std::thread::sleep(Duration::from_millis(500));
+    let (user, of) = (Arc::clone(&engine), mail.clone());
+    let use_ = std::thread::spawn(move || user.rouse(&of, USE).unwrap());
+    std::thread::sleep(Duration::from_millis(1500));
     assert!(asleep(&engine, &api), "its database is not healthy yet");
+    assert!(!use_.is_finished(), "the API is not there yet");
     world.state.lock().unwrap().exec_ends = [(0, "")].into();
-    until("the API is woken", || !asleep(&engine, &api));
+    joined(use_, "the use");
+    assert!(!asleep(&engine, &api));
+}
+
+/// The database is put to sleep by hand while a use waits for it: what it was is noted for its next wake, and the wait for
+/// the last one took that away as it ended.
+#[test]
+fn what_a_container_was_is_kept_if_it_is_put_to_sleep_while_it_is_waited_for() {
+    let (_, world, engine) = up();
+    let shop = network(&engine, "shop");
+    let db = on(&engine, "db", shop.clone(), "", Sleep::After(3600));
+    let web = on(&engine, "web", shop, "", Sleep::After(3600));
+    is_heard(&engine, &world, &db, &[5432]);
+    engine.sleep_now(&web).unwrap();
+    engine.sleep_now(&db).unwrap();
+    listens(&world, &db, &[]);
+    let (user, of) = (Arc::clone(&engine), web.clone());
+    let use_ = std::thread::spawn(move || user.rouse(&of, USE).unwrap());
+    until("the database runs", || !asleep(&engine, &db));
+    std::thread::sleep(Duration::from_millis(100));
+    engine.sleep_now(&db).unwrap();
+    joined(use_, "the use");
+    assert!(asleep(&engine, &db));
+    assert!(engine.lock().runtime[&db].returning.is_some());
 }
 
 /// The database that is used slept already when this daemon started: what depends on it was woken before it listened.

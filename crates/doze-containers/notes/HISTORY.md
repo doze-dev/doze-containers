@@ -2838,9 +2838,12 @@ Whether a wildcard beside another program's 127.0.0.1 should be refused is not d
 **And a second review:**
 
 - A use of a database waited ten seconds for the health check of an API without labels, which asked that database. Only a
-  neighbour the used container needs by its labels has the whole wait for its check now, any other 1 s.
+  neighbour that the used container needs by its labels, or another one woken before it, has the whole wait for its
+  check now, any other 1 s.
 - A use that was waiting for a neighbour when the engine was stopped went on after it and booted the VM. So did the second
-  asking of one connection, a `docker start` and a `docker restart`. They are refused.
+  asking of one connection, a `docker start` and a `docker restart`. They are refused. A start already under way
+  was not seen by the stop, which then failed ("the VM is still in use"); it is waited for and stopped with the rest.
+- A container put to sleep by hand while a use waited for it forgot which ports it had listened on.
 - The used container itself, asleep since before the daemon started, was not waited for before what depends on it.
 - A handler installed between the last look and the signal got no grace.
 - The engine's stop waited for a container going to sleep before it stopped the others: 10 s and 10 s.

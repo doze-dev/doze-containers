@@ -238,7 +238,8 @@ pub(crate) struct Inner<F: Fs> {
     pub balloon_hold_off: Option<Instant>,
     /// The directories of the Mac the VM's bind device shows, by host path.
     pub shares: binds::Shares,
-    /// Starts in flight: no reclaim while one is.
+    /// Starts in flight, until the record says that the container runs: no reclaim while one is, and the engine's stop
+    /// waits for them.
     pub starting: u32,
     /// When the last reclaim began.
     pub last_reclaim_at: Option<Instant>,

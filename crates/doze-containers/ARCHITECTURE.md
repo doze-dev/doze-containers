@@ -728,8 +728,7 @@ a restart and the engine's stop give the whole time, as Docker does, and so does
 - before the signal is sent the engine asks the agent, up to 150 ms long, with `signal` below zero (`-15`: would SIGTERM reach
   it? nothing is sent). Each is a request of its own that reads a few files, so nobody waits for the agent. Three looks in a
   row must be sure. An agent that does not know the question refuses it, and that is a doubt;
-- a handler may be installed between the last look and the signal, so there is one more look once it is sent: anything but
-  surely deaf gives the time;
+- a handler may be installed between the last look and the signal, so it is asked the same way again once it is sent;
 - a look (`doze-guest`, `procinfo::reach`) is sure if the first thread neither handles nor blocks the signal, every thread
   waits in a system call that is not `sigwait` (`/proc/PID/task/*/syscall`), and the first thread did not run meanwhile. The
   status alone is not enough: a thread in `sigwait` reads as if it did not block what it waits for. That is how the init of
@@ -774,17 +773,18 @@ the frozen and starts every idle clock again.
   when the use is served is worse. That thread wakes nothing more once the used container has stopped or started again.
 - **The engine's stop** (`rouse::Came`, `Inner::stops`): a use that came before it wakes nothing after it, neither a
   neighbour nor its own container, and is refused ("the engine was asked to stop meanwhile"); a connection that asks twice
-  is one use. The VM would boot again a moment after it was stopped. The stop waits for a wake under way and stops what it
-  woke. A container whose process is still ending for its sleep it leaves to the end, so that its time and that of the
-  others run beside each other.
+  is one use. The VM would boot again a moment after it was stopped. The stop waits for the wakes and starts
+  under way (starts for 20 s at most) and stops what they brought up. A container whose process is still ending for its
+  sleep it leaves to the end, so that its time and that of the others run beside each other.
 - **Back** (`peers/back.rs`), for at most 10 s in all, the log naming what was missing then: it listens where it did before
   its sleep, the readiness probe it names has passed, and its health check passes if it was passing before. The check is
   run at once and again every 20 ms, not at its own interval. It is what knows that Postgres listens before it answers
   ("the database system is starting up"); a database without a check is taken at its port's word. A check not made yet
   before the sleep gets 1 s, and one that was failing is not asked. 1 s is also all for the check of a
-  neighbour that the used container does not need by its labels, directly or through others: an API's check may ask the very database that is
-  being used, and cannot pass before the use is served. What does need that neighbour by its labels is then left asleep
-  until the use is served, and woken on the thread above, once the check has passed or the 10 s are over. A port in Linux's range for "any port" that the
+  neighbour that nobody is known to need: neither the used container nor another that is woken before it does so by its
+  labels, directly or through others. An API's check may ask the very database that is being used, and cannot pass before
+  the use is served. Where only some containers have labels, a use may so wait 10 s for a neighbour that another one
+  needs: that other one is then there when the use is served. A port in Linux's range for "any port" that the
   container neither exposes nor publishes may be another number in each run (a worker's, a debugger's), so it gets 1 s
   after the others. What a container was is noted as it is put to sleep (`Runtime::returning`) and kept until somebody has
   waited for that run, so a second use does not run ahead of the first; the used container is seen back too, once its use is

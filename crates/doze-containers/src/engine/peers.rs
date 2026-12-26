@@ -14,6 +14,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 
 use doze_containers_policy::{SECOND, ServiceState};
 use doze_containers_proto::control::Sleep;
@@ -31,6 +32,8 @@ pub(super) use back::Returning;
 
 /// How soon a container held awake by a neighbour is looked at again, at the latest.
 const LOOK_AGAIN: u64 = 5 * SECOND;
+/// How long the engine's stop waits for the starts under way: a VM that boots, and a process that begins.
+const STARTS_END: Duration = Duration::from_secs(20);
 /// How soon, at the earliest.
 const LOOK_SOONEST: u64 = 200;
 /// The networks of `request` on which containers find each other by name.
@@ -89,13 +92,13 @@ fn group<F: Fs>(inner: &Inner<F>, id: &str) -> Vec<String> {
 }
 
 /// What is left to do once a use that woke its container is served: that container is seen back, and the sleepers that
-/// depend on it, or on what was not back in time for it, are woken.
+/// depend on it are woken.
 struct After {
     /// The container that is used.
     used: String,
     /// Whether it slept.
     slept: bool,
-    /// Those still to be woken, in order.
+    /// Those that depend on it, in order.
     sleepers: Vec<String>,
     by: Trigger,
     came: Came,
@@ -192,7 +195,7 @@ impl<F: Fs> Engine<F> {
     /// for until they are back ([`Engine::wait_back`]). A neighbour that will not wake is said in the log and
     /// does not fail the use. What it answers is held until the use has its own container running.
     pub(super) fn rouse_group(self: &Arc<Self>, id: &str, by: Trigger, came: Came) -> Kept<F> {
-        let (before, frozen, awake, mut kept) = {
+        let (before, frozen, awake, kept) = {
             let mut inner = self.lock();
             let others = group(&inner, id);
             let mut down = Vec::new();
@@ -259,43 +262,33 @@ impl<F: Fs> Engine<F> {
                 eprintln!("waking {other} for its neighbour {id}: {}", why.message);
             }
         }
-        if let Some(after) = &mut kept.after {
+        if let Some(after) = &kept.after {
             self.wake_before(after, &before, &kept.ids);
         }
         kept
     }
 
-    /// Wakes the sleepers among `before`, each once the last one is back. One that the used container is not known to need
-    /// gets only a moment for its health check, which may be asking the used container itself; what does need it is then
-    /// left for after the use.
-    fn wake_before(self: &Arc<Self>, after: &mut After, before: &[String], ids: &[String]) {
+    /// Wakes the sleepers among `before`, each once the last one is back. One that neither the used container nor another
+    /// of them is known to need gets only a moment for its health check, which may be asking the used container itself.
+    fn wake_before(self: &Arc<Self>, after: &After, before: &[String], ids: &[String]) {
         let (id, came) = (&after.used, after.came);
         if before.is_empty() {
             return;
         }
-        let needed = order::needs(&self.lock(), id, ids);
-        let (mut late, mut left) = (Vec::new(), Vec::new());
+        let needed: BTreeSet<String> = {
+            let inner = self.lock();
+            let all = before.iter().chain([id]);
+            all.flat_map(|other| order::needs(&inner, other, ids))
+                .collect()
+        };
         for other in before {
-            if !late.is_empty() {
-                let needs = order::needs(&self.lock(), other, ids);
-                if late.iter().any(|late| needs.contains(late)) {
-                    left.push(other.clone());
-                    continue;
-                }
-            }
             match self.wake_sleeper(other, after.by, self.came(), &|inner| came.holds(inner)) {
-                Ok(true) => {
-                    if !self.wait_back(other, needed.contains(other)) {
-                        late.push(other.clone());
-                    }
-                }
+                Ok(true) => self.wait_back(other, needed.contains(other)),
                 // The use itself is refused then.
-                Ok(false) => break,
+                Ok(false) => return,
                 Err(why) => eprintln!("waking {other} for its neighbour {id}: {}", why.message),
             }
         }
-        left.append(&mut after.sleepers);
-        after.sleepers = left;
     }
 
     /// Sees the used container back, then wakes those that depend on it, each once all it needs is back. Not if its own
@@ -321,16 +314,15 @@ impl<F: Fs> Engine<F> {
                 self.wait_back(need, true);
             }
             match self.wake_sleeper(other, after.by, self.came(), &goes_on) {
-                Ok(true) => {
-                    self.wait_back(other, true);
-                }
+                Ok(true) => self.wait_back(other, true),
                 Ok(false) => return,
                 Err(why) => eprintln!("waking {other}, which uses {id}: {}", why.message),
             }
         }
     }
 
-    /// Lets every wake under way end, so that what is up is up: a wake holds its container's lock. For the engine's stop,
+    /// Lets every wake and start under way end, so that what is up is up: a wake holds its container's lock, and starts are
+    /// counted (waited for [`STARTS_END`] at most: one that a new use asked for is among them). For the engine's stop,
     /// which then stops what they woke; [`Inner::stops`] was counted before, so that no other begins but for a new use.
     /// One whose process is still ending for its sleep is not waited for: that takes its time, which the stop spends on the
     /// others (`Engine::sleeps_end` comes after them).
@@ -344,6 +336,10 @@ impl<F: Fs> Engine<F> {
             let lock = self.container_lock(&id);
             drop(lock.lock().unwrap_or_else(PoisonError::into_inner));
         }
+        let starts = |inner: &mut Inner<F>| inner.starting > 0;
+        let _ = self
+            .changed
+            .wait_timeout_while(self.lock(), STARTS_END, starts);
     }
 }
 

@@ -147,7 +147,7 @@ impl<F: Fs> Engine<F> {
         let told = ending == Ending::Stop || hears(agent, id, rule.signal);
         signal(rule.signal)?;
         // Its handler may have come between the last look and the signal. Then it is there now.
-        let told = told || look(agent, id, rule.signal) != Some(false);
+        let told = told || hears(agent, id, rule.signal);
         let grace = if told {
             Duration::from_secs(u64::from(grace_secs))
         } else {

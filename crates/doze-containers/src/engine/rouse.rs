@@ -285,7 +285,7 @@ impl<F: Fs> Engine<F> {
         // If the VM sleeps too, its wake has the same cause.
         self.because(format!("{cause} of {}", id.get(..12).unwrap_or(id)));
         let timed = self.time_stages("wake");
-        let started = self.start_locked(id, true);
+        let started = self.start_locked(id, true, came);
         let stages = std::mem::take(&mut self.lock().start_stages);
         let record = match started {
             Ok(record) => record,
