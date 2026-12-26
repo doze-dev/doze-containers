@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::containerfilter::ContainerFilter;
 use super::create::{labels, spec};
-use super::{Exchange, api_error, dockers_words, inspect, not_yet};
+use super::{Exchange, api_error, dockers_words, hostoptions, inspect, not_yet, othervolumes};
 use crate::state::ContainerRecord;
 
 fn listed<F: Fs>(
@@ -108,9 +108,13 @@ fn create<F: Fs>(
             body.config.image, wanted.os, wanted.arch, image.platform.os, image.platform.arch
         )));
     }
-    let spec = spec(name, &body, raw)?;
+    let mut spec = spec(name, &body, raw)?;
+    let memory = super::system::machine(x.engine).1;
+    hostoptions::shared_memory(&body.host_config, memory, &mut spec.request.resources);
+    othervolumes::take(x.engine, &body.host_config, &mut spec.request)?;
+    othervolumes::label(x.engine, &body.host_config)?;
     let record = x.engine.create(spec).map_err(dockers_words)?;
-    let mut warnings = super::warnings::of(&body);
+    let mut warnings = hostoptions::warnings(&body);
     warnings.extend(x.engine.bind_warnings(&record.request));
     x.json(201, &json!({ "Id": record.id, "Warnings": warnings }))
 }
