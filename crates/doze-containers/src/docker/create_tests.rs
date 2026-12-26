@@ -9,6 +9,25 @@ use serde_json::{Value, json};
 
 use crate::testkit::{IMAGE, World, config, engine};
 
+/// What a create says of what may not have been meant.
+#[test]
+fn a_create_says_what_a_bare_number_means() {
+    let said = |body: Value| super::super::warnings::of(&serde_json::from_value(body).unwrap());
+    let within =
+        |v: &str| said(json!({ "Image": IMAGE, "Labels": { "dev.doze.ready-within": v } }));
+    assert_eq!(
+        within("30"),
+        [
+            "dev.doze.ready-within=30 is 30 milliseconds: write dev.doze.ready-within=30s for seconds, or \
+          dev.doze.ready-within=30ms to say so."
+        ]
+    );
+    for plain in ["30s", "500ms", "120000"] {
+        assert!(within(plain).is_empty(), "{plain}");
+    }
+    assert!(said(json!({ "Image": IMAGE, "Labels": { "dev.doze.sleep": "300" } })).is_empty());
+}
+
 fn spec_of(body: &Value) -> crate::engine::CreateSpec {
     let request = serde_json::from_value(body.clone()).unwrap();
     super::spec(Some("binds".into()), &request, body.clone()).unwrap()

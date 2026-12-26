@@ -18,6 +18,7 @@ mod networks;
 mod streams;
 mod system;
 mod volumes;
+mod warnings;
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;

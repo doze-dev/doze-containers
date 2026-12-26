@@ -110,7 +110,8 @@ fn create<F: Fs>(
     }
     let spec = spec(name, &body, raw)?;
     let record = x.engine.create(spec).map_err(api_error)?;
-    let warnings = x.engine.bind_warnings(&record.request);
+    let mut warnings = super::warnings::of(&body);
+    warnings.extend(x.engine.bind_warnings(&record.request));
     x.json(201, &json!({ "Id": record.id, "Warnings": warnings }))
 }
 
