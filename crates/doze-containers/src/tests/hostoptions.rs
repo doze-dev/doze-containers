@@ -22,7 +22,7 @@ struct Row {
 }
 
 fn rows() -> Vec<Row> {
-    include_str!("../../../doze-dockerapi/spec/host-options.tsv")
+    doze_dockerapi::HOST_OPTIONS
         .lines()
         .filter(|l| !l.starts_with('#'))
         .map(|line| {
