@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use super::{Ends, FIRST_COMES, Registry, Stream};
+use super::{Ends, FIRST_COMES, LAST_WORDS, Registry, Stream};
 use crate::linux::conn::Conn;
 use crate::stdcopy::Channel;
 
@@ -43,6 +43,16 @@ fn attached(stream: &Arc<Stream>) -> UnixStream {
     ours
 }
 
+/// `Stream::deliver` on a thread of its own, and what says it is back.
+fn delivered(stream: &Arc<Stream>) -> Receiver<()> {
+    let (stream, (tell, told)) = (stream.clone(), channel());
+    std::thread::spawn(move || {
+        stream.deliver();
+        let _ = tell.send(());
+    });
+    told
+}
+
 #[test]
 fn what_is_printed_before_the_first_connection_waits_for_it() {
     let registry = Registry::default();
@@ -66,8 +76,8 @@ fn a_process_nobody_comes_for_runs_on() {
 }
 
 #[test]
-fn an_engine_that_is_gone_ends_the_wait_for_the_first_connection() {
-    for end in [Stream::detach] {
+fn the_engine_gone_or_a_kill_ends_the_wait_for_the_first_connection() {
+    for end in [Stream::detach, Stream::killed] {
         let (stream, printed) = printing(&Registry::default());
         std::thread::sleep(FIRST_COMES / 10);
         let began = Instant::now();
@@ -75,4 +85,32 @@ fn an_engine_that_is_gone_ends_the_wait_for_the_first_connection() {
         printed.recv_timeout(FIRST_COMES * 5).unwrap();
         assert!(began.elapsed() < FIRST_COMES / 2, "{:?}", began.elapsed());
     }
+}
+
+#[test]
+fn a_slow_reader_gets_it_all_and_one_that_never_reads_does_not_outlast_a_kill() {
+    let registry = Registry::default();
+    let (stream, _printed) = printing(&registry);
+    let mut slow = attached(&stream);
+    stream.reaped();
+    let done = delivered(&stream);
+    assert!(
+        done.recv_timeout(LAST_WORDS + Duration::from_millis(500))
+            .is_err(),
+        "a process that ended by itself: its reader has all the time it wants"
+    );
+    let mut all = Vec::new();
+    slow.read_to_end(&mut all).unwrap();
+    assert!(all.len() == MUCH + 3 && all.ends_with(b"end"));
+    done.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let (stream, printed) = printing(&registry);
+    let _unread = attached(&stream);
+    stream.killed();
+    stream.reaped();
+    delivered(&stream)
+        .recv_timeout(LAST_WORDS * 3)
+        .expect("its exit is reported");
+    printed.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(registry.lock().unwrap().is_empty(), "the stream has ended");
 }

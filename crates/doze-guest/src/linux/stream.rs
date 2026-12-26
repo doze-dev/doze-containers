@@ -14,7 +14,6 @@ use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use doze_containers_proto::{ErrorCode, Fault};
@@ -32,6 +31,13 @@ pub(crate) type Registry = Arc<Mutex<BTreeMap<String, Arc<Stream>>>>;
 /// connects just after it started the process, so what is printed meanwhile must not be lost; one that does not
 /// (it was killed in between) must not hold the process for ever.
 const FIRST_COMES: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 10_000 });
+/// How long the last output of a killed process may take to be delivered, before its connection is cut.
+const LAST_WORDS: Duration = Duration::from_secs(2);
+
+/// Every stream there is now.
+pub(crate) fn held(registry: &Registry) -> Vec<Arc<Stream>> {
+    lock(registry).values().cloned().collect()
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -39,8 +45,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 struct State {
     backlog: Backlog,
-    /// Whether a connection is attached (the connection itself is behind its own lock).
-    attached: bool,
+    /// The attached connection, for whoever ends it while another writes to it.
+    attached: Option<Arc<Conn>>,
     /// Whether a connection has come, or none is waited for any more.
     met: bool,
     /// Whether the attached connection's input reached its end.
@@ -51,7 +57,10 @@ struct State {
     open_outputs: usize,
     /// Where the process's input goes; `None` once closed, or for a process without input.
     stdin: Option<File>,
-    pumps: Vec<JoinHandle<()>>,
+    /// Whether the output has been read to its end and, with a connection, delivered.
+    pumped: bool,
+    /// Whether the process was killed: nobody waits long for its output.
+    killed: bool,
     /// Whether the process has been reaped.
     reaped: bool,
 }
@@ -61,10 +70,10 @@ pub(crate) struct Stream {
     pub(crate) container: String,
     tty: bool,
     state: Mutex<State>,
-    /// `met` came true.
+    /// `met`, `pumped` or `killed` came true.
     changed: Condvar,
     /// The attached connection. Held while frames are written, so two outputs never interleave inside a frame.
-    conn: Mutex<Option<Conn>>,
+    conn: Mutex<Option<Arc<Conn>>>,
     terminal: Option<OwnedFd>,
     registry: Registry,
 }
@@ -88,13 +97,14 @@ impl Stream {
     ) -> Arc<Self> {
         let state = State {
             backlog: Backlog::default(),
-            attached: false,
+            attached: None,
             met: false,
             input_done: false,
             generation: 0,
             open_outputs: ends.outputs.len(),
             stdin: ends.input.map(File::from),
-            pumps: Vec::new(),
+            pumped: false,
+            killed: false,
             reaped: false,
         };
         let stream = Arc::new(Self {
@@ -110,14 +120,30 @@ impl Stream {
         lock(registry).insert(ticket.to_owned(), stream.clone());
         // One thread reads every output of the process, so that what it wrote to one before the other is
         // sent on in that order whenever the reader got there in between.
-        let pumps: Vec<JoinHandle<()>> = if ends.outputs.is_empty() {
-            Vec::new()
-        } else {
-            let (stream, outputs) = (stream.clone(), ends.outputs);
-            vec![std::thread::spawn(move || stream.pump(outputs))]
-        };
-        lock(&stream.state).pumps = pumps;
+        let (pumping, outputs) = (stream.clone(), ends.outputs);
+        std::thread::spawn(move || {
+            pumping.pump(outputs);
+            pumping.change(|state| state.pumped = true);
+        });
         stream
+    }
+
+    fn change(&self, how: fn(&mut State)) {
+        how(&mut lock(&self.state));
+        self.changed.notify_all();
+    }
+
+    /// Waits until `done`, for `most` at the most.
+    fn wait<'a>(
+        &self,
+        state: MutexGuard<'a, State>,
+        most: Duration,
+        done: fn(&State) -> bool,
+    ) -> MutexGuard<'a, State> {
+        self.changed
+            .wait_timeout_while(state, most, |state| !done(state))
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
     }
 
     /// Reads the process's outputs to their ends, each as it has something. Standard output and standard error
@@ -176,18 +202,14 @@ impl Stream {
         let attached = {
             let mut state = lock(&self.state);
             if state.backlog.is_full() && !state.met {
-                state = self
-                    .changed
-                    .wait_timeout_while(state, FIRST_COMES, |state| !state.met)
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
+                state = self.wait(state, FIRST_COMES, |state| state.met);
                 state.met = true;
             }
             state.backlog.push(framed, bytes.len());
-            if state.met && !state.attached {
+            if state.met && state.attached.is_none() {
                 state.backlog.shed();
             }
-            state.attached
+            state.attached.is_some()
         };
         if attached {
             self.drain();
@@ -208,7 +230,7 @@ impl Stream {
                 // The connection broke: what was being written waits for the next one.
                 let mut state = lock(&self.state);
                 state.backlog.put_back(framed, payload);
-                state.attached = false;
+                state.attached = None;
                 *conn = None;
                 return;
             }
@@ -216,7 +238,7 @@ impl Stream {
         let mut state = lock(&self.state);
         if state.open_outputs == 0 && state.backlog.is_empty() {
             attached.close();
-            state.attached = false;
+            state.attached = None;
             *conn = None;
             drop(state);
             let mut registry = lock(&self.registry);
@@ -245,10 +267,11 @@ impl Stream {
         let failed = |e| Fault::new(ErrorCode::Host, format!("attaching the stream: {e}"));
         let reader = conn.try_clone().map_err(failed)?;
         conn.write_all(greeting).map_err(failed)?;
-        *slot = Some(conn);
+        let conn = Arc::new(conn);
+        *slot = Some(conn.clone());
         let (stdin, generation) = {
             let mut state = lock(&self.state);
-            state.attached = true;
+            state.attached = Some(conn);
             state.met = true;
             state.input_done = false;
             state.generation += 1;
@@ -296,7 +319,7 @@ impl Stream {
             state.stdin = None;
         }
         if from.hung_up() {
-            state.attached = false;
+            state.attached = None;
             *slot = None;
         }
     }
@@ -321,13 +344,30 @@ impl Stream {
         (state.backlog.bytes(), state.backlog.dropped())
     }
 
-    /// The process has been reaped: gives the output threads, to be joined before its exit is reported. Its
-    /// standard input is let go of.
-    pub(crate) fn reaped(&self) -> Vec<JoinHandle<()>> {
+    /// The process has been reaped: its standard input is let go of.
+    pub(crate) fn reaped(&self) {
         let mut state = lock(&self.state);
         state.reaped = true;
         state.stdin = None;
-        std::mem::take(&mut state.pumps)
+    }
+
+    /// The process was killed, or its container is going: see [`Stream::deliver`].
+    pub(crate) fn killed(&self) {
+        self.change(|state| (state.killed, state.met) = (true, true));
+    }
+
+    /// Waits until the output of the process, which has been reaped, is delivered to its end: its exit is reported
+    /// after that. For as long as the reader takes, if the process ended by itself. Once it is killed, for [`LAST_WORDS`];
+    /// then the stream is ended, or a client that does not read would keep its container from ever stopping.
+    pub(crate) fn deliver(&self) {
+        let state = lock(&self.state);
+        let state = self.wait(state, Duration::MAX, |s| s.pumped || s.killed);
+        let state = self.wait(state, LAST_WORDS, |s| s.pumped);
+        let late = !state.pumped;
+        drop(state);
+        if late {
+            self.forget();
+        }
     }
 
     pub(crate) fn is_reaped(&self) -> bool {
@@ -338,19 +378,20 @@ impl Stream {
     /// one. (The engine's control connection closed, and with the engine go all its connections; over vsock the
     /// agent would otherwise learn of a dead stream connection only by losing the first thing written to it.)
     pub(crate) fn detach(&self) {
-        let mut slot = lock(&self.conn);
-        if let Some(conn) = slot.take() {
-            conn.close();
-        }
-        self.let_go();
-    }
-
-    /// No connection is attached, and none is waited for.
-    fn let_go(&self) {
-        let mut state = lock(&self.state);
-        (state.attached, state.met) = (false, true);
-        drop(state);
+        // Closed first: a thread that writes to it has it locked, and may wait for a reader that is gone.
+        let attached = {
+            let mut state = lock(&self.state);
+            state.met = true;
+            state.attached.take()
+        };
         self.changed.notify_all();
+        if let Some(conn) = attached {
+            conn.close();
+            let mut slot = lock(&self.conn);
+            if slot.as_ref().is_some_and(|held| Arc::ptr_eq(held, &conn)) {
+                *slot = None;
+            }
+        }
     }
 
     /// Takes the stream out of the registry and ends its connection, if any: its container is released, or its
@@ -364,10 +405,7 @@ impl Stream {
             registry.remove(&self.ticket);
         }
         drop(registry);
-        if let Some(conn) = lock(&self.conn).take() {
-            conn.close();
-        }
-        self.let_go();
+        self.detach();
     }
 }
 

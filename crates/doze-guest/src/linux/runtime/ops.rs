@@ -68,10 +68,7 @@ impl LinuxRuntime {
             } {
                 Ok(()) => {}
                 Err(e) if e.raw_os_error() == Some(libc::ESRCH) => return Err(gone()),
-                Err(e) => {
-                    let message = format!("sending signal {signal}: {e}");
-                    return Err(Fault::new(ErrorCode::Invalid, message));
-                }
+                Err(e) => return Err(super::unsent(signal, &e)),
             }
         }
         Ok(Answer::Done {})

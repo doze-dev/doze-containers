@@ -87,10 +87,18 @@ impl Hub {
         rx
     }
 
-    fn publish(&self, bytes: &[u8]) {
-        let subscribers = self.lock().subscribers.clone();
+    /// Hands on what process number `run` printed; `false` once that process is over for this hub ([`Hub::end_of`]):
+    /// whoever is attached now is not here for it.
+    fn publish(&self, run: u64, bytes: &[u8]) -> bool {
+        let subscribers = {
+            let inner = self.lock();
+            if inner.runs != run {
+                return false;
+            }
+            inner.subscribers.clone()
+        };
         if subscribers.is_empty() {
-            return;
+            return true;
         }
         let chunk: Arc<[u8]> = Arc::from(bytes);
         let gone: Vec<u64> = subscribers
@@ -101,6 +109,7 @@ impl Hub {
         if !gone.is_empty() {
             self.lock().subscribers.retain(|(id, _)| !gone.contains(id));
         }
+        true
     }
 
     /// Bytes for the process's standard input; kept if the process has not started yet, as far as there is room
@@ -221,7 +230,16 @@ impl Hub {
 
     /// The process's output has ended: everyone attached is let go.
     pub fn end(&self) {
+        self.end_of(self.runs());
+    }
+
+    /// [`Hub::end`] for process number `run`, unless it has ended here already: the thread that carries its output may
+    /// still wait for a client that does not read, and come back when the next process runs.
+    pub fn end_of(&self, run: u64) {
         let mut inner = self.lock();
+        if inner.runs != run {
+            return;
+        }
         inner.subscribers.clear();
         inner.input = None;
         let ending = inner.ending.take();
@@ -244,13 +262,14 @@ impl Hub {
         self.lock().runs
     }
 
-    /// Waits until more than `run` processes have ended, or nothing is running, for at most `patience`.
-    pub fn wait_run(&self, run: u64, patience: Duration) {
+    /// Waits until more than `run` processes have ended, or nothing is running, for at most `patience`; whether it is so.
+    pub fn wait_run(&self, run: u64, patience: Duration) -> bool {
         let inner = self.lock();
-        let _ = self
+        let waited = self
             .changed
             .wait_timeout_while(inner, patience, |i| i.running && i.runs <= run)
             .unwrap_or_else(PoisonError::into_inner);
+        !waited.1.timed_out()
     }
 }
 
@@ -265,17 +284,18 @@ pub fn pump<F: Fs>(
     log: &ContainerLog<F>,
     hub: &Arc<Hub>,
 ) -> io::Result<()> {
+    let run = hub.runs();
     let result = stream.split().and_then(|stdin| {
         hub.begin(stdin, stream.split()?)?;
         log.begin();
         if tty {
-            pump_raw(stream, log, hub)
+            pump_raw(stream, log, (hub, run))
         } else {
-            pump_frames(stream, log, hub)
+            pump_frames(stream, log, (hub, run))
         }
     });
     let finished = log.finish();
-    hub.end();
+    hub.end_of(run);
     result.and(finished)
 }
 
@@ -286,7 +306,7 @@ fn stamp() -> u64 {
 fn pump_raw<F: Fs>(
     mut stream: Box<dyn Duplex>,
     log: &ContainerLog<F>,
-    hub: &Hub,
+    (hub, run): (&Hub, u64),
 ) -> io::Result<()> {
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
@@ -295,7 +315,9 @@ fn pump_raw<F: Fs>(
             Ok(n) => n,
         };
         let chunk = buffer.get(..n).unwrap_or_default();
-        hub.publish(chunk);
+        if !hub.publish(run, chunk) {
+            return Ok(());
+        }
         log.write(1, chunk, stamp())?;
     }
 }
@@ -304,7 +326,7 @@ fn pump_raw<F: Fs>(
 fn pump_frames<F: Fs>(
     mut stream: Box<dyn Duplex>,
     log: &ContainerLog<F>,
-    hub: &Hub,
+    (hub, run): (&Hub, u64),
 ) -> io::Result<()> {
     let mut buffer: Vec<u8> = Vec::with_capacity(128 * 1024);
     let mut chunk = vec![0u8; 64 * 1024];
@@ -320,7 +342,9 @@ fn pump_frames<F: Fs>(
             let Some(frame) = buffer.get(done..done + 8 + size) else {
                 break;
             };
-            hub.publish(frame);
+            if !hub.publish(run, frame) {
+                return Ok(());
+            }
             log.write(kind, frame.get(8..).unwrap_or_default(), stamp())?;
             done += 8 + size;
         }

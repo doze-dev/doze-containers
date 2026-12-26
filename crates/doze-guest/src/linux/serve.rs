@@ -56,12 +56,12 @@ fn reaper(shared: &Shared, channel: &Arc<Channel>, wake: &Receiver<()>) {
         if !agent.tracks(pid) {
             continue;
         }
-        let pumps = agent.runtime().ended(pid);
+        let stream = agent.runtime().ended(pid);
         drop(agent);
         let (shared, channel) = (shared.clone(), channel.clone());
         std::thread::spawn(move || {
-            for pump in pumps {
-                let _ = pump.join();
+            if let Some(stream) = stream {
+                stream.deliver();
             }
             let frame = shared
                 .lock()
@@ -222,13 +222,7 @@ pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
         }
         channel.close();
         // The engine is gone, and its stream connections with it: what its processes print now is kept.
-        let held: Vec<_> = attachable
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .cloned()
-            .collect();
-        for stream in held {
+        for stream in crate::linux::stream::held(&attachable) {
             stream.detach();
         }
         dialled.close_all();

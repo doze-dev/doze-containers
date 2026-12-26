@@ -13,6 +13,9 @@ use crate::util::now_ms;
 
 /// How long an exit waits for the process's last output to reach the log.
 const LAST_OUTPUT: Duration = Duration::from_secs(10);
+/// The same for a container that was stopped, or put to sleep: a client that does not read what it is attached to must
+/// not keep it from stopping, and is let go then.
+const STOPPED_OUTPUT: Duration = Duration::from_secs(2);
 
 /// Whether the run an exit is of is still the container's, once its last output has been waited for. Meanwhile the VM may
 /// have gone away, which ended the run, and the container may have been started since: that run is not this exit's to end.
@@ -39,7 +42,7 @@ impl<F: Fs> Engine<F> {
             return;
         };
         if let (Some((hub, run)), Some(_)) = (waits, ticket) {
-            hub.wait_run(run, LAST_OUTPUT);
+            self.last_output(id, &hub, run);
         }
         let mut inner = self.lock();
         let Some(mut record) = inner.store.containers.get(id).cloned() else {
@@ -109,6 +112,18 @@ impl<F: Fs> Engine<F> {
         self.schedule_vm_tick();
         if !slept {
             self.after_exit(&record, decision, generation, restarts);
+        }
+    }
+
+    /// Waits for a process's last output to reach the log.
+    fn last_output(&self, id: &str, hub: &super::Hub, run: u64) {
+        let asked = self
+            .inspect(id)
+            .is_ok_and(|record| record.user_stopped || record.asleep);
+        if !asked {
+            hub.wait_run(run, LAST_OUTPUT);
+        } else if !hub.wait_run(run, STOPPED_OUTPUT) {
+            hub.end_of(run);
         }
     }
 

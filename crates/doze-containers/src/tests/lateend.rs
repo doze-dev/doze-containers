@@ -69,3 +69,31 @@ fn an_exit_that_waited_for_its_output_does_not_end_the_next_run() {
     assert!(inner.runtime[&id].ticket.is_some(), "the new run's process");
     assert_eq!(inner.store.net.state.endpoints_of(&id).len(), 1);
 }
+
+/// A client attached to a container that prints without end reads nothing of it. The container stops all the same, and
+/// what comes of that client later is not the next run's.
+#[test]
+fn a_client_that_does_not_read_neither_keeps_its_container_from_stopping_nor_ends_the_next_run() {
+    let (_, world, engine) = up();
+    let id = on(&engine, "loud", NetworkMode::Bridge, "", Sleep::Never);
+    let unread = engine.hub(&id).subscribe();
+    for _ in 0..400 {
+        world.output(&id, 1, b"more");
+    }
+    let began = std::time::Instant::now();
+    engine.stop(&id, Some(1)).unwrap();
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    engine.start(&id).unwrap();
+    let hub = engine.hub(&id);
+    let (runs, next) = (hub.runs(), hub.subscribe());
+    drop(unread);
+    std::thread::sleep(A_WHILE);
+    assert_eq!(hub.runs(), runs, "the next run goes on");
+    world.output(&id, 1, b"hello");
+    let first = next.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(first.ends_with(b"hello"), "{first:?}");
+}
