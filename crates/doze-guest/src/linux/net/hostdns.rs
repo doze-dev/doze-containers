@@ -101,7 +101,7 @@ pub(crate) fn question(tag: u16, query: &Query) -> Option<Vec<u8>> {
 /// The helper's message as the answer a client takes: under `id`, marked as a response, with recursion available
 /// (the Mac's resolver recurses). The Mac's `dns_query` leaves both flags clear (the module's notes).
 /// With `router`, a `.doze` name the Mac answered with its loopback is answered with the router, which the
-/// container's connection is carried from to the Mac's loopback (decisions 0022 and 0025).
+/// container's connection is carried from to the Mac's loopback.
 fn as_answer(message: &[u8], id: u16, router: Option<Ipv4Addr>) -> Vec<u8> {
     let mut message = message.to_vec();
     if let Some(router) = router {

@@ -1,4 +1,4 @@
-//! The pure half of the UDP road from a container to the Mac (`linux/net/hostloop_udp.rs`, decision 0026): the
+//! The pure half of the UDP road from a container to the Mac (`linux/net/hostloop_udp.rs`): the
 //! helper's request, where a datagram was going, the control messages that say it, the ICMP error that refuses it,
 //! and the table of sessions with its bounds.
 //!
@@ -27,7 +27,7 @@ pub const VERSION_UDP: u8 = 3;
 pub const PROTO_UDP: u8 = 17;
 /// How long a session lives with no datagram either way (Docker's proxy and gvisor-tap-vsock use the same).
 pub const IDLE: Duration = Duration::from_secs(90);
-/// The most sessions of one listener (decision 0022's bound). Past it the session idle longest is ended.
+/// The most sessions of one listener. Past it the session idle longest is ended.
 pub const MOST: usize = 1024;
 
 /// What the agent sends the helper for UDP to `to`: [`Ipv4Addr::UNSPECIFIED`] for the Mac's loopback, else an

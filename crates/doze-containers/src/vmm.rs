@@ -18,7 +18,7 @@ use crate::agent::{Agent, AgentEvent, AgentLink, Road};
 use crate::config::Config;
 
 /// A new data disk's file system: sparse, so this is a ceiling and not a cost. It grows while the VM runs, within the
-/// device [`crate::disksize`] sets before each boot (decision 0021). `DOZE_CONTAINERS_NEW_DISK_MB` sets another, for
+/// device [`crate::disksize`] sets before each boot. `DOZE_CONTAINERS_NEW_DISK_MB` sets another, for
 /// the measurements (a small disk fills in seconds).
 fn new_disk_bytes() -> u64 {
     std::env::var("DOZE_CONTAINERS_NEW_DISK_MB")
@@ -49,7 +49,7 @@ pub struct VmStatus {
 impl VmStatus {
     /// What a balloon cycle can give back to the Mac now, in MiB: the guest's pages that macOS has compressed or
     /// swapped out (the footprint beyond the resident size). Virtualization.framework frees a ballooned page only if
-    /// it is not resident; one in RAM stays the VM's (`spikes/e0-containers/engine/memory/REPORT.md`, "1 Dec").
+    /// it is not resident; one in RAM stays the VM's.
     /// `None` from a helper that does not report it.
     #[must_use]
     pub fn returnable_mb(&self) -> Option<u64> {
@@ -363,7 +363,7 @@ impl Vmm for Helper {
         if self.alive() {
             // Taken over: the deadline a daemon before this one left is taken away before anything else. If it
             // fired already the guest is shutting down; that VM is let end and a new one started, rather than
-            // connecting to one that is going (h2h soak: runs failed with "unexpected EOF" as it powered off).
+            // connecting to one that is going (runs failed with "unexpected EOF" as it powered off).
             let claimed = self.admin(&serde_json::json!({"op": "deadline", "at_ms": null}));
             let stopping = claimed
                 .as_ref()

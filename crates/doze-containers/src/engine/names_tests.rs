@@ -79,7 +79,7 @@ fn with_the_network_up_a_name_has_its_own_address_its_published_ports_translated
     let entry = registry.lookup(&host).unwrap();
     assert_ne!(entry.ip, "127.0.0.1");
     assert_eq!(entry.owner, OWNER);
-    // The published ports translated to the engine's sockets for them; UDP as `<port>/udp` (decision 0026).
+    // The published ports translated to the engine's sockets for them; UDP as `<port>/udp`.
     let mut ports: Vec<_> = entry.ports.iter().map(|(k, v)| (k.as_str(), *v)).collect();
     ports.sort_unstable();
     assert_eq!(
@@ -250,7 +250,7 @@ fn a_name_another_program_holds_is_not_taken() {
 
 /// 80 and 443 at a name are the front door's: http and https by name go to it, and it finds the web port. On a Mac a
 /// name's address is its own, so a container's 80 listened for at the name would take http from the front door
-/// (`http://tls.containers.doze` reached an exposed 80 nothing listened on, 9 Dec). They are still the first probed.
+/// (`http://tls.containers.doze` reached an exposed 80 nothing listened on). They are still the first probed.
 #[test]
 fn the_front_doors_ports_are_not_listened_for_at_a_name_but_are_probed_first() {
     let (_home, registry) = translated("front-ports");
@@ -279,7 +279,7 @@ fn a_names_view_says_the_ports_it_answers_on() {
     assert_eq!(names.views_of("id1")[0].ports, vec![5432, 6379]);
 }
 
-/// A name's own UDP ports (decision 0026): exposed and published as `/udp`, each once, less one a published UDP port of
+/// A name's own UDP ports: exposed and published as `/udp`, each once, less one a published UDP port of
 /// the same number on every address answers for; the front door's 80 and 443 are TCP's only, so UDP keeps them.
 #[test]
 fn a_names_own_udp_ports_are_its_exposed_and_published_ones() {

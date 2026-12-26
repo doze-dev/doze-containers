@@ -39,7 +39,7 @@ Then, from the crates (`decide.ts`; the graph is read from the members' manifest
 | containers-kernel | the kernel's configuration changed, or the source of doze-guest (the agent in the initramfs, held to its size line there) or of a crate it is built from |
 | containers-guest-root | doze-guest or doze-ext4 is reached (its script compiles doze-guest's tests and doze-ext4's `mkdisk`), or its script changed |
 
-**The `macos-*` names are not CI jobs.** CI has no macOS job for any event (owner 2026-12-24). They are the parts of
+**The `macos-*` names are not CI jobs.** CI has no macOS job for any event. They are the parts of
 `cargo xtask mac-check` (`MAC_CHECKS` in `rules.ts`), planned by the same rules into the plan's `mac`, apart from its
 `jobs`, so `all-green` never looks for them. mac-check runs the ones `plan.ts --mac-checks` prints and stamps those that
 passed, and `.githooks/pre-push` wants every one of them in the stamp.
@@ -49,8 +49,7 @@ program. "Reached" follows every kind of dependency. The kernel job's own inputs
 (`xtask/src/containers_kernel.rs`, the size lines in `xtask/`) are under `xtask/`, which runs everything.
 
 `all-green` is the one required check. It passes when every job the plan asked for succeeded and every other job was
-skipped; a job skipped because the plan failed, or cancelled, fails it. `containers-guest-root` reports only (it is not
-yet gating), planned or not.
+skipped; a job skipped because the plan failed, or cancelled, fails it.
 
 ## What keeps it from under-testing
 

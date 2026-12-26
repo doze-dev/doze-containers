@@ -1,11 +1,11 @@
-//! Every endpoint row of docs/port/containers/spikes/s2-api-matrix.md routes, and every query parameter the matrix saw is read.
+//! Every endpoint real clients were seen calling routes, and every query parameter they sent is read.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 use doze_dockerapi::route::{WaitCondition, route};
 use doze_dockerapi::{ApiVersion, ENDPOINTS, Method, Route};
 
-/// One row of the matrix: method, the matrix's endpoint column, a concrete path for it, and the parameters of
-/// its "Query parameters seen" column, each with a value that is not the default.
+/// One endpoint: method, its pattern, a concrete path for it, and the parameters of
+/// the clients' requests, each with a value that is not the default.
 type Row = (
     &'static str,
     &'static str,
@@ -15,7 +15,7 @@ type Row = (
 
 const FILTERS: &str = "filters=%7B%22label%22%3A%5B%22com.docker.compose.project%3Dshop%22%5D%7D";
 
-/// Copied by hand from the matrix, in its order. 54 rows.
+/// 54 rows, by pattern.
 #[rustfmt::skip]
 const ROWS: &[Row] = &[
     ("HEAD", "/_ping", "/_ping", &[]),

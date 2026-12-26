@@ -281,8 +281,8 @@ fn process(config: &doze_dockerapi::body::ContainerConfig) -> ContainerRequest {
     }
 }
 
-/// The labels of a container as Docker clients see them: its own, and while it sleeps the one that says so
-/// (`docs/port/containers/UX.md`, row D11 of its decisions table).
+/// The labels of a container as Docker clients see them: its own, and while it sleeps the one that says so,
+/// because its state still reads `running`.
 pub(crate) fn labels(record: &crate::state::ContainerRecord) -> BTreeMap<String, String> {
     let mut labels = record.request.labels.clone();
     if record.asleep {

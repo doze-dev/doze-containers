@@ -6,7 +6,7 @@
 //! ```
 //!
 //! - **kernel** (`Image`): Linux [`KERNEL`] from kernel.org (the tarball's sha256 is checked) with
-//!   `doze-fsnotify.patch` (file events for the Mac's changes, ARCHITECTURE.md), `allnoconfig` plus the
+//!   `doze-fsnotify.patch` (file events for the Mac's changes, docs/architecture.md), `allnoconfig` plus the
 //!   fragments in `crates/doze-containers/assets/kernel/` (`mini`, `run`, `boundary`, `engine`), built for arm64 in a
 //!   Debian container (pinned by digest) on the local Docker engine (`docker`, whatever context is current: the
 //!   same runner the spike scripts used). The resulting `.config` must match `config.lock` there, option for
@@ -19,7 +19,7 @@
 //!   virtualization entitlement) and the hardened runtime, ad hoc unless `DOZE_SIGN_ID` names an identity.
 //! - **daemon** (`doze-containerd`, macOS only, not built unless named): the release build, signed the same way
 //!   with no entitlements. A set with it is the whole engine, what `cargo xtask app-bundle --containers` and the
-//!   CLI-only tarball carry (containers_parts.rs; docs/port/containers/PACKAGING.md).
+//!   CLI-only tarball carry (containers_parts.rs; docs/releasing.md).
 //! - **linux** (`doze-containers-linux-<arch>.tar.gz`): static musl builds of `doze-containerd`, `dzc-test` and
 //!   `doze-guest`, and `bin/dzc` (doze-containers' command, not in the manifest), with `assets/linux/` (install, uninstall, the systemd units) and a manifest of their own. ring's C
 //!   is compiled by `clang` freestanding; an LLVM `ar` must be on the PATH (or `LLVM_AR`). `--only "" --linux ARCH`
@@ -330,7 +330,7 @@ fn linux(arch: &str, jobs: &str, out: &Path, manifest: &Manifest) -> Result<(), 
         copy(&release.join(bin), &stage.join(bin))?;
         manifest.file(bin, &stage.join(bin))?;
     }
-    // doze-containers' command, beside the engine and not in its manifest (PACKAGING.md §11): the packages make it
+    // doze-containers' command, beside the engine and not in its manifest: the packages make it
     // /usr/bin/dzc.
     std::fs::create_dir_all(stage.join("bin")).map_err(|e| e.to_string())?;
     copy(&release.join("dzc"), &stage.join("bin/dzc"))?;
@@ -361,7 +361,7 @@ fn linux(arch: &str, jobs: &str, out: &Path, manifest: &Manifest) -> Result<(), 
     let mut tar = Command::new("tar");
     // macOS's tar would also store extended attributes (com.apple.provenance) as headers that GNU tar warns about
     // for every file it extracts; COPYFILE_DISABLE alone does not stop that, nor `--no-mac-metadata` alone on macOS
-    // 27 (2026-12-05: ten `LIBARCHIVE.xattr` headers in the tarball); `--no-xattrs` does.
+    // 27 (ten `LIBARCHIVE.xattr` headers in the tarball); `--no-xattrs` does.
     if cfg!(target_os = "macos") {
         tar.args(["--no-mac-metadata", "--no-xattrs"]);
     }

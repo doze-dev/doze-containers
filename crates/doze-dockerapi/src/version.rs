@@ -57,7 +57,7 @@ pub struct Supported {
 }
 
 impl Supported {
-    /// What this crate's types were written against: 1.54 (the engine of the S2 capture) down to 1.44.
+    /// What this crate's types were written against: 1.54 (the engine the requests were recorded on) down to 1.44.
     pub const DEFAULT: Self = Self {
         min: ApiVersion::new(1, 44),
         max: ApiVersion::new(1, 54),

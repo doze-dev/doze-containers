@@ -1,11 +1,11 @@
-//! `.doze` names for containers (docs/port/containers/INTEGRATION-PLAN.md W10, decision 0023): every container is
+//! `.doze` names for containers: every container is
 //! `<name>.containers.doze` (a Compose service `svc.project.containers.doze`), published ports or not, and
 //! `http://web.containers.doze` (and https, with the Doze certificate) reaches it through doze's front door.
 //!
 //! The engine claims the names itself, in the registry every doze program shares (`<home>/names.json`). The daemon
 //! stays while any container runs (each holds its listeners), so the daemon's life is the names'. The registry
 //! judges liveness by pid, so a `kill -9` of the daemon leaves nothing that is served: the next read prunes it.
-//! Nothing here needs an async runtime (doze-names' `claim` feature; decision 0002).
+//! Nothing here needs an async runtime (doze-names' `claim` feature).
 //!
 //! Where the doze network runs (macOS, set up by doze), a name has an address of its own (198.19.x.y). Each of the
 //! container's own TCP ports (exposed by its image or `--expose`, or published; not 80 or 443, the front door's) is
@@ -17,7 +17,7 @@
 //! door's route reach it.
 //!
 //! Each of its own UDP ports (exposed or published as `/udp`) is a UDP socket of the engine on the gateway in the same
-//! way (`names/udp.rs`, decision 0026); doze's network daemon reaches it once it carries UDP.
+//! way (`names/udp.rs`); doze's network daemon reaches it once it carries UDP.
 //!
 //! A TCP port the container was found listening on is one more listener of the name (`names/learned.rs`). Not done:
 //! names on Linux (the registry is one person's; the Linux engine is a system service).
@@ -390,7 +390,7 @@ fn claim(registry: &Registry, host: &str) -> Result<Lease, doze_names::Error> {
 }
 
 /// Each published port on the wildcard translated to the engine's socket for it (the same port: the socket is bound on
-/// every address); a UDP one as `<port>/udp` (decision 0026), which a network daemon from before UDP skips.
+/// every address); a UDP one as `<port>/udp`, which a network daemon from before UDP skips.
 fn translate_published(lease: &Lease, published: &[Published]) -> Result<(), doze_names::Error> {
     for p in published {
         if p.host_ip != IpAddr::V4(Ipv4Addr::UNSPECIFIED) {

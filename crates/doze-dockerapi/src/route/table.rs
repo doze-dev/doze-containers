@@ -274,13 +274,13 @@ pub struct EndpointInfo {
     pub method: Method,
     /// Its path after the version prefix, with `{id}` or `{name}` where the path names something.
     pub pattern: &'static str,
-    /// Whether it can be answered from stored state without waking the engine (S2's answer-while-asleep set).
+    /// Whether it can be answered from stored state without waking the engine.
     pub asleep: bool,
     /// Whether it takes over the connection, and for which protocol.
     pub hijack: Option<Upgrade>,
     /// Whether its response is open-ended: progress lines, logs, events, samples, a tar, or a hijacked stream.
     pub streams: bool,
-    /// Whether real clients were seen calling it in the S2 capture (54 rows were).
+    /// Whether real clients were seen calling it in the recorded requests (54 rows were).
     pub captured: bool,
     /// Served, answered as Docker answers outside a swarm, or refused by name.
     pub answer: Answer,
@@ -295,7 +295,7 @@ const S: u8 = 2;
 const T: u8 = 4;
 /// Hijacks with `Upgrade: h2c`.
 const H: u8 = 8;
-/// Not in the S2 capture; here because the CLI calls it in situations the capture did not reach.
+/// Not in the recorded client requests; here because the CLI calls it in situations the recording did not reach.
 const X: u8 = 16;
 
 const fn row(

@@ -368,7 +368,7 @@ fn a_runtime_refusal_changes_nothing() {
     .unwrap();
 }
 
-/// The case the property test found (merge queue, 2026-12-13): a paused container is killed, starts again and
+/// A case the property test found: a paused container is killed, starts again and
 /// is paused again. The new start runs unpaused in a cgroup made anew, so the second pause is a real one.
 #[test]
 fn a_container_killed_while_paused_starts_unpaused_and_pauses_again() {

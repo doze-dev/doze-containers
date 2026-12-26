@@ -140,7 +140,7 @@ pub fn check(capabilities: &Capabilities, block_layers: bool) -> Result<(), Faul
         capabilities.kernel,
         missing.join(", ")
     );
-    let hint = "build the guest kernel with the options in spikes/e0-containers/kernel/run.config";
+    let hint = "build the guest kernel with the options in crates/doze-containers/assets/kernel/run.config";
     let mut fault = Fault::new(ErrorCode::Host, message);
     fault.hint = Some(hint.to_owned());
     Err(fault)

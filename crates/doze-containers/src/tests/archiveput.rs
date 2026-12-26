@@ -48,7 +48,7 @@ fn running() -> (Arc<World>, Arc<Engine<SimFs>>) {
 fn put(engine: &Arc<Engine<SimFs>>, body: &[u8]) -> String {
     let (ours, theirs) = UnixStream::pair().unwrap();
     // Before the request goes: macOS refuses socket options (EINVAL) once the server has closed its end, which it
-    // may do as soon as it has read the request (macos-check, 2026-12-08).
+    // may do as soon as it has read the request (seen on macOS).
     ours.set_read_timeout(Some(crate::testkit::PATIENCE))
         .unwrap();
     let serving = Arc::clone(engine);

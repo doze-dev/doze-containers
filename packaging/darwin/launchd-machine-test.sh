@@ -2,8 +2,8 @@
 # The real test of the engine's launchd socket activation, on a real Mac, under a throwaway label.
 #
 # THIS TOUCHES THE MACHINE: it asks launchd to load a job into the logged-in user's domain (gui/<uid>), which
-# makes a socket and, on a connection, starts a daemon. It needs the owner's go-ahead before it is run (the
-# rule for machine state). It does not use sudo, does not write to ~/Library/LaunchAgents, does not touch
+# makes a socket and, on a connection, starts a daemon. Run it only on a Mac that is yours to change.
+# It does not use sudo, does not write to ~/Library/LaunchAgents, does not touch
 # ~/.doze, /var/run/docker.sock or the job of an installed engine (dev.doze.containers): everything it makes is
 # in one new directory under /tmp and one launchd label, dev.doze.containers.machinetest.<pid>, and both are gone
 # when it ends, however it ends.

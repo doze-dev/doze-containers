@@ -97,7 +97,7 @@ pub(super) fn users<F: Fs>(inner: &Inner<F>, volume: &str) -> Vec<String> {
 
 /// Whether a doze stack owns this container or volume ([`doze_containers_proto::labels::stacks_own`]). No clean-up
 /// removes one (Docker's `container prune`, `volume prune`, `disk.reclaim`): the stack makes it once and keeps its
-/// data in it, stopped or asleep (2026-12-09, the owner's app removed a stack's stopped containers as leftovers).
+/// data in it, stopped or asleep (an app may remove a stack's stopped containers as leftovers).
 /// Removing one by name still works.
 pub(crate) use doze_containers_proto::labels::stacks_own;
 

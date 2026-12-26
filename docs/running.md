@@ -1,0 +1,155 @@
+# Running it
+
+The engine runs your containers, and starts by itself when something connects to it. You talk to it with `dzc`, which
+comes with it, or with your own `docker` command.
+
+## On a Mac
+
+You need Apple silicon and macOS 26 or newer.
+
+```sh
+brew install doze-dev/tap/doze-containers
+dzc
+```
+
+The first `dzc` sets the engine up: it copies it to `~/.doze/containers/engine` and gives macOS a job that starts it
+when something connects. It asks for no password. `dzc install --dry-run` shows those steps without doing them.
+
+Without Homebrew, fetch the archive with `curl`:
+
+```sh
+curl -LO https://github.com/doze-dev/doze-containers/releases/download/engine/v0.1.11/doze-containers-0.1.11-darwin-arm64.tar.gz
+tar -xzf doze-containers-0.1.11-darwin-arm64.tar.gz
+./doze-containers/bin/dzc
+```
+
+The programs are not notarised by Apple, so macOS refuses a copy that a browser downloaded. Keep `bin` and `libexec`
+side by side: `dzc` looks for the engine there.
+
+If you have [doze](https://github.com/doze-dev/doze), you already have this engine. There is one per computer, and both
+use it.
+
+## On Linux
+
+You need systemd, x86-64 or arm64, and a kernel with cgroup v2, overlayfs, EROFS and nftables. Containers run on your
+own kernel, without a virtual machine, so the engine is a service that runs as root.
+
+Take the package from the [releases](https://github.com/doze-dev/doze-containers/releases) and install it:
+
+```sh
+sudo apt install ./doze-containers_0.1.11_amd64.deb          # Debian, Ubuntu
+sudo dnf install ./doze-containers-0.1.11-1.x86_64.rpm       # Fedora, RHEL
+sudo usermod -aG doze-containers $USER                       # then log out and in
+```
+
+For any other distribution there is a `.tar.gz`: unpack it and run its `dzc install`, which asks for your password once.
+Membership of the group is as good as root ([Security](security.md#who-may-use-the-engine)).
+
+After a reboot nothing runs until something connects. That includes containers with `--restart always`.
+
+## A first container
+
+```console
+$ dzc run --rm alpine echo hello
+  alpine is not here yet; pulling it
+hello
+
+$ dzc run -d --name web -p 8088:80 nginx:alpine
+  ● web started
+  Next: dzc logs -f web   ·   dzc stop web
+
+$ dzc
+      NAME   STATE   IMAGE          ADDRESS          MEM     IN STATE   PART OF
+  ●   web    awake   nginx:alpine   localhost:8088   13 MB   40s        -
+  1 container · 1 awake
+```
+
+For its first moment it says `waking`. `dzc rm -f web` removes it.
+
+`dzc` has the everyday verbs, spelled as Docker spells them: `run`, `ps`, `logs`, `exec`, `start`, `stop`, `restart`,
+`rm`, `pull`, `images`, `inspect`. `dzc --help` lists the rest. Every command takes `-o json` for scripts. `dzc run` has
+the common options only; for `--network`, `--memory` and the others, use `docker run`.
+
+`dzc top` is the same list as a full-screen view that follows what happens. Press `?` in it for the keys.
+
+## With `docker` and Compose
+
+The engine answers Docker's API, versions 1.44 to 1.54, but brings no `docker` command. Install that yourself
+(`brew install docker docker-compose docker-buildx`), then say where the engine is:
+
+```console
+$ eval "$(dzc shell-init)"
+
+$ docker version --format '{{.Server.Version}}'
+29.0.0-doze.0.1.11
+```
+
+Put the `eval` line in `~/.zshrc` or `~/.bashrc` to have it in every shell. For fish it is
+`dzc shell-init --shell fish | source`. There are other ways, for when a variable will not do:
+
+| | |
+|---|---|
+| `dzc context` | adds a Docker context called `doze`. Your current context stays; use `docker --context doze …` |
+| `dzc env` | prints `DOCKER_HOST=…` for a `.env` file |
+| `dzc default` | points `/var/run/docker.sock` at this engine, for programs that look only there. Asks for your password, and refuses if another engine has the path. `--undo` puts it back |
+
+Compose works as it does elsewhere:
+
+```console
+$ docker compose up -d
+
+$ dzc
+      NAME            STATE   IMAGE                    ADDRESS          MEM     IN STATE   PART OF
+  ●   hello-cache-1   awake   valkey/valkey:9-alpine   -                15 MB   1s         hello · compose
+  ●   hello-web-1     awake   hello-web                localhost:8080   45 MB   1s         hello · compose
+  2 containers · 2 awake
+```
+
+## Building images
+
+`docker build`, `docker buildx build` and `docker compose build` use BuildKit. The engine runs it as a container of its
+own, pulls it at your first build (about 250 MB on disk), and stops it a minute after the last one. While it runs,
+it counts as a container that is awake, so `dzc sleep` asks or refuses. The cache is kept to 10 GB.
+
+On a Mac, images for `linux/amd64` run and build through Rosetta. Install that once with
+`softwareupdate --install-rosetta`. The engine looks for it when its virtual machine starts, so then stop your containers
+and run `dzc sleep`.
+An arm64 image is a good deal faster wherever there is one.
+
+## In tests
+
+Testcontainers finds the engine through `DOCKER_HOST`, which `eval "$(dzc shell-init)"` sets for one shell, or through
+`dzc default`. Its clean-up container works as usual.
+
+## Updating
+
+`brew upgrade doze-containers`, or unpack a newer archive, and then:
+
+```sh
+dzc install
+```
+
+It moves to the newer engine when no container runs, and keeps the one before. `dzc install --previous` goes back to it.
+On Linux, install the newer package. An engine with containers in it goes on with the old programs until it is idle.
+
+## Removing it
+
+```sh
+dzc uninstall
+brew uninstall doze-containers
+```
+
+Your images, volumes and containers stay on the disk. `dzc uninstall --delete-data` deletes them too, after you type a
+word to confirm. On Linux, remove the package. `apt purge` also deletes the data; `dnf` never does, so delete
+`/var/lib/doze-containers` and the group `doze-containers` by hand if you want them gone.
+
+## What it does not do
+
+- Swarm, plugins and `docker search` are refused with a message that says so.
+- Networks are Docker's `bridge`, `host`, `none` and `container:<name>`. There is no `macvlan` or `overlay`.
+- A container gets no device and no graphics card of your computer. Do not go by `--gpus all`: it is accepted and does
+  nothing.
+- `seccomp=unconfined` works; a seccomp profile of your own is refused.
+- There is no version for Windows or for Macs with Intel processors.
+
+[Docker's API, call by call](port/containers/COMPATIBILITY.md) has the full list.

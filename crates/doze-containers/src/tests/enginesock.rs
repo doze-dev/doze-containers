@@ -122,7 +122,7 @@ fn a_connection_whose_end_came_before_any_read_still_gives_back_its_hold() {
 }
 
 /// The stress behind `crate::readable`: connections from containers, 6 at a time, each ended as its answer is
-/// read. Run with (`notes/HISTORY.md`, 7 Dec):
+/// read. Run with:
 /// `cargo test -p doze-containers --lib -- --ignored --nocapture a_program_s_end_never_strands`
 /// and with `DOZE_CONTAINERS_UNBOUNDED_READS=1` before it to take the waits away and see connections stranded
 /// (9 of 2,400,000, each with its hold, when this was written). `ROUNDS` is the count for each of the 6 threads.

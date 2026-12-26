@@ -8,8 +8,8 @@
 # and DOZE_MKDATA=mke2fs is the cross-check: real mke2fs from Alpine's e2fsprogs, in a container on the local
 # Docker engine, with the feature list given in full (`none` first) so that what comes out does not depend on
 # anyone's mke2fs.conf. The checker is always real e2fsck, in that container; the image must be somewhere the
-# engine can see (under the home directory, with Colima). crates/doze-guest/notes/HISTORY.md, "What the data disk must
-# be", says why each choice is what it is.
+# engine can see (under the home directory, with Colima). The choices: a journal, because nothing in the guest can
+# run fsck; filetype, which overlayfs needs; 4096-byte blocks and 256-byte inodes, which the agent checks for.
 set -eu
 features=none,has_journal,ext_attr,dir_index,filetype,extent,64bit,flex_bg,sparse_super,large_file,huge_file,dir_nlink,extra_isize,metadata_csum
 # Alpine with e2fsprogs, built once and kept as a local image, so that making a disk needs no network.

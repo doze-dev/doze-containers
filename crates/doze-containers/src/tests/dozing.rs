@@ -114,7 +114,7 @@ fn entering_and_leaving_the_frozen_stretch_are_container_events() {
     assert_eq!(told(&engine, &live, &id), []);
 }
 
-/// The storyboard's claim, on a real connection: a frozen container answers the connection that finds it frozen,
+/// On a real connection: a frozen container answers the connection that finds it frozen,
 /// thawed before the connection is carried.
 #[test]
 fn a_connection_during_the_frozen_stretch_thaws_it_at_once_and_is_answered() {

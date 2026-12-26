@@ -6,7 +6,7 @@
 //! - The front door's route is one more listener of the name. Where the name is translated it is registered as one
 //!   of the name's ports (the highest not used there), and the route names that public address: the
 //!   network daemon translates only connections to a name's own address, so the front door could not reach the
-//!   listener at the gateway itself (its connections there timed out: https by name, found 9 Dec). Its first
+//!   listener at the gateway itself (its connections there timed out: https by name). Its first
 //!   connection wakes the container if it sleeps and finds the web port: the container's listening ports (the
 //!   agent's `listening`), each sent a TLS client hello then, if it said neither, a plain `GET`, through the dial port
 //!   (`doze_guest::webprobe`); the first that speaks HTTP, else the first that speaks TLS. It is kept until the

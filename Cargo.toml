@@ -1,6 +1,6 @@
 # Doze Containers: the engine (daemon, VM guest, OCI images and registry, Docker API, ext4), one crate each. It speaks to
 # doze over the containers protocol, which lives in doze's SDK (doze-dev/doze) with the rest of what doze's modules
-# share; doze bundles a pinned release of this engine. Cut from doze's history at the repository split (2026-12).
+# share; doze bundles a pinned release of this engine.
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask"]
@@ -47,7 +47,7 @@ doze-oci-registry = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.21
 doze-containers-proto = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.21.0" }
 doze-containers-client = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.21.0" }
 doze-os = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.21.0" }
-# The `.doze` registry, claims and translated ports only (`claim`): std, no async runtime (decision 0002).
+# The `.doze` registry, claims and translated ports only (`claim`): std, no async runtime.
 doze-names = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.21.0", default-features = false, features = ["claim"] }
 doze-dial = { git = "https://github.com/doze-dev/doze", tag = "sdk-v0.21.0" }
 # The commands of doze-containers, its words and its live view: all of `dzc` (crates/dzc).

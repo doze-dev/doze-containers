@@ -30,8 +30,8 @@ fn state_dir(rootless: bool) -> &'static str {
         STATE_DIR
     }
 }
-/// How long a builder just started may take to listen: the one bounded wait on this path (decision 0014 allows
-/// waiting for a program to listen, as the agent's `dial` does for a published port; nothing is tried again).
+/// How long a builder just started may take to listen: the one bounded wait on this path (a wait for a program to
+/// listen, as the agent's `dial` does for a published port; nothing is tried again).
 const LISTEN_PATIENCE: Duration = Duration::from_secs(30);
 
 /// How the person's settings say registries are reached, for the builder: BuildKit fetches a `FROM` image the

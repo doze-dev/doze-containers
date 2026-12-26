@@ -12,7 +12,7 @@ pub(super) fn preflight(config: &Config) -> Result<Option<&'static str>, String>
     use doze_containers::host;
     // What this boot of this kernel was found to have is known already: a daemon started by a connection (systemd
     // activation, after every idle exit) does not read the kernel's configuration and module lists and mount a
-    // probe again (about 9 ms of each start, measured 1 Dec). A new boot, or another kernel, looks again.
+    // probe again (about 9 ms of each start, measured). A new boot, or another kernel, looks again.
     let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
     let known: Option<serde_json::Value> = std::fs::read(config.run.join("host.json"))
         .ok()

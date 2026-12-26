@@ -1,4 +1,4 @@
-//! vCPUs on demand, in the VM ([`crate::cpugrow`] decides; decision 0020).
+//! vCPUs on demand, in the VM ([`crate::cpugrow`] decides).
 //!
 //! One thread waits on two of the kernel's change notices with `poll` (no sampling): a CPU pressure trigger
 //! (the containers' `cpu.pressure`, `some 150000 1000000`, written with its NUL: the kernel puts one over the last
@@ -8,7 +8,7 @@
 //!
 //! The trigger is the containers' cgroup's, not the system's (`/proc/pressure/cpu`): a trigger makes the kernel's
 //! `psimon` look every tenth of its window while there is any stall in its group, and the system always has some
-//! (measured 8 Dec: a system-wide CPU trigger took an idle VM from 62 to 193 M instructions in 180 s). With no
+//! (measured: a system-wide CPU trigger took an idle VM from 62 to 193 M instructions in 180 s). With no
 //! container running, the containers' group has no stall and nothing looks.
 
 use std::fs::{self, File, OpenOptions};

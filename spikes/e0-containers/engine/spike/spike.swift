@@ -1,6 +1,6 @@
 // spike KERNEL INITRD MEM_MB SHARE_DIR [rw:][SERIAL=]DISK...
 //
-// The layer-delivery spike's VM (LAYERS.md): boot.swift's machine plus the four ways of giving a running guest a
+// The layer-delivery spike's VM: boot.swift's machine plus the four ways of giving a running guest a
 // new layer image.
 //   (a) SHARE_DIR is a virtio-fs share, tag "host".
 //   (b) vsock port 7001: every connection is served as an NBD device over the file $NBD_FILE (transmission phase

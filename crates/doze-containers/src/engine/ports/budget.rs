@@ -3,10 +3,10 @@
 //! Every connection over the VM's NAT network is a state in the Mac's packet filter, which holds at most
 //! 10,000 for the whole Mac and keeps each about 30 s after the connection closes (10 s after a reset); when
 //! it is full the Mac drops new connections' first packets, ours and everybody's (measured: the 9,957th
-//! connection in 3 s failed, and connections went through again 30 s later; notes/HISTORY.md, "1 Dec"). The NAT road is
-//! the faster one for bulk (8.7 GB/s against vsock's 1.1), the dial port's sessions for many short connections
-//! (10,900 a second against 10,100) and the first byte; so NAT is given a budget, a burst then a rate, and the
-//! rest go by the dial port.
+//! connection in 3 s failed, and connections went through again 30 s later; with other flows on the Mac, failures
+//! began after 2,000 to 7,400). The NAT road is the faster one for bulk (8.7 GB/s against vsock's 1.1), the dial
+//! port's sessions for many short connections (10,900 a second against 10,100) and the first byte; so NAT is given
+//! a budget, a burst then a rate, and the rest go by the dial port.
 
 /// Connections the NAT road may take at once after a quiet time.
 const NAT_BURST: f64 = 512.0;

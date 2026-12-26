@@ -5,7 +5,7 @@ use doze_runspec::net::Published;
 
 /// The ports the front door answers at every name: http and https by name go to it, and it finds the web port. A
 /// container's own 80 or 443 at its name would take them from it (on a Mac the name's address is its own), so that
-/// `http://tls.containers.doze` reached an exposed port 80 nothing listened on (9 Dec).
+/// `http://tls.containers.doze` reached an exposed port 80 nothing listened on.
 pub(crate) const FRONT_DOOR_PORTS: [u16; 2] = [80, 443];
 
 /// The container's own TCP ports to reach at its name: those it exposes and those it publishes, each once, except
@@ -16,7 +16,7 @@ pub(super) fn own_ports(published: &[Published], exposed: &[u16]) -> Vec<u16> {
 }
 
 /// The container's own ports of `protocol` to reach at its name (`exposed` being those it exposes of that
-/// protocol): [`own_ports`] for TCP, and for UDP (decision 0026) the same rule, with no front door to leave out.
+/// protocol): [`own_ports`] for TCP, and for UDP the same rule, with no front door to leave out.
 pub(super) fn own_ports_of(
     published: &[Published],
     exposed: &[u16],

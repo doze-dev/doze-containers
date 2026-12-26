@@ -70,7 +70,7 @@ First round (against `config` only):
 10. Checks Compose has: `container_name` with replicas and its pattern, `scale` against `deploy.replicas`,
     `pull_policy`, names, device requests, watch rules, external volumes, secrets and configs sources, `.inf`.
 
-Second round (owner's decision of 2026-11-28: fix everything a file Compose runs depends on):
+Found by running files that Compose runs:
 
 11. **Dates and times without quotes** are what Compose gives the container: `BUILD_DATE: 2024-01-01` is
     `2024-01-01 00:00:00 +0000 UTC`. The forms that count are `Y-M-D`, `Y-M-DTh:m:s[.f]` with `Z` or `±hh:mm`,
@@ -113,10 +113,10 @@ Second round (owner's decision of 2026-11-28: fix everything a file Compose runs
 ## Differences left (each is a case in `LEFT` in `tests/oracle.rs`)
 
 - **Unknown keys** (`nv_unknown_key`, `p209`, and inside `blkio_config` and `credential_spec`: `p512`, `p643`):
-  a warning here, an error in Compose. This is the owner's decision of 2026-11-28: a newer Compose file must
+  a warning here, an error in Compose. This is on purpose: a newer Compose file must
   still load, with the unknown key reported.
 - **Merging `ipam.config`** (`nv_ipam_merge`): Compose 5.4 loses pools (two pools become one wrong one). Here
-  pools merge by subnet and the others are kept. Also the owner's decision: the Compose result is a bug.
+  pools merge by subnet and the others are kept. Also on purpose: the Compose result is a bug.
 - **A container port above 65535** (`p472`, `target: 70000`): `config` prints it, `docker compose up` refuses
   it ("invalid port '70000': value out of range", tried on the engine). Here it is refused when loaded.
 

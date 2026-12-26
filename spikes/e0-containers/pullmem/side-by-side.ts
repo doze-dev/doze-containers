@@ -6,7 +6,6 @@
 //
 //   bun spikes/e0-containers/pullmem/side-by-side.ts DAEMON [MB_A_SECOND]
 //
-// Results of 25 Dec 2026: docs/port/containers/WEIGHT.md.
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, mkdirSync, existsSync } from "node:fs";
 import { gzipSync } from "node:zlib";

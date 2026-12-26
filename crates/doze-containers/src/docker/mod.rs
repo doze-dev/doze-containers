@@ -438,8 +438,7 @@ fn answer<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     }
 }
 
-/// Docker's word for a container's state, for the tests of "a sleeping container is `running` to Docker's
-/// clients" (`docs/port/containers/UX.md`, row D11 of its decisions table).
+/// Docker's word for a container's state, for the tests of "a sleeping container is `running` to Docker's clients".
 #[cfg(test)]
 pub(crate) fn state_word_for_tests(record: &crate::state::ContainerRecord) -> &'static str {
     inspect::state_word(record)

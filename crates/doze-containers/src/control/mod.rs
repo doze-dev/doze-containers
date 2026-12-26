@@ -127,8 +127,8 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
 }
 
 /// The `stats` streams open on one connection. While any is, the connection does not keep the daemon (it gives back
-/// the hold `serve::connection` took for it), so a `doze top` left open lets the engine exit idle (cli/DESIGN.md
-/// section 7: a meter is not a use). Its other requests hold the daemon while they are in flight, as always.
+/// the hold `serve::connection` took for it), so a `doze top` left open lets the engine exit idle: a meter is not a
+/// use. Its other requests hold the daemon while they are in flight, as always.
 struct Meters<F: Fs> {
     engine: Arc<Engine<F>>,
     /// Streams open, and whether the connection has ended (its hold is then the reading thread's to give back).

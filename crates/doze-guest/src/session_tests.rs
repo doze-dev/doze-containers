@@ -16,7 +16,7 @@ use super::{Framed, relay};
 /// read is woken.)
 fn to_end(stream: &UnixStream) -> Vec<u8> {
     // macOS refuses socket options (EINVAL) on a socket whose peer has already closed, which the relay can do before
-    // this runs (CI's macos-check, 2026-12-08). Then the end is already there and a read cannot sleep past it, so
+    // this runs (seen on macOS). Then the end is already there and a read cannot sleep past it, so
     // the timeout is not needed; any other refusal is still a failure.
     if let Err(e) = stream.set_read_timeout(Some(Duration::from_millis(50))) {
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{e}");

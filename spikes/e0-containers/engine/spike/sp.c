@@ -1,4 +1,4 @@
-// sp: the guest-side helper of the layer-delivery spike (LAYERS.md). Static, aarch64 musl:
+// sp: the guest-side helper of the layer-delivery spike. Static, aarch64 musl:
 //   zig cc -target aarch64-linux-musl -static -O2 -o out/sp spike/sp.c
 // Subcommands:
 //   erofs FILE|DEV DIR [OPTS]   mount(2) EROFS read-only (a regular file is a file-backed mount: no loop device)
