@@ -21,7 +21,7 @@ $ curl -s -o /dev/null -w '%{http_code} in %{time_total} s\n' localhost:8088
 200 in 0.023265 s
 ```
 
-The number in brackets is what it held before it slept.
+The number in brackets is what it held before it slept. `dzc rm -f web` removes it.
 
 ## A container sleeps only if you say so
 
@@ -45,8 +45,8 @@ idle minutes unless the project's file says otherwise.
 ## What happens
 
 1. **Idle.** The time in the label has passed with no open connection, no command from `exec`, and nobody attached.
-2. **Dozing.** The processes are frozen where they are, for as long again but at most 30 seconds. They hold their memory
-   and use no processor. If something connects now, it does not notice.
+2. **Dozing.** The processes are frozen where they are, for up to 30 seconds. They hold their memory and use
+   no processor. If something connects now, it does not notice.
 3. **Asleep.** The program gets its normal stop signal and ends, and its memory is given back. Its files stay.
 
 Waking is a normal start of the same container, so what the program kept only in memory is gone. A cache that must not
@@ -62,7 +62,8 @@ database awake.
 
 Containers on a network of their own, such as a Compose project's, sleep and wake together. While one is in use none of
 them sleeps, and a connection to one wakes them all, with what it depends on first. They have to: a sleeping container
-is not on the network, so its neighbours could not wake it.
+is not on the network, so its neighbours could not wake it. `dzc sleep <name>` is about that one container and leaves the
+others awake.
 
 So **one service without the label keeps the whole project awake**. Give it to each of them, including those without a
 port.
@@ -89,9 +90,9 @@ its published ports listens. Some programs listen too early, and for them you ca
 | `http:8080/healthz` | this page answers with a 2xx or 3xx status (`http:/healthz` for its own port) |
 | `log:ready to accept connections` | it prints a line with this text |
 
-Connections are held for two minutes at most. `dev.doze.ready-within=10m` changes that, up to an hour. A browser that has
-waited for a second gets a small page that reloads itself. A container that is late is not stopped. Its log says what was
-missing, and it works once it is ready.
+Connections are held for two minutes at most. `dev.doze.ready-within=10m` changes that, up to an hour. Write the unit: a
+bare number is milliseconds there. A container that is late is not stopped. Its log says what was missing, and it works
+once it is ready.
 
 ## Asleep and stopped
 
@@ -113,9 +114,9 @@ is short of memory it goes sooner still.
 The next connection starts it again. On an M5 Max, the first request to a sleeping nginx took about 0.02 s with the
 virtual machine up and 0.2 to 0.25 s with it asleep.
 
-`dzc settings warm 5m` changes the 30 minutes (`off` and `always` work too). `dzc sleep` without a name does it now. If
-containers are awake it asks first, and in a script it refuses. `dzc sleep --force` stops them: **stops, not puts to sleep**, so their ports
-are closed until you start them.
+`dzc settings warm 5m` changes the 30 minutes (`off` and `always` work too). `dzc sleep` without a name puts the virtual
+machine to sleep now. If containers are awake it asks first, and in a script it refuses. `dzc sleep --force` stops them:
+**stops, not puts to sleep**, so their ports are closed until you start them.
 
 Half a minute after there is nothing left to do, the engine's own process ends too, unless it holds a port for a sleeping
 container. With everything asleep it takes some 10 to 30 MB.

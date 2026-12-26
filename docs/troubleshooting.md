@@ -19,7 +19,9 @@ $ dzc doctor
   ✓  published port  127.0.0.1:50480 reached a container in 59 ms
 ```
 
-`dzc doctor --quick` starts nothing. `dzc engine logs` prints the engine's own log, and `dzc logs <name>` a container's.
+If the engine itself has a problem, the last three are left out. `dzc doctor --quick` starts nothing.
+
+`dzc engine logs` prints the engine's own log, and `dzc logs <name>` a container's.
 
 ## `docker` cannot connect, or shows other containers
 
@@ -33,8 +35,9 @@ joined it.
 
 1. `dzc` shows its address. If there is none, it was started without `-p`.
 2. If it is not in the list, it ended. `dzc -a` shows it and `dzc logs <name>` usually says why.
-3. If `dzc` marks it with `!`, the port you published is not one the program listens on, and `dzc engine logs` has a line
-   such as `port 3000 does not listen`. In `dzc top`, `d` shows the ports it really has.
+3. If `dzc` says `waking` for long, and after two minutes marks it with `!`, the port you published is not one the
+   program listens on. `dzc logs <name>` then has a line such as `port 3000 does not listen`. Until
+   then a client waits. In `dzc top`, `d` shows the ports it really has.
 4. A program that listens on `127.0.0.1` inside a container hears only itself. Start it on `0.0.0.0`.
 
 ## It never sleeps

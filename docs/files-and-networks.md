@@ -36,7 +36,7 @@ The virtual machine asks the Mac about each file it opens. With ten thousand sma
 slower than a volume, and the engine warns you when a folder is that large. Put the heavy part on a volume of its own:
 
 ```sh
-docker run --rm -v "$PWD:/app" -v modules:/app/node_modules -w /app node:24 npm test
+docker run --rm -v "$PWD:/app" -v modules:/app/node_modules -w /app node:24 sh -c 'npm ci && npm test'
 ```
 
 ## Docker's socket in a container
@@ -74,7 +74,7 @@ network.
 ```sh
 docker network create shop
 docker run -d --network shop --name db -e POSTGRES_PASSWORD=app postgres:18
-docker run --rm --network shop postgres:18 pg_isready -h db
+docker run --rm --network shop postgres:18 pg_isready -h db     # after a few seconds, when db has started
 ```
 
 Containers on such a network [sleep and wake together](sleep.md#a-whole-project).

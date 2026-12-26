@@ -52,6 +52,8 @@ $ curl -s -o /dev/null -w '%{http_code} in %{time_total} s\n' localhost:8088
 200 in 0.023097 s
 ```
 
+`dzc rm -f web` removes it.
+
 Without the label a container stays up, as it would with any other engine. [Sleep and wake](docs/sleep.md) says what
 counts as use, and what a Compose project needs.
 

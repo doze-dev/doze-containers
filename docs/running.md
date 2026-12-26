@@ -64,6 +64,8 @@ $ dzc
   1 container · 1 awake
 ```
 
+For its first moment it says `waking`. `dzc rm -f web` removes it.
+
 `dzc` has the everyday verbs, spelled as Docker spells them: `run`, `ps`, `logs`, `exec`, `start`, `stop`, `restart`,
 `rm`, `pull`, `images`, `inspect`. `dzc --help` lists the rest. Every command takes `-o json` for scripts. `dzc run` has
 the common options only; for `--network`, `--memory` and the others, use `docker run`.
@@ -107,10 +109,11 @@ $ dzc
 
 `docker build`, `docker buildx build` and `docker compose build` use BuildKit. The engine runs it as a container of its
 own, pulls it at your first build (about 250 MB on disk), and stops it a minute after the last one. While it runs,
-`dzc sleep` counts it as a container that is up. The cache is kept to 10 GB.
+it counts as a container that is awake, so `dzc sleep` asks or refuses. The cache is kept to 10 GB.
 
 On a Mac, images for `linux/amd64` run and build through Rosetta. Install that once with
-`softwareupdate --install-rosetta`, then `dzc sleep`, because the engine looks for it when its virtual machine starts.
+`softwareupdate --install-rosetta`. The engine looks for it when its virtual machine starts, so then stop your containers
+and run `dzc sleep`.
 An arm64 image is a good deal faster wherever there is one.
 
 ## In tests
