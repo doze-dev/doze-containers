@@ -132,10 +132,10 @@ fn the_engine_goes_away_and_comes_back() {
 
 #[test]
 #[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
-fn output_nobody_listens_to_is_kept_up_to_a_megabyte_and_the_rest_is_counted() {
+fn output_after_the_engine_left_is_kept_up_to_a_megabyte_and_the_rest_is_counted() {
     let mut agent = Agent::start("backlog");
     agent.prepare("c");
-    // 3 MiB of numbered lines with nobody attached, then it waits.
+    // 3 MiB of numbered lines, then it waits.
     let plan = agent.spec(
         "c",
         &request("seq -w 1 393216 | sed 's/^/n/'; echo done >&2; sleep 100"),
@@ -149,7 +149,21 @@ fn output_nobody_listens_to_is_kept_up_to_a_megabyte_and_the_rest_is_counted() {
         stdio: stdio.clone(),
     };
     agent.call(op).unwrap();
+    // Before the first connection the process waits with the rest, and nothing is lost.
     let mut process = listed(&mut agent)[0].processes[0].clone();
+    for _ in 0..500 {
+        if process.buffered_bytes >= 1 << 20 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        process = listed(&mut agent)[0].processes[0].clone();
+    }
+    assert!(process.buffered_bytes >= 1 << 20, "{process:?}");
+    assert_eq!(process.dropped_bytes, 0, "{process:?}");
+    // The engine goes away: nobody is waited for any more, and the process runs on.
+    agent.client.close();
+    std::thread::sleep(Duration::from_millis(700));
+    agent.reconnect();
     for _ in 0..500 {
         if process.buffered_bytes + process.dropped_bytes >= 393_216 * 8 {
             break;
