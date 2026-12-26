@@ -2805,3 +2805,17 @@ The API ended with 1 in three ways, each now closed and held by a test:
   takes connections (the kernel does) and answers none; bun's client gives up after 30 s. With `docker pause` in place of
   the freeze the API ends just so. It would explain first answers of 18 to 20 s seen before (ten for the API's end, ten for
   its port), which no run here showed.
+
+## 26 Dec: a published port beside another program's was never let go
+
+`Bound::close` woke its thread with a connection of its own to 127.0.0.1:PORT. macOS gives a port's wildcard to one
+program while another holds it on 127.0.0.1, and the connection then reached the other: the close took 2 s, the listener
+stayed, and every later start of the container failed with "address already in use" until the daemon ended. Seen with an
+`ssh` tunnel on port 3300. The names' listeners were closed the same way, by their public address, and UDP sockets by a
+datagram to themselves; macOS refuses a UDP wildcard beside 127.0.0.1, so no such failure is known there.
+
+Now the thread waits in `poll` for the socket and for a pipe (`engine/closing.rs`), for TCP and UDP, published and
+named, on macOS and Linux. That took the place of the shutdown that woke the thread on Linux, the flag beside it and the
+second descriptor of the socket; a listener costs one descriptor more (three, for two). The listener does not block, for a
+client may leave between the wait and the `accept`; a UDP socket does, for the threads that answer send on copies of it.
+Whether a wildcard beside another program's 127.0.0.1 should be refused is not decided here.

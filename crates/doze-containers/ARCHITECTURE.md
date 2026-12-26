@@ -998,6 +998,7 @@ Each is kept on purpose and scoped; the cause is outside our code unless said.
 
 | Workaround | Why | Where |
 |---|---|---|
+| A listener's thread waits in `poll` for its socket and for a pipe, and a close writes to the pipe | Nothing of the network or the socket ends an `accept` on both systems: macOS refuses to shut down a listening socket, and a connection of our own may reach another program on 127.0.0.1 or, on a Linux host, the container. One descriptor more for each listener | `engine/closing.rs`; [HISTORY, "26 Dec"](notes/HISTORY.md) |
 | A port this engine let go of less than 5 s ago is tried again for up to 1 s when "in use" | macOS lets go of a closed listener's address a moment late under load (36 µs to 40 ms measured), with no event to wait on. Root cause not pinned down. A port another process holds still fails at once | `engine/listen.rs`; [HISTORY, "3 Dec"](notes/HISTORY.md) |
 | Wait in `poll` before reading a taken-over client connection, with a 1 s safety bound | macOS 27 sometimes does not wake a blocking `read` on a Unix socket for a half-close right after a write (79 lost in 696,000; 0 in 3.27 million with `poll`, `select` or kqueue) | `docker/mod.rs`, `Bounded`; `spikes/e0-containers/eofwake/` |
 | Framed sessions on vsock | Virtualization.framework now and then loses a half-close on a vsock connection | `framed.rs`; agent `session.rs`, `linux/net/dialport.rs` |

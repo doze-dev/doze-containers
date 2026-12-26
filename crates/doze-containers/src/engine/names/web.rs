@@ -16,7 +16,6 @@
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use doze_containers_proto::frames::Deframer;
@@ -25,8 +24,8 @@ use doze_fs::fs::Fs;
 use doze_guest::webprobe::{self, Speaks};
 
 use super::Plan;
-use crate::engine::Engine;
 use crate::engine::listen::Bound;
+use crate::engine::{Engine, closing};
 
 /// How long one probe waits for a port's answer.
 const ANSWER_WAIT: Duration = Duration::from_millis(300);
@@ -162,35 +161,19 @@ impl<F: Fs> Engine<F> {
         role: Role,
     ) -> Option<(Bound, SocketAddr)> {
         let at = socket.local_addr().ok()?;
-        let (closed, released) = (
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        );
-        let copy = socket.try_clone().ok().map(socket2::Socket::from);
+        let (closer, open) = closing::pair().ok()?;
         let (engine, id) = (Arc::clone(self), id.to_owned());
-        let (stop, done) = (Arc::clone(&closed), Arc::clone(&released));
         std::thread::Builder::new()
             .name("name".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                for connection in socket.incoming() {
-                    if stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let Ok(connection) = connection else {
-                        crate::engine::ports::accept_failed();
-                        continue;
-                    };
-                    match role {
-                        Role::Port(port) => engine.carry(&id, port, 0, connection),
-                        Role::Front => engine.front(&id, connection),
-                    }
-                }
-                drop(socket);
-                done.store(true, Ordering::Release);
+                open.accept(socket, |connection| match role {
+                    Role::Port(port) => engine.carry(&id, port, 0, connection),
+                    Role::Front => engine.front(&id, connection),
+                });
             })
             .ok()?;
-        Some((Bound::tcp(at, closed, released, copy), at))
+        Some((Bound::new(at, false, closer), at))
     }
 
     /// A connection from the front door: to the web port, found first if it is not known.

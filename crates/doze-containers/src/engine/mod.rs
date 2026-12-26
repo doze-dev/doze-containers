@@ -11,6 +11,7 @@ mod binds;
 mod change;
 mod clean;
 pub mod clock;
+mod closing;
 mod commit;
 mod convert;
 mod cpufit;

@@ -10,15 +10,14 @@
 
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use doze_fs::fs::Fs;
 use doze_runspec::Protocol;
 
 use super::Plan;
 use super::own::own_ports_of;
-use crate::engine::Engine;
 use crate::engine::listen::Bound;
+use crate::engine::{Engine, closing};
 
 /// The send buffer of a name's UDP socket: macOS sends no datagram larger than it (9,216 bytes by default), and an
 /// answer up to UDP's 65,507 must go whole (as `engine/udp.rs`'s published sockets).
@@ -100,22 +99,13 @@ impl<F: Fs> Engine<F> {
         socket: UdpSocket,
         at: SocketAddr,
     ) -> Option<Bound> {
-        let (closed, released) = (
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        );
-        let copy = socket.try_clone().ok().map(socket2::Socket::from);
+        let (closer, open) = closing::pair().ok()?;
         let (engine, id) = (Arc::clone(self), id.to_owned());
-        let (stop, done) = (Arc::clone(&closed), Arc::clone(&released));
         std::thread::Builder::new()
             .name("name-udp".into())
             .stack_size(128 * 1024)
-            .spawn(move || {
-                engine.serve_udp(&id, port, &socket, &stop);
-                drop(socket);
-                done.store(true, Ordering::Release);
-            })
+            .spawn(move || engine.serve_udp(&id, port, socket, open))
             .ok()?;
-        Some(Bound::udp(at, closed, released, copy))
+        Some(Bound::new(at, true, closer))
     }
 }
