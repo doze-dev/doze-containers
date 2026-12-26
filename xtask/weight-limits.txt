@@ -23,4 +23,6 @@ doze-containers 8719000 80 0
 # that plus 5% (WEIGHT.md).
 # 2026-12-25, on sdk-v0.21.0, its own crates built for size: 2,704,080 B on x86_64 Linux (the zig cross build; 3,745,808 B
 # before), the line that plus 5% (WEIGHT.md).
-dzc 2840000 92 0
+# 2026-12-26: 2,678,296 B and 93 packages (CI, nightly). The six more than 87 came with sdk-v0.20.0 and sdk-v0.21.0, doze-os
+# and doze-display among them; the packages' line is that plus 5, as before.
+dzc 2840000 98 0
