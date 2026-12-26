@@ -495,6 +495,7 @@ mod tests {
         let (its_log, its_hub) = (Arc::clone(&log), Arc::clone(&hub));
         let old =
             std::thread::spawn(move || pump(Box::new(Late(stream)), true, &its_log, &its_hub, run));
+        crate::testkit::eventually("its thread has begun", || log.is_live());
         log.finish(run).unwrap();
         hub.end_of(run);
         let next = hub.expect();
