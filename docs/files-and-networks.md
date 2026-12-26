@@ -15,6 +15,9 @@ folders.
 A volume survives sleep, restarts and `docker rm`. A path alone (`-v /data`) makes a volume without a name, which goes
 with a `--rm` container.
 
+`docker cp` and `docker commit` keep a file's owner, mode, time and what `setcap` gave it. As with Docker, its other extended
+attributes (`user.*`) stay behind; a volume and an image keep them.
+
 ## Your folders on a Mac
 
 - **Which ones.** Anything under `/Users`, `/Volumes`, `/tmp` and `/var/folders`. Other paths are refused with a message

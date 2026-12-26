@@ -1,5 +1,7 @@
 //! The records of an archive's extended headers (PAX): what a layer says of a file beside its header, its extended
-//! attributes among them. `setcap` keeps what a program may do in one of those, `security.capability`.
+//! attributes among them. `setcap` keeps what a program may do in one of those, `security.capability`: the only one that
+//! the guest sends of a container's files (`docker cp`, `docker commit`), as Docker does. An image's layer may hold others
+//! (`user.*`), and the builder without BuildKit copies those too.
 //!
 //! The `tar` crate cuts the records at each newline, and an attribute's value is bytes, a newline among them: so they are
 //! read here, by the length each begins with.
