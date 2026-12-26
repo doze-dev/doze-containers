@@ -20,6 +20,21 @@ fn done() -> Result<Answer, Fault> {
     Ok(Answer::Done {})
 }
 
+/// The refusal of a start or a release while an exec of the container is still ending, as often as the test asks for it.
+fn still_ending(state: &mut State, op: &Op) -> Result<(), Fault> {
+    let refusals = match op {
+        Op::Start { .. } => &mut state.refuses_start,
+        Op::Release { .. } => &mut state.refuses_release,
+        _ => return Ok(()),
+    };
+    if *refusals == 0 {
+        return Ok(());
+    }
+    *refusals -= 1;
+    let why = "still has processes ending";
+    Err(Fault::new(ErrorCode::Conflict, why))
+}
+
 impl FakeAgent {
     fn signal(state: &mut State, container: &str, signal: i32) {
         state.signals.push((container.to_owned(), signal));
@@ -188,6 +203,7 @@ impl Agent for FakeAgent {
                 }
             }
         }
+        still_ending(&mut state, &op)?;
         match op {
             Op::Prepare { container, .. } => {
                 state
@@ -274,6 +290,11 @@ impl Agent for FakeAgent {
                         format!("container {container} is not running"),
                     ));
                 }
+                let unread = state.unread.contains(&container);
+                if signal >= 0 && (state.refuses_signals || unread && signal != 9) {
+                    // As the real agent's kernel.
+                    return Err(Fault::new(ErrorCode::Host, "signal: No such process"));
+                }
                 if signal >= 0 {
                     Self::signal(&mut state, &container, signal);
                     return done();
@@ -308,13 +329,6 @@ impl Agent for FakeAgent {
                     });
                 }
                 done()
-            }
-            Op::Release { .. } if state.refuses_release > 0 => {
-                state.refuses_release -= 1;
-                Err(Fault::new(
-                    ErrorCode::Conflict,
-                    "still has processes ending",
-                ))
             }
             Op::Release { container, volumes } => {
                 state.held.remove(&container);

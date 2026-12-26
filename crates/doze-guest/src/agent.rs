@@ -40,6 +40,8 @@ struct Process {
     first: bool,
     /// How it is asked to end; what an exec's process gets is the container's end.
     stop: Option<StopRule>,
+    /// It has ended and is no more; its exit is told once its last output is delivered.
+    ended: bool,
 }
 
 /// The protocol's state and rules over a [`Runtime`].
@@ -94,6 +96,13 @@ fn not_running(container: &str) -> Fault {
     )
 }
 
+fn still_ending(container: &str) -> Fault {
+    fault(
+        ErrorCode::Conflict,
+        format!("container {container} still has processes ending"),
+    )
+}
+
 const DONE: Answer = Answer::Done {};
 
 mod host;
@@ -142,6 +151,18 @@ impl<R: Runtime> Agent<R> {
     #[must_use]
     pub fn tracks(&self, pid: u32) -> bool {
         self.processes.contains_key(&pid)
+    }
+
+    /// A process that is tracked was reaped: nothing of it runs, and its number may be another's soon. What is left to do is
+    /// [`Agent::exited`], once its output is delivered.
+    pub fn reaped(&mut self, pid: u32) {
+        if let Some(process) = self.processes.get_mut(&pid) {
+            process.ended = true;
+        }
+    }
+
+    fn ended(&self, pid: u32) -> bool {
+        self.processes.get(&pid).is_some_and(|p| p.ended)
     }
 
     /// The stream of a tracked process.
@@ -241,6 +262,9 @@ impl<R: Runtime> Agent<R> {
     /// does not know of this has the kernel refuse such a number.
     fn signal(&mut self, container: &str, signal: i32, all: bool) -> Result<Answer, Fault> {
         let pid = self.running(container)?.0;
+        if !all && self.ended(pid) {
+            return Err(not_running(container));
+        }
         if signal < 0 {
             let look = signal.checked_neg();
             let unheard = look.and_then(|signal| self.runtime.unheard(pid, signal));
@@ -267,7 +291,7 @@ impl<R: Runtime> Agent<R> {
     fn ask_to_end(&mut self) -> Duration {
         let mut longest = 0;
         for (pid, process) in &self.processes {
-            if let Some(stop) = process.stop {
+            if let Some(stop) = process.stop.filter(|_| !process.ended) {
                 let phase = self.containers.get(&process.container);
                 if matches!(phase, Some(Phase::Running { frozen: true, .. })) {
                     let _ = self.runtime.freeze(&process.container, false);
@@ -323,7 +347,14 @@ impl<R: Runtime> Agent<R> {
             }
             Some(Phase::Prepared | Phase::Exited) => {}
         }
-        self.all_ended(container)?;
+        // An exec that has ended keeps no container down, however long its client takes to read what it printed.
+        if self
+            .processes
+            .values()
+            .any(|p| p.container == container && !p.ended)
+        {
+            return Err(still_ending(container));
+        }
         self.free_ticket(&stdio)?;
         let plan = Self::plan(plan, "start")?;
         let volumes = named_volumes(&plan)?;
@@ -341,6 +372,7 @@ impl<R: Runtime> Agent<R> {
                 ticket: stdio,
                 first: true,
                 stop: Some(stop),
+                ended: false,
             },
         );
         Ok(Answer::Started { pid })
@@ -353,6 +385,9 @@ impl<R: Runtime> Agent<R> {
         stdio: StreamTicket,
     ) -> Result<Answer, Fault> {
         let (init, frozen) = self.running(container)?;
+        if self.ended(init) {
+            return Err(not_running(container));
+        }
         if frozen {
             return Err(fault(
                 ErrorCode::Conflict,
@@ -369,6 +404,7 @@ impl<R: Runtime> Agent<R> {
                 ticket: stdio,
                 first: false,
                 stop: None,
+                ended: false,
             },
         );
         Ok(Answer::Started { pid })
@@ -387,19 +423,6 @@ impl<R: Runtime> Agent<R> {
         self.containers
             .insert(container.to_owned(), Phase::Running { pid, frozen: want });
         Ok(DONE)
-    }
-
-    /// Refuses while something of a container that does not run is still ending. What is left (an exec whose output nobody
-    /// reads) is killed, so that it ends in a moment: the engine asks again.
-    fn all_ended(&mut self, container: &str) -> Result<(), Fault> {
-        if self.processes.values().any(|p| p.container == container) {
-            let _ = self.runtime.signal_all(container, 9);
-            return Err(fault(
-                ErrorCode::Conflict,
-                format!("container {container} still has processes ending"),
-            ));
-        }
-        Ok(())
     }
 
     fn release(&mut self, container: &str, volumes: &[String]) -> Result<Answer, Fault> {
@@ -426,7 +449,11 @@ impl<R: Runtime> Agent<R> {
             }
             Some(_) => {}
         }
-        self.all_ended(container)?;
+        if self.processes.values().any(|p| p.container == container) {
+            // What is left (an exec whose output nobody reads) is killed, so that it ends in a moment: the engine asks again.
+            let _ = self.runtime.signal_all(container, 9);
+            return Err(still_ending(container));
+        }
         self.runtime.release(container)?;
         self.containers.remove(container);
         self.last_exit.remove(container);

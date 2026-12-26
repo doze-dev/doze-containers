@@ -22,11 +22,11 @@ fn read_all(log: &crate::logs::ContainerLog<SimFs>) -> Vec<(u8, u64, Vec<u8>)> {
 fn output_is_cut_into_lines_per_stream_and_a_last_piece_is_kept_at_the_end() {
     let logs = Logs::open(SimFs::new(), std::path::Path::new("/logs"), 1 << 20).unwrap();
     let log = logs.of("c").unwrap();
-    log.begin();
-    log.write(1, b"one\ntw", 10).unwrap();
-    log.write(2, b"err", 11).unwrap();
-    log.write(1, b"o\nthree", 12).unwrap();
-    log.finish().unwrap();
+    log.begin(0);
+    log.write(0, 1, b"one\ntw", 10).unwrap();
+    log.write(0, 2, b"err", 11).unwrap();
+    log.write(0, 1, b"o\nthree", 12).unwrap();
+    log.finish(0).unwrap();
     let all = read_all(&log);
     let text: Vec<(u8, &[u8])> = all.iter().map(|(s, _, d)| (*s, d.as_slice())).collect();
     assert_eq!(
@@ -48,13 +48,36 @@ fn output_is_cut_into_lines_per_stream_and_a_last_piece_is_kept_at_the_end() {
     assert_eq!(logs.bytes(), 0);
 }
 
+/// Whoever carries a run's output may have its last piece in hand when the run is ended without it and the next begins.
+#[test]
+fn a_run_that_was_finished_neither_writes_into_the_next_ones_log_nor_ends_it() {
+    let logs = Logs::open(SimFs::new(), std::path::Path::new("/logs"), 1 << 20).unwrap();
+    let log = logs.of("c").unwrap();
+    log.begin(0);
+    log.write(0, 1, b"first\n", 1).unwrap();
+    log.finish(0).unwrap();
+    log.begin(0);
+    assert!(!log.is_live(), "a run begins once");
+    log.begin(1);
+    log.write(0, 1, b"stale\n", 2).unwrap();
+    log.finish(0).unwrap();
+    assert!(log.is_live(), "the next run writes");
+    log.write(1, 1, b"next\n", 3).unwrap();
+    log.finish(1).unwrap();
+    let lines: Vec<_> = read_all(&log)
+        .into_iter()
+        .map(|(_, _, line)| line)
+        .collect();
+    assert_eq!(lines, [&b"first\n"[..], b"next\n"]);
+}
+
 #[test]
 fn a_line_longer_than_dockers_limit_is_cut_there() {
     let logs = Logs::open(SimFs::new(), std::path::Path::new("/logs"), 1 << 24).unwrap();
     let log = logs.of("c").unwrap();
-    log.write(1, &vec![b'x'; crate::logs::MAX_RECORD * 2 + 5], 1)
+    log.write(0, 1, &vec![b'x'; crate::logs::MAX_RECORD * 2 + 5], 1)
         .unwrap();
-    log.finish().unwrap();
+    log.finish(0).unwrap();
     let sizes: Vec<usize> = read_all(&log).iter().map(|(_, _, d)| d.len()).collect();
     assert_eq!(
         sizes,
@@ -67,9 +90,10 @@ fn tail_counts_records_from_the_end() {
     let logs = Logs::open(SimFs::new(), std::path::Path::new("/logs"), 1 << 20).unwrap();
     let log = logs.of("c").unwrap();
     for n in 0..50 {
-        log.write(1, format!("line {n}\n").as_bytes(), n).unwrap();
+        log.write(0, 1, format!("line {n}\n").as_bytes(), n)
+            .unwrap();
     }
-    log.finish().unwrap();
+    log.finish(0).unwrap();
     for (count, first) in [
         (0u64, None),
         (3, Some("line 47\n")),
@@ -96,14 +120,14 @@ fn a_follower_waits_while_the_process_lives_and_is_let_go_when_it_ends() {
         log.wait(Position::default(), Duration::from_millis(1)),
         "a reader from before the oldest segment has that segment to read"
     );
-    log.begin();
+    log.begin(0);
     let writer = {
         let log = std::sync::Arc::clone(&log);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
-            log.write(1, b"late\n", 1).unwrap();
+            log.write(0, 1, b"late\n", 1).unwrap();
             std::thread::sleep(Duration::from_millis(30));
-            log.finish().unwrap();
+            log.finish(0).unwrap();
         })
     };
     let (mut position, mut buffer) = (log.start(), Vec::new());
@@ -129,10 +153,10 @@ proptest! {
         let log = logs.of("c").unwrap();
         let mut written = Vec::new();
         for chunk in &chunks {
-            log.write(1, chunk, 7).unwrap();
+            log.write(0, 1, chunk, 7).unwrap();
             written.extend_from_slice(chunk);
         }
-        log.finish().unwrap();
+        log.finish(0).unwrap();
         let kept: Vec<u8> = read_all(&log).into_iter().flat_map(|(_, _, d)| d).collect();
         prop_assert!(written.ends_with(&kept), "what is kept is the end of what was written");
         let slack = 300_000 + 2 * (crate::logs::MAX_RECORD as u64 + 13);

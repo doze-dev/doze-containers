@@ -3,8 +3,10 @@
 # Measured on darwin/arm64 (the kernel and the agent from pinned inputs; the programs signed ad hoc with the hardened
 # runtime). The lines are 0.5 to 5% over that; the two programs' lines also hold 10,000 B for a Developer ID signature (its
 # certificate chain and timestamp; ad hoc carries neither).
+# initramfs.cpio, 1,620,000 to 1,628,600: the agent keeps, for each process, whether it was reaped, so that a container
+# starts again beside an exec whose output nobody reads. It was 32 B under the line before, and a cpio grows by 512.
 # name             max_bytes    measured
 Image              10109039   # 9,627,656
-initramfs.cpio     1620000    # 1,613,312
+initramfs.cpio     1628600    # 1,620,480
 doze-vmm           292700     # 269,200 by CI's toolchain, which makes it larger than a newer Xcode does
 doze-containerd   6934800    # 6,595,040

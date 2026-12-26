@@ -95,6 +95,10 @@ out. It is tested against what Docker does.
 Output goes over a stream to the daemon, which keeps it on the Mac in two files of a limited size. When no daemon is
 connected, the agent keeps the last megabyte of each stream.
 
+A client that is attached and does not read holds the process back, as Docker's does. It does not hold back the
+process's end: the rest of the output is then queued for it (`engine/hub/client.rs`), and the log is complete. Each run of
+a container has a number, and nothing that comes late of one run reaches the log or the clients of the next.
+
 ## A connection comes in
 
 The daemon listens on each published port on the Mac. A connection takes one of two roads (`engine/ports.rs`):

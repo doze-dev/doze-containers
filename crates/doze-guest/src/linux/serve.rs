@@ -56,6 +56,7 @@ fn reaper(shared: &Shared, channel: &Arc<Channel>, wake: &Receiver<()>) {
         if !agent.tracks(pid) {
             continue;
         }
+        agent.reaped(pid);
         let stream = agent.runtime().ended(pid);
         drop(agent);
         let (shared, channel) = (shared.clone(), channel.clone());

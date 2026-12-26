@@ -109,6 +109,11 @@ pub struct State {
     /// Containers whose first process has no handler for any signal but SIGKILL: the kernel throws the others away, and
     /// the agent says so when it is asked.
     pub deaf: Vec<String>,
+    /// Containers whose first process has ended by itself with output that nobody reads: there is no process for a signal,
+    /// and the exit is told once the kill lets the output go.
+    pub unread: Vec<String>,
+    /// Every signal is refused, the kill too.
+    pub refuses_signals: bool,
     /// What the agent's next looks at whether a signal would be heard come to, before it answers by `deaf`: `Some(false)`
     /// that it would not, `None` that the look could not tell.
     pub looks: std::collections::VecDeque<Option<bool>>,
@@ -140,6 +145,8 @@ pub struct State {
     pub released: Vec<(String, Vec<String>)>,
     /// How many of the next releases the agent refuses, because an exec of the container is still ending.
     pub refuses_release: u32,
+    /// The same of the next starts.
+    pub refuses_start: u32,
     /// The ports every running container listens on, as an agent with the `listening` feature says (`None`: without it).
     pub listening: Option<Vec<u16>>,
     /// The ports every running container listens on its loopback alone, as an agent with the `listeners` feature

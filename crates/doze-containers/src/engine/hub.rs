@@ -6,7 +6,6 @@
 //! exists is kept for it.
 
 use std::io;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -16,8 +15,11 @@ use crate::agent::Duplex;
 use crate::logs::ContainerLog;
 use crate::util::now_nanos;
 
-/// Chunks a slow attached client may have waiting before the process is held back, as Docker holds it.
-const QUEUE: usize = 256;
+mod client;
+
+use client::Feed;
+pub use client::Output;
+
 /// What clients may type before the process exists: past it they are held back until it does.
 const EARLY: usize = 256 * 1024;
 
@@ -34,7 +36,7 @@ impl Input {
 #[derive(Default)]
 struct Inner {
     next: u64,
-    subscribers: Vec<(u64, SyncSender<Arc<[u8]>>)>,
+    subscribers: Vec<(u64, Arc<Feed>)>,
     /// The running process's input, and a second handle on it to end it with.
     input: Option<Arc<Input>>,
     ending: Option<Box<dyn Duplex>>,
@@ -47,6 +49,8 @@ struct Inner {
     /// How many processes have come and gone.
     runs: u64,
     running: bool,
+    /// The running process has ended, and only the rest of its output is still on its way ([`Hub::ended`]).
+    ended: bool,
 }
 
 impl Inner {
@@ -76,15 +80,18 @@ impl Hub {
     }
 
     /// Output from now on, in the agent's own framing (Docker's 8-byte frames, or raw for a terminal). The
-    /// channel ends when the process's output does.
+    /// output ends when the process's does.
     #[must_use]
-    pub fn subscribe(&self) -> Receiver<Arc<[u8]>> {
-        let (tx, rx) = sync_channel(QUEUE);
+    pub fn subscribe(&self) -> Output {
+        let (feed, output) = client::client();
         let mut inner = self.lock();
+        if inner.ended {
+            feed.take_all();
+        }
         inner.next += 1;
         let id = inner.next;
-        inner.subscribers.push((id, tx));
-        rx
+        inner.subscribers.push((id, Arc::new(feed)));
+        output
     }
 
     /// Hands on what process number `run` printed; `false` once that process is over for this hub ([`Hub::end_of`]):
@@ -103,7 +110,7 @@ impl Hub {
         let chunk: Arc<[u8]> = Arc::from(bytes);
         let gone: Vec<u64> = subscribers
             .iter()
-            .filter(|(_, tx)| tx.send(Arc::clone(&chunk)).is_err())
+            .filter(|(_, feed)| !feed.put(&chunk))
             .map(|(id, _)| *id)
             .collect();
         if !gone.is_empty() {
@@ -184,21 +191,30 @@ impl Hub {
         self.changed.notify_all();
     }
 
-    /// A process has been started and its stream is about to be carried: from now until [`Hub::end`], whoever
-    /// waits for the process's last output waits. Returns the number [`Hub::wait_run`] takes.
+    /// A process has been started and its stream is about to be carried ([`pump`]): from now until [`Hub::end`], whoever
+    /// waits for the process's last output waits. Returns the process's number, which no other has: an exit is not
+    /// recorded, and so no next process started, before the last one is over here.
     pub fn expect(&self) -> u64 {
         let mut inner = self.lock();
         inner.running = true;
         inner.runs
     }
 
-    /// A process has started and `stdin` and `ending` are two handles on its stream: what was typed early goes in now,
-    /// before anything typed later, on a thread of its own, because the process may not read it until its output is
-    /// read (the caller's next step).
-    fn begin(self: &Arc<Self>, stdin: Box<dyn Duplex>, ending: Box<dyn Duplex>) -> io::Result<()> {
+    /// Process number `run` has started and `stdin` and `ending` are two handles on its stream: what was typed early goes
+    /// in now, before anything typed later, on a thread of its own, because the process may not read it until its output
+    /// is read (the caller's next step).
+    fn begin(
+        self: &Arc<Self>,
+        run: u64,
+        stdin: Box<dyn Duplex>,
+        ending: Box<dyn Duplex>,
+    ) -> io::Result<()> {
         let input = Arc::new(Input(Mutex::new(stdin)));
         let (early, eof) = {
             let mut inner = self.my_turn();
+            if inner.runs != run {
+                return Err(io::Error::other("the process is over"));
+            }
             let early = std::mem::take(&mut inner.typed_early);
             let eof = std::mem::take(&mut inner.eof_early);
             inner.input = Some(Arc::clone(&input));
@@ -233,8 +249,21 @@ impl Hub {
         self.end_of(self.runs());
     }
 
+    /// Process number `run` has ended, and all of its output is in the connection to the agent: a client that does not
+    /// read it holds back nothing any more, and finds it queued. What the thread that carries it still has to do takes a
+    /// moment then, whoever reads.
+    pub fn ended(&self, run: u64) {
+        let mut inner = self.lock();
+        if inner.runs == run {
+            inner.ended = true;
+            for (_, feed) in &inner.subscribers {
+                feed.take_all();
+            }
+        }
+    }
+
     /// [`Hub::end`] for process number `run`, unless it has ended here already: the thread that carries its output may
-    /// still wait for a client that does not read, and come back when the next process runs.
+    /// come back when the next process runs.
     pub fn end_of(&self, run: u64) {
         let mut inner = self.lock();
         if inner.runs != run {
@@ -245,8 +274,13 @@ impl Hub {
         inner.typed_early = Vec::new();
         inner.eof_early = false;
         inner.running = false;
+        inner.ended = false;
         inner.runs += 1;
         drop(inner);
+        // A copy of the list may be in use by one who waits for room.
+        for (_, feed) in &let_go.0 {
+            feed.end();
+        }
         // First of all: the last handle on a stream may wait a second or two for the agent as it is dropped, and the
         // container's exit is not to wait with it.
         self.changed.notify_all();
@@ -275,8 +309,8 @@ impl Hub {
     }
 }
 
-/// Carries one process's stream until it ends: output to the log (cut into lines) and to the attached, input
-/// from the attached. Runs on its own thread.
+/// Carries the stream of process number `run` ([`Hub::expect`]) until it ends: output to the log (cut into lines) and to
+/// the attached, input from the attached. Runs on its own thread.
 ///
 /// # Errors
 /// The log's disk refuses; the stream is closed and the hub ended all the same.
@@ -285,18 +319,18 @@ pub fn pump<F: Fs>(
     tty: bool,
     log: &ContainerLog<F>,
     hub: &Arc<Hub>,
+    run: u64,
 ) -> io::Result<()> {
-    let run = hub.runs();
     let result = stream.split().and_then(|stdin| {
-        hub.begin(stdin, stream.split()?)?;
-        log.begin();
+        hub.begin(run, stdin, stream.split()?)?;
+        log.begin(run);
         if tty {
             pump_raw(stream, log, (hub, run))
         } else {
             pump_frames(stream, log, (hub, run))
         }
     });
-    let finished = log.finish();
+    let finished = log.finish(run);
     hub.end_of(run);
     result.and(finished)
 }
@@ -320,7 +354,7 @@ fn pump_raw<F: Fs>(
         if !hub.publish(run, chunk) {
             return Ok(());
         }
-        log.write(1, chunk, stamp())?;
+        log.write(run, 1, chunk, stamp())?;
     }
 }
 
@@ -347,7 +381,8 @@ fn pump_frames<F: Fs>(
             if !hub.publish(run, frame) {
                 return Ok(());
             }
-            log.write(kind, frame.get(8..).unwrap_or_default(), stamp())?;
+            let bytes = frame.get(8..).unwrap_or_default();
+            log.write(run, kind, bytes, stamp())?;
             done += 8 + size;
         }
         buffer.drain(..done);
@@ -388,10 +423,67 @@ mod tests {
     fn whoever_waits_for_the_last_output_is_told_before_the_streams_are_closed() {
         let hub = Arc::new(Hub::default());
         let run = hub.expect();
-        hub.begin(Box::new(Slow), Box::new(Slow)).unwrap();
+        hub.begin(run, Box::new(Slow), Box::new(Slow)).unwrap();
         let ending = Arc::clone(&hub);
         let end = std::thread::spawn(move || ending.end());
         assert!(hub.wait_run(run, Duration::from_millis(500)));
         end.join().unwrap();
+    }
+
+    /// A stream that gives one piece when it is told to, whatever was closed meanwhile.
+    struct Late(std::sync::mpsc::Receiver<&'static [u8]>);
+    impl io::Read for Late {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let piece = self.0.recv().unwrap_or_default();
+            buffer[..piece.len()].copy_from_slice(piece);
+            Ok(piece.len())
+        }
+    }
+    impl io::Write for Late {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Duplex for Late {
+        fn split(&self) -> io::Result<Box<dyn Duplex>> {
+            Ok(Box::new(Slow))
+        }
+        fn close_write(&self) {}
+        fn close(&self) {}
+    }
+
+    /// The thread of a run that was ended without it comes back when the next one runs: it does not end that one's log, and
+    /// what it brings is in neither its log nor its clients.
+    #[test]
+    fn the_thread_of_a_run_that_is_over_leaves_the_next_one_alone() {
+        let logs =
+            crate::logs::Logs::open(doze_fs::sim::SimFs::new(), "/logs".as_ref(), 1 << 20).unwrap();
+        let log = logs.of("c").unwrap();
+        let hub = Arc::new(Hub::default());
+        let (late, stream) = std::sync::mpsc::channel();
+        let run = hub.expect();
+        let (its_log, its_hub) = (Arc::clone(&log), Arc::clone(&hub));
+        let old =
+            std::thread::spawn(move || pump(Box::new(Late(stream)), true, &its_log, &its_hub, run));
+        log.finish(run).unwrap();
+        hub.end_of(run);
+        let next = hub.expect();
+        assert_ne!(next, run);
+        log.begin(next);
+        let client = hub.subscribe();
+        late.send(b"stale\n").unwrap();
+        drop(late);
+        let _ = crate::testkit::joined(old, "the old run's thread");
+        assert!(log.is_live(), "the next run writes");
+        log.write(next, 1, b"next\n", 1).unwrap();
+        let (mut at, mut read) = (log.start(), Vec::new());
+        log.read(&mut at, &mut read, 4096).unwrap();
+        let lines: Vec<_> = crate::logs::records(&read).map(|r| r.data).collect();
+        assert_eq!(lines, [b"next\n"]);
+        let none = client.recv_timeout(Duration::from_millis(20));
+        assert_eq!(none, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
     }
 }

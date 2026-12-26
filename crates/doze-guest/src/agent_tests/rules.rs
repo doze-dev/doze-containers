@@ -404,3 +404,86 @@ fn a_container_killed_while_paused_starts_unpaused_and_pauses_again() {
     );
     assert!(agent.runtime().frozen.contains("a"));
 }
+
+/// The kernel's part in `end`, without the agent's: `pid` was reaped, and its last output is not delivered yet.
+fn reap(agent: &mut Agent<Fake>, pid: u32) {
+    agent.runtime().running.remove(&pid);
+    agent.reaped(pid);
+}
+
+/// An exec whose output nobody reads is reaped with its container and told as ended only once its client has read or left.
+/// The container starts again beside it, and nothing cuts off what it printed; its exit is told as ever. Refused, a restart
+/// failed and left the container down.
+#[test]
+fn a_container_starts_again_beside_an_exec_whose_output_is_not_delivered_yet() {
+    let mut agent = Agent::new(Fake::default());
+    ask(&mut agent, prepare("c")).unwrap();
+    let first = started(ask(&mut agent, start("c", "first")));
+    let unread = started(ask(&mut agent, exec("c", "unread")));
+    let status = ExitStatus::Code(0);
+    reap(&mut agent, first);
+    assert!(agent.exited(first, status).is_some());
+    let refused = ask(&mut agent, start("c", "early"));
+    assert_eq!(code(refused), ErrorCode::Conflict, "it runs still");
+    reap(&mut agent, unread);
+    let next = started(ask(&mut agent, start("c", "next")));
+    let kills = |agent: &mut Agent<Fake>| {
+        let calls = &agent.runtime().calls;
+        calls.iter().filter(|c| c.starts_with("signal_all")).count()
+    };
+    assert_eq!(kills(&mut agent), 0, "its output is the client's still");
+    let told = agent.exited(unread, status);
+    assert!(
+        matches!(&told, Some(Frame::Event(Event::Exited { stdio, .. })) if stdio.0 == "unread"),
+        "{told:?}"
+    );
+    assert!(matches!(
+        agent.phase("c"),
+        Some(Phase::Running { pid, .. }) if pid == next
+    ));
+}
+
+/// A release throws away what is undelivered, and is refused until that is done.
+#[test]
+fn a_release_ends_the_wait_for_an_execs_reader() {
+    let mut agent = Agent::new(Fake::default());
+    ask(&mut agent, prepare("c")).unwrap();
+    let first = started(ask(&mut agent, start("c", "first")));
+    let unread = started(ask(&mut agent, exec("c", "unread")));
+    let status = ExitStatus::Code(0);
+    reap(&mut agent, first);
+    reap(&mut agent, unread);
+    let _ = agent.exited(first, status);
+    let release = || Op::Release {
+        container: "c".into(),
+        volumes: Vec::new(),
+    };
+    assert_eq!(code(ask(&mut agent, release())), ErrorCode::Conflict);
+    assert_eq!(
+        agent.runtime().calls.last().map(String::as_str),
+        Some("signal_all c 9")
+    );
+    let _ = agent.exited(unread, status);
+    ask(&mut agent, release()).unwrap();
+}
+
+/// The first process was reaped and its output is not delivered: the container counts as running, and its number may be
+/// another process's by now. No signal goes to that number; the kill of all of the container is what ends the wait.
+#[test]
+fn a_reaped_process_is_sent_no_signal_by_its_number() {
+    let mut agent = Agent::new(Fake::default());
+    ask(&mut agent, prepare("c")).unwrap();
+    let first = started(ask(&mut agent, start("c", "first")));
+    reap(&mut agent, first);
+    let signal = |signal, all| Op::Signal {
+        container: "c".into(),
+        signal,
+        all,
+    };
+    for number in [15, 9, -15] {
+        let answer = ask(&mut agent, signal(number, false));
+        assert_eq!(code(answer), ErrorCode::Conflict, "{number}");
+    }
+    assert_eq!(code(ask(&mut agent, exec("c", "x"))), ErrorCode::Conflict);
+    ask(&mut agent, signal(9, true)).unwrap();
+}
