@@ -358,8 +358,10 @@ impl<F: Fs> Engine<F> {
             inner.vm.died();
             inner.vm_since_ms = Some(now_ms());
             self.execs_lost(&mut inner);
+            // One that was going to sleep has a process until it is seen to end, too.
+            let ran = |id: &String| inner.runtime.get(id).is_some_and(|r| r.ticket.is_some());
             let running = |c: &&crate::state::ContainerRecord| {
-                matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep
+                matches!(c.phase, Phase::Running | Phase::Paused) && (!c.asleep || ran(&c.id))
             };
             inner
                 .store

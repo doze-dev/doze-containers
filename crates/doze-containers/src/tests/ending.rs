@@ -10,6 +10,7 @@ use doze_fs::sim::SimFs;
 use super::life::up;
 use super::ready::{spec, started};
 use crate::engine::Engine;
+use crate::engine::Trigger;
 use crate::testkit::{World, eventually};
 
 const SIGINT: i32 = 2;
@@ -241,4 +242,55 @@ fn a_start_says_how_the_container_is_asked_to_end() {
         (&start["stop_signal"], &start["stop_secs"]),
         (&2.into(), &60.into())
     );
+}
+
+/// Its process may have ended by itself with output that a client does not read: no signal finds it, and its end is told
+/// only once the kill lets that output go. `docker stop` failed, and a sleep left the record asleep beside it.
+#[test]
+fn a_process_that_ended_with_output_nobody_reads_is_ended_all_the_same() {
+    for (what, sleep, end) in ENDS {
+        let (_, world, engine) = up();
+        let id = started(&engine, spec("loud", 0, sleep, &[]));
+        world.state.lock().unwrap().unread.push(id.clone());
+        end(&engine, &id);
+        let sent = world.state.lock().unwrap().signals.clone();
+        assert_eq!(sent, [(id, SIGKILL)], "{what}: only the kill is heard");
+    }
+}
+
+/// A sleep that fails leaves the container as it was, awake: asleep on the record beside a process that runs, its next use
+/// started a second one.
+#[test]
+fn a_sleep_that_could_not_end_the_process_leaves_the_container_awake() {
+    let (_, world, engine) = up();
+    let id = started(&engine, spec("pg", 0, Sleep::After(3600), &[]));
+    world.state.lock().unwrap().refuses_signals = true;
+    engine.sleep_now(&id).unwrap_err();
+    let record = engine.inspect(&id).unwrap();
+    assert!(!record.asleep && record.slept_ms.is_none(), "{record:?}");
+    engine.rouse(&id, Trigger::Start).unwrap();
+    assert_eq!(world.state.lock().unwrap().started.len(), 1, "one process");
+    world.state.lock().unwrap().refuses_signals = false;
+    engine.sleep_now(&id).unwrap();
+    assert!(engine.inspect(&id).unwrap().asleep);
+    eventually("nothing holds the VM", || !engine.in_use());
+}
+
+/// The VM dies under a container that is going to sleep: its process has ended with it, and holds no VM from then on.
+#[test]
+fn a_vm_that_dies_under_a_container_going_to_sleep_ends_its_process_too() {
+    let (_, world, engine) = up();
+    let mut spec = spec("pg", 0, Sleep::Never, &[]);
+    spec.request.stop_timeout = Some(3);
+    let id = started(&engine, spec);
+    world.state.lock().unwrap().stubborn.push(id.clone());
+    let (sleeping, name) = (Arc::clone(&engine), id.clone());
+    let sleep = std::thread::spawn(move || sleeping.sleep_now(&name).map(|_| ()));
+    eventually("it is asked to end", || {
+        !world.state.lock().unwrap().signals.is_empty()
+    });
+    world.crash();
+    let _ = crate::testkit::joined(sleep, "the sleep");
+    eventually("nothing holds the VM", || !engine.in_use());
+    assert!(engine.inspect(&id).unwrap().asleep);
 }

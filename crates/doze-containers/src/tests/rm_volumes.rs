@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
-use doze_fs::sim::SimFs;
+use doze_containers_proto::control::Exec;
+use doze_fs::sim::{Failure, SimFs};
 use doze_runspec::{ContainerRequest, Mount};
 
-use crate::engine::CreateSpec;
+use crate::engine::{CreateSpec, Engine};
 use crate::state::Phase;
 use crate::state::Store;
 use crate::testkit::{IMAGE, World, config, engine, eventually};
@@ -154,8 +155,22 @@ fn an_anonymous_volume_is_written_as_anonymous_at_create() {
     );
 }
 
+/// An exec that runs in a container, as `docker exec` starts one.
+fn running_exec(engine: &Arc<Engine<SimFs>>, container: &str) {
+    let exec = Exec {
+        container: container.to_owned(),
+        argv: vec!["cat".into(), "/dev/zero".into()],
+        env: Vec::new(),
+        user: None,
+        working_dir: None,
+        tty: false,
+    };
+    let exec = engine.exec_create(exec).unwrap();
+    drop(engine.exec_start(&exec).unwrap());
+}
+
 /// `rm -f` with an exec still ending in the guest (nobody reads its output): the agent refuses the release, and the
-/// writable layer stayed for good.
+/// writable layer stayed for good. The exec was forgotten with its hold on the VM, which nothing stopped from then on.
 #[test]
 fn a_release_the_agent_refuses_is_asked_for_again() {
     let (fs, world) = (SimFs::new(), Arc::new(World::default()));
@@ -164,6 +179,12 @@ fn a_release_the_agent_refuses_is_asked_for_again() {
     let kept = engine.create(anonymous_volume(false, "kept")).unwrap();
     let volume = kept.anonymous_volumes[0].clone();
     engine.start(&kept.id).unwrap();
+    let other = engine.create(anonymous_volume(false, "other")).unwrap();
+    engine.start(&other.id).unwrap();
+    let holds = || engine.lock().vm.holds();
+    assert_eq!(holds(), 2, "the two containers");
+    running_exec(&engine, &kept.id);
+    assert_eq!(holds(), 3, "and the exec");
     world.state.lock().unwrap().refuses_release = 2;
     engine.remove(&kept.id, true, true).unwrap();
     let garbage = || Store::open(fs.clone(), &config().state()).unwrap().garbage;
@@ -176,4 +197,100 @@ fn a_release_the_agent_refuses_is_asked_for_again() {
         world.state.lock().unwrap().released == [(kept.id.clone(), vec![volume.clone()])]
     });
     eventually("and forgotten", || garbage().is_empty());
+    eventually("the other container alone holds the VM", || holds() == 1);
+    // What nobody read is thrown away at last, and the exec's exit told: it lets go of nothing a second time.
+    world.end_execs(137);
+    running_exec(&engine, &other.id);
+    world.end_execs(0);
+    eventually("the other's exec has ended", || {
+        !engine.lock().execs.values().any(|e| e.running)
+    });
+    assert_eq!(holds(), 1);
+    engine.stop_engine().unwrap();
+}
+
+/// The same beside a container that was only stopped: its exec's output waits for its client still, and does not keep the
+/// engine from stopping.
+#[test]
+fn an_exec_nobody_reads_does_not_keep_the_engine_from_stopping() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let kept = engine.create(anonymous_volume(false, "kept")).unwrap();
+    engine.start(&kept.id).unwrap();
+    running_exec(&engine, &kept.id);
+    engine.stop(&kept.id, None).unwrap();
+    assert!(engine.in_use(), "the client may still read it");
+    engine.stop_engine().unwrap();
+    assert!(!world.state.lock().unwrap().vm_up);
+}
+
+/// The daemon is killed at any moment of a removal. If the container is there afterwards, so are its files: the next daemon
+/// released them at its VM's start, by a note written before the record was taken away.
+#[test]
+fn a_removal_cut_short_never_costs_a_container_its_files() {
+    let (mut kept, mut removed) = (0, 0);
+    for after in 0..40 {
+        let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+        let first = engine(&fs, &world, config());
+        first.pull(IMAGE, None, &mut |_| {}).unwrap();
+        let old = first.create(anonymous_volume(false, "old")).unwrap();
+        let other = first.create(anonymous_volume(false, "other")).unwrap();
+        first.start(&old.id).unwrap();
+        world.crash();
+        eventually("the container is recorded as lost with its agent", || {
+            first.inspect(&old.id).unwrap().phase == Phase::Exited
+        });
+        fs.halt_after(after);
+        let done = first.remove(&old.id, false, false).is_ok();
+        let (fs, world) = (fs.process_restart(), Arc::new(World::default()));
+        let next = engine(&fs, &world, config());
+        next.start(&other.id).unwrap();
+        let there = next.inspect(&old.id).is_ok();
+        let released = world.state.lock().unwrap().released.clone();
+        let released = released.iter().any(|(id, _)| *id == old.id);
+        assert_eq!(released, !there, "killed after {after} operations");
+        assert!(!(done && there), "a removal that was answered is done");
+        kept += u32::from(there);
+        removed += u32::from(!there);
+    }
+    assert!(kept > 0 && removed > 0, "{kept} kept, {removed} removed");
+}
+
+/// The disk refuses one write of a removal: the container is there still if the removal says so, and its files with it.
+#[test]
+fn a_removal_the_disk_refuses_leaves_no_note_that_deletes_the_files() {
+    let mut refused = 0;
+    for nth in 1..30 {
+        let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+        let engine = engine(&fs, &world, config());
+        engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+        let old = engine.create(anonymous_volume(false, "old")).unwrap();
+        let other = engine.create(anonymous_volume(false, "other")).unwrap();
+        engine.start(&old.id).unwrap();
+        world.crash();
+        eventually("the container is recorded as lost with its agent", || {
+            engine.inspect(&old.id).unwrap().phase == Phase::Exited
+        });
+        fs.fail_any(nth, Failure::Full);
+        let done = engine.remove(&old.id, false, false);
+        fs.clear_faults();
+        // Gone here and there for the next daemon, it would come back without its files.
+        let next = Store::open(fs.process_restart(), &config().state()).unwrap();
+        assert_eq!(
+            next.containers.contains_key(&old.id),
+            engine.inspect(&old.id).is_ok(),
+            "operation {nth}"
+        );
+        engine.start(&other.id).unwrap();
+        let released = world.state.lock().unwrap().released.clone();
+        let released = released.iter().any(|(id, _)| *id == old.id);
+        if engine.inspect(&old.id).is_ok() {
+            refused += 1;
+            assert!(done.is_err() && !released, "operation {nth}: {done:?}");
+        } else {
+            assert!(released, "operation {nth}: its layer stays for good");
+        }
+    }
+    assert!(refused > 0);
 }

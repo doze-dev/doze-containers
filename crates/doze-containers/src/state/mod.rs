@@ -336,10 +336,11 @@ impl<F: Fs> Store<F> {
     /// # Errors
     /// The disk refuses.
     pub fn remove_container(&mut self, id: &str) -> io::Result<()> {
-        self.containers.remove(id);
         let path = self.container_path(id);
         self.fs.remove_file(&path.with_extension("run"))?;
         self.fs.remove_file(&path)?;
+        // Not before its file: the next open would bring back one that is gone here.
+        self.containers.remove(id);
         // One never written durably has nothing durable to take back: a power cut before its removal reaches the
         // disk only brings back a `--rm` container the next open may find (and then removes as it ended).
         if self.soft_only.remove(id) {

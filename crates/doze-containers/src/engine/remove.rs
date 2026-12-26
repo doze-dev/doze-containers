@@ -104,7 +104,7 @@ impl<F: Fs> Engine<F> {
         // keeps no VM up, and a release cut short by the warm window's end left the writable layer for good,
         // with no note of it for the next wake.
         let hold = self.hold_awake_vm();
-        match &hold {
+        let unreleased = match &hold {
             Some(hold) => {
                 let agent = hold.agent();
                 // Held or not. An agent that does not hold the container (the agent that prepared it has gone:
@@ -117,19 +117,13 @@ impl<F: Fs> Engine<F> {
                     container: id.clone(),
                     volumes: unshared.clone(),
                 });
-                if refused(&released) {
-                    // An exec of it is still ending (nobody reads its output): asked again in a moment, and at the
-                    // latest at the next wake.
-                    self.leave_garbage(record, unshared)?;
-                    self.release_later(id.clone(), RELEASE_TRIES);
-                }
+                // An exec of it is still ending (nobody reads its output): asked again in a moment, and at the latest
+                // at the next wake.
+                refused(&released)
             }
-            None if record.started_ms.is_some() => {
-                // Its writable layer is on the data disk of a VM that sleeps: released at the next wake.
-                self.leave_garbage(record, unshared)?;
-            }
-            None => {}
-        }
+            // Its writable layer is on the data disk of a VM that sleeps: released at the next wake.
+            None => record.started_ms.is_some(),
+        };
         self.close_ports(id);
         self.net_leave(id);
         self.needs_gone(&mut self.lock(), id);
@@ -137,14 +131,21 @@ impl<F: Fs> Engine<F> {
         if let Ok(log) = self.logs.of(id) {
             log.nudge();
         }
-        let _ = self.logs.remove(id);
         let mut inner = self.lock();
-        Self::note_volumes_used(&mut inner, id);
+        let left = unreleased.then(|| Self::garbage_of(&inner, record, unshared));
+        let stored = inner.store.containers.get(id).cloned();
+        Self::forget_durably(&mut inner, id, left)?;
+        if let Some(stored) = stored {
+            Self::note_volumes_used(&mut inner, &stored);
+        }
         Self::forget_volumes(&mut inner, id, &anonymous);
         inner.held.remove(id);
         inner.runtime.remove(id);
         let _ = inner.hubs.remove(id).inspect(|hub| hub.close());
         inner.locks.remove(id);
+        // Their processes ended with the container's. The agent may still tell an exit, when what nobody reads of the
+        // output is thrown away; it finds no exec then, and would let go of nothing.
+        self.execs_over(&mut inner, super::exec::KILLED, |of| of == id);
         inner.execs.retain(|_, e| e.container != *id);
         if inner.departed.len() > 512 {
             inner.departed.clear();
@@ -152,16 +153,52 @@ impl<F: Fs> Engine<F> {
         inner
             .departed
             .insert(id.clone(), record.exit_code.unwrap_or(0));
-        inner.store.remove_container(id).map_err(host)?;
         self.emit_container(&mut inner, record, "destroy");
         drop(inner);
+        let _ = self.logs.remove(id);
+        if unreleased && hold.is_some() {
+            self.release_later(id.clone(), RELEASE_TRIES);
+        }
         self.unshare_unused();
         Ok(())
     }
 
-    /// Notes that the guest still has to release a removed container.
-    fn leave_garbage(&self, record: &ContainerRecord, volumes: Vec<String>) -> Result<(), Fault> {
-        let mut inner = self.lock();
+    /// Takes the record of a removed container away, and first writes down what the guest still has to release of it
+    /// (`left`). One hold of the engine's lock: an entry whose container has a record is one of a removal that did not
+    /// come to its end, and is never released ([`Engine::to_release`]).
+    fn forget_durably(
+        inner: &mut super::Inner<F>,
+        id: &str,
+        left: Option<Garbage>,
+    ) -> Result<(), Fault> {
+        let noted = left.is_some();
+        let done = match left {
+            Some(left) => {
+                inner.store.garbage.push(left);
+                inner.store.save_garbage()
+            }
+            None => Ok(()),
+        };
+        let done = done.and_then(|()| inner.store.remove_container(id));
+        if !inner.store.containers.contains_key(id) {
+            // Gone. A flush that failed after that can only bring it back at a power cut, and then its files are kept.
+            super::written(done, "a container's removal");
+            return Ok(());
+        }
+        if noted {
+            // The container is there still: so are its files.
+            inner.store.garbage.retain(|g| g.id != id);
+            super::written(inner.store.save_garbage(), "the layers to release");
+        }
+        done.map_err(host)
+    }
+
+    /// What the guest still has to release of a container that is being removed.
+    fn garbage_of(
+        inner: &super::Inner<F>,
+        record: &ContainerRecord,
+        volumes: Vec<String>,
+    ) -> Garbage {
         let layers = if record.layer_files.is_empty() {
             inner
                 .store
@@ -178,12 +215,32 @@ impl<F: Fs> Engine<F> {
         } else {
             record.layer_files.clone()
         };
-        inner.store.garbage.push(Garbage {
+        Garbage {
             id: record.id.clone(),
             layers,
             volumes,
-        });
-        inner.store.save_garbage().map_err(host)
+        }
+    }
+
+    /// The removed containers the guest still has to release. An entry whose container has a record is dropped: the engine
+    /// died between the two writes of its removal, and to release it would delete the files of a container that exists.
+    fn to_release(inner: &mut super::Inner<F>) -> Vec<Garbage> {
+        let store = &mut inner.store;
+        let had = store.garbage.len();
+        store
+            .garbage
+            .retain(|g| !store.containers.contains_key(&g.id));
+        if store.garbage.len() < had {
+            super::written(store.save_garbage(), "the layers to release");
+        }
+        store.garbage.clone()
+    }
+
+    /// Those of `ids` are released.
+    fn released(&self, ids: &[String]) {
+        let mut inner = self.lock();
+        inner.store.garbage.retain(|g| !ids.contains(&g.id));
+        super::written(inner.store.save_garbage(), "the layers to release");
     }
 
     /// Asks the agent again to release a removed container it refused to, while the VM is awake: it is not woken or kept
@@ -191,17 +248,14 @@ impl<F: Fs> Engine<F> {
     fn release_later(self: &Arc<Self>, id: String, tries: u32) {
         let engine = Arc::clone(self);
         self.timers.after(RELEASE_AGAIN, move || {
-            let volumes = {
-                let inner = engine.lock();
-                let left = inner.store.garbage.iter().find(|g| g.id == id);
-                left.map(|g| g.volumes.clone())
-            };
-            let (Some(volumes), Some(hold)) = (volumes, engine.hold_awake_vm()) else {
+            let left = Self::to_release(&mut engine.lock());
+            let left = left.into_iter().find(|g| g.id == id);
+            let (Some(left), Some(hold)) = (left, engine.hold_awake_vm()) else {
                 return;
             };
             let released = hold.agent().call(Op::Release {
                 container: id.clone(),
-                volumes,
+                volumes: left.volumes,
             });
             match released {
                 Err(why) if why.code == ErrorCode::NotFound => {}
@@ -209,19 +263,14 @@ impl<F: Fs> Engine<F> {
                 Err(_) if tries > 1 => return engine.release_later(id, tries - 1),
                 Err(_) => return,
             }
-            let mut inner = engine.lock();
-            inner.store.garbage.retain(|g| g.id != id);
-            super::written(inner.store.save_garbage(), "the layers to release");
+            engine.released(&[id]);
         });
     }
 
     /// A container that ran is going: the volumes it mounted were last used when it last stopped (or fell
     /// asleep; failing both, when it last started, which is never later than the truth). One that never started
     /// mounted nothing.
-    fn note_volumes_used(inner: &mut super::Inner<F>, id: &str) {
-        let Some(record) = inner.store.containers.get(id) else {
-            return;
-        };
+    fn note_volumes_used(inner: &mut super::Inner<F>, record: &ContainerRecord) {
         let Some(started) = record.started_ms else {
             return;
         };
@@ -283,11 +332,11 @@ impl<F: Fs> Engine<F> {
 
     /// Releases what containers removed while the VM slept left on its data disk.
     pub(crate) fn release_pending(&self, agent: &Arc<dyn crate::agent::Agent>) {
-        let garbage = std::mem::take(&mut self.lock().store.garbage);
+        let garbage = Self::to_release(&mut self.lock());
         if garbage.is_empty() {
             return;
         }
-        let mut left = Vec::new();
+        let mut done = Vec::new();
         for item in garbage {
             let layers = item.layers.iter().map(|l| self.layer_source(l)).collect();
             let _ = agent.call(Op::Prepare {
@@ -297,14 +346,12 @@ impl<F: Fs> Engine<F> {
             });
             let released = agent.call(Op::Release {
                 container: item.id.clone(),
-                volumes: item.volumes.clone(),
+                volumes: item.volumes,
             });
-            if refused(&released) {
-                left.push(item);
+            if !refused(&released) {
+                done.push(item.id);
             }
         }
-        let mut inner = self.lock();
-        inner.store.garbage.append(&mut left);
-        super::written(inner.store.save_garbage(), "the layers to release");
+        self.released(&done);
     }
 }

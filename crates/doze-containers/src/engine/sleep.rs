@@ -387,6 +387,28 @@ impl<F: Fs> Engine<F> {
             self.emit_container(&mut inner, &record, "sleep");
         }
         self.end_sleeper(agent, &record)
+            .inspect_err(|_| self.did_not_sleep(id, agent))
+    }
+
+    /// Its process could not be ended: it runs still, and its record says so again. Left asleep, its next use would start a
+    /// second process, and its first one's exit would be told to nobody. If the VM has gone the process has too, and it
+    /// does sleep.
+    fn did_not_sleep(self: &Arc<Self>, id: &str, agent: &Arc<dyn crate::agent::Agent>) {
+        let awake = self.change_seeing(id, true, |inner, record| {
+            let same = inner.agent.as_ref().is_some_and(|a| Arc::ptr_eq(a, agent));
+            let runtime = inner.runtime.get_mut(id).filter(|r| r.ticket.is_some());
+            let Some(runtime) = runtime.filter(|_| same && record.asleep) else {
+                return false;
+            };
+            runtime.returning = None;
+            record.asleep = false;
+            record.slept_ms = None;
+            true
+        });
+        if let Ok(Some(record)) = awake {
+            self.emit_container(&mut self.lock(), &record, "wake");
+            self.touch_service(id);
+        }
     }
 
     /// Ends the process of a container whose record says asleep already; nothing if it has ended.

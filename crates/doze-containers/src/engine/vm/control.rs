@@ -126,6 +126,7 @@ impl<F: Fs> Engine<F> {
             }
         }
         self.sleeps_end()?;
+        self.execs_end();
         let stopped = self.stop_idle_vm(asked())?;
         if !stopped && self.lock().vm.state() == VmState::Up {
             return Err(fault(
@@ -159,6 +160,20 @@ impl<F: Fs> Engine<F> {
             }
         }
         Ok(())
+    }
+
+    /// The execs of containers that run no more are over, delivered or not: one whose output nobody reads holds the VM
+    /// until its client leaves.
+    fn execs_end(&self) {
+        let mut inner = self.lock();
+        let up = |c: &crate::state::ContainerRecord| {
+            matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep
+        };
+        let containers = inner.store.containers.values();
+        let up: Vec<String> = containers.filter(|c| up(c)).map(|c| c.id.clone()).collect();
+        self.execs_over(&mut inner, crate::engine::exec::KILLED, |of| {
+            !up.iter().any(|id| id == of)
+        });
     }
 
     /// The VM's footprint in bytes while it is awake (the VM's helper is asked); `None` while it is not.
