@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use doze_fs::fs::Fs;
 use doze_oci::ImageConfig;
-use doze_runspec::{Host, Mount, NetworkMode, resolve};
+use doze_runspec::net::Published;
+use doze_runspec::{Host, Mount, NetworkMode, Protocol, resolve};
 use serde_json::{Value, json};
 
 use super::create::labels;
@@ -173,7 +174,7 @@ fn networks<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Value {
     Value::Object(out)
 }
 
-/// `NetworkSettings.Ports`: where on the Mac each port is published.
+/// `NetworkSettings.Ports`: where on the Mac each port is published; `null` for one that is only exposed.
 fn ports_json<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Value {
     let (_, published) = engine.net_of(&record.id);
     let mut out = serde_json::Map::new();
@@ -184,15 +185,50 @@ fn ports_json<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Value {
             list.push(entry);
         }
     }
+    for (port, protocol) in only_exposed(engine, record, &published) {
+        out.insert(format!("{port}/{}", protocol.as_str()), Value::Null);
+    }
     Value::Object(out)
+}
+
+/// The ports a container exposes and publishes nowhere. As Docker, only of one that runs, on a network of its own.
+fn only_exposed<F: Fs>(
+    engine: &Engine<F>,
+    record: &ContainerRecord,
+    published: &[Published],
+) -> Vec<(u16, Protocol)> {
+    let own_network = matches!(
+        record.request.network_mode,
+        NetworkMode::Bridge | NetworkMode::Named(_)
+    );
+    if !own_network || !matches!(state_word(record), "running" | "paused") {
+        return Vec::new();
+    }
+    [Protocol::Tcp, Protocol::Udp, Protocol::Sctp]
+        .into_iter()
+        .flat_map(|protocol| {
+            let ports = engine.exposed(&record.id, protocol);
+            ports.into_iter().map(move |port| (port, protocol))
+        })
+        .filter(|(port, protocol)| {
+            !published
+                .iter()
+                .any(|p| p.container_port == *port && p.protocol == *protocol)
+        })
+        .collect()
 }
 
 /// `Ports` of a `docker ps` row.
 fn port_rows<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Vec<Value> {
     let (_, published) = engine.net_of(&record.id);
+    let exposed = only_exposed(engine, record, &published);
+    let exposed = exposed
+        .iter()
+        .map(|(port, protocol)| json!({ "PrivatePort": port, "Type": protocol.as_str() }));
     published
         .iter()
         .map(|p| json!({ "IP": p.host_ip.to_string(), "PrivatePort": p.container_port, "PublicPort": p.host_port, "Type": p.protocol.as_str() }))
+        .chain(exposed)
         .collect()
 }
 
