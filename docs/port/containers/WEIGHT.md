@@ -400,7 +400,8 @@ build on a Mac; main on sdk-v0.21.0 measures 2,707,552 B the same way), under th
 package of doze's own, `doze-names`, and with the same SDK tag `doze-order`.
 
 After the review's fixes (the door's bounded connections and its timers, who set the names up, what else uses them) the
-built `dzc` is 4,209,136 B on darwin/arm64 (`__text` 3,370,500 B) and 2,651,664 B on x86_64 Linux.
+built `dzc` is 4,225,728 B on darwin/arm64 (`__text` 3,384,964 B) and 2,667,112 B on x86_64 Linux; under sudo it goes on as
+the person.
 
 `doze-containerd` on darwin/arm64: `__text` 6,008,088 → 6,010,712 B (names renewed while containers run), the file
 6,732,816 → 6,732,832 B.
