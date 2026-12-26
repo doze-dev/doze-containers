@@ -1,5 +1,5 @@
 //! The engine's own builder, which no list shows, against `engine.stop`: waiting for the next build it holds nothing back,
-//! under a build it does.
+//! under a build it does; and what its cache holds, in the disk's totals.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -75,4 +75,30 @@ fn a_build_does_and_the_refusal_names_no_hidden_container() {
         refused.message
     );
     assert!(world.running().contains(&id), "a refusal stops nothing");
+}
+
+/// `dzc disk` said "volumes 95 MB, 0 volumes": the builder's cache is a volume no list shows, counted among them.
+#[test]
+fn the_builders_cache_is_counted_as_the_build_cache_and_not_as_volumes() {
+    let (_, world, engine) = up();
+    let plain = BTreeMap::new;
+    engine
+        .volume_create(Some("cache".into()), managed(), plain())
+        .unwrap();
+    engine
+        .volume_create(Some("data".into()), plain(), plain())
+        .unwrap();
+    engine.agent().unwrap();
+    {
+        let mut state = world.state.lock().unwrap();
+        state.volumes = vec!["cache".into(), "data".into()];
+        state.volume_bytes.insert("cache".into(), 95_000_000);
+        state.volume_bytes.insert("data".into(), 7_000);
+    }
+    engine.refresh_disk();
+    let disk = engine.disk();
+    assert_eq!(
+        (disk.volumes_bytes, disk.build_cache_bytes),
+        (7_000, 95_000_000)
+    );
 }
