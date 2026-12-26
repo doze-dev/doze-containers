@@ -11,6 +11,7 @@ bundles a pinned release of it.
 | `doze-guest` | PID 1 inside the VM and the container runtime |
 | `doze-dockerapi` | the Docker Engine API wire contract |
 | `doze-ext4` | the ext4 formatter for volumes |
+| `doze-session` | One stream between the engine and the agent, each side sending only what the other has room for |
 | `doze-h2` | HTTP/2 and HPACK for the relay of BuildKit's gRPC (not used by the daemon yet) |
 | `doze-containers-policy` | the sleep and wake state machines |
 | `doze-compose` | the Compose file reader |

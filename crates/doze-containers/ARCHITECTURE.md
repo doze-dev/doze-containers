@@ -233,6 +233,11 @@ frame and not a half-close because Virtualization.framework now and then does no
 vsock connection (1 connection in 2,000 to 4,000; [HISTORY, "1 Dec, 04:05-05:35"](notes/HISTORY.md)). After both
 end frames the connection goes back to the pool for the next session; a session cut short closes it.
 
+Each side sends only as much as the other has said it has room for (256 KiB), and the engine reads that much whether or
+not its client does. Otherwise one client that does not read stops every connection of the VM: the framework writes to
+the host with a blocking call on the one queue of the VM's vsock device. `crates/doze-session/NOTES.md` has the wire, the
+measurements and what is not covered.
+
 The agent still listens on 10241 in the VM, for the agent's own VM test harness
 (`spikes/e0-containers/guest-boot/boot.swift`) and the helper's optional heartbeat. The helper's old copying
 bridges (`agent-control.sock`, `agent-streams.sock`) and the engine's fallbacks to them are removed.
@@ -1026,6 +1031,7 @@ Each is kept on purpose and scoped; the cause is outside our code unless said.
 | A port this engine let go of less than 5 s ago is tried again for up to 1 s when "in use" | macOS lets go of a closed listener's address a moment late under load (36 µs to 40 ms measured), with no event to wait on. Root cause not pinned down. A port another process holds still fails at once | `engine/listen.rs`; [HISTORY, "3 Dec"](notes/HISTORY.md) |
 | Wait in `poll` before reading a taken-over client connection, with a 1 s safety bound | macOS 27 sometimes does not wake a blocking `read` on a Unix socket for a half-close right after a write (79 lost in 696,000; 0 in 3.27 million with `poll`, `select` or kqueue) | `docker/mod.rs`, `Bounded`; `spikes/e0-containers/eofwake/` |
 | Framed sessions on vsock | Virtualization.framework now and then loses a half-close on a vsock connection | `framed.rs`; agent `session.rs`, `linux/net/dialport.rs` |
+| Windows on vsock sessions | Virtualization.framework writes to the host's sockets with a blocking call on one queue for the whole VM | `crates/doze-session`; `framed.rs` |
 | The helper keeps each `VZVirtioSocketConnection` until the daemon is done with it, then closes it 100 ms later | Closing it while the descriptor is used breaks the connection; a descriptor only in flight can be collected by macOS | `vmm.swift`, `handover.rs` |
 | The NAT road's budget | The Mac's packet filter state table (about 10,000 for the whole Mac, failures from 2,000 to 7,400 when other flows share it) | `engine/ports/budget.rs` |
 | Early write-out of the data disk's image (`F_FLUSH_DATA`, at most every 20 ms after writes; `DOZE_VMM_NO_EARLY_FLUSH=1` turns it off) | Otherwise the guest's fsync waits for the Mac to write out everything it was given (145-165 ms per 1 GiB) | `vmm.swift` |

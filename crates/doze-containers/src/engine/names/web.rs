@@ -306,7 +306,7 @@ fn probe(agent: &dyn crate::agent::Agent, id: &str, port: u16, host: &str) -> Op
     let ask = |bytes: &[u8]| {
         agent
             .dial_port(id, port, bytes, 0)
-            .map(|session| webprobe::classify(&answer_of(&session)))
+            .map(|(session, _)| webprobe::classify(&answer_of(&session)))
     };
     match ask(&webprobe::tls_client_hello(host))? {
         Speaks::Other => ask(&webprobe::http_request(host)),

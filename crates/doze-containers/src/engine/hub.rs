@@ -18,24 +18,50 @@ use crate::util::now_nanos;
 
 /// Chunks a slow attached client may have waiting before the process is held back, as Docker holds it.
 const QUEUE: usize = 256;
+/// What clients may type before the process exists: past it they are held back until it does.
+const EARLY: usize = 256 * 1024;
+
+/// The process's standard input. A writer has it locked for as long as the process does not read; whoever ends it has a
+/// handle of its own (`Inner::ending`).
+struct Input(Mutex<Box<dyn Duplex>>);
+
+impl Input {
+    fn lock(&self) -> MutexGuard<'_, Box<dyn Duplex>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 #[derive(Default)]
 struct Inner {
     next: u64,
     subscribers: Vec<(u64, SyncSender<Arc<[u8]>>)>,
-    stdin: Option<Box<dyn Duplex>>,
+    /// The running process's input, and a second handle on it to end it with.
+    input: Option<Arc<Input>>,
+    ending: Option<Box<dyn Duplex>>,
+    /// Somebody writes to the input (`Hub::my_turn`).
+    typing: bool,
     typed_early: Vec<u8>,
     eof_early: bool,
+    /// The container is removed.
+    closed: bool,
     /// How many processes have come and gone.
     runs: u64,
     running: bool,
+}
+
+impl Inner {
+    /// Whether what a client typed for process number `run` still has somewhere to go.
+    fn for_run(&self, run: u64) -> bool {
+        self.runs == run && !self.closed
+    }
 }
 
 /// See the module documentation.
 #[derive(Default)]
 pub struct Hub {
     inner: Mutex<Inner>,
-    ended: Condvar,
+    /// A process started or ended, or a write to its input did.
+    changed: Condvar,
 }
 
 impl std::fmt::Debug for Hub {
@@ -77,24 +103,76 @@ impl Hub {
         }
     }
 
-    /// Bytes for the process's standard input; kept if the process has not started yet.
-    pub fn write_stdin(&self, bytes: &[u8]) {
-        let mut inner = self.lock();
-        match inner.stdin.as_mut() {
-            Some(stdin) => {
-                let _ = stdin.write_all(bytes);
-            }
-            None => inner.typed_early.extend_from_slice(bytes),
+    /// Bytes for the process's standard input; kept if the process has not started yet, as far as there is room
+    /// (256 KiB): then this waits for the start, and the client is held back. The write itself waits for as long as
+    /// the process does not read, with nothing locked: its output goes on meanwhile, or a process that writes back what it
+    /// reads (`docker run -i … cat`) would wait for this and this for it.
+    ///
+    /// `run` is what [`Hub::runs`] said when the client attached. `false` once that process has ended (or the container is
+    /// removed): what the client still sends is for nobody, and never for the next process.
+    pub fn write_stdin(&self, run: u64, bytes: &[u8]) -> bool {
+        let mut inner = self.my_turn();
+        while inner.for_run(run) && inner.input.is_none() && inner.typed_early.len() >= EARLY {
+            drop(self.wait(inner));
+            inner = self.my_turn();
         }
+        if !inner.for_run(run) {
+            return false;
+        }
+        let Some(input) = inner.input.clone() else {
+            inner.typed_early.extend_from_slice(bytes);
+            return true;
+        };
+        inner.typing = true;
+        drop(inner);
+        let _ = input.lock().write_all(bytes);
+        self.typed();
+        true
     }
 
-    /// The end of standard input.
-    pub fn close_stdin(&self) {
-        let mut inner = self.lock();
-        match inner.stdin.as_ref() {
-            Some(stdin) => stdin.close_write(),
-            None => inner.eof_early = true,
+    /// The end of standard input, as [`Hub::write_stdin`].
+    pub fn close_stdin(&self, run: u64) {
+        let mut inner = self.my_turn();
+        if !inner.for_run(run) {
+            return;
         }
+        let Some(input) = inner.input.clone() else {
+            inner.eof_early = true;
+            return;
+        };
+        inner.typing = true;
+        drop(inner);
+        input.lock().close_write();
+        self.typed();
+    }
+
+    fn wait<'a>(&self, inner: MutexGuard<'a, Inner>) -> MutexGuard<'a, Inner> {
+        self.changed
+            .wait(inner)
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The state once nobody else writes to the process's input: what each client typed goes in whole and in order.
+    fn my_turn(&self) -> MutexGuard<'_, Inner> {
+        let mut inner = self.lock();
+        while inner.typing {
+            inner = self.wait(inner);
+        }
+        inner
+    }
+
+    fn typed(&self) {
+        self.lock().typing = false;
+        self.changed.notify_all();
+    }
+
+    /// The container is removed: no process will come for what was typed, and nobody waits for one.
+    pub fn close(&self) {
+        let mut inner = self.lock();
+        inner.closed = true;
+        inner.typed_early = Vec::new();
+        drop(inner);
+        self.changed.notify_all();
     }
 
     /// A process has been started and its stream is about to be carried: from now until [`Hub::end`], whoever
@@ -105,33 +183,58 @@ impl Hub {
         inner.runs
     }
 
-    /// A process has started and this is its stream: what was typed early goes in now.
-    fn begin(&self, mut stdin: Box<dyn Duplex>) {
-        let mut inner = self.lock();
-        let early = std::mem::take(&mut inner.typed_early);
-        if !early.is_empty() {
-            let _ = stdin.write_all(&early);
+    /// A process has started and `stdin` and `ending` are two handles on its stream: what was typed early goes in now,
+    /// before anything typed later, on a thread of its own, because the process may not read it until its output is
+    /// read (the caller's next step).
+    fn begin(self: &Arc<Self>, stdin: Box<dyn Duplex>, ending: Box<dyn Duplex>) -> io::Result<()> {
+        let input = Arc::new(Input(Mutex::new(stdin)));
+        let (early, eof) = {
+            let mut inner = self.my_turn();
+            let early = std::mem::take(&mut inner.typed_early);
+            let eof = std::mem::take(&mut inner.eof_early);
+            inner.input = Some(Arc::clone(&input));
+            inner.ending = Some(ending);
+            inner.running = true;
+            inner.typing = !early.is_empty() || eof;
+            (early, eof)
+        };
+        self.changed.notify_all();
+        if early.is_empty() && !eof {
+            return Ok(());
         }
-        if std::mem::take(&mut inner.eof_early) {
-            stdin.close_write();
-        }
-        inner.stdin = Some(stdin);
-        inner.running = true;
+        let hub = Arc::clone(self);
+        std::thread::Builder::new()
+            .name("typed-early".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let mut stdin = input.lock();
+                let _ = stdin.write_all(&early);
+                if eof {
+                    stdin.close_write();
+                }
+                drop(stdin);
+                hub.typed();
+            })
+            .map(drop)
+            .inspect_err(|_| self.typed())
     }
 
     /// The process's output has ended: everyone attached is let go.
     pub fn end(&self) {
         let mut inner = self.lock();
         inner.subscribers.clear();
-        if let Some(stdin) = inner.stdin.take() {
-            stdin.close();
-        }
-        inner.typed_early.clear();
+        inner.input = None;
+        let ending = inner.ending.take();
+        inner.typed_early = Vec::new();
         inner.eof_early = false;
         inner.running = false;
         inner.runs += 1;
         drop(inner);
-        self.ended.notify_all();
+        // Wakes a writer that still waits for the process to read.
+        if let Some(ending) = ending {
+            ending.close();
+        }
+        self.changed.notify_all();
     }
 
     /// How many processes have ended on this hub; with [`Hub::wait_run`], how the engine waits for a process's
@@ -145,7 +248,7 @@ impl Hub {
     pub fn wait_run(&self, run: u64, patience: Duration) {
         let inner = self.lock();
         let _ = self
-            .ended
+            .changed
             .wait_timeout_while(inner, patience, |i| i.running && i.runs <= run)
             .unwrap_or_else(PoisonError::into_inner);
     }
@@ -160,10 +263,10 @@ pub fn pump<F: Fs>(
     stream: Box<dyn Duplex>,
     tty: bool,
     log: &ContainerLog<F>,
-    hub: &Hub,
+    hub: &Arc<Hub>,
 ) -> io::Result<()> {
     let result = stream.split().and_then(|stdin| {
-        hub.begin(stdin);
+        hub.begin(stdin, stream.split()?)?;
         log.begin();
         if tty {
             pump_raw(stream, log, hub)

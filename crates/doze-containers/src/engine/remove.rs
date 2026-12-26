@@ -149,7 +149,7 @@ impl<F: Fs> Engine<F> {
         Self::forget_volumes(&mut inner, id, &anonymous);
         inner.held.remove(id);
         inner.runtime.remove(id);
-        inner.hubs.remove(id);
+        let _ = inner.hubs.remove(id).inspect(|hub| hub.close());
         inner.locks.remove(id);
         inner.execs.retain(|_, e| e.container != *id);
         if inner.departed.len() > 512 {

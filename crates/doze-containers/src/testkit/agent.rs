@@ -472,25 +472,30 @@ impl Agent for FakeAgent {
     fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
         // A session whose agent's side the test speaks itself, in frames.
         if let Some(made) = self.0.state.lock().unwrap().waiting.remove(&ticket.0) {
-            return crate::framed::Framed::over(made, None)
-                .map(|session| Box::new(session) as Box<dyn Duplex>)
-                .map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()));
+            return Ok(Box::new(crate::framed::Framed::over(
+                Arc::new(made),
+                None,
+                None,
+            )));
         }
         self.waited(ticket, &|| false)?;
         let raw = self.open_raw(ticket)?;
         if !self.0.state.lock().unwrap().framed {
             return Ok(Box::new(raw));
         }
+        const WINDOWS: Option<doze_session::Windows> = Some(doze_session::Windows::ASKED);
         let fail = |e: std::io::Error| Fault::new(ErrorCode::Internal, e.to_string());
         let (engine_end, wire) = UnixStream::pair().map_err(fail)?;
         let world = Arc::clone(&self.0);
         std::thread::spawn(move || {
-            let _ = doze_guest::session::relay(&wire, &[], &raw);
+            let _ = doze_guest::session::relay(&wire, &[], WINDOWS, &raw);
             world.state.lock().unwrap().wires.push(wire);
         });
-        Ok(Box::new(
-            crate::framed::Framed::over(engine_end, None).map_err(fail)?,
-        ))
+        Ok(Box::new(crate::framed::Framed::over(
+            Arc::new(engine_end),
+            None,
+            WINDOWS,
+        )))
     }
 
     fn open_held(
@@ -513,7 +518,7 @@ impl Agent for FakeAgent {
         port: u16,
         first: &[u8],
         wait_ms: u64,
-    ) -> Option<crate::handover::Handed> {
+    ) -> Option<crate::agent::PortSession> {
         self.session(container, port, first, wait_ms)
     }
 

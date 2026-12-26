@@ -14,7 +14,7 @@ use doze_containers_proto::{ErrorCode, Fault, StreamTicket, wire};
 
 use super::agent::FakeAgent;
 use super::{State, World};
-use crate::handover::{Handed, Handover, fake};
+use crate::handover::{Handover, fake};
 
 /// One dial that waits, and until when.
 #[derive(Clone)]
@@ -110,7 +110,7 @@ impl FakeAgent {
         port: u16,
         first: &[u8],
         wait_ms: u64,
-    ) -> Option<Handed> {
+    ) -> Option<crate::agent::PortSession> {
         let sessions = self.0.state.lock().unwrap().dial_port.clone()?;
         let session = sessions.take(Duration::from_secs(5))?;
         let mut opening = wire::encode(&PortDial {
@@ -123,7 +123,7 @@ impl FakeAgent {
             push_frame(&mut opening, first);
         }
         session.stream().write_all(&opening).ok()?;
-        Some(session)
+        Some((session, None))
     }
 }
 

@@ -2848,3 +2848,15 @@ Whether a wildcard beside another program's 127.0.0.1 should be refused is not d
 - A handler installed between the last look and the signal got no grace.
 - The engine's stop waited for a container going to sleep before it stopped the others: 10 s and 10 s.
 - A UDP socket that failed was read again without a pause.
+
+## 26 Dec: a client that did not read stopped the VM
+
+Reported as "about 90 MB piped into `docker exec -i`, and after that the container's execs hung". `docker exec -i` alone
+passed at 1, 20, 90 and 300 MB. Two defects were found beside it:
+
+- `docker run -i IMAGE cat < FILE` hung for ever from 1 MB on. The thread that reads a process's output first wrote all
+  that had been typed before the start, and the hub's lock was held during each write of input. The process could not
+  write its output, so it did not read its input. What was typed early was also kept without a limit. Now nothing is
+  locked during a write, early input goes in from a thread of its own, and past 256 KiB of it the client is held back.
+- Any stream the engine did not read stopped every connection of the VM (`crates/doze-session/NOTES.md`). The hang above
+  was one way to get there; a client that does not read is another. Sessions now have windows.

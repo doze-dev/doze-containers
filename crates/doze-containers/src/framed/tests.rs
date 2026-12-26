@@ -8,8 +8,10 @@ use std::time::Duration;
 
 use doze_containers_proto::frames::{Deframer, push_frame};
 
-use super::Framed;
+use super::{Arc, Framed};
 use crate::agent::Duplex;
+
+const WINDOWS: Option<doze_session::Windows> = Some(doze_session::Windows::ASKED);
 
 /// A socket pair whose reads and writes give up after 10 s: a test fails, it does not hang.
 fn pair() -> (UnixStream, UnixStream) {
@@ -43,7 +45,7 @@ fn deframe(guest: &mut UnixStream) -> Vec<u8> {
 #[test]
 fn bytes_go_as_frames_and_each_end_is_its_empty_frame_with_the_connection_left_open() {
     let (ours, mut guest) = pair();
-    let mut stream = Framed::over(ours, None).unwrap();
+    let mut stream = Framed::over(Arc::new(ours), None, None);
     let mut down = Vec::new();
     push_frame(&mut down, b"hel");
     push_frame(&mut down, b"lo\n");
@@ -77,7 +79,7 @@ fn closed_before_the_agents_end_the_session_is_cut_and_a_blocked_reader_wakes() 
     guest
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    let stream = Framed::over(ours, None).unwrap();
+    let stream = Framed::over(Arc::new(ours), None, None);
     let mut reader = stream.split().unwrap();
     let blocked = std::thread::spawn(move || reader.read(&mut [0u8; 16]));
     std::thread::sleep(Duration::from_millis(50));
@@ -93,7 +95,7 @@ fn closed_before_the_agents_end_the_session_is_cut_and_a_blocked_reader_wakes() 
 #[test]
 fn a_large_write_is_cut_into_frames_and_a_connection_cut_inside_a_frame_is_an_error() {
     let (ours, mut guest) = pair();
-    let mut stream = Framed::over(ours, None).unwrap();
+    let mut stream = Framed::over(Arc::new(ours), None, None);
     let big = vec![9u8; 600 * 1024];
     let writer = {
         let mut w = stream.split().unwrap();
@@ -115,7 +117,7 @@ fn a_large_write_is_cut_into_frames_and_a_connection_cut_inside_a_frame_is_an_er
 #[test]
 fn as_a_unix_socket_the_session_is_carried_both_ways() {
     let (ours, mut guest) = pair();
-    let stream = Framed::over(ours, None).unwrap();
+    let stream = Framed::over(Arc::new(ours), None, None);
     let mut socket = stream.unix().unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -159,7 +161,7 @@ fn guest(end: UnixStream, sessions: std::sync::mpsc::Sender<()>) {
             let input = crate::testkit::read_to_end(&handler, "the handler's input and its end");
             handler.write_all(&input).unwrap();
         });
-        match doze_guest::session::relay(&end, &rest, &local) {
+        match doze_guest::session::relay(&end, &rest, WINDOWS, &local) {
             Some(after) => held = after,
             None => return,
         }
@@ -198,7 +200,7 @@ fn sessions_end_whole(name: &str, late: Duration, between: Duration) {
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         session.stream().write_all(b"{\"stream\":\"x\"}\n").unwrap();
-        let mut stream = Framed::new(session).unwrap();
+        let mut stream = Framed::new(session, WINDOWS);
         let mut greeting = [0u8; 27];
         stream.read_exact(&mut greeting).unwrap_or_else(|e| {
             panic!("session {n}: no greeting within 5 s ({e}): no guest serves its connection")

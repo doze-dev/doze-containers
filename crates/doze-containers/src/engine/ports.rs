@@ -202,7 +202,7 @@ impl<F: Fs> Engine<F> {
             // What the client has sent already goes with the session's line, in one write.
             early.extend_from_slice(&ready(client));
             if let Some(session) = agent.dial_port(id, port, &early, 0) {
-                return carry_session(client, session, &[], (&|| {}, &|| {}));
+                return carry_session(client, session, early.len(), (&|| {}, &|| {}));
             }
             // No dial-port connection in time (the helper is slow to make them): NAT whatever the budget.
             if via_vm
@@ -247,11 +247,11 @@ impl<F: Fs> Engine<F> {
                 sent();
             }
             if let Some(place) = &place {
-                let conn = session.shared();
+                let conn = session.0.shared();
                 let end = move || drop(conn.shutdown(Shutdown::Both));
                 place.ends_by(id, Box::new(end));
             }
-            return carry_session(client, session, &[], (&through, &sent)).map_err(said);
+            return carry_session(client, session, early.len(), (&through, &sent)).map_err(said);
         }
         let ticket = StreamTicket(format!("d-{}-{}", std::process::id(), next_dial()));
         let dial = Op::Dial {

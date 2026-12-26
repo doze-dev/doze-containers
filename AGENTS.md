@@ -32,6 +32,7 @@ engine has a release of its own (below), and `dzc` is in every file of it.
 | `crates/doze-dockerapi` | the Docker Engine API's wire contract, no server; `spec/` Docker's own specification (vendored, pinned) and what the router answers to each of its operations |
 | `crates/doze-ext4` | the ext4 formatter for data disks (`examples/mkdisk`) |
 | `crates/doze-h2` | HTTP/2 frames, HPACK and one connection's state, blocking and by hand, for the engine's relay of BuildKit's gRPC (`doze-containers/src/build/kit`), with the relay itself and gRPC messages read field by field; `fuzz/` its fuzz targets |
+| `crates/doze-session` | the frames and windows of one stream between the engine and the agent, used by both; `NOTES.md` has the wire; `fuzz/` its fuzz target |
 | `crates/doze-containers-policy` | the sleep and wake state machines |
 | `crates/doze-compose` | the Compose file reader (no other crate here uses it yet) |
 | `xtask` | `gates`, `lint-size`, `fuzz-check`, `weight`, `containers-assets` (kernel, initramfs, helper, daemon), `dzc` (the command, signed on macOS) and the size lines |

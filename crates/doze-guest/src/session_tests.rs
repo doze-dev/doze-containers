@@ -83,7 +83,7 @@ fn a_session_carries_both_ways_ends_by_frames_and_leaves_the_next_line() {
     push_frame(&mut rest, b"");
     rest.extend_from_slice(b"{\"next\":1}\n");
     engine.write_all(&rest).unwrap();
-    let after = relay(&wire, &first, &local).unwrap();
+    let after = relay(&wire, &first, None, &local).unwrap();
     echo.join().unwrap();
     // The next session's line, or the part of it read past the end frame.
     assert!(b"{\"next\":1}\n".starts_with(&after), "{after:?}");
@@ -115,7 +115,7 @@ fn the_engine_gone_without_its_end_frame_cuts_the_session_and_the_handler_sees_i
         });
         (got, gone)
     });
-    assert_eq!(relay(&wire, &[], &local), None);
+    assert_eq!(relay(&wire, &[], None, &local), None);
     drop(local);
     let (got, gone) = watcher.join().unwrap();
     assert_eq!(got, b"partial");
@@ -138,7 +138,7 @@ fn input_the_handler_no_longer_takes_is_dropped_and_the_session_still_ends_whole
         engine.write_all(&up).unwrap();
         frames_from(&mut engine)
     });
-    assert_eq!(relay(&wire, &[], &local), Some(Vec::new()));
+    assert_eq!(relay(&wire, &[], None, &local), Some(Vec::new()));
     assert_eq!(sender.join().unwrap(), b"");
 }
 
@@ -164,7 +164,7 @@ fn served_straight_on_the_frames_a_session_reads_writes_and_leaves_the_next_line
             }
         })
     };
-    let framed = Framed::new(&wire, first);
+    let framed = Framed::new(&wire, first, None);
     let mut got = Vec::new();
     let mut buffer = vec![0u8; 100 * 1024];
     loop {
@@ -202,7 +202,7 @@ fn served_straight_input_left_unread_is_dropped_and_the_session_still_ends_whole
         engine.write_all(&up).unwrap();
         frames_from(&mut engine)
     });
-    let framed = Framed::new(&wire, &[]);
+    let framed = Framed::new(&wire, &[], None);
     framed.write_all(b"done\n").unwrap();
     assert_eq!(framed.finish(), Some(Vec::new()));
     assert_eq!(sender.join().unwrap(), b"done\n");
@@ -213,7 +213,7 @@ fn served_straight_the_engine_gone_inside_a_frame_is_an_error_and_the_session_is
     let (wire, mut engine) = UnixStream::pair().unwrap();
     engine.write_all(&[0, 0, 0, 10, 1, 2]).unwrap();
     drop(engine);
-    let framed = Framed::new(&wire, &[]);
+    let framed = Framed::new(&wire, &[], None);
     let mut buffer = [0u8; 16];
     assert_eq!(framed.read(&mut buffer).unwrap(), 2);
     assert!(framed.read(&mut buffer).is_err());

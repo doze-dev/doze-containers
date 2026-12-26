@@ -38,8 +38,10 @@ multiple_unsafe_ops_per_block = "deny"
 # The guest protocol this agent speaks, and the plans it executes. Both are data and pure functions.
 doze-containers-proto = { workspace = true }
 doze-runspec = { workspace = true }
+doze-session = { path = "../doze-session" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rustix = { version = "1.1.6", features = ["net"] }
 
 # The syscalls. rustix where it has a safe call; libc for clone3, execve, fork, mount_setattr, the signal mask
 # and the loop-device ioctls, all behind src/sys/.

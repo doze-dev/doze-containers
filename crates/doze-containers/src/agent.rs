@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use doze_containers_proto::guest::{Answer, Capabilities, Event, Frame, Op, PortDial, Request};
+use doze_session::Windows;
 
 /// The agent's dial port (vsock).
 const DIAL_PORT: u32 = 10_242;
@@ -99,7 +100,7 @@ pub trait Agent: Send + Sync {
     /// `wait_ms`, how long the port may take to listen) and `first` (the client's first bytes, if any) as its
     /// first frame: no request per connection. What it reads first is the agent's answer, [`DIAL_CONNECTED`]
     /// or an `err` line. `None` when there is no dial port (a Linux host, or a fake agent), or no connection
-    /// could be had in time: the caller takes another road.
+    /// could be had in time: the caller takes another road. With it, the windows the line asked for.
     ///
     /// [`DIAL_CONNECTED`]: doze_containers_proto::guest::DIAL_CONNECTED
     fn dial_port(
@@ -108,7 +109,7 @@ pub trait Agent: Send + Sync {
         _port: u16,
         _first: &[u8],
         _wait_ms: u64,
-    ) -> Option<crate::handover::Handed> {
+    ) -> Option<PortSession> {
         None
     }
     /// What the agent said about itself.
@@ -116,6 +117,9 @@ pub trait Agent: Send + Sync {
     /// Closes the control connection.
     fn close(&self);
 }
+
+/// A published port's session, opened, and the windows its line asked for.
+pub type PortSession = (crate::handover::Handed, Option<Windows>);
 
 type Waiting = Mutex<HashMap<u64, Sender<Result<Answer, Fault>>>>;
 
@@ -139,6 +143,14 @@ impl std::fmt::Debug for AgentLink {
         f.debug_struct("AgentLink")
             .field("road", &road)
             .finish_non_exhaustive()
+    }
+}
+
+/// A session's opening line, asking for `windows`.
+fn opening_line<T: serde::Serialize>(line: &T, windows: Option<Windows>) -> Result<Vec<u8>, Fault> {
+    match windows {
+        Some(windows) => wire::encode(&doze_session::Windowed { line, windows }),
+        None => wire::encode(line),
     }
 }
 
@@ -179,6 +191,13 @@ fn read_line(reader: &mut impl BufRead, what: &str) -> Result<String, Fault> {
 }
 
 impl AgentLink {
+    /// The windows a session asks for: none of an agent from before them (a VM an older engine left running).
+    fn windows(&self) -> Option<Windows> {
+        let has = |f: &String| f == doze_session::FEATURE;
+        let known = self.capabilities.features.iter().any(has);
+        known.then_some(Windows::ASKED)
+    }
+
     /// Connects, greets the agent and waits for its `ready`. Everything the agent says unasked afterwards goes
     /// to `events`, and so does the end of the connection.
     ///
@@ -382,12 +401,14 @@ impl AgentLink {
                         ),
                     )
                 })?;
+                let windows = self.windows();
+                let opening = opening_line(&ours, windows)?;
                 session.stream().write_all(&opening).map_err(host)?;
                 if let Some(held) = held {
                     let conn = session.shared();
                     held(Box::new(move || drop(conn.shutdown(Shutdown::Both))));
                 }
-                let stream = crate::framed::Framed::new(session).map_err(host)?;
+                let stream = crate::framed::Framed::new(session, windows);
                 answered(Box::new(stream), host)
             }
             Streams::Unix(path) => {
@@ -441,23 +462,24 @@ impl Agent for AgentLink {
         port: u16,
         first: &[u8],
         wait_ms: u64,
-    ) -> Option<crate::handover::Handed> {
+    ) -> Option<PortSession> {
         let Streams::Sessions(ports) = &self.streams else {
             return None;
         };
         let session = ports.take(Duration::from_millis(100))?;
-        let mut opening = wire::encode(&PortDial {
+        let windows = self.windows();
+        let line = PortDial {
             container: container.to_owned(),
             port,
             wait_ms,
-        })
-        .ok()?;
+        };
+        let mut opening = opening_line(&line, windows).ok()?;
         if !first.is_empty() {
             doze_containers_proto::frames::push_frame(&mut opening, first);
         }
         let mut out = session.stream();
         out.write_all(&opening).ok()?;
-        Some(session)
+        Some((session, windows))
     }
 
     fn capabilities(&self) -> Capabilities {

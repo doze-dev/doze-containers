@@ -59,7 +59,7 @@ impl Pipe for Conn {
     }
 }
 
-impl Pipe for crate::session::Framed<'_, Conn> {
+impl Pipe for crate::session::Framed<&Conn> {
     fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
         crate::session::Framed::read(self, buffer)
     }

@@ -73,6 +73,7 @@ pub mod netdev;
 pub mod netlink;
 pub mod nft;
 pub mod plan;
+pub mod portsession;
 pub mod probe;
 pub mod procinfo;
 pub mod runtime;
