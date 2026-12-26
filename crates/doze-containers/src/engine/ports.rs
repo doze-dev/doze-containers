@@ -14,7 +14,7 @@
 //! a connection then wakes the VM and the container first, and is carried once they are up. Nothing on that path
 //! has a timeout followed by a retry: the wake either works or the connection is closed.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -30,6 +30,7 @@ use session::{carry_session, ready};
 
 mod budget;
 mod copy;
+mod early;
 mod held;
 mod session;
 
@@ -301,22 +302,8 @@ impl<F: Fs> Engine<F> {
                     .and_then(|()| engine.agent().map(|_| ()));
                 flag.store(true, Ordering::Relaxed);
             });
-        let began = std::time::Instant::now();
         let threshold = std::time::Duration::from_millis(self.config.waking_page_ms);
-        let mut early = Vec::new();
-        let mut chunk = [0u8; 4096];
-        let _ = client.set_read_timeout(Some(std::time::Duration::from_millis(10)));
-        let mut reader = client;
-        while !done.load(Ordering::Relaxed) && began.elapsed() < threshold {
-            match reader.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) if early.len() < 64 * 1024 => {
-                    early.extend_from_slice(chunk.get(..n).unwrap_or_default())
-                }
-                _ => {}
-            }
-        }
-        let _ = client.set_read_timeout(None);
+        let early = early::sent_meanwhile(client, &done, threshold);
         if !done.load(Ordering::Relaxed) && is_browser(&early) {
             let page = WAKING_PAGE;
             let head = format!(
