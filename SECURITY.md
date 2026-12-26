@@ -2,28 +2,32 @@
 
 ## Reporting a vulnerability
 
-Please report a vulnerability privately, through GitHub: open this repository's **Security** tab and choose
-**Report a vulnerability**. The report reaches the maintainers only, and we discuss and fix it with you there before
-anything is public.
+Report it privately, through GitHub: open this repository's **Security** tab and choose **Report a vulnerability**. Only
+the maintainers see the report. We work out the fix with you there before anything is public, so please do not open an
+issue or a pull request for it.
 
-Please do not open a public issue, pull request or discussion for a vulnerability.
+Tell us:
 
-A useful report says:
+- the version (`dzc --version`) or commit, and the operating system;
+- the command, image or compose file, and the steps that show the problem;
+- what somebody could do with it.
 
-- what is affected (the doze version or commit, and the operating system);
-- how to reproduce it, as a series of steps or a small doze.hcl;
-- what an attacker could do with it.
+## What counts
 
-## What is in scope
+The engine runs other people's images on a developer's computer. The reports that matter most are about a container, an
+image or another person getting further than they should:
 
-doze runs on a developer's own machine. Of most concern is anything that lets someone other than that developer
-reach or control it: a service answering beyond the machine when it should not, a module or download that is not
-what the signed registry says it is, the root helpers that serve `.doze` names doing more than that, or the local
-certificate authority's key leaving the machine.
+- a container without extra privileges that gets out: into the virtual machine or the Linux host, or to a folder it was
+  not given;
+- an image, a build or an archive that writes outside its place, crashes the engine, or makes it take memory without
+  limit;
+- another user of the computer, or somebody on the network, who can use the engine or read what it holds;
+- a registry's login, a proxy's password or a secret in a log, or in a file that others can read;
+- a package or its install scripts doing more as root than they say.
 
-doze's local-development defaults are not vulnerabilities in themselves: for example, doze-cloud accepting any access
-key, or logging IAM refusals rather than enforcing them, until you switch either on.
+Some things are by design, and [docs/security.md](docs/security.md) describes them: `--privileged` takes the walls away,
+the group `doze-containers` on Linux is as good as root, and a container can reach the ports of your own computer.
 
 ## Supported versions
 
-Fixes go into the latest release. doze is in beta; there are no long-term support branches yet.
+Fixes go into the latest release. There are no long-term support branches.

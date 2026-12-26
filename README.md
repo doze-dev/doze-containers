@@ -1,37 +1,90 @@
-# Doze Containers
+# doze-containers
 
-The containers engine behind [doze](https://github.com/doze-dev/doze): a Docker-compatible engine that runs your
-images in a small VM, sleeps when nothing uses it, and wakes on the first connection. Stacks and containers are peers in
-doze; this repository is the engine. doze speaks to it over the containers protocol, which lives in doze's SDK, and
-bundles a pinned release of it.
+[![ci](https://github.com/doze-dev/doze-containers/actions/workflows/ci.yml/badge.svg?event=merge_group)](https://github.com/doze-dev/doze-containers/actions/workflows/ci.yml)
 
-| Crate | What it is |
-|---|---|
-| `doze-containers` | the daemon (`doze-containerd`), its macOS VM helper (Swift, `vmm/`) and kernel configs (`assets/kernel`) |
-| `doze-guest` | PID 1 inside the VM and the container runtime |
-| `doze-dockerapi` | the Docker Engine API wire contract |
-| `doze-ext4` | the ext4 formatter for volumes |
-| `doze-h2` | HTTP/2 and HPACK for the relay of BuildKit's gRPC (not used by the daemon yet) |
-| `doze-containers-policy` | the sleep and wake state machines |
-| `doze-compose` | the Compose file reader |
+A container engine for your Mac or Linux computer that answers Docker's API, so `docker`, Compose and Testcontainers
+work with it. A container that nobody uses can go to sleep and give its memory back. Its port stays open, and the next
+connection starts it again. The download for a Mac is 10 MB, with no window and nothing in the menu bar: you use it from
+the terminal, with its own command, `dzc`, or with the `docker` command you have.
 
-From doze's SDK, by git: `doze-oci` (images, blob store, pulls), `doze-oci-registry` (an OCI Distribution registry over
-the engine's blob store; in this repository until sdk-v0.12.0), `doze-runspec` (an image and a request to a run plan),
-`doze-containers-proto` and `doze-containers-client` (the control and guest protocols), `doze-fs`.
+It is for development. Do not run production on it.
 
-- Build and check: `cargo xtask gates`. Assets: `cargo xtask containers-assets --help`.
-- Releases: a tag `engine/vX.Y.Z` on main builds, proves and publishes the engine for macOS arm64 and Linux x86_64 and
-  arm64 (`.github/workflows/engine-release.yml`). A dry run, which publishes nothing: the label
-  `engine-release-dry-run` on a pull request, or `gh workflow run engine-release --ref main -f version=X.Y.Z -f
-  dry_run=true`. What is released and where it goes: `docs/port/containers/PACKAGING.md` §11; who may cut one: `AGENTS.md`.
-- Hooks (opt-in): `just hooks`, or `git config core.hooksPath .githooks`. `pre-commit` checks the format; `pre-push`
-  refuses a commit whose tree has not passed `cargo xtask gates` (`DOZE_SKIP_GATES=1 git push` bypasses it).
-- Contributing, for people and coding agents: `AGENTS.md`. What CI runs for a change: `tools/ci-plan/README.md`.
-- Design: `crates/doze-containers/ARCHITECTURE.md`, `docs/port/containers/`. The measurements behind it are in
-  `spikes/e0-containers/`.
-- History: this repository was cut from doze's at the repository split (2026-12); the full old history is kept in an
-  archive.
+![dzc top: a Compose project of three containers awake, two other containers asleep with the memory they gave back](docs/images/dzc-top.png)
 
-Docker is a trademark of Docker, Inc. Doze Containers is not affiliated with or endorsed by Docker, Inc.
+*`dzc top`, the live view. The numbers in brackets are what the sleeping containers held before.*
 
-Licensed under the Apache License 2.0 (`LICENSE`).
+## Install
+
+On a Mac with Apple silicon and macOS 26:
+
+```sh
+brew install doze-dev/tap/doze-containers
+```
+
+On Linux, take the `.deb`, the `.rpm` or the `.tar.gz` from the
+[releases](https://github.com/doze-dev/doze-containers/releases). [Running it](docs/running.md) has the steps, and how
+to do without Homebrew.
+
+There is nothing to start. The first `dzc` tells macOS about the engine, without a password, and from then on macOS
+starts it when something connects.
+
+## Run something
+
+```console
+$ dzc run -d --name web -p 8088:80 -l dev.doze.sleep=60 nginx:alpine
+  ● web started
+  Next: dzc logs -f web   ·   dzc stop web
+```
+
+It is at `http://localhost:8088`. The label says that it may sleep after 60 seconds without use. To see that at once:
+
+```console
+$ dzc sleep web
+  · web went to sleep
+  asleep is not off: a connection wakes it
+
+$ dzc
+      NAME   STATE    IMAGE          ADDRESS          MEM       IN STATE   PART OF
+  ·   web    asleep   nginx:alpine   localhost:8088   [13 MB]   0s         -
+  1 container · 0 awake · 1 asleep
+
+$ curl -s -o /dev/null -w '%{http_code} in %{time_total} s\n' localhost:8088
+200 in 0.023097 s
+```
+
+Without the label a container stays up, as it would with any other engine. [Sleep and wake](docs/sleep.md) says what
+counts as use, and what a Compose project needs.
+
+## Use it with `docker`
+
+`docker` is not part of the download. If you have it, point it here:
+
+```sh
+eval "$(dzc shell-init)"
+docker compose up -d
+```
+
+This changes the shell you type it in and nothing else, so another engine on the same computer is left alone.
+
+## With doze or without
+
+This is the engine inside [doze](https://github.com/doze-dev/doze). There it also has a window, names such as
+`http://web.containers.doze` instead of ports, and containers that sleep without being told. By itself it has the
+terminal, `localhost`, and the label. Both use the same engine and the same containers, so you can add doze later.
+
+## Read on
+
+- [Running it](docs/running.md): Linux, Compose, builds, tests, updating, removing
+- [Troubleshooting](docs/troubleshooting.md), which starts with `dzc doctor`
+- [What it does not do](docs/running.md#what-it-does-not-do), and [Docker's API, call by
+  call](docs/port/containers/COMPATIBILITY.md)
+- [How it works](docs/architecture.md)
+- [Every page](docs/README.md)
+
+To change the code, start with [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence and trademarks
+
+Apache License 2.0: see `LICENSE` and `NOTICE`.
+
+Docker is a trademark of Docker, Inc. doze-containers is not affiliated with, endorsed by or sponsored by Docker, Inc.

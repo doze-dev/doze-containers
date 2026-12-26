@@ -1,0 +1,105 @@
+# Files and networks
+
+## Keeping data
+
+What a container writes to its own files goes when you remove it. To keep something, use a volume or one of your own
+folders.
+
+| | A volume | A folder of yours |
+|---|---|---|
+| You write | `-v orders:/var/lib/postgresql` | `-v "$PWD:/app"` |
+| Where it is | inside the engine | where you put it |
+| Good for | databases, installed packages | code you are editing |
+| Speed on a Mac | full | slow when there are many small files |
+
+A volume survives sleep, restarts and `docker rm`. A path alone (`-v /data`) makes a volume without a name, which goes
+with a `--rm` container.
+
+## Your folders on a Mac
+
+- **Which ones.** Anything under `/Users`, `/Volumes`, `/tmp` and `/var/folders`. Other paths are refused with a message
+  that names them. On Linux, any path.
+- **Changes arrive.** When you save a file, a program in the container gets a normal Linux file event, so watchers and
+  hot reload work without polling.
+- **Owners.** Every file belongs to you, whichever user made it in the container, and looks to a container's user like
+  its own. `chown` succeeds and changes nothing; `chmod` works.
+- **macOS may ask.** The first time a container reads your Desktop, Documents, Downloads or an external disk, macOS asks
+  you whether `doze-vmm` may. The container waits until you answer, and can look stuck.
+- **If the folder does not exist,** `-v` makes it and `--mount` refuses.
+- **If you replace the folder** while the container runs (delete it and make it again, say), the container keeps the old,
+  now empty one. Its log says so. Restart it.
+- **Names.** A Mac's disk usually takes `Readme` and `README` for one file, and so does a container that uses your
+  folder.
+- Mount propagation (`rshared`, `rslave`) is accepted and has no effect.
+
+The virtual machine asks the Mac about each file it opens. With ten thousand small files that is about fifty times
+slower than a volume, and the engine warns you when a folder is that large. Put the heavy part on a volume of its own:
+
+```sh
+docker run --rm -v "$PWD:/app" -v modules:/app/node_modules -w /app node:24 npm test
+```
+
+## Docker's socket in a container
+
+Tools that manage containers from inside one, such as Traefik or Portainer, mount `/var/run/docker.sock`. They get this
+engine:
+
+```console
+$ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock docker:cli docker version --format '{{.Server.Version}}'
+29.0.0-doze.0.1.11
+```
+
+A container with the socket can do whatever you can do with `docker`. On Linux that is as much as root.
+
+## Ports
+
+`-p 8088:80` opens port 8088 on every address of your computer, for others on your network too. `-p 127.0.0.1:8088:80`
+opens it for you alone. UDP works (`-p 5353:53/udp`), and so does IPv6. On a Mac a port below 1024 needs no password if
+you leave the address out: `-p 80:80` works, `-p 127.0.0.1:80:80` does not.
+
+A port that is taken fails at once, and `dzc` says by whom:
+
+```console
+$ dzc run --rm -p 8089:80 nginx:alpine
+error[DZ0712]: 0.0.0.0:8089 is taken already, by site
+  fix: run it again with -p 8090:80
+```
+
+## Between containers
+
+On a network that you make, containers find each other by name, and Compose makes one for each project. There, `db` is
+`db:5432`, with the port inside the container and nothing published. As with Docker, names do not work on the default
+network.
+
+```sh
+docker network create shop
+docker run -d --network shop --name db -e POSTGRES_PASSWORD=app postgres:18
+docker run --rm --network shop postgres:18 pg_isready -h db
+```
+
+Containers on such a network [sleep and wake together](sleep.md#a-whole-project).
+
+## From a container to your computer
+
+`host.docker.internal` is your computer:
+
+```console
+$ docker run --rm alpine wget -qO- http://host.docker.internal:18999
+from the Mac
+```
+
+On a Mac this reaches programs that listen only on `127.0.0.1` too, as most development servers do, over TCP and UDP. When
+nothing listens there, the connection opens and is reset at once; it is not refused.
+
+On Linux it reaches programs that listen on every address. Start yours on `0.0.0.0`.
+
+## Names outside
+
+On a Mac the engine asks macOS, so a container finds what your computer finds, names from a VPN included.
+`docker run --dns 1.1.1.1` asks another server.
+
+## `.doze` names
+
+With doze on the same Mac, `web` is also at `http://web.containers.doze`, and a Compose service at
+`http://<service>.<project>.containers.doze`. Doze's app or a running doze project has to be there to answer them, so
+the engine by itself has ports only. See [Names and addresses](https://doze-dev.com/docs/idea/names/).
