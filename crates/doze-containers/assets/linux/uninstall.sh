@@ -20,6 +20,9 @@ lib="$prefix/lib/doze-containers"
 data=/var/lib/doze-containers
 data_is_free() {
   at=$(cd -P /var/lib 2>/dev/null && pwd)/doze-containers || at=$data
+  # The list writes a space, a tab, a new line and a backslash in a path as \ and three digits.
+  at=$(printf '%s\n' "$at" | LC_ALL=C sed -e ':a' -e '$!{' -e N -e ba -e '}' \
+    -e 's/\\/\\134/g' -e 's/ /\\040/g' -e "s/$(printf '\t')/\\\\011/g" -e 's/\n/\\012/g')
   found=0
   grep -qF -e " $at/" -e " $at " /proc/self/mounts 2>/dev/null || found=$?
   case $found in

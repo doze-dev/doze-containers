@@ -7,6 +7,7 @@
 #   mounts cannot be read; the group stays with the data, and what is said names the reason;
 # - deb: the purge ends well, dpkg has nothing half done, and with the disk unmounted the engine installs and purges again;
 # - script: nothing at all is removed (exit 3); a disk mounted while it works is seen too;
+# - the same where the path has a space, a tab, a new line or a backslash in it, which the list of mounts writes otherwise;
 # - a data folder that is a link goes as a link, and where the data is is said; without a disk all of it goes.
 # - rpm: dnf remove leaves the data and the group, and rpm nothing half done.
 set -eu
@@ -113,6 +114,21 @@ put; mv "$data" /srv/data; ln -s /srv/data "$data"; take; all_gone
 [ -f /srv/data/layers/one ] || fail "what the link leads to is gone"
 said /srv/data
 rm -r /srv/data
+done_with
+
+# Somebody keeps /var/lib elsewhere, in a folder that the list of mounts writes otherwise than it is.
+case="a disk under the data, in a folder with a space, a tab, a new line and a backslash in its name"
+odd="/srv/a disk$(printf '\t')of
+mine\\040"
+mkdir -p "$odd"; cp -a /var/lib "$odd/lib"; mv /var/lib /var/lib.was; ln -s "$odd/lib" /var/lib
+put; disk "$data/disk"; take; kept
+[ -f "$data/disk/film" ] || fail "the disk was emptied"
+said "something is mounted at"
+umount "$data/disk"
+[ -f "$data/layers/one" ] || fail "the data is gone"
+[ "$kind" = script ] || put
+take; all_gone
+rm /var/lib; mv /var/lib.was /var/lib; rm -r "${odd:?}"
 done_with
 
 if [ "$kind" = script ]; then

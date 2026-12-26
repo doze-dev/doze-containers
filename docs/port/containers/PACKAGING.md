@@ -307,7 +307,7 @@ rpm has no purge: after `dnf remove` the data and the group stay (Fedora's guide
 for `rm` would empty it, then `sudo rm -rf /var/lib/doze-containers && sudo groupdel doze-containers`. A purge that keeps
 the data exits 0 because the package itself is gone: dpkg then has nothing left to finish, and the message names these two
 commands. `uninstall.sh --purge` looks before it removes anything and exits 3 with all still there.
-`packaging/linux/purge-test.sh` holds the deb, the rpm and the script to this, as root in a throwaway container. The package never adds anyone to the group: membership is as good as root, as the docker
+`packaging/linux/purge-test.sh` holds the deb, the rpm and the script to this, as root in a throwaway container; the release workflow runs it over the files it built (`purge-in-containers.sh`). The package never adds anyone to the group: membership is as good as root, as the docker
 group's is, so it is the person's step (`sudo usermod -aG doze-containers $USER`) or `doze containers install`'s
 (§9), which asks.
 
@@ -681,8 +681,9 @@ checked by hand (§6).
   unit is enabled and listening with no engine running, the runner's own `docker` pointed at
   `/run/doze-containers/docker.sock` runs `docker run --rm hello-world` and `docker ps`, the engine says its version
   both ways (§10), `/usr/bin/dzc` reads it (`--version`, the list, `status`, `status -o json`, none naming `doze
-  containers`), and it is removed and purged. Not proved: the rpm (same staged files, never installed), an upgrade,
-  published ports, `dzc top`.
+  containers`), and it is removed and purged. Then `purge-in-containers.sh` installs and
+  removes the deb, the tarball and the rpm in throwaway privileged containers with disks mounted in the engine's data, and
+  no engine started. Not proved: an engine from the rpm (same staged files), an upgrade, published ports, `dzc top`.
 - `mac-files` downloads the draft once and checks it (`tools/release-mac/check.ts`): the signature, by a key on main;
   the repository, tag, version and commit; that every check is there and passed; each size and sha256; the oldest macOS
   each program runs on. Then `packaging/release/verify-mac.sh` opens the tarball: its layout, the set against its

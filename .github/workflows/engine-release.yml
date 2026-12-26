@@ -240,6 +240,8 @@ jobs:
         run: |
           docker --version
           sudo sh packaging/linux/smoke.sh "dist/doze-containers_${VERSION}_${{ matrix.deb }}.deb" "$VERSION"
+      - name: A disk mounted in the engine's data is never emptied (deb, script and rpm, in throwaway containers)
+        run: sh packaging/linux/purge-in-containers.sh dist "$VERSION"
 
   # The macOS tarball, built, signed and smoke-tested on the owner's Mac, checked here before anything is published
   # (tools/release-mac/check.ts says what it refuses; packaging/release/verify-mac.sh looks inside). It never waits: it
