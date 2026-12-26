@@ -31,6 +31,7 @@ use session::{carry_session, ready};
 mod budget;
 mod copy;
 mod held;
+mod page;
 mod session;
 
 pub(crate) use held::Holds;
@@ -49,27 +50,6 @@ pub(super) fn accept_failed() {
     std::thread::sleep(std::time::Duration::from_millis(50));
 }
 
-/// What a browser is shown while a service wakes: it asks again by itself in a second.
-const WAKING_PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"1\"><title>Waking</title><style>body{font:16px system-ui;margin:20vh auto;max-width:28em;text-align:center;color:#444}</style></head><body><p>Doze is waking this service.</p><p>This page refreshes by itself.</p></body></html>";
-
-/// Whether the first bytes of a connection are plainly a browser asking for a page: a `GET` whose head is whole
-/// and says `Accept: text/html`.
-fn is_browser(first: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(first) else {
-        return false;
-    };
-    let Some((head, _)) = text.split_once("\r\n\r\n") else {
-        return false;
-    };
-    let mut lines = head.split("\r\n");
-    let get = lines
-        .next()
-        .is_some_and(|l| l.starts_with("GET ") && l.contains(" HTTP/1."));
-    get && lines.any(|l| {
-        l.split_once(':')
-            .is_some_and(|(n, v)| n.eq_ignore_ascii_case("accept") && v.contains("text/html"))
-    })
-}
 /// The most a copy reads at once: its buffer starts at 64 KiB and doubles each time a read fills it, so that a
 /// small connection holds little and a bulk one makes few system calls (1 GiB from the VM over NAT, median of
 /// 5 and 6: 256 KiB reads 6,885 MB/s, 1 MiB 8,217, 4 MiB 8,672).
@@ -127,6 +107,7 @@ impl<F: Fs> Engine<F> {
         host_port: u16,
         client: &Arc<TcpStream>,
     ) -> Result<(), Fault> {
+        let accepted = std::time::Instant::now();
         // One use, however often it asks below.
         let came = self.came();
         // One look, no copies: this runs for every connection, and most find the container awake.
@@ -163,6 +144,9 @@ impl<F: Fs> Engine<F> {
         let agent = self.agent()?;
         if place.is_none() && self.keeps_waiting(id, port) {
             place = Some(self.place(id, port, client)?);
+        }
+        if let Some(place) = &place {
+            self.page_while_starting((id, port), client, (&mut early, place), accepted)?;
         }
         let over = || place.as_ref().and_then(Place::over);
         // Its program may not listen on this port yet, whatever started it (a wake, the user, doze's daemon): the
@@ -317,17 +301,8 @@ impl<F: Fs> Engine<F> {
             }
         }
         let _ = client.set_read_timeout(None);
-        if !done.load(Ordering::Relaxed) && is_browser(&early) {
-            let page = WAKING_PAGE;
-            let head = format!(
-                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nRetry-After: 1\r\nRefresh: 1\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
-                page.len()
-            );
-            let mut out = client;
-            let _ = out
-                .write_all(head.as_bytes())
-                .and_then(|()| out.write_all(page.as_bytes()));
-            return Err(fault(ErrorCode::Cancelled, "the waking page was served"));
+        if !done.load(Ordering::Relaxed) && page::is_browser(&early) {
+            return Err(page::serve(client, page::WAKING));
         }
         Ok(early)
     }

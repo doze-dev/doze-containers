@@ -478,3 +478,43 @@ fn a_port_beside_another_programs_on_loopback_is_let_go_and_bound_again() {
     let reached = theirs.accept();
     assert!(reached.is_err(), "a close connected to the other program");
 }
+
+/// The container runs and its program does not listen yet: a browser is told so instead of being left with a blank tab
+/// for as long as that takes (two minutes at most). Whoever else connects is held, as before.
+#[test]
+fn a_browser_is_told_that_the_program_is_starting_and_others_wait() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    world.state.lock().unwrap().listens_after = Some(std::time::Duration::from_secs(4));
+    let port = free_port();
+    let id = on(
+        &engine,
+        "slow",
+        NetworkMode::Bridge,
+        &format!("127.0.0.1:{port}:80"),
+        Sleep::Never,
+    );
+    assert!(!engine.inspect(&id).unwrap().asleep, "started, not woken");
+    let other = std::thread::spawn(move || ask(port));
+    let began = std::time::Instant::now();
+    let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    browser
+        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+    browser
+        .write_all(b"GET / HTTP/1.1\r\nHost: x\r\nAccept: text/html,*/*\r\n\r\n")
+        .unwrap();
+    let mut page = String::new();
+    let _ = browser.read_to_string(&mut page);
+    assert!(page.starts_with("HTTP/1.1 503 "), "{page:?}");
+    assert!(page.contains("This service is starting"), "{page}");
+    assert!(page.contains("Refresh: 1\r\n"), "{page}");
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(3),
+        "after the threshold, not when the program listens"
+    );
+    let held = crate::testkit::joined(other, "the client that is no browser");
+    assert_eq!(held.unwrap(), b"pong", "held until the program listened");
+}
