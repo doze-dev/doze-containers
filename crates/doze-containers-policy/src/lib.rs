@@ -1,4 +1,4 @@
-//! When Doze Containers sleeps and when it wakes (`docs/port/containers/PLAN.md`, section 4.2).
+//! When Doze Containers sleeps and when it wakes.
 //!
 //! Nothing here starts a VM, freezes a cgroup or reads a clock. Each machine is fed what happened and the time it
 //! happened at, and answers with what to do and when it next wants to be asked. The engine does what it is told;

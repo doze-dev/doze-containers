@@ -400,7 +400,7 @@ fn a_port_this_engine_let_go_of_a_moment_ago_is_bound_again_when_it_comes_free()
 
 /// A container started (not woken from sleep) whose program listens a moment later: its first connection waits for
 /// the port, as a woken container's does, instead of being dialled once and closed. A stack's container is started
-/// by doze's daemon when the stack wakes it; the front door's first request after a sleep was answered 502 (9 Dec).
+/// by doze's daemon when the stack wakes it; the front door's first request after a sleep was answered 502.
 /// For a while after the start, every connection waits so (nothing says when the program first listened).
 #[test]
 fn a_freshly_started_containers_first_connection_waits_for_its_program_to_listen() {

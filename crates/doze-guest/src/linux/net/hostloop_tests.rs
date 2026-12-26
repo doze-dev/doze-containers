@@ -6,7 +6,7 @@
 //! address of its loopback there, and a server on it stands for one on the Mac's bridge address. With no vsock
 //! transport there is no helper to ask, so what is checked is the guest's half: the rule in the container's
 //! namespace, the listener, the original destination, and the first road, through the VM's NAT, half-close
-//! included. The helper's half was checked on a real Mac (STATUS.md).
+//! included. The helper's half needs a real Mac: `spikes/e0-containers/engine/host-loopback.sh`.
 
 use std::fs::File;
 use std::io::{Read, Write};

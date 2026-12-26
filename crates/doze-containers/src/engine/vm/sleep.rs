@@ -33,7 +33,7 @@ impl<F: Fs> Engine<F> {
             // Nothing to take back from a VM at about a fresh one's footprint (seen: 99 MB -> 99 MB, 2 s of the
             // VM's CPU, again and again after every `docker run --rm` on a VM that had just booted), nor from one
             // whose pages are all in the Mac's RAM: the balloon frees only those macOS has compressed (seen:
-            // 316 MB -> 317 MB after a postgres, 1 Dec), and it would empty the guest's page cache for nothing.
+            // 316 MB -> 317 MB after a postgres), and it would empty the guest's page cache for nothing.
             if quiet
                 && crate::engine::reclaim::worth_reclaiming(engine.vmm.status(), &engine.config)
             {

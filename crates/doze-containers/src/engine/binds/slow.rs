@@ -1,7 +1,7 @@
 //! The one thing said when a folder is bound that will be slow: many small files, from the Mac.
 //!
 //! Through the VM's file-sharing device every open and stat of a file is a question to the Mac. Measured on a
-//! real VM (docs/port/containers/STATUS.md, "Bind mounts from the Mac"): unpacking or reading 10,000 small
+//! real VM: unpacking or reading 10,000 small
 //! files in a bound folder takes about 50 times as long as in a named volume; one large file, 2 to 4 times.
 //! A folder is counted at create, up to [`MANY`] entries and [`PATIENCE`], and what is said goes into the
 //! create answer's `Warnings`, which the docker CLI prints. Nothing is refused. Folders macOS guards with a

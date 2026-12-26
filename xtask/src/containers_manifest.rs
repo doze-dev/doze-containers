@@ -294,7 +294,7 @@ mod tests {
     }
 
     /// The agent's nftables rules need these (`doze-guest`'s `nft`): a kernel without one refuses the whole batch,
-    /// and a container loses its names' roads to the Mac. `ct mark` (the UDP road, decision 0026) was missing once,
+    /// and a container loses its names' roads to the Mac. `ct mark` (the UDP road) was missing once,
     /// which only a Mac run found.
     #[test]
     fn the_kernel_has_every_firewall_feature_the_agents_rules_use() {

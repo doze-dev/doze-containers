@@ -527,7 +527,7 @@ pub const PATIENCE: Duration = Duration::from_secs(30);
 /// Ends what a client sends to a server running in this process, so the server sees the request's end.
 ///
 /// A server that has read what it needs may answer and close before this runs; on macOS the shutdown then fails
-/// (ENOTCONN, "Socket is not connected": macos-check, 2026-12-17, a program that cannot run). There is nothing left to
+/// (ENOTCONN, "Socket is not connected": seen on macOS with a program that cannot run). There is nothing left to
 /// end, and the answer is read next, so that is not a failure. Any other error is.
 pub fn end_request(client: &UnixStream) {
     match client.shutdown(std::net::Shutdown::Write) {

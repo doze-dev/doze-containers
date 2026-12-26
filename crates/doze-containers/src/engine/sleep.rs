@@ -1,7 +1,6 @@
-//! A container that sleeps while nothing uses it (PLAN 4.2): frozen for a short while once idle, then stopped,
-//! and started again by the next use. To Docker clients it is running throughout
-//! (`docs/port/containers/UX.md`, row D11 of its decisions table: not decision 0011, which is about handing
-//! descriptors over).
+//! A container that sleeps while nothing uses it: frozen for a short while once idle, then stopped,
+//! and started again by the next use. To Docker clients it is running throughout: a tool that saw it exit would
+//! restart or remove it.
 
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;

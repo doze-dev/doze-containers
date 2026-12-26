@@ -1,6 +1,6 @@
 //! vCPUs on demand: the VM has the CPUs the engine gives it (four fifths of the Mac's cores unless a count is set),
-//! its kernel brings up a few (`maxcpus=`), and the agent puts the rest online while containers need them (decision 0020). An idle vCPU that is online still wakes a few times a
-//! minute for the kernel's own per-CPU work (measured 8 Dec: 18 online vCPUs cost an idle VM 22% more instructions
+//! its kernel brings up a few (`maxcpus=`), and the agent puts the rest online while containers need them. An idle vCPU that is online still wakes a few times a
+//! minute for the kernel's own per-CPU work (measured: 18 online vCPUs cost an idle VM 22% more instructions
 //! and wakeups than 4); one that is offline does not run at all. `linux/cpuwatch.rs` acts; this is the arithmetic.
 //!
 //! **Up**: when containers' tasks wait for a CPU (their `cpu.pressure`, `some` 150 ms in a second), every offline CPU at once:

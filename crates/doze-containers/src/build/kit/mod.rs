@@ -4,8 +4,7 @@
 //! `POST /session`, both upgraded to cleartext HTTP/2). The engine serves neither itself: it runs an upstream
 //! `buildkitd` as a container of its own (the builder, [`builder`]), relays both to it through `doze-h2`
 //! ([`grpc`], [`session`]), rewrites the one request an upstream BuildKit cannot do (`Solve` with Moby's own
-//! exporter, [`solve`]) and records the result in the engine's store ([`import`]). The decision and what it
-//! costs: `docs/port/containers/decisions/0016-buildkit-relayed-to-a-managed-builder.md`.
+//! exporter, [`solve`]) and records the result in the engine's store ([`import`]).
 //!
 //! - **The builder** is pulled on the first build, pinned by digest ([`image`]), keeps its cache in a volume, and
 //!   is stopped (not idled) [`IDLE`] after the last build, so that nothing it holds keeps the VM up.

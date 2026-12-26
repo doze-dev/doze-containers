@@ -1,4 +1,4 @@
-//! A container's own UDP ports at its name (decision 0026; decision 0023's "UDP by name"), from the Mac: each port
+//! A container's own UDP ports at its name, from the Mac: each port
 //! it exposes or publishes as `/udp` is a UDP socket of the engine on the doze network's gateway, registered as
 //! `<port>/udp` for the name (doze-names `Lease::listen_udp`), which the network daemon translates
 //! `dns.containers.doze:53/udp` to. Each datagram is carried as one to a published UDP port is (`engine/udp.rs`):

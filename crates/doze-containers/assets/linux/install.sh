@@ -51,7 +51,7 @@ if [ -f "$here/bin/dzc" ]; then
   fi
 fi
 # SELinux (Fedora, RHEL): a file under .../lib is lib_t, and systemd starts a lib_t program in its own domain
-# (init_t), which may not connect to a registry (Fedora 44, 3 Dec: `avc: denied { name_connect } ... init_t ...
+# (init_t), which may not connect to a registry (Fedora 44: `avc: denied { name_connect } ... init_t ...
 # http_port_t`, every pull "Permission denied"). Labelled as programs (bin_t, as anything in /usr/local/bin), the
 # daemon runs as unconfined_service_t, as any service installed by hand. A rule for the next relabel too, where
 # semanage is installed (policycoreutils-python-utils).

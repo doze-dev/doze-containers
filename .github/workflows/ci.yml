@@ -12,10 +12,10 @@ name: ci
 # or a file no rule places runs everything; so do the merge queue, the nightly run and a run by hand.
 # `bun tools/ci-plan/plan.ts` shows the plan for a branch before CI runs it.
 #
-# No job here runs on macOS, for any event (owner 2026-12-24: GitHub rarely has a Mac runner free). What the two macOS
-# jobs checked is `cargo xtask mac-check`, run on a Mac before a push: .githooks/pre-push asks for its stamp when the
-# planner says the change could reach macOS. A release's macOS files are built on the
-# owner's Mac too (tools/release-mac).
+# No job here runs on macOS, for any event (GitHub rarely has a Mac runner free). What needs
+# macOS is `cargo xtask mac-check`, run on a Mac before a push: .githooks/pre-push asks for its stamp when the
+# planner says the change could reach macOS. A release's macOS files are built on a
+# maintainer's Mac too (tools/release-mac).
 on:
   workflow_dispatch:
   pull_request:
@@ -134,10 +134,9 @@ jobs:
           if-no-files-found: error
 
   # doze-guest's ring (b) tests (the `#[ignore]` ones: root, cgroup v2, a rootfs, nftables, loop devices), in a
-  # privileged container on the runner's Docker, as on the owner's Mac (spikes/e0-containers/guest-boot/test-linux.sh;
-  # its unit tests run unprivileged in `check`). Gating, in `all-green` (owner, 2026-12-08): while it only reported, a
-  # real leak merged (#54's trust test failed on every run; fixed by #57). VM tests (the macOS engine booting its VM) are
-  # not run in CI, which has no macOS job; they stay on the owner's Mac.
+  # privileged container on the runner's Docker, as on a Mac (spikes/e0-containers/guest-boot/test-linux.sh;
+  # its unit tests run unprivileged in `check`). Gating, in `all-green`. VM tests (the macOS engine booting its VM) are
+  # not run in CI, which has no macOS job; they are run by hand on a Mac.
   containers-guest-root:
     needs: plan
     if: needs.plan.outputs.run_containers_guest_root == 'true'
@@ -173,7 +172,7 @@ jobs:
       - run: cargo xtask weight doze-containers dzc
 
   # The one check main's protection requires: every gating job the plan asked for passed, and every job it did not ask
-  # for was skipped (containers-guest-root reports only). A job skipped because something it needs failed is not a
+  # for was skipped. A job skipped because something it needs failed is not a
   # job the plan skipped: the plan says which is which.
   all-green:
     if: always()

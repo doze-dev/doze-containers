@@ -22,7 +22,7 @@ use doze_containers_proto::ErrorCode;
 
 use super::fault;
 
-/// What this machine's wakes cost, measured on it (UX section 8, point 5): kept in `calibration.json`.
+/// What this machine's wakes cost, measured on it: kept in `calibration.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Calibration {
     /// The last wakes, in milliseconds, oldest first; at most twenty.

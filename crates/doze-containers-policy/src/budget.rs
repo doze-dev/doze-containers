@@ -36,7 +36,7 @@ pub struct Measured {
     pub idle_processes: u32,
 }
 
-/// The limits of PLAN 4.2.
+/// The longest a cold wake may take, in milliseconds.
 pub const COLD_WAKE_MS: u64 = 400;
 /// The warm VM may hold this much.
 pub const WARM_FOOTPRINT_BYTES: u64 = 300 << 20;

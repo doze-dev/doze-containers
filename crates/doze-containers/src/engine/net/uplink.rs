@@ -29,7 +29,7 @@ impl<F: Fs> Engine<F> {
         }
         // The lease of the last boot, if there was one: the Mac gives the same router and resolvers every time,
         // so a container is started with those at once and the real lease is looked at when it comes. Only the
-        // very first boot of a data directory waits (`UX.md`, row D20, the cold wake: nothing waits on DHCP that need not).
+        // very first boot of a data directory waits: a cold wake waits on DHCP for nothing it can do without.
         let path = self.config.state().join("uplink.json");
         let cached: Option<UplinkInfo> = doze_fs::fs::read_file(&self.fs, &path)
             .ok()

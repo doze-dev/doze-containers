@@ -165,7 +165,7 @@ body=$(nc -w 5 hidden.containers.doze 3000 </dev/null 2>&1)
 [[ "$body" == *hidden-ok* ]] && pass "8k hidden.containers.doze:3000 answers, never exposed" || fail "8k unexposed port by name: $body"
 d rm -f plain db tls quiet hidden >/dev/null
 
-echo "==> UDP (names and the Mac): 9a and 9c to 9e need a doze whose network daemon carries UDP (doze#340, #342)"
+echo "==> UDP: 9a and 9c to 9e need a doze whose network daemon carries UDP (doze#340, #342)"
 UDP_PORT=${UDP_PORT:-47811}
 bun "$(dirname "$0")/udp-echo.ts" "$UDP_PORT" >"$T/udp-echo.log" 2>&1 &
 ECHO_PID=$!

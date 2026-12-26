@@ -1,10 +1,10 @@
 # Size lines of a Doze Containers asset set: `cargo xtask containers-assets` fails a set with a file over its line.
-# A line moves only with a dated, written reason in docs/port/containers/WEIGHT.md.
-# Measured 2026-12-04 on darwin/arm64 (the kernel and the agent from pinned inputs; the programs signed ad hoc with
-# the hardened runtime), each line that plus 5%; the two programs' lines also hold 10,000 B for a Developer ID
-# signature (its certificate chain and timestamp; ad hoc carries neither).
+# A line moves only with its reason written here.
+# Measured on darwin/arm64 (the kernel and the agent from pinned inputs; the programs signed ad hoc with the hardened
+# runtime). The lines are 0.5 to 5% over that; the two programs' lines also hold 10,000 B for a Developer ID signature (its
+# certificate chain and timestamp; ad hoc carries neither).
 # name             max_bytes    measured
 Image              10109039   # 9,627,656
-initramfs.cpio     1620000    # 1,613,312 (2026-12-25: a bound folder made again, and sdk-v0.21.0; see WEIGHT.md)
-doze-vmm           292700     # 269,200 by CI (2026-12-08: containers reach the Mac's loopback; see WEIGHT.md)
-doze-containerd   6934800    # 6,595,040 (2026-12-24: when a container is ready, and what waits for it; see WEIGHT.md)
+initramfs.cpio     1620000    # 1,613,312
+doze-vmm           292700     # 269,200 by CI's toolchain, which makes it larger than a newer Xcode does
+doze-containerd   6934800    # 6,595,040

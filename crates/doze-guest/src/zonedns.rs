@@ -4,7 +4,7 @@
 //! every `.doze` name resolves to 127.0.0.1: the Mac's own loopback, where doze's front door listens. Inside a
 //! container 127.0.0.1 is the container itself, so a container given `db.shop.doze:5432` reached nothing. The agent
 //! answers such a name with the router instead (what `host.docker.internal` names), and the container's connection
-//! to the router is carried to the Mac's loopback (decision 0022). Decision 0025.
+//! to the router is carried to the Mac's loopback.
 //!
 //! Only names in the zone, and only IPv4 loopback answers to them: any other name the Mac answers with loopback
 //! (`localtest.me`, a developer's own `/etc/resolver` domain) means "this machine" to the container as it does

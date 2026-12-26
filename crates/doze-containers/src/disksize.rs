@@ -1,4 +1,4 @@
-//! The data disk's device size, set before each boot (decision 0021): the file is sparse, so its size is a ceiling and
+//! The data disk's device size, set before each boot: the file is sparse, so its size is a ceiling and
 //! not a cost; the agent grows the file system inside it while the VM runs (`doze-guest`'s `diskgrow`). The device
 //! stays ahead of what is used (twice the bytes the file holds on the Mac, at least 128 GiB) and within what the Mac
 //! can hold (what the file holds plus the Mac's free space, less what is kept for the Mac). It never shrinks:

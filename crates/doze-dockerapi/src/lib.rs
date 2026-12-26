@@ -2,8 +2,8 @@
 //!
 //! Doze Containers will serve real `docker`, `docker compose`, buildx and Testcontainers clients over a unix socket.
 //! This crate is the wire contract of that server and nothing else: every function is a pure function of bytes, so
-//! a later crate plugs these pieces into a server and an engine. What clients really send was captured in
-//! `docs/port/containers/spikes/S2-api-capture.md`; `NOTES.md` in this crate lists what was written from memory of
+//! a later crate plugs these pieces into a server and an engine. What real clients send is in
+//! `tests/fixtures/s2-requests.jsonl`; `NOTES.md` in this crate lists what was written from memory of
 //! Docker's behaviour and not checked against a real daemon.
 //!
 //! - [`route`]: `(method, request target)` to a typed [`Route`], with the `/v1.NN` prefix, path parameters and

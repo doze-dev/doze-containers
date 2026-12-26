@@ -3,7 +3,7 @@
 HTTP/2 for one job: the engine relays BuildKit's gRPC between a local docker CLI and a builder it runs
 (`docker build` on a current CLI speaks `moby.buildkit.v1.Control` over `POST /grpc` and `POST /session`,
 both upgraded to cleartext HTTP/2). A relay must end HTTP/2 on both sides, because one request in that
-traffic has to be rewritten. The daemon has no async runtime (decision 0002), so the `h2` crate, which needs
+traffic has to be rewritten. The daemon has no async runtime, so the `h2` crate, which needs
 tokio, is out: this is HTTP/2 and HPACK by hand, blocking, with no dependency.
 
 The engine relays `docker build` through it (`doze-containers/src/build/kit`).
@@ -78,20 +78,19 @@ wait for each other.
 The Huffman table, the static table and Appendix C's examples (`tests/common/rfc7541_examples.rs`) were cut
 from the RFC's text by a script, not typed.
 
-### Measured (7 Dec 2026)
+### Measured
 
 - `h2-peers.sh` in a Lima VM (Ubuntu 24.04, arm64, kernel 6.8; the engine on the host, BuildKit from
   `moby/buildkit:buildx-stable-1`, docker CLI 29.1.3 with buildx 0.30.1): 16 of 16. A build with a 1,500 MB
   context and a 1,500 MB local output crossed the relay in 16 s, both checksums right, and the relay's
   memory peaked at 5 MB.
-- Fuzzing on an M5 Max: 40 s and then 7 minutes a target, no failure (the counts are in the pull request).
+- Fuzzing on an M5 Max: 40 s and then 7 minutes a target, no failure.
 - Size: the relay example against the same program copying bytes blindly, release profile, macOS arm64:
-  +44 KB of `__text`, +50 KB on disk. With the BuildKit relay (7 Dec) the daemon grew +181,024 B on macOS arm64
-  (+166,080 B of `__text`) and +196,640 B on Linux arm64, both under their lines (`docs/port/containers/WEIGHT.md`).
+  +44 KB of `__text`, +50 KB on disk. With the BuildKit relay the daemon grew +181,024 B on macOS arm64
+  (+166,080 B of `__text`) and +196,640 B on Linux arm64.
 
 ### Not checked
 
 - The docker CLI's buildx on macOS (0.39.1) as the client: the socket of `h2-peers.sh` is in a Linux VM.
-  It is the client of the engine's own `/grpc` once that is served.
 - A peer other than grpc-go (the only peers the engine will have).
 - An x86_64 host.

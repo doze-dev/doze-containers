@@ -160,7 +160,7 @@ fn the_agents_zone_block_is_doze_names_block_on_a_mac() {
 
 /// Where the zone's network runs, the network daemon translates only connections to a name's own address, so the
 /// front door's route must name that address and a port registered for it: a route at the gateway itself could not
-/// be reached (https by name timed out on a real Mac, 9 Dec). The translated network here is loopback's stand-in
+/// be reached (https by name timed out on a real Mac). The translated network here is loopback's stand-in
 /// (`TRANSLATED_LOOPBACK`: the gateway 127.0.0.1, names on other 127.0.x.y addresses).
 #[test]
 fn where_names_are_translated_the_front_doors_route_is_the_names_own_address_and_a_registered_port()

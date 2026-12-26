@@ -1,10 +1,10 @@
-//! How big the VM is on this Mac, unless told (decision 0020): four fifths of the cores, and a memory ceiling of most
+//! How big the VM is on this Mac, unless told: four fifths of the cores, and a memory ceiling of most
 //! of the Mac's memory, of which the kernel starts with [`BOOT_MB`] and is given the rest as containers need it (the agent's
 //! `memgrow`). A vCPU with nothing to run costs the Mac nothing; memory the guest has not touched costs nothing either,
 //! and memory it was never given costs not even its `struct page`.
 
 /// The memory the VM's kernel starts with, in MiB: what the engine's VM had before memory came on demand, and a fresh
-/// VM's footprint stays what it was then (93 MiB measured, 8 Dec).
+/// VM's footprint stays what it was then (93 MiB measured).
 pub const BOOT_MB: u32 = 2048;
 
 /// The CPUs the VM's kernel brings up: what the VM had before every core came on demand (an online vCPU that idles

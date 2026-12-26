@@ -1,12 +1,12 @@
 #!/bin/sh
-# verify-mac.sh TARBALL VERSION COMMIT KERNEL: what a Linux runner can see for itself in the macOS tarball the owner's
+# verify-mac.sh TARBALL VERSION COMMIT KERNEL: what a Linux runner can see for itself in the macOS tarball a maintainer's
 # Mac built (engine-release.yml, `mac-files`), after tools/release-mac/check.ts has checked its signature and sha256:
 # - it is the one folder doze-containers, with the release set's files and no other;
 # - its engine set is its manifest's, within its size lines (verify-set.sh);
 # - its kernel is KERNEL, the `Image` this run built itself, byte for byte. The kernel is the one macOS part GitHub
 #   still builds.
 # What it cannot see: that the programs were built from COMMIT, their signatures, or that they run. The Mac's checks
-# say so (mac-build.json), under the owner's signature.
+# say so (mac-build.json), under a maintainer's signature.
 set -eu
 [ $# -eq 4 ] || { echo "usage: $0 TARBALL VERSION COMMIT KERNEL" >&2; exit 64; }
 tarball=$1 version=$2 commit=$3 kernel=$4

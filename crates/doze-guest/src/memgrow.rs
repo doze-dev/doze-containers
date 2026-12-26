@@ -1,10 +1,10 @@
 //! Memory on demand: the VM has a high ceiling of memory, but its kernel is started with a part of it (`mem=`) and
-//! the agent adds the rest in blocks while containers need it (decision 0020). Everything about how much and when
+//! the agent adds the rest in blocks while containers need it. Everything about how much and when
 //! is decided here, pure, so it is tested on any system; `linux/memwatch.rs` reads the numbers and acts.
 //!
 //! **Why not start with all of it.** The kernel keeps 64 bytes of `struct page` for every 4 KiB of memory it knows,
 //! and writes them at boot: 16 MiB a GiB, held on the Mac from the first moment whatever the guest uses (measured
-//! 8 Dec: a fresh VM's footprint 93 MiB at 2 GiB, 220 at 8, 381 at 16, 563 at 24). Memory added later costs its
+//! a fresh VM's footprint 93 MiB at 2 GiB, 220 at 8, 381 at 16, 563 at 24). Memory added later costs its
 //! `struct page` only when it is added.
 //!
 //! **When.** The containers' cgroup (`/sys/fs/cgroup/doze`) has `memory.high` just under the memory the kernel has

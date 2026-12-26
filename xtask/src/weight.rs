@@ -1,7 +1,7 @@
 //! `cargo xtask weight [package ...]`: builds a package in release mode and measures what it weighs:
 //! binary size, packages linked, and resident memory at idle. Each package has a line in
-//! `xtask/weight-limits.txt`; a number over its limit fails. Weight is a feature (docs/port/containers/WEIGHT.md):
-//! a limit only moves with a written reason.
+//! `xtask/weight-limits.txt`; a number over its limit fails. Weight is a feature (docs/development.md): a limit moves
+//! only with its reason written beside it.
 //!
 //! The limits file has one package per line: `package max_bytes max_packages max_rss_kb args...`, where
 //! the args start the server and may use `{port}` and `{data}`. Lines starting with `#` are comments. A line with no
@@ -212,7 +212,7 @@ fn unique_packages(text: &str) -> usize {
 }
 
 /// How many times the server is started to measure idle memory. One sample moved by up to 870 KB between
-/// CI runs (docs/port/weight.md, 2026-11-14); the median of three fresh starts is the figure compared.
+/// CI runs; the median of three fresh starts is the figure compared.
 const IDLE_SAMPLES: usize = 3;
 
 /// The median of [`IDLE_SAMPLES`] idle measurements, each from a fresh start.
@@ -386,7 +386,7 @@ mod tests {
             .iter()
             .find(|l| l.package == "doze-containers")
             .unwrap();
-        // No idle server: the Linux daemon runs as root only, and the weight job does not (docs/port/weight.md).
+        // No idle server: the Linux daemon runs as root only, and the weight job does not.
         assert!(engine.args.is_empty() && engine.max_rss_kb == 0);
     }
 

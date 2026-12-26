@@ -268,7 +268,7 @@ impl<F: Fs> Engine<F> {
     /// The guest has no clock of its own, and a suspended VM's clock stops: set after every wake of the VM, and
     /// again before a start when the Mac may have slept since ([`clock_stale`]). It used to be set again before
     /// every start once it was 10 s old: one agent round trip on the path of every start after an idle spell
-    /// (1.0 to 1.5 ms there, measured 1 Dec), for a Mac that had not slept.
+    /// (1.0 to 1.5 ms there, measured), for a Mac that had not slept.
     pub(crate) fn set_clock(&self, agent: &Arc<dyn Agent>) -> Result<(), Fault> {
         let unix_nanos = u64::try_from(now_nanos()).unwrap_or(u64::MAX);
         let (at, wall) = (Instant::now(), std::time::SystemTime::now());

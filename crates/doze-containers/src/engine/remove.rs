@@ -99,7 +99,7 @@ impl<F: Fs> Engine<F> {
                 let agent = hold.agent();
                 // Held or not. An agent that does not hold the container (the agent that prepared it has gone:
                 // killed on a Linux host, or a VM that slept and woke since) still clears its writable layer and
-                // the anonymous volumes named from the data disk. Before 3 Dec only a held container was
+                // the anonymous volumes named from the data disk. Once only a held container was
                 // released, and `rm` of any other left its writable layer there for good: 20 directories
                 // (150 MB) after the kill tests on Linux 6.8. The volumes named are only those no other
                 // container uses: an agent that does not hold those containers cannot tell.

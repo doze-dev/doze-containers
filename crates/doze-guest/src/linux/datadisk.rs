@@ -51,7 +51,7 @@ pub(crate) const MOUNT_POINT: &str = "/data";
 pub(crate) const RESERVED_FOR: u32 = 65_533;
 
 /// The data disk's device size and its file system's (block size and bytes, from the superblock as the kernel
-/// keeps it), for growing it online (`diskwatch`, decision 0021). `None` with no disk, or one that cannot be read.
+/// keeps it), for growing it online (`diskwatch`). `None` with no disk, or one that cannot be read.
 pub(crate) fn sizes() -> Option<(u64, u32, u64)> {
     let device = device()?;
     let name = device.file_name()?;
@@ -80,7 +80,10 @@ fn device() -> Option<PathBuf> {
 
 fn refusal(message: String) -> Fault {
     let mut fault = Fault::new(ErrorCode::Host, message);
-    fault.hint = Some("the host makes the data disk's file system; see doze-guest's notes/HISTORY.md, \"What the data disk must be\"".to_owned());
+    fault.hint = Some(
+        "the host makes the data disk's file system: ext4 with a journal, 4096-byte blocks and 256-byte inodes"
+            .to_owned(),
+    );
     fault
 }
 

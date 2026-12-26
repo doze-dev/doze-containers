@@ -4,7 +4,7 @@
 #   stay, so that installing again finds them, as Debian keeps a removed package's configuration.
 # - purge (Debian only): the data and the group go too. rpm has no purge: after `dnf remove` the data and the group
 #   stay (as Fedora's guidelines keep groups); `sudo rm -rf /var/lib/doze-containers && sudo groupdel doze-containers`
-#   removes them (docs/port/containers/PACKAGING.md §8).
+#   removes them (docs/releasing.md).
 case "${1:-}" in
   remove | 0 | purge) ;;
   *) exit 0 ;;

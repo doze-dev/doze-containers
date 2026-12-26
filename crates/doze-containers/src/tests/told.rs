@@ -1,4 +1,4 @@
-//! What the engine tells clients that it used to leave out (track E1c): who stopped a container, that the kernel
+//! What the engine tells clients: who stopped a container, that the kernel
 //! killed it for memory, what a wake is for while it wakes, its idle clock and its connections, the warm window
 //! and its setting, why the VM slept early, who asked for a wake, and the step a failed wake failed at.
 
@@ -217,7 +217,7 @@ fn a_wake_tells_each_step_and_a_failed_one_keeps_the_step_it_failed_at() {
     assert_eq!(engine.engine_view().step, None, "awake: no step");
 }
 
-/// Audit 2026-12-09 (cli-04, cli-06): a `docker run` wakes the VM at its create and pulls while it boots. What
+/// A `docker run` wakes the VM at its create and pulls while it boots. What
 /// asks while the wake is under way waits on it and did not cause it: the wake was said as "docker (POST
 /// /images/create)". And the engine reads `waking` from when the wake began, not from when it fell asleep
 /// (`waking 11s` for a wake of 200 ms).

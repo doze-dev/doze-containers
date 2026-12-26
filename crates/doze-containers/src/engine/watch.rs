@@ -25,8 +25,7 @@ mod echo;
 /// How long changes are gathered before they are sent.
 const GATHER: Duration = Duration::from_millis(50);
 /// The most paths in one request; past it, the directories themselves are sent, and a watcher hears only that the
-/// directory changed. 2,000 new files in one folder were told in one request and heard by every watcher (STATUS.md,
-/// "File events").
+/// directory changed. 2,000 new files in one folder were told in one request and heard by every watcher.
 const MOST: usize = 4096;
 
 /// The watcher and what it watches.

@@ -3,8 +3,8 @@
 #
 # SET is a whole engine set as `cargo xtask containers-assets --only kernel,agent,helper,daemon` wrote it: the
 # programs are signed already and the manifest names every byte, so this copies and never signs
-# (docs/port/containers/PACKAGING.md §3). DZC is the product's command as `cargo xtask dzc` built and signed it; it
-# is not in the set's manifest, which describes the engine alone. The layout is PACKAGING.md §11's:
+# (docs/releasing.md). DZC is the product's command as `cargo xtask dzc` built and signed it; it
+# is not in the set's manifest, which describes the engine alone. The layout, which installers rely on:
 #
 #   doze-containers/LICENSE, NOTICE, README.md
 #   doze-containers/libexec/doze-containers/{doze-containerd,doze-vmm,Image,initramfs.cpio,manifest.json}

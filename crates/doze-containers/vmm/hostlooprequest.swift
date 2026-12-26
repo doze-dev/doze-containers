@@ -10,7 +10,7 @@
 // - version 3, exactly 8 bytes: the protocol (17, UDP, the only one), an IPv4 address, then the port, big-endian, not
 //   0. The address 0.0.0.0 asks for the Mac's loopback, as version 1; any other must be in the zone's block, as
 //   version 2. After the answer each datagram goes with its two-byte big-endian length, at most 65,507 bytes, both
-//   ways (decision 0026); an empty one from the helper says the Mac's socket was refused.
+//   ways; an empty one from the helper says the Mac's socket was refused.
 // Anything else is not a request, and the connection is ended. A helper from before version 3 ends a version 3
 // request so, without an answer, which the agent reads as "not carried".
 

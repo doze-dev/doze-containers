@@ -1,10 +1,10 @@
-//! The Doze Containers engine. See `ARCHITECTURE.md` in this crate for the design as it is.
+//! The Doze Containers engine. `docs/architecture.md` says how its parts work together.
 // WHY: `serde_json::json!` expands one level per key, and Docker's `info` has more keys than the default allows.
 #![recursion_limit = "256"]
 
 // The engine runs on macOS (a VM) and Linux (the host): everything that touches a socket, a process or a file's
-// Unix metadata is Unix-only. On Windows the plan is the Linux engine inside WSL (docs/port/containers/
-// INTEGRATION-MAP.md); there the crate builds its platform-neutral parts only, so the workspace checks pass.
+// Unix metadata is Unix-only. Windows is meant to run the Linux engine inside WSL;
+// there the crate builds its platform-neutral parts only, so the workspace checks pass.
 #[cfg(unix)]
 pub mod agent;
 pub(crate) mod asker;

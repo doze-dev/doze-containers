@@ -68,7 +68,7 @@ fn a_removed_on_exit_containers_anonymous_volume_is_never_written_but_a_kept_one
 
 /// A container whose root an agent before this one prepared (that agent was killed on a Linux host, or the VM
 /// went and came back): `rm -v` with the agent up asks it to release the container all the same, which clears
-/// the writable layer and the anonymous volume it left on the data disk. Before 3 Dec nothing was asked, and both
+/// the writable layer and the anonymous volume it left on the data disk. Once nothing was asked, and both
 /// stayed there for good (20 writable layers, 150 MB, after the kill tests on Linux 6.8).
 #[test]
 fn removing_a_container_an_earlier_agent_prepared_clears_what_it_left() {

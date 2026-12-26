@@ -4,8 +4,7 @@
 //! The job itself (its label, socket name, plist) is defined once, in doze's SDK (`doze_containers_client::launchd`),
 //! and installed by the installer both front doors share (`doze-containers-cli`: `dzc install`, `doze containers
 //! install`), so the job one writes is the job the other reads. What is the engine's is the one call into launchd:
-//! taking the socket it holds, [`listeners`], which only a daemon launchd started can make
-//! (`docs/port/containers/PACKAGING.md`, section 4).
+//! taking the socket it holds, [`listeners`], which only a daemon launchd started can make.
 
 pub use doze_containers_client::launchd::{
     DAEMON, Job, LABEL, SOCKET_NAME, agent_file, domain, label_for,
