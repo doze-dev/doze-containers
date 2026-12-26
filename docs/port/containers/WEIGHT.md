@@ -405,3 +405,15 @@ the person.
 
 `doze-containerd` on darwin/arm64: `__text` 6,008,088 → 6,010,712 B (names renewed while containers run), the file
 6,732,816 → 6,732,832 B.
+
+### 2026-12-26: `doze-containers` on x86_64 Linux 8,719,000 → 8,912,000 B (a whole project wakes in half a second)
+
+| | Before | After | Change | Packages |
+|---|---:|---:|---:|---:|
+| 2026-12-22 to main of 2026-12-26 | 8,303,776 | 8,676,096 | +372,320 B | 79, unchanged |
+| the wake of a project (pull request 116) | 8,676,096 | 8,737,368 | +61,272 B | 79, unchanged |
+
+CI's own builds. The first step was inside the old line and used nearly all of it: pulls side by side, folders bound again, a
+container's readiness, and sdk-v0.20.0 and sdk-v0.21.0. It was not taken apart. The second is the order in which neighbours wake,
+the wait until each answers, the look at whether a program can hear its stop signal, and the engine's stop waiting for the
+starts under way. The line is the new size plus 2%, not 5%, so that the next growth is seen. On arm64 Linux it is 7,214,248 B.

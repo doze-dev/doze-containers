@@ -2,6 +2,7 @@
 //! without a wake and without a poll of their own, kept while it sleeps, never said once it has ended, and absent
 //! from an agent that cannot say.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use doze_containers_proto::control::{ContainerPhase, ContainerView, Sleep};
@@ -46,6 +47,30 @@ fn a_running_containers_ports_are_learned_after_its_start_and_the_view_asks_noth
     engine.stats_all().unwrap();
     assert_eq!(calls(&world, "listening"), asked + 1);
     assert_eq!(view(&engine, &id).listening, Some(vec![3000]));
+}
+
+/// A server told to end closes its ports and then takes its time over the rest. A look in that time found nothing, and
+/// the wake had no port to wait for.
+#[test]
+fn a_look_while_a_container_is_ending_for_its_sleep_does_not_replace_its_list() {
+    let (_, world, engine) = up();
+    world.state.lock().unwrap().listening = Some(vec![5432]);
+    let id = on(&engine, "db", NetworkMode::Bridge, "", Sleep::After(3600));
+    eventually("the first look after the start", || {
+        view(&engine, &id).listening == Some(vec![5432])
+    });
+    let (looks, of) = (Arc::clone(&engine), id.clone());
+    let look = Box::new(move || {
+        let agent = looks.lock().agent.clone().unwrap();
+        looks.look_listening(&*agent, &[of], true);
+    });
+    {
+        let mut state = world.state.lock().unwrap();
+        state.at_call = Some(("signal", look));
+        state.listening = Some(Vec::new());
+    }
+    engine.sleep_now(&id).unwrap();
+    assert_eq!(view(&engine, &id).listening, Some(vec![5432]));
 }
 
 #[test]

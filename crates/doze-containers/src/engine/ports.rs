@@ -127,23 +127,19 @@ impl<F: Fs> Engine<F> {
         host_port: u16,
         client: &Arc<TcpStream>,
     ) -> Result<(), Fault> {
+        // One use, however often it asks below.
+        let came = self.came();
         // One look, no copies: this runs for every connection, and most find the container awake.
-        let (cold, known, alone) = {
+        let (cold, alone) = {
             let inner = self.lock();
-            let asleep = inner.store.containers.get(id).map(|c| c.asleep);
+            let gone = || fault(ErrorCode::NotFound, format!("No such container: {id}"));
+            let record = inner.store.containers.get(id).ok_or_else(gone)?;
             (
-                asleep == Some(true) || inner.agent.is_none(),
-                asleep.is_some(),
+                record.asleep || inner.agent.is_none(),
                 // This connection is the container's only one being carried (it is counted already).
                 inner.runtime.get(id).is_none_or(|r| r.carrying <= 1),
             )
         };
-        if !known {
-            return Err(fault(
-                ErrorCode::NotFound,
-                format!("No such container: {id}"),
-            ));
-        }
         // What a wake this connection causes says woke it: the port on this machine, which is the one a person
         // connected to (a name's connection, `host_port` 0, was to the container's own port).
         let by = super::Trigger::Connection {
@@ -155,7 +151,7 @@ impl<F: Fs> Engine<F> {
         let mut place = cold.then(|| self.place(id, port, client)).transpose()?;
         let mut early = match &place {
             Some(place) => {
-                let early = self.hold_or_page(id, client, by)?;
+                let early = self.hold_or_page(id, client, by, came)?;
                 if !early.is_empty() {
                     place.has_sent();
                 }
@@ -163,7 +159,7 @@ impl<F: Fs> Engine<F> {
             }
             None => Vec::new(),
         };
-        self.rouse(id, by)?;
+        self.rouse_since(id, by, came)?;
         let agent = self.agent()?;
         if place.is_none() && self.keeps_waiting(id, port) {
             place = Some(self.place(id, port, client)?);
@@ -291,6 +287,7 @@ impl<F: Fs> Engine<F> {
         id: &str,
         client: &TcpStream,
         by: super::Trigger,
+        came: super::Came,
     ) -> Result<Vec<u8>, Fault> {
         let (engine, name) = (Arc::clone(self), id.to_owned());
         let done = Arc::new(AtomicBool::new(false));
@@ -300,7 +297,7 @@ impl<F: Fs> Engine<F> {
             .stack_size(512 * 1024)
             .spawn(move || {
                 let _ = engine
-                    .rouse(&name, by)
+                    .rouse_since(&name, by, came)
                     .and_then(|()| engine.agent().map(|_| ()));
                 flag.store(true, Ordering::Relaxed);
             });

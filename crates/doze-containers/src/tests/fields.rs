@@ -103,8 +103,7 @@ fn a_containers_memory_is_its_last_sample_while_it_runs_or_dozes_and_absent_othe
     assert_eq!(asked(), 2);
 
     // Frozen, it still holds it.
-    let agent = engine.lock().agent.clone().unwrap();
-    engine.freeze_idle(&id, &agent);
+    crate::testkit::doze(&engine, &id);
     assert_eq!(view(&engine, &id).phase, ContainerPhase::Dozing);
     assert_eq!(view(&engine, &id).memory_bytes, Some(7 << 20));
     engine.rouse(&id, Trigger::Attach).unwrap();

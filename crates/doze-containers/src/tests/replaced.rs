@@ -105,8 +105,7 @@ fn a_dozing_containers_folder_made_again_puts_it_to_sleep_and_its_wake_has_the_n
     let dirs = Dirs::new("remade-dozing");
     let app = dirs.dir("app");
     let (_world, engine, id) = running("web", std::slice::from_ref(&app));
-    let agent = engine.lock().agent.clone().unwrap();
-    engine.freeze_idle(&id, &agent);
+    crate::testkit::doze(&engine, &id);
     remake(&app);
     engine.look_for_replaced();
     eventually("it is put to sleep", || slept(&engine, &id));

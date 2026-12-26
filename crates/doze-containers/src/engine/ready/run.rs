@@ -236,7 +236,7 @@ impl Run {
     }
 
     /// Whether a probe that is more than a look at its ports has yet to pass: connections wait for it.
-    pub(super) fn waits_for_probe(&self) -> bool {
+    pub(in crate::engine) fn waits_for_probe(&self) -> bool {
         self.is_starting() && !self.by.is_of_ports()
     }
 

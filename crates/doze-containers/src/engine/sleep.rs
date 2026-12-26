@@ -6,7 +6,9 @@
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use doze_containers_policy::{SECOND, Service, ServiceAction, ServiceConfig, SleepRule};
+use doze_containers_policy::{
+    SECOND, Service, ServiceAction, ServiceConfig, ServiceState, SleepRule,
+};
 use doze_containers_proto::control::Sleep;
 use doze_containers_proto::guest::{Answer, Op};
 use doze_containers_proto::{ErrorCode, Fault};
@@ -242,10 +244,15 @@ impl<F: Fs> Engine<F> {
         // The tick decided under the lock and the agent froze outside it. A connection accepted in between saw
         // "not frozen" and thawed nothing: it would talk to a frozen process until some other use came. It is
         // counted by now, so the freeze is taken back at once. One accepted after this reads `frozen` and thaws.
-        let used = in_use(&inner, id).is_some();
+        // So is one that came to a neighbour: nothing counts it here, but it told the policy, which is then no longer
+        // where the tick left it. Missed, a database stayed frozen while the app woken beside it connected: the kernel
+        // takes the connection and nobody answers it.
+        let in_use = in_use(&inner, id).is_some();
         let Some(runtime) = inner.runtime.get_mut(id) else {
             return;
         };
+        let service = runtime.service.as_ref();
+        let used = in_use || service.is_some_and(|s| s.state() != ServiceState::Frozen);
         if frozen && used {
             if let Some(service) = runtime.service.as_mut() {
                 let _ = service.activity(now_ms());
@@ -348,7 +355,9 @@ impl<F: Fs> Engine<F> {
                 return false;
             }
             if asked == Asked::IfUnused {
-                used = in_use(inner, id);
+                let wanted = inner.runtime.get(id).is_some_and(|r| r.wanted > 0);
+                used = in_use(inner, id)
+                    .or(wanted.then_some("a container it shares a network with is being woken"));
             }
             if used.is_some() {
                 if let Some(service) = inner.runtime.get_mut(id).and_then(|r| r.service.as_mut()) {
@@ -361,6 +370,7 @@ impl<F: Fs> Engine<F> {
             record.slept_ms = Some(now_ms());
             if let Some(runtime) = inner.runtime.get_mut(id) {
                 record.bound.clone_from(&runtime.bound);
+                runtime.returning = Some(super::peers::Returning::of(runtime));
                 runtime.frozen = false;
             } else {
                 record.bound.clear();
@@ -532,6 +542,9 @@ impl<F: Fs> Engine<F> {
         record.exit_code = Some(0);
         record.finished_ms = Some(now_ms());
         let mut inner = self.lock();
+        if let Some(runtime) = inner.runtime.get_mut(&record.id) {
+            runtime.returning = None;
+        }
         inner
             .store
             .put_container(record.clone(), true)

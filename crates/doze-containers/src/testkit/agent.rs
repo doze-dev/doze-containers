@@ -23,7 +23,8 @@ fn done() -> Result<Answer, Fault> {
 impl FakeAgent {
     fn signal(state: &mut State, container: &str, signal: i32) {
         state.signals.push((container.to_owned(), signal));
-        let ignores = signal != 9 && state.stubborn.iter().any(|s| s == container);
+        let mut ignoring = state.stubborn.iter().chain(&state.deaf);
+        let ignores = signal != 9 && ignoring.any(|s| s == container);
         if !ignores && matches!(signal, 9 | 15 | 2 | 3) {
             World::end(state, container, 128 + signal, false);
         }
@@ -204,6 +205,7 @@ impl Agent for FakeAgent {
                 ..
             } => {
                 state.shares.bind(&container, plan.as_deref())?;
+                state.started.push(container.clone());
                 let held = state
                     .held
                     .get_mut(&container)
@@ -272,8 +274,16 @@ impl Agent for FakeAgent {
                         format!("container {container} is not running"),
                     ));
                 }
-                Self::signal(&mut state, &container, signal);
-                done()
+                if signal >= 0 {
+                    Self::signal(&mut state, &container, signal);
+                    return done();
+                }
+                let deaf = state.deaf.contains(&container);
+                match state.looks.pop_front().unwrap_or(Some(!deaf)) {
+                    Some(true) => done(),
+                    Some(false) => Ok(Answer::Processes(vec![super::first_process()])),
+                    None => Ok(Answer::Processes(Vec::new())),
+                }
             }
             Op::Freeze { container } | Op::Thaw { container } => {
                 let frozen = state.calls.last().is_some_and(|c| c == "freeze");

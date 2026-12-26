@@ -135,11 +135,13 @@ impl<F: Fs> Engine<F> {
     }
 
     /// The agent said what run `generation` of `id` listens on. An answer about a run that is over since it was asked
-    /// is dropped: the next run's program has not listened because the last one's did.
+    /// is dropped: the next run's program has not listened because the last one's did. So is one about a run that is being
+    /// put to sleep: a server told to end closes its ports first, and the list from before is what its wake waits for.
     pub(crate) fn hear(self: &Arc<Self>, id: &str, generation: u64, heard: Heard) {
         let mut inner = self.lock();
+        let going = inner.store.containers.get(id).is_some_and(|c| c.asleep);
         let runtime = inner.runtime.get_mut(id);
-        let Some(runtime) = runtime.filter(|r| r.generation == generation) else {
+        let Some(runtime) = runtime.filter(|r| r.generation == generation && !going) else {
             return;
         };
         let changed = runtime.listening.as_ref().is_none_or(|(h, _)| *h != heard);

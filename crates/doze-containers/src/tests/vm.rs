@@ -429,10 +429,8 @@ fn a_container_the_last_daemon_had_frozen_as_idle_is_thawed_and_not_called_pause
     let (fs, world, engine) = up();
     let dozing = watched(&engine, "dozing");
     let paused = watched(&engine, "paused");
-    let agent = engine.agent().unwrap();
-    engine.freeze_idle(&dozing, &agent);
+    crate::testkit::doze(&engine, &dozing);
     engine.pause(&paused, true).unwrap();
-    drop(agent);
     world.state.lock().unwrap().calls.clear();
 
     let engine = replaced(&fs, &world, engine);

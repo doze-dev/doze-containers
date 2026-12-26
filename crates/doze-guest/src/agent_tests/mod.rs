@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use doze_containers_proto::guest::{
-    Answer, ContainerStats, Frame, LayerSource, Op, Request, VolumeListing,
+    Answer, ContainerStats, Frame, LayerSource, Op, ProcessInfo, Request, VolumeListing,
 };
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_runspec::RunPlan;
@@ -19,6 +19,8 @@ struct Fake {
     /// Running process ids and the container of each.
     running: BTreeMap<u32, String>,
     frozen: BTreeSet<String>,
+    /// The processes that hear no signal.
+    deaf: BTreeSet<u32>,
     next_pid: u32,
     calls: Vec<String>,
     /// Calls to refuse, by name.
@@ -125,6 +127,24 @@ impl Runtime for Fake {
             "signal to a process that is gone"
         );
         self.call("signal", format!("{pid} {signal}"))
+    }
+    fn unheard(&mut self, pid: u32, signal: i32) -> Option<Vec<ProcessInfo>> {
+        self.call("look", format!("{pid} {signal}")).ok()?;
+        self.deaf.contains(&pid).then(|| {
+            vec![ProcessInfo {
+                pid,
+                container_pid: 1,
+                ppid: 1,
+                uid: 0,
+                gid: 0,
+                state: "S".into(),
+                tty: None,
+                cpu_usec: 0,
+                start_unix_secs: 0,
+                command: vec!["bun".into()],
+                stdio: None,
+            }]
+        })
     }
     fn signal_all(&mut self, container: &str, signal: i32) -> Result<(), Fault> {
         self.call("signal_all", format!("{container} {signal}"))

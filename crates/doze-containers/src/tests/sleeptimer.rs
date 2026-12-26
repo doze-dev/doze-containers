@@ -14,8 +14,8 @@ use doze_fs::sim::SimFs;
 use doze_runspec::NetworkMode;
 
 use super::net::{on, up};
-use crate::engine::Engine;
-use crate::testkit::PATIENCE;
+use crate::engine::{Engine, Trigger};
+use crate::testkit::{PATIENCE, doze};
 
 fn asleep(engine: &Engine<SimFs>, id: &str) -> bool {
     engine.inspect(id).unwrap().asleep
@@ -105,10 +105,9 @@ fn a_container_held_awake_by_an_exec_sleeps_after_the_exec_ends() {
 fn a_freeze_that_lands_under_a_connection_is_taken_back_at_once() {
     let (_, world, engine) = up();
     let id = on(&engine, "db", NetworkMode::Bridge, "", Sleep::After(3600));
-    let agent = engine.agent().unwrap();
     held(&engine, &id, 1);
 
-    engine.freeze_idle(&id, &agent);
+    doze(&engine, &id);
 
     assert!(
         !engine.lock().runtime[&id].frozen,
@@ -123,6 +122,31 @@ fn a_freeze_that_lands_under_a_connection_is_taken_back_at_once() {
         .map(String::as_str)
         .collect();
     assert_eq!(last, ["freeze", "thaw"], "{calls:?}");
+}
+
+/// The same window with the use of a neighbour: nothing counts that one here, and the policy was told of it. The database
+/// stayed frozen beside the app that was woken with it: its connection was taken by the kernel and answered by nobody.
+#[test]
+fn a_freeze_that_lands_under_a_neighbours_use_is_taken_back_at_once() {
+    let (_, world, engine) = up();
+    engine
+        .network_create(doze_runspec::net::NetworkRequest {
+            name: "shop".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let shop = NetworkMode::Named("shop".into());
+    let db = on(&engine, "db", shop.clone(), "", Sleep::After(3600));
+    let web = on(&engine, "web", shop, "", Sleep::After(3600));
+    let user = Arc::clone(&engine);
+    let uses = Box::new(move || user.rouse(&web, Trigger::Connection { port: 80 }).unwrap());
+    world.state.lock().unwrap().at_call = Some(("freeze", uses));
+
+    doze(&engine, &db);
+
+    assert!(!engine.lock().runtime[&db].frozen);
+    let calls = world.state.lock().unwrap().calls.clone();
+    assert_eq!(calls.last().map(String::as_str), Some("thaw"), "{calls:?}");
 }
 
 /// The same window before a stop: the rule does not stop a container that is in use by the time it would be

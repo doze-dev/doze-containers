@@ -1,11 +1,8 @@
 //! The Mac's side of published ports: a socket for each binding (TCP or UDP, IPv4 or IPv6), its thread, and taking
 //! them away. What a connection does once accepted is `ports.rs`; a datagram, `udp.rs`.
 
-use std::net::{
-    IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket,
-};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use doze_containers_proto::{ErrorCode, Fault};
@@ -13,6 +10,7 @@ use doze_fs::fs::Fs;
 use doze_runspec::Protocol;
 use doze_runspec::net::Published;
 
+use super::closing::{self, Closer, Open};
 use super::{Engine, fault};
 
 /// How long after this engine let go of an address a bind of it that fails "in use" is tried again
@@ -20,50 +18,21 @@ use super::{Engine, fault};
 const LET_GO_LATELY: Duration = Duration::from_secs(5);
 const REBIND_PATIENCE: Duration = Duration::from_secs(1);
 
-/// One listening socket of a published port.
+/// One listening socket of a published port or of a name.
 #[derive(Debug)]
 pub(crate) struct Bound {
     address: SocketAddr,
     udp: bool,
-    closed: Arc<AtomicBool>,
-    /// Set by the serving thread once its socket is let go.
-    released: Arc<AtomicBool>,
-    /// Another descriptor of the same socket, to wake the serving thread by shutting it down.
-    socket: Option<socket2::Socket>,
+    closer: Closer,
 }
 
 impl Bound {
-    /// A TCP listener of a name (`names/web.rs`): `socket` is a copy of its descriptor, to wake its thread.
-    #[cfg(target_os = "macos")] // names are macOS's only
-    pub(crate) fn tcp(
-        address: SocketAddr,
-        closed: Arc<AtomicBool>,
-        released: Arc<AtomicBool>,
-        socket: Option<socket2::Socket>,
-    ) -> Self {
+    /// The record of a socket whose thread has the other half of `closer`.
+    pub(crate) fn new(address: SocketAddr, udp: bool, closer: Closer) -> Self {
         Self {
             address,
-            udp: false,
-            closed,
-            released,
-            socket,
-        }
-    }
-
-    /// A UDP socket of a name (`names/udp.rs`): `socket` is a copy of its descriptor, to wake its thread.
-    #[cfg(target_os = "macos")] // names are macOS's only
-    pub(crate) fn udp(
-        address: SocketAddr,
-        closed: Arc<AtomicBool>,
-        released: Arc<AtomicBool>,
-        socket: Option<socket2::Socket>,
-    ) -> Self {
-        Self {
-            address,
-            udp: true,
-            closed,
-            released,
-            socket,
+            udp,
+            closer,
         }
     }
 
@@ -72,42 +41,9 @@ impl Bound {
         self.address.port() == port && self.udp == udp
     }
 
-    /// Ends the serving loop: the flag is set and a connection (or datagram) of our own wakes the thread to see it.
+    /// Ends the serving loop, and returns once its socket is let go (`closing.rs`).
     pub(crate) fn close(&self) {
-        self.closed.store(true, Ordering::Relaxed);
-        // On Linux a shutdown of the socket wakes a thread blocked in its `accept` (EINVAL) or `recv`, whatever
-        // the network does with a connection to the port. The connection of our own below may never reach the
-        // socket on a Linux host: the kernel's translation of published ports sends 127.0.0.1:PORT straight to
-        // the container (the listener then stayed, and the next `docker run -p` of the port failed with "address
-        // already in use": found 1 Dec by spikes/e0-containers/linux/ports.sh).
-        if let Some(socket) = &self.socket {
-            let _ = socket.shutdown(Shutdown::Both);
-        }
-        let wake = match self.address.ip() {
-            IpAddr::V4(ip) if ip.is_unspecified() => {
-                SocketAddr::new(Ipv4Addr::LOCALHOST.into(), self.address.port())
-            }
-            IpAddr::V6(ip) if ip.is_unspecified() => {
-                SocketAddr::new(Ipv6Addr::LOCALHOST.into(), self.address.port())
-            }
-            _ => self.address,
-        };
-        if self.udp {
-            let from = if wake.is_ipv6() {
-                "[::1]:0"
-            } else {
-                "127.0.0.1:0"
-            };
-            let _ = UdpSocket::bind(from).and_then(|s| s.send_to(&[], wake));
-        } else {
-            let _ = TcpStream::connect_timeout(&wake, std::time::Duration::from_millis(200));
-        }
-        // The port is free only once the thread has dropped its socket: a restart binds it again at once
-        // (`docker restart` of a published-port container failed 9 times in 20 with "failed to bind host port").
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while !self.released.load(Ordering::Acquire) && std::time::Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        self.closer.close();
     }
 }
 
@@ -195,8 +131,9 @@ impl<F: Fs> Engine<F> {
             if !matches!(binding.protocol, Protocol::Tcp | Protocol::Udp) {
                 continue;
             }
-            let serving = match self.bind_serving(address, udp) {
-                Ok(serving) => serving,
+            let bound = closing::pair().and_then(|p| Ok((p, self.bind_serving(address, udp)?)));
+            let ((closer, open), serving) = match bound {
+                Ok(bound) => bound,
                 Err(e) => {
                     opened.iter().for_each(Bound::close);
                     if e.kind() == std::io::ErrorKind::AddrInUse {
@@ -208,25 +145,8 @@ impl<F: Fs> Engine<F> {
                     ));
                 }
             };
-            let closed = Arc::new(AtomicBool::new(false));
-            let released = Arc::new(AtomicBool::new(false));
-            let socket = match &serving {
-                Serving::Tcp(listener, _) => listener.try_clone().ok().map(socket2::Socket::from),
-                Serving::Udp(socket) => socket.try_clone().ok().map(socket2::Socket::from),
-            };
-            if self.serve(
-                id,
-                binding,
-                serving,
-                (Arc::clone(&closed), Arc::clone(&released)),
-            ) {
-                opened.push(Bound {
-                    address,
-                    udp,
-                    closed,
-                    released,
-                    socket,
-                });
+            if self.serve(id, binding, serving, open) {
+                opened.push(Bound::new(address, udp, closer));
             }
         }
         let mut inner = self.lock();
@@ -254,7 +174,7 @@ impl<F: Fs> Engine<F> {
     }
 
     /// A socket for `address`. Under load the kernel now and then still holds an address for a moment after
-    /// `close_ports` returned: the serving thread's `accept` had returned and its listener was closed (`released`),
+    /// `close_ports` returned: the serving thread had returned and its listener was closed,
     /// the copies too, SO_REUSEADDR is set, and no descriptor of the port was left in this process (a scan of
     /// `/dev/fd` at the failed bind), nor any socket of it in `lsof` 80 ms later; the port bound again 36 us to
     /// 40 ms after the failure (notes/HISTORY.md, 3 Dec). With nothing to wait on, a `docker restart` that binds at once found
@@ -294,7 +214,7 @@ impl<F: Fs> Engine<F> {
         id: &str,
         binding: &Published,
         serving: Serving,
-        (closed, released): (Arc<AtomicBool>, Arc<AtomicBool>),
+        open: Open,
     ) -> bool {
         let (engine, id, port, host_port) = (
             Arc::clone(self),
@@ -306,8 +226,7 @@ impl<F: Fs> Engine<F> {
             .name("port".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                Self::serving(&engine, &id, (port, host_port), serving, &closed);
-                released.store(true, Ordering::Release);
+                Self::serving(&engine, &id, (port, host_port), serving, open);
             })
             .is_ok()
     }
@@ -318,27 +237,20 @@ impl<F: Fs> Engine<F> {
         id: &str,
         (port, host_port): (u16, u16),
         serving: Serving,
-        closed: &AtomicBool,
+        open: Open,
     ) {
         match serving {
             Serving::Tcp(listener, only) => {
-                for connection in listener.incoming() {
-                    if closed.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let Ok(connection) = connection else {
-                        super::ports::accept_failed();
-                        continue;
-                    };
+                open.accept(listener, |connection| {
                     let to = connection.local_addr().map(|a| a.ip());
                     if only.is_some_and(|ip| to.ok() != Some(ip)) {
                         let _ = connection.shutdown(Shutdown::Both);
-                        continue;
+                        return;
                     }
                     engine.carry(id, port, host_port, connection);
-                }
+                });
             }
-            Serving::Udp(socket) => engine.serve_udp(id, port, &socket, closed),
+            Serving::Udp(socket) => engine.serve_udp(id, port, socket, open),
         }
     }
 
@@ -354,9 +266,6 @@ impl<F: Fs> Engine<F> {
             bound.close();
         }
         let addresses: Vec<SocketAddr> = listeners.iter().flatten().map(|b| b.address).collect();
-        // Each `Bound` holds a copy of its socket's descriptor (to wake its thread): closed before the waiters
-        // are told the ports are let go.
-        drop(listeners);
         let mut inner = self.lock();
         inner.ports_closing.remove(id);
         let now = Instant::now();
