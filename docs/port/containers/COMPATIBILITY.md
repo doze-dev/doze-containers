@@ -255,7 +255,7 @@ docker CLI and the container is made. From `crates/doze-dockerapi/spec/host-opti
 | `--dns` | `Dns` | Works: The servers named are asked, in order, and none other in their place. |
 | `--dns-option` | `DnsOptions` | Works |
 | `--dns-search` | `DnsSearch` | Works |
-| `--add-host` | `ExtraHosts` | Works |
+| `--add-host` | `ExtraHosts` | Works: `host-gateway` is your computer. |
 | `--group-add` | `GroupAdd` | Works |
 | `--ipc private`, `shareable` | `IpcMode` | Works: Every container has its own; none can be shared. |
 | `--ipc host` | `IpcMode` | Refused: "Doze Containers does not give a container the host's shared memory (`--ipc host`): `--shm-size` makes its own larger" |

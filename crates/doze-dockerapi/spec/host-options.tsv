@@ -25,7 +25,7 @@ CgroupnsMode	`--cgroupns host`	refused	{"CgroupnsMode":"host"}	Doze Containers d
 Dns	`--dns`	works	{"Dns":["10.0.0.2"]}	The servers named are asked, in order, and none other in their place.
 DnsOptions	`--dns-option`	works	{"DnsOptions":["ndots:2"]}	
 DnsSearch	`--dns-search`	works	{"DnsSearch":["example.com"]}	
-ExtraHosts	`--add-host`	works	{"ExtraHosts":["db:10.0.0.3"]}	
+ExtraHosts	`--add-host`	works	{"ExtraHosts":["db:10.0.0.3","mac:host-gateway"]}	`host-gateway` is your computer.
 GroupAdd	`--group-add`	works	{"GroupAdd":["100"]}	
 IpcMode	`--ipc private`, `shareable`	works	{"IpcMode":"private"}	Every container has its own; none can be shared.
 IpcMode	`--ipc host`	refused	{"IpcMode":"host"}	Doze Containers does not give a container the host's shared memory (`--ipc host`): `--shm-size` makes its own larger
