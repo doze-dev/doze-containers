@@ -423,9 +423,10 @@ impl<F: Fs> Engine<F> {
     }
 
     /// Stops the builder now if no build uses it, without waiting for its idle time. Somebody waits for this: it is not
-    /// asked what its cache holds first, and the figure of the time before stays.
+    /// asked what its cache holds first, and the figure of the time before stays. One that is being stopped already is
+    /// waited for.
     pub(crate) fn builder_stop_idle(self: &Arc<Self>) {
-        let generation = self.kit.lock().generation;
+        let generation = self.kit.once_not(&[Phase::Stopping]).generation;
         self.builder_stop_if(generation, false);
     }
 
@@ -442,7 +443,7 @@ impl<F: Fs> Engine<F> {
                 return;
             }
             let id = id.clone();
-            state.phase = Phase::Starting;
+            state.phase = Phase::Stopping;
             id
         };
         // What the cache holds, kept for `docker system df` and `/build/prune` while the builder is stopped.

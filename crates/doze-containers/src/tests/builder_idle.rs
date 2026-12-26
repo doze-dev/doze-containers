@@ -48,6 +48,22 @@ fn an_idle_builder_does_not_hold_the_engine_up() {
     );
 }
 
+/// While the idle builder's container is being removed no build runs: `dzc sleep` said that one did. It waits for the
+/// removal instead.
+#[test]
+fn a_builder_that_is_being_removed_is_no_build() {
+    let (_, _, engine) = up();
+    engine.kit.lock().phase = Phase::Stopping;
+    assert!(!engine.builder_builds());
+    let sleeps = Arc::clone(&engine);
+    let sleeps = std::thread::spawn(move || sleeps.engine_stop(false, false).map(drop));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!sleeps.is_finished(), "it waits until it is removed");
+    engine.kit.lock().phase = Phase::Stopped;
+    engine.kit.notify();
+    sleeps.join().unwrap().unwrap();
+}
+
 #[test]
 fn a_build_does_and_the_refusal_names_no_hidden_container() {
     let (_, world, engine) = up();
