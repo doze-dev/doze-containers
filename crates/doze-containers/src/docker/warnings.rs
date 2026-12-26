@@ -1,5 +1,5 @@
-//! What a Docker client is told at create (`Warnings`, which `docker run` prints): what may not mean what
-//! it looks like. The container is made all the same.
+//! What a Docker client is told at create (`Warnings`, which `docker run` prints): what was asked for and does nothing, or
+//! may not mean what it looks like. The container is made all the same.
 
 use doze_containers_proto::labels;
 use doze_dockerapi::body::ContainerCreateRequest;
@@ -10,6 +10,12 @@ const SECONDS_MOST: u64 = 3600;
 /// The warnings of one create.
 pub(super) fn of(body: &ContainerCreateRequest) -> Vec<String> {
     let mut said = Vec::new();
+    if !body.host_config.device_requests.is_empty() {
+        said.push(
+            "This engine gives a container no graphics card and no other device: --gpus is accepted and does nothing."
+                .to_owned(),
+        );
+    }
     let within = body.config.labels.get(labels::READY_WITHIN);
     let bare = within.and_then(|v| v.trim().parse::<u64>().ok());
     if let Some(n) = bare.filter(|n| *n <= SECONDS_MOST) {

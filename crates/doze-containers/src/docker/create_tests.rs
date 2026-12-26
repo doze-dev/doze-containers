@@ -9,10 +9,16 @@ use serde_json::{Value, json};
 
 use crate::testkit::{IMAGE, World, config, engine};
 
-/// What a create says of what may not have been meant.
+/// What a create says of what it was asked for and does not do, or may not have been meant.
 #[test]
-fn a_create_says_what_a_bare_number_means() {
+fn a_create_says_what_does_nothing_and_what_a_bare_number_means() {
     let said = |body: Value| super::super::warnings::of(&serde_json::from_value(body).unwrap());
+    let gpus = json!({ "Image": IMAGE, "HostConfig": { "DeviceRequests": [
+        { "Driver": "", "Count": -1, "DeviceIDs": null, "Capabilities": [["gpu"]], "Options": {} },
+    ] } });
+    let told = said(gpus);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("--gpus is accepted and does nothing"));
     let within =
         |v: &str| said(json!({ "Image": IMAGE, "Labels": { "dev.doze.ready-within": v } }));
     assert_eq!(
