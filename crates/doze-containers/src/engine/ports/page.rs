@@ -95,11 +95,25 @@ impl<F: Fs> Engine<F> {
         while self.keeps_waiting(id, port) {
             let left = most.saturating_sub(came.elapsed());
             if left.is_zero() {
-                return Err(serve(client, STARTING));
+                return if self.waits_after_a_look(id, port) {
+                    Err(serve(client, STARTING))
+                } else {
+                    Ok(())
+                };
             }
             std::thread::sleep(left.min(LOOK));
         }
         Ok(())
+    }
+
+    /// Whether a connection to `port` still waits once the agent was asked what listens now. After a container's first port
+    /// it is asked seldom, and one that opened since would have its browser told that the service starts.
+    fn waits_after_a_look(self: &Arc<Self>, id: &str, port: u16) -> bool {
+        let agent = self.lock().agent.clone();
+        if let Some(agent) = agent {
+            self.look_listening(&*agent, &[id.to_owned()], true);
+        }
+        self.keeps_waiting(id, port)
     }
 }
 

@@ -518,3 +518,41 @@ fn a_browser_is_told_that_the_program_is_starting_and_others_wait() {
     let held = crate::testkit::joined(other, "the client that is no browser");
     assert_eq!(held.unwrap(), b"pong", "held until the program listened");
 }
+
+/// Of two published ports the first listens at once and the second a while later. Nobody had asked the agent since, so a
+/// browser was told for up to two minutes that the second starts, while every other client was served.
+#[test]
+fn a_browser_reaches_a_port_that_opened_since_the_last_look() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, world, engine) = up();
+    world.state.lock().unwrap().listening = Some(vec![80]);
+    let (early, late) = (free_port(), free_port());
+    let mut ports = parse_port_spec(&format!("127.0.0.1:{early}:80")).unwrap();
+    ports.extend(parse_port_spec(&format!("127.0.0.1:{late}:81")).unwrap());
+    let spec = CreateSpec {
+        name: Some("two".into()),
+        image: IMAGE.into(),
+        request: ContainerRequest {
+            ports,
+            ..ContainerRequest::default()
+        },
+        sleep: Sleep::Never,
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    engine.start(&id).unwrap();
+    eventually("the first port is seen", || !engine.keeps_waiting(&id, 80));
+    assert!(engine.keeps_waiting(&id, 81), "it does not listen yet");
+    world.state.lock().unwrap().listening = Some(vec![80, 81]);
+    let mut browser = TcpStream::connect(("127.0.0.1", late)).unwrap();
+    let most = std::time::Duration::from_secs(5);
+    browser.set_read_timeout(Some(most)).unwrap();
+    browser
+        .write_all(b"GET / HTTP/1.1\r\nHost: x\r\nAccept: text/html\r\n\r\n")
+        .unwrap();
+    let mut first = [0u8; 4];
+    browser.read_exact(&mut first).unwrap();
+    assert_eq!(&first, b"pong", "the program's answer, not the page");
+}
