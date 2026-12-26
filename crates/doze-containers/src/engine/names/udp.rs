@@ -24,38 +24,6 @@ use crate::engine::{Engine, closing};
 const SEND_BUFFER: usize = 2 * 65_536;
 
 impl<F: Fs> Engine<F> {
-    /// The ports of `protocol` a container exposes: its image's (`EXPOSE`) and its own (`--expose`).
-    pub(crate) fn exposed(&self, id: &str, protocol: Protocol) -> Vec<u16> {
-        let (expose, image) = {
-            let inner = self.lock();
-            let Some(record) = inner.store.containers.get(id) else {
-                return Vec::new();
-            };
-            let image = inner
-                .store
-                .images
-                .iter()
-                .find(|i| i.digest == record.image_digest)
-                .cloned();
-            (record.request.expose.clone(), image)
-        };
-        let from_image = image
-            .and_then(|i| self.image_config(&i).ok())
-            .map(|c| c.config.exposed_ports.keys().cloned().collect::<Vec<_>>())
-            .unwrap_or_default();
-        let mut ports: Vec<u16> = from_image
-            .iter()
-            .chain(&expose)
-            .filter_map(|key| doze_runspec::parse_port_spec(key).ok())
-            .flatten()
-            .filter(|m| m.protocol == protocol)
-            .map(|m| m.container_port)
-            .collect();
-        ports.sort_unstable();
-        ports.dedup();
-        ports
-    }
-
     /// The UDP sockets of a container's name, where the name is translated; they close with its other ports.
     pub(super) fn udp_name_listeners(self: &Arc<Self>, id: &str, plan: &Plan) -> Vec<Bound> {
         if !plan.own.translated() {
