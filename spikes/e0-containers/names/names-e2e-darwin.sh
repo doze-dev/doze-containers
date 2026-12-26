@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `.doze` names for containers, end to end on this Mac, against the zone doze already serves (your ~/.doze: the network
-# daemon, the resolver and the front door that your Doze app or a stack's daemon holds). For the owner to run once:
+# daemon, the resolver and the front door that your Doze app or a stack's daemon holds). It writes into that ~/.doze:
 #
 #   spikes/e0-containers/names/names-e2e-darwin.sh ASSETS
 #
@@ -21,13 +21,13 @@
 #   6. `docker rm -f web` -> the zone's resolver no longer answers the name, and this Mac's cache lets it go within
 #      the answer's 10 s TTL (`dscacheutil -flushcache` without root does not empty mDNSResponder's cache);
 #   7. a second run, then `kill -9` of the engine -> the same.
-#   8. names for every container (decision 0023): a container with no -p is named and reached by http and https
+#   8. names for every container: a container with no -p is named and reached by http and https
 #      (its web port found), `db.containers.doze:5432` with no -p, an https-only container, a label's name, a
 #      refused label name (shop.doze), `dev.doze.names=off`, the index at containers.doze (exact: a typo stays
 #      unknown) and its page. 8c, 8e, 8f and 8j need a doze whose front door has the index and TLS routes
 #      (doze#277) holding the front door: the app or a stack daemon of that build. 8k: a port the container
 #      never exposed, found listening, answers at its name.
-#   9. UDP (decision 0026): a container to a stack's name (9a, with UDP_NAME set: a stack serving a UDP echo), to the
+#   9. UDP: a container to a stack's name (9a, with UDP_NAME set: a stack serving a UDP echo), to the
 #      Mac's loopback (9b, a bun echo this script starts on 127.0.0.1:UDP_PORT), to another container's
 #      `.containers.doze` UDP port (9c); the Mac to a container's UDP port by name (9d); an unregistered port refused at
 #      once (9e, and 9e' for nothing listening on the Mac's loopback). 9a and 9c to 9e need doze's network daemon to
@@ -127,7 +127,7 @@ out=$(d run --rm alpine:3.20 sh -c "wget -qO- -T 10 http://$WEB.containers.doze:
 out=$(d run --rm alpine:3.20 sh -c "nc -z -w 5 postgres.market.doze 5432 && echo open" 2>&1)
 [[ "$out" == *open* ]] && pass "5c a container reached postgres.market.doze:5432" || fail "5c container to a stack: $out"
 
-echo "==> names for every container (decision 0023)"
+echo "==> names for every container"
 d run -d --name plain nginx:alpine >/dev/null
 d run -d --name db -e POSTGRES_PASSWORD=x postgres:16-alpine >/dev/null
 d run -d --name tls --label dev.doze.domains=api.containers.doze,docs.containers.doze@80,shop.doze \
@@ -165,7 +165,7 @@ body=$(nc -w 5 hidden.containers.doze 3000 </dev/null 2>&1)
 [[ "$body" == *hidden-ok* ]] && pass "8k hidden.containers.doze:3000 answers, never exposed" || fail "8k unexposed port by name: $body"
 d rm -f plain db tls quiet hidden >/dev/null
 
-echo "==> UDP (decision 0026): 9a and 9c to 9e need a doze whose network daemon carries UDP (doze#340, #342)"
+echo "==> UDP (names and the Mac): 9a and 9c to 9e need a doze whose network daemon carries UDP (doze#340, #342)"
 UDP_PORT=${UDP_PORT:-47811}
 bun "$(dirname "$0")/udp-echo.ts" "$UDP_PORT" >"$T/udp-echo.log" 2>&1 &
 ECHO_PID=$!

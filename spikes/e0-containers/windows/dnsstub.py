@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A tiny DNS server for one experiment: answers every A query with 127.0.0.1 (and an empty answer for other types).
 Run it inside WSL 2 as root (port 53), then point a Windows name-resolution policy for ".doze" at 127.0.0.1 and see whether
-Windows can resolve names served from inside WSL. See WINDOWS.md, step 7. Standard library only.  UNTESTED (written on macOS)."""
+Windows can resolve names served from inside WSL. Standard library only.  UNTESTED (written on macOS)."""
 import socket, struct
 
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

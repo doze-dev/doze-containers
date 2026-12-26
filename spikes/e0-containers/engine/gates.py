@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gates.py [--long]: the gates of PLAN 4.2 against the engine, with the numbers. Prints pass/fail per gate.
+"""gates.py [--long]: the engine's own limits for wake time and memory, measured, with the numbers. Prints pass/fail per gate.
 
 What is timed, exactly:
   cold wake   `dzc-test run --rm ALPINE echo hi` from the moment dzc-test is executed to its exit, with the daemon running and

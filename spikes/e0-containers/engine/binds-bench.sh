@@ -1,7 +1,7 @@
 #!/bin/bash
 # binds-bench.sh: what a folder bound from the Mac costs, measured on a REAL engine and its VM: small files and
 # one large file against a named volume, how soon a watcher in a container hears a change made on the Mac, and
-# what bound folders add to a wake. Prints a table for STATUS.md; the numbers are this Mac's, under its load.
+# what bound folders add to a wake. Prints a table; the numbers are this Mac's, under its load.
 #
 # Like binds.sh it runs an engine of its own (a throwaway home under /tmp, its own socket), stops it by PID and
 # leaves nothing. It writes about 1.2 GB under $HOME/.doze-binds-bench.<pid> and removes it. About six minutes.

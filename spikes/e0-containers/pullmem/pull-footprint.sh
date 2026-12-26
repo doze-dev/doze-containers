@@ -9,7 +9,6 @@
 #
 # phys_footprint is what Activity Monitor's Memory column shows. On macOS 27 the allocator keeps a freed page dirty
 # for minutes, so "right after" is the pull's peak more than what it still holds; the last wait is what stays.
-# Results of 9 Dec 2026: docs/port/containers/WEIGHT.md.
 set -uo pipefail
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS only"; exit 2; }
 DAEMON=${1:?usage: pull-footprint.sh DAEMON IMAGE...}; shift

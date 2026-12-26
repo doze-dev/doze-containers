@@ -1,4 +1,4 @@
-// A UDP echo on this Mac for names-e2e-darwin.sh's checks 9b (decision 0026): every datagram goes back to its sender.
+// A UDP echo on this Mac for names-e2e-darwin.sh's checks 9b: every datagram goes back to its sender.
 //
 //   bun spikes/e0-containers/names/udp-echo.ts PORT [ADDRESS]    (ADDRESS defaults to 127.0.0.1)
 //
