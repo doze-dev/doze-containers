@@ -182,7 +182,8 @@ pub(crate) struct Inner<F: Fs> {
     /// The number of the last subscription.
     pub subscribed: u64,
     pub configs: HashMap<String, Arc<ImageConfig>>,
-    /// How often the engine was asked to stop: nothing is woken after that for a use that came before (`peers.rs`).
+    /// How often the engine was asked to stop: nothing is woken after that for a use that came before (`rouse.rs`'s
+    /// [`super::Came`]).
     pub stops: u64,
     /// Clients connected, and things in flight that are nobody's connection (a pull, a start).
     pub busy: u32,

@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
 use rustix::net::{RecvFlags, recvfrom};
 
 /// How long [`Closer::close`] waits for the thread to let its socket go: it may be in the middle of a wake.
@@ -95,7 +96,7 @@ impl Open {
         ];
         let most = most.and_then(|most| Timespec::try_from(most).ok());
         match poll(&mut fds, most.as_ref()) {
-            Err(rustix::io::Errno::INTR) | Ok(0) => return Woke::Nothing,
+            Err(Errno::INTR) | Ok(0) => return Woke::Nothing,
             Err(_) => {
                 // The kernel has no memory for it: the wait begins again after a moment.
                 super::ports::accept_failed();
@@ -153,7 +154,12 @@ impl Open {
             Ok((n, _, Some(from))) => {
                 SocketAddr::try_from(from).map_or(Datagram::None, |from| Datagram::From(n, from))
             }
-            _ => Datagram::None,
+            // Not there after all: the datagram was dropped between the wait and the read.
+            Ok(_) | Err(Errno::WOULDBLOCK | Errno::INTR) => Datagram::None,
+            Err(_) => {
+                super::ports::accept_failed();
+                Datagram::None
+            }
         }
     }
 }
@@ -229,6 +235,26 @@ mod tests {
         assert_eq!(heard.recv().unwrap().unwrap(), *b"x");
         closer.close();
         thread.join().unwrap();
+    }
+
+    /// A socket that is ready and cannot be read is ready again at once: the thread went round without a pause.
+    #[test]
+    fn a_socket_that_fails_is_read_again_after_a_moment() {
+        let (_closer, open) = pair().unwrap();
+        let nobody = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let at = nobody.local_addr().unwrap();
+        drop(nobody);
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.connect(at).unwrap();
+        // Refused, which the next read says.
+        socket.send(b"ping").unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let from = Instant::now();
+        let most = Some(Duration::from_secs(10));
+        assert_eq!(open.datagram(&socket, &mut [0; 8], most), Datagram::None);
+        let took = from.elapsed();
+        let moment = Duration::from_millis(50)..Duration::from_secs(5);
+        assert!(moment.contains(&took), "{took:?}");
     }
 
     #[test]

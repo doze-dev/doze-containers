@@ -79,14 +79,19 @@ impl<F: Fs> Engine<F> {
     /// `not-found`; `conflict` if the container is not running, in Docker's words.
     pub fn exec_create(self: &Arc<Self>, spec: Exec) -> Result<String, Fault> {
         let id = self.inspect(&spec.container)?.id;
-        let _kept = self.rouse_group(&id, super::Trigger::Exec { tty: spec.tty });
-        self.exec_make(spec)
+        let came = self.came();
+        let _kept = self.rouse_group(&id, super::Trigger::Exec { tty: spec.tty }, came);
+        self.exec_make(spec, came)
     }
 
     /// [`Engine::exec_create`] for the engine's own commands (a health probe), which leave the neighbours be.
-    pub(super) fn exec_make(self: &Arc<Self>, spec: Exec) -> Result<String, Fault> {
+    pub(super) fn exec_make(
+        self: &Arc<Self>,
+        spec: Exec,
+        came: super::Came,
+    ) -> Result<String, Fault> {
         let record = self.inspect(&spec.container)?;
-        self.rouse_alone(&record.id, super::Trigger::Exec { tty: spec.tty })?;
+        self.rouse_alone(&record.id, super::Trigger::Exec { tty: spec.tty }, came)?;
         self.exec_of_the_awake(spec, false)
     }
 

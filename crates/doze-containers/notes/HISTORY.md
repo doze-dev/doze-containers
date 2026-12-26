@@ -2834,3 +2834,14 @@ Whether a wildcard beside another program's 127.0.0.1 should be refused is not d
 - A neighbour started again while it was waited for cost each later use ten seconds.
 - A younger neighbour without labels was woken after the use was served. Only a label puts one there now.
 - A health check at its own time that met the wake's was put on record as a failure.
+
+**And a second review:**
+
+- A use of a database waited ten seconds for the health check of an API without labels, which asked that database. Only a
+  neighbour the used container needs by its labels has the whole wait for its check now, any other 1 s.
+- A use that was waiting for a neighbour when the engine was stopped went on after it and booted the VM. So did the second
+  asking of one connection, a `docker start` and a `docker restart`. They are refused.
+- The used container itself, asleep since before the daemon started, was not waited for before what depends on it.
+- A handler installed between the last look and the signal got no grace.
+- The engine's stop waited for a container going to sleep before it stopped the others: 10 s and 10 s.
+- A UDP socket that failed was read again without a pause.

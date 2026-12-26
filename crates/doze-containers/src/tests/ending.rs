@@ -114,15 +114,21 @@ fn a_sleep_does_not_wait_for_a_process_that_cannot_hear_its_signal() {
 #[test]
 fn a_sleep_gives_a_process_its_time_unless_it_surely_cannot_hear_its_signal() {
     let (no, unsure) = (Some(false), None);
-    let rows: [(&str, Vec<Option<bool>>, bool); 6] = [
-        ("sure at once", vec![no, no, no], false),
+    let rows: [(&str, Vec<Option<bool>>, bool); 8] = [
+        ("sure at once", vec![no, no, no, no], false),
         (
             "sure after a while",
-            vec![unsure, no, unsure, no, no, no],
+            vec![unsure, no, unsure, no, no, no, no],
             false,
         ),
         ("it would hear it", vec![Some(true)], true),
         ("found out late", vec![no, no, Some(true)], true),
+        (
+            "a handler came just before the signal",
+            vec![no, no, no, Some(true)],
+            true,
+        ),
+        ("unsure once it was sent", vec![no, no, no, unsure], true),
         ("never sure", vec![unsure; 500], true),
         (
             "never sure for long enough",
@@ -184,6 +190,33 @@ fn the_engines_stop_waits_for_a_container_that_is_going_to_sleep() {
     crate::testkit::joined(sleep, "the sleep").unwrap();
     assert!(!world.state.lock().unwrap().vm_up);
     assert!(engine.inspect(&id).unwrap().asleep);
+}
+
+/// The ends of those going to sleep and of those the stop ends run beside each other: one after the other, their times
+/// added up.
+#[test]
+fn the_engines_stop_ends_the_others_while_a_container_goes_to_sleep() {
+    let (_, world, engine) = up();
+    let made = ["pg", "web"].map(|name| {
+        let mut spec = spec(name, 0, Sleep::Never, &[]);
+        spec.request.stop_timeout = Some(2);
+        started(&engine, spec)
+    });
+    let [pg, web] = &made;
+    world.state.lock().unwrap().stubborn.push(pg.clone());
+    let (sleeping, name) = (Arc::clone(&engine), pg.clone());
+    let sleep = std::thread::spawn(move || sleeping.sleep_now(&name).map(|_| ()));
+    eventually("it is asked to end", || {
+        !world.state.lock().unwrap().signals.is_empty()
+    });
+    engine.engine_stop(true, false).unwrap();
+    crate::testkit::joined(sleep, "the sleep").unwrap();
+    let sent = world.state.lock().unwrap().signals.clone();
+    let sent: Vec<(&str, i32)> = sent.iter().map(|(c, s)| (c.as_str(), *s)).collect();
+    assert_eq!(
+        sent,
+        [(pg.as_str(), SIGTERM), (web, SIGTERM), (pg, SIGKILL)]
+    );
 }
 
 /// The agent is told with the start, for the one end that is its own to make: the VM's, with the container running.

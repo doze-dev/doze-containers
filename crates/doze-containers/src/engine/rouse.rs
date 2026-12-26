@@ -5,9 +5,9 @@
 use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
-use doze_containers_proto::Fault;
 use doze_containers_proto::control::ContainerPhase;
 use doze_containers_proto::guest::Op;
+use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
 use super::{Engine, host};
@@ -18,6 +18,22 @@ mod parts;
 
 pub(crate) use parts::VmWoke;
 pub use parts::{CONTAINER, ENGINE};
+
+/// When a use came. Its wait is counted from here, before its neighbours are woken; and a use that came before the engine
+/// was asked to stop wakes nothing after that: it would boot the VM again.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Came {
+    at: Instant,
+    /// [`super::Inner::stops`] then.
+    stops: u64,
+}
+
+impl Came {
+    /// Whether the engine has not been asked to stop since.
+    pub(super) fn holds<F: Fs>(self, inner: &super::Inner<F>) -> bool {
+        inner.stops == self.stops
+    }
+}
 
 /// What used a container. For a sleeping one it is what woke it, and the `wake` event's cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +144,14 @@ pub(super) fn daemon_wake(wake: &WakeRecord) -> crate::state::DockerEvent {
     }
 }
 
+/// What a use is told that came before the engine was asked to stop, and is still to be served.
+pub(super) fn stopped_since() -> Fault {
+    super::fault(
+        ErrorCode::Conflict,
+        "the engine was asked to stop meanwhile",
+    )
+}
+
 impl<F: Fs> Engine<F> {
     /// A use of a container: one that sleeps is woken, one frozen by the sleep policy is thawed, and the idle
     /// clock starts again ([`roused`]). Called by everything a client does to a container that needs it running.
@@ -135,21 +159,41 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// What waking it refuses.
     pub fn rouse(self: &Arc<Self>, id: &str, by: Trigger) -> Result<(), Fault> {
-        // The wait is the caller's: it begins here, before its neighbours are woken.
-        let began = self.clock.now();
-        let _kept = self.rouse_group(id, by);
-        self.rouse_since(id, by, began)
+        self.rouse_since(id, by, self.came())
+    }
+
+    /// A use that comes now.
+    pub(crate) fn came(&self) -> Came {
+        Came {
+            at: self.clock.now(),
+            stops: self.lock().stops,
+        }
+    }
+
+    /// [`Engine::rouse`] for a use that came before: one that asks more than once is still one use.
+    pub(super) fn rouse_since(
+        self: &Arc<Self>,
+        id: &str,
+        by: Trigger,
+        came: Came,
+    ) -> Result<(), Fault> {
+        let _kept = self.rouse_group(id, by, came);
+        self.rouse_alone(id, by, came)
     }
 
     /// [`Engine::rouse`] without the rest of its group: the engine's own use (a health probe), which must not
     /// keep or wake anyone's neighbours.
-    pub(super) fn rouse_alone(self: &Arc<Self>, id: &str, by: Trigger) -> Result<(), Fault> {
-        self.rouse_since(id, by, self.clock.now())
-    }
-
-    fn rouse_since(self: &Arc<Self>, id: &str, by: Trigger, began: Instant) -> Result<(), Fault> {
+    pub(crate) fn rouse_alone(
+        self: &Arc<Self>,
+        id: &str,
+        by: Trigger,
+        came: Came,
+    ) -> Result<(), Fault> {
         let phase = {
             let inner = self.lock();
+            if !came.holds(&inner) {
+                return Err(stopped_since());
+            }
             let Some(record) = inner.store.containers.get(id) else {
                 return Ok(());
             };
@@ -160,7 +204,12 @@ impl<F: Fs> Engine<F> {
         match roused(phase, by) {
             Roused::Pass => Ok(()),
             // A use that joins a wake waits on the container's lock, and finds it awake.
-            Roused::Wake | Roused::Join => self.wake_sleeper(id, by, began),
+            Roused::Wake | Roused::Join => {
+                match self.wake_sleeper(id, by, came, &|inner| came.holds(inner))? {
+                    true => Ok(()),
+                    false => Err(stopped_since()),
+                }
+            }
             Roused::Touch | Roused::Thaw => self.touch_running(id),
         }
     }
@@ -200,45 +249,41 @@ impl<F: Fs> Engine<F> {
 
     /// Says that a sleeper's wake has begun (`Some`, with its cause) or ended without it waking (`None`), and
     /// tells everyone listening: the container reads `waking` in between.
-    fn set_waking(&self, id: &str, cause: Option<&str>) {
-        let mut inner = self.lock();
+    fn set_waking(&self, inner: &mut super::Inner<F>, id: &str, cause: Option<&str>) {
         inner.runtime.entry(id.to_owned()).or_default().waking = cause.map(str::to_owned);
-        self.emit(&mut inner, What::Container { id: id.to_owned() }, None);
+        self.emit(inner, What::Container { id: id.to_owned() }, None);
         self.changed.notify_all();
     }
 
-    /// Wakes a sleeper for a use that arrived at `began`: before its neighbours were woken for it, and before the
-    /// container's lock is waited for.
+    /// Wakes a sleeper for a use that `came` before the container's lock is waited for, if `still` holds once that is had:
+    /// whether it did.
     pub(super) fn wake_sleeper(
         self: &Arc<Self>,
         id: &str,
         by: Trigger,
-        began: Instant,
-    ) -> Result<(), Fault> {
-        self.wake_sleeper_while(id, by, began, &|_| true).map(drop)
-    }
-
-    /// [`Engine::wake_sleeper`], if `still` holds once the container's lock is had: whether it did.
-    pub(super) fn wake_sleeper_while(
-        self: &Arc<Self>,
-        id: &str,
-        by: Trigger,
-        began: Instant,
+        came: Came,
         still: &dyn Fn(&super::Inner<F>) -> bool,
     ) -> Result<bool, Fault> {
         let lock = self.container_lock(id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        if !still(&self.lock()) {
-            return Ok(false);
+        let asleep = self.inspect(id)?.asleep;
+        let cause = by.cause();
+        {
+            // In one hold of the lock: an engine that is asked to stop waits for what is marked, and nothing is after.
+            let mut inner = self.lock();
+            if !still(&inner) {
+                return Ok(false);
+            }
+            if asleep {
+                self.set_waking(&mut inner, id, Some(&cause));
+            }
         }
-        if !self.inspect(id)?.asleep {
+        if !asleep {
             // Woken by another use, or left up by a sleep that found it wanted: frozen still, then.
             return self.touch_running(id).map(|()| true);
         }
-        let cause = by.cause();
         // If the VM sleeps too, its wake has the same cause.
         self.because(format!("{cause} of {}", id.get(..12).unwrap_or(id)));
-        self.set_waking(id, Some(&cause));
         let timed = self.time_stages("wake");
         let started = self.start_locked(id, true);
         let stages = std::mem::take(&mut self.lock().start_stages);
@@ -251,11 +296,11 @@ impl<F: Fs> Engine<F> {
                         .unwrap_or_else(PoisonError::into_inner)
                         .clear();
                 }
-                self.set_waking(id, None);
+                self.set_waking(&mut self.lock(), id, None);
                 return Err(why);
             }
         };
-        self.sleeper_woke(id, by, began, record.wakes, stages)
+        self.sleeper_woke(id, by, came.at, record.wakes, stages)
             .map(|()| true)
     }
 

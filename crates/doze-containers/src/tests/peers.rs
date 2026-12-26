@@ -14,9 +14,9 @@ use crate::engine::{CreateSpec, Engine, Trigger};
 use crate::state::{Phase, What};
 use crate::testkit::{IMAGE, PATIENCE, World, joined};
 
-const USE: Trigger = Trigger::Connection { port: 80 };
+pub(super) const USE: Trigger = Trigger::Connection { port: 80 };
 
-fn network(engine: &Arc<Engine<SimFs>>, name: &str) -> NetworkMode {
+pub(super) fn network(engine: &Arc<Engine<SimFs>>, name: &str) -> NetworkMode {
     engine
         .network_create(NetworkRequest {
             name: name.into(),
@@ -26,11 +26,11 @@ fn network(engine: &Arc<Engine<SimFs>>, name: &str) -> NetworkMode {
     NetworkMode::Named(name.into())
 }
 
-fn asleep(engine: &Engine<SimFs>, id: &str) -> bool {
+pub(super) fn asleep(engine: &Engine<SimFs>, id: &str) -> bool {
     engine.inspect(id).unwrap().asleep
 }
 
-fn until(what: &str, done: impl Fn() -> bool) {
+pub(super) fn until(what: &str, done: impl Fn() -> bool) {
     let from = Instant::now();
     while !done() {
         assert!(from.elapsed() < PATIENCE, "never happened: {what}");
@@ -53,21 +53,21 @@ fn compose(engine: &Engine<SimFs>, id: &str, service: &str, needs: &str) {
 }
 
 /// `id` listens on these ports from now on, for whoever asks the agent.
-fn listens(world: &World, id: &str, ports: &[u16]) {
+pub(super) fn listens(world: &World, id: &str, ports: &[u16]) {
     let mut state = world.state.lock().unwrap();
     state.listening = Some(Vec::new());
     state.listening_of.insert(id.to_owned(), ports.to_vec());
 }
 
 /// `id` listens on these ports, and the engine has seen it.
-fn is_heard(engine: &Arc<Engine<SimFs>>, world: &World, id: &str, ports: &[u16]) {
+pub(super) fn is_heard(engine: &Arc<Engine<SimFs>>, world: &World, id: &str, ports: &[u16]) {
     listens(world, id, ports);
     let agent = engine.lock().agent.clone().unwrap();
     engine.look_listening(&*agent, &[id.to_owned()], true);
 }
 
 /// Lists and wakes are in the order things were made, by the millisecond.
-fn on(
+pub(super) fn on(
     engine: &Arc<Engine<SimFs>>,
     name: &str,
     mode: NetworkMode,
@@ -542,7 +542,10 @@ fn a_younger_neighbour_without_labels_is_woken_before_the_use_is_served() {
 
 /// `db`, and `api` that depends on it. The database was used and runs again; it does not listen yet, so the API is still
 /// to be woken.
-fn api_waits_for_its_turn(world: &World, engine: &Arc<Engine<SimFs>>) -> (String, String) {
+pub(super) fn api_waits_for_its_turn(
+    world: &World,
+    engine: &Arc<Engine<SimFs>>,
+) -> (String, String) {
     let shop = network(engine, "shop");
     let db = on(engine, "db", shop.clone(), "", Sleep::After(3600));
     let api = on(engine, "api", shop, "", Sleep::After(3600));
@@ -558,7 +561,7 @@ fn api_waits_for_its_turn(world: &World, engine: &Arc<Engine<SimFs>>) -> (String
     (db, api)
 }
 
-fn nothing_is_kept(engine: &Engine<SimFs>) {
+pub(super) fn nothing_is_kept(engine: &Engine<SimFs>) {
     until("the wake is over", || {
         engine.lock().runtime.values().all(|r| r.wanted == 0)
     });
@@ -584,58 +587,6 @@ fn a_start_wakes_what_an_older_use_no_longer_does() {
     until("the API is woken", || !asleep(&engine, &api));
     nothing_is_kept(&engine);
     assert_eq!(engine.inspect(&api).unwrap().wakes, 1);
-}
-
-/// The VM was booted again for it, a moment after the engine had stopped it.
-#[test]
-fn nothing_is_woken_after_the_engine_was_stopped() {
-    let (_, world, engine) = up();
-    let (_, api) = api_waits_for_its_turn(&world, &engine);
-    let stopped = engine.stop_engine().unwrap().vm;
-    nothing_is_kept(&engine);
-    assert!(asleep(&engine, &api));
-    assert_eq!(engine.engine_view().vm, stopped);
-}
-
-/// Its database listens while the engine is stopping it, and still runs then: the API's turn has come, but for the stop.
-#[test]
-fn nothing_is_woken_while_the_engine_stops() {
-    let (_, world, engine) = up();
-    let (db, api) = api_waits_for_its_turn(&world, &engine);
-    let (guest, id) = (Arc::clone(&world), db.clone());
-    world.state.lock().unwrap().at_call = Some((
-        "signal",
-        Box::new(move || {
-            listens(&guest, &id, &[5432]);
-            std::thread::sleep(Duration::from_millis(500));
-        }),
-    ));
-    let stopped = engine.stop_engine().unwrap().vm;
-    nothing_is_kept(&engine);
-    assert!(asleep(&engine, &api));
-    assert_eq!(engine.inspect(&api).unwrap().wakes, 0);
-    assert_eq!(engine.engine_view().vm, stopped);
-}
-
-/// It is stopped while the API's start is under way: too late to call that off, so it is waited for and stopped too.
-#[test]
-fn a_wake_under_way_when_the_engine_is_stopped_is_stopped_with_the_rest() {
-    let (_, world, engine) = up();
-    let (db, api) = api_waits_for_its_turn(&world, &engine);
-    let (told, begun) = std::sync::mpsc::channel();
-    world.state.lock().unwrap().at_call = Some((
-        "start",
-        Box::new(move || {
-            told.send(()).unwrap();
-            std::thread::sleep(Duration::from_millis(500));
-        }),
-    ));
-    listens(&world, &db, &[5432]);
-    begun.recv_timeout(PATIENCE).unwrap();
-    let stopped = engine.stop_engine().unwrap().vm;
-    nothing_is_kept(&engine);
-    assert_eq!(engine.engine_view().vm, stopped);
-    assert_eq!(engine.inspect(&api).unwrap().phase, Phase::Exited);
 }
 
 /// The first use's wait ended with the run it was for, and the one that is up now was taken for being waited for already:
@@ -748,4 +699,152 @@ fn a_health_check_that_meets_the_same_one_being_run_is_put_off() {
     let health = engine.health_of(&db).unwrap();
     assert_eq!((health.failing_streak(), health.log().len()), (0, 0));
     let _ = first.join().unwrap();
+}
+
+/// `name`, on the network `shop`, with a health check that passed.
+fn healthy(world: &World, engine: &Arc<Engine<SimFs>>, name: &str) -> String {
+    let id = checked(engine, name);
+    let generation = engine.lock().runtime[&id].generation;
+    world.state.lock().unwrap().exec_ends = [(0, "")].into();
+    engine.probe(&id, generation);
+    let status = engine.health_of(&id).unwrap().status();
+    assert_eq!(status, doze_runspec::HealthStatus::Healthy);
+    id
+}
+
+/// All of them are put to sleep, and no health check passes from then on.
+fn sleep_and_ail(world: &World, engine: &Arc<Engine<SimFs>>, ids: &[&String]) {
+    for id in ids {
+        engine.sleep_now(id).unwrap();
+    }
+    world.state.lock().unwrap().exec_ends = [(1, "not yet")].into();
+}
+
+fn took(use_: impl FnOnce()) -> Duration {
+    let from = Instant::now();
+    use_();
+    from.elapsed()
+}
+
+/// An API whose check asks the database, and no labels: the database was used, and the use waited ten seconds for a check
+/// that could not pass before it was served.
+#[test]
+fn a_health_check_nobody_says_is_needed_does_not_hold_up_a_use_for_long() {
+    let (_, world, engine) = up();
+    let api = healthy(&world, &engine, "api");
+    let shop = NetworkMode::Named("shop".into());
+    let db = on(&engine, "db", shop, "", Sleep::After(3600));
+    sleep_and_ail(&world, &engine, &[&db, &api]);
+    let first = took(|| engine.rouse(&db, USE).unwrap());
+    assert!(first < Duration::from_secs(3), "{first:?}");
+    assert!(!asleep(&engine, &api));
+    let second = took(|| engine.rouse(&db, USE).unwrap());
+    assert!(second < Duration::from_millis(500), "{second:?}");
+}
+
+/// The same check, needed by one of two uses: the one that does not need it goes on after a moment, the other waits on,
+/// whichever comes first.
+#[test]
+fn a_use_that_needs_a_health_check_waits_for_it_beside_one_that_does_not() {
+    for needs_it_first in [false, true] {
+        let (_, world, engine) = up();
+        let db = healthy(&world, &engine, "db");
+        let shop = || NetworkMode::Named("shop".into());
+        let mail = on(&engine, "mail", shop(), "", Sleep::After(3600));
+        let cache = on(&engine, "cache", shop(), "", Sleep::After(3600));
+        let api = on(&engine, "api", shop(), "", Sleep::After(3600));
+        compose(&engine, &db, "db", "");
+        compose(&engine, &cache, "cache", "db:service_healthy:false");
+        // Through another.
+        compose(&engine, &api, "api", "cache:service_started:false");
+        sleep_and_ail(&world, &engine, &[&api, &cache, &mail, &db]);
+        let using = |id: &String| {
+            let (engine, id) = (Arc::clone(&engine), id.clone());
+            std::thread::spawn(move || took(|| engine.rouse(&id, USE).unwrap()))
+        };
+        let (first, second) = if needs_it_first {
+            (&api, &mail)
+        } else {
+            (&mail, &api)
+        };
+        let first = using(first);
+        until("the database runs", || !asleep(&engine, &db));
+        let second = using(second);
+        let (needs, other) = if needs_it_first {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let other = joined(other, "the use that does not need it");
+        assert!(other < Duration::from_secs(5), "{other:?}");
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!needs.is_finished(), "its database is not healthy yet");
+        world.state.lock().unwrap().exec_ends = [(0, "")].into();
+        let needs = joined(needs, "the use that needs it");
+        assert!(needs < Duration::from_secs(9), "{needs:?}");
+        assert!(!asleep(&engine, &api));
+    }
+}
+
+/// The database is used directly, and does not need the cache: the use is not held up by it. The API needs both, and is
+/// woken once both are back.
+#[test]
+fn what_is_woken_after_the_use_has_all_it_needs() {
+    let (_, world, engine) = up();
+    let cache = healthy(&world, &engine, "cache");
+    let shop = || NetworkMode::Named("shop".into());
+    let db = on(&engine, "db", shop(), "", Sleep::After(3600));
+    let api = on(&engine, "api", shop(), "", Sleep::After(3600));
+    compose(&engine, &cache, "cache", "");
+    compose(&engine, &db, "db", "");
+    let needs = "db:service_started:false,cache:service_healthy:false";
+    compose(&engine, &api, "api", needs);
+    sleep_and_ail(&world, &engine, &[&api, &db, &cache]);
+    let used = took(|| engine.rouse(&db, USE).unwrap());
+    assert!(used < Duration::from_secs(3), "{used:?}");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(asleep(&engine, &api), "its cache is not healthy yet");
+    world.state.lock().unwrap().exec_ends = [(0, "")].into();
+    until("the API is woken", || !asleep(&engine, &api));
+}
+
+/// Mail is used, which needs nothing by its labels. The API does need the database, and is not woken beside one that is not
+/// healthy yet: it is once that is, after the use.
+#[test]
+fn what_needs_a_late_neighbour_is_left_for_after_the_use() {
+    let (_, world, engine) = up();
+    let db = healthy(&world, &engine, "db");
+    let shop = || NetworkMode::Named("shop".into());
+    let api = on(&engine, "api", shop(), "", Sleep::After(3600));
+    let mail = on(&engine, "mail", shop(), "", Sleep::After(3600));
+    compose(&engine, &db, "db", "");
+    compose(&engine, &api, "api", "db:service_healthy:false");
+    sleep_and_ail(&world, &engine, &[&api, &mail, &db]);
+    let used = took(|| engine.rouse(&mail, USE).unwrap());
+    assert!(used < Duration::from_secs(3), "{used:?}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(asleep(&engine, &api), "its database is not healthy yet");
+    world.state.lock().unwrap().exec_ends = [(0, "")].into();
+    until("the API is woken", || !asleep(&engine, &api));
+}
+
+/// The database that is used slept already when this daemon started: what depends on it was woken before it listened.
+#[test]
+fn a_used_sleeper_from_before_this_daemon_is_seen_back_before_what_needs_it() {
+    let (_, world, engine) = up();
+    let shop = network(&engine, "shop");
+    let ports = format!("127.0.0.1:{}:5432", super::ports::free_port());
+    let db = on(&engine, "db", shop.clone(), &ports, Sleep::After(3600));
+    let api = on(&engine, "api", shop, "", Sleep::After(3600));
+    compose(&engine, &db, "db", "");
+    compose(&engine, &api, "api", "db:service_started:false");
+    engine.sleep_now(&api).unwrap();
+    engine.sleep_now(&db).unwrap();
+    engine.lock().runtime.get_mut(&db).unwrap().returning = None;
+    listens(&world, &db, &[]);
+    engine.rouse(&db, USE).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(asleep(&engine, &api), "its database does not listen yet");
+    listens(&world, &db, &[5432]);
+    until("the API is woken", || !asleep(&engine, &api));
 }

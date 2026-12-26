@@ -391,12 +391,13 @@ impl<F: Fs> Engine<F> {
         grace_secs: Option<u32>,
         by: Option<String>,
     ) -> Result<ContainerRecord, Fault> {
+        let came = self.came();
         match self.stop_by(name, grace_secs, by) {
             Ok(_) => {}
             Err(f) if f.code == ErrorCode::Unchanged => {}
             Err(f) => return Err(f),
         }
-        let record = self.start(name)?;
+        let record = self.start_since(name, came)?;
         let mut inner = self.lock();
         self.emit_container(&mut inner, &record, "restart");
         Ok(record)

@@ -5,7 +5,9 @@
 //! - it listens where it did before it slept ([`Awaited`]);
 //! - the readiness probe it names, if any, has passed (`dev.doze.ready`);
 //! - its health check, if it was passing before it slept, passes: run here at once and again, for the check's own pace
-//!   (30 s unless said) is no use to somebody who waits. One that was failing is not asked.
+//!   (30 s unless said) is no use to somebody who waits. One that was failing is not asked. A use whose container is not
+//!   known to need the neighbour (by its labels) gives the check a moment only: it may be asking that very container,
+//!   which is not up before the use is served. What does need it waits on.
 
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
@@ -32,11 +34,21 @@ pub(crate) struct Returning {
     ports: Vec<u16>,
     /// How long its health check is waited for, if it is.
     check: Option<Duration>,
-    /// The run somebody waits for already: the others wait for that one to have done, and do not begin the whole time
-    /// again. In another run (it was started again meanwhile) nobody does.
-    waited: Option<u64>,
+    /// How far the wait for a run is: the others wait for whoever waits already, and do not begin the whole time again.
+    /// In another run (it was started again meanwhile) nobody waits yet.
+    wait: Option<(u64, Wait)>,
     /// Not known: this daemon did not put it to sleep.
     unknown: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    /// Somebody waits for it to listen, and for its readiness probe.
+    Listens,
+    /// Somebody waits for its health check.
+    Checks,
+    /// The check did not pass in the moment it got from uses that are not known to need it. One that does waits on.
+    Late,
 }
 
 /// Notes that a sleeper which this daemon did not put to sleep (it slept already when the daemon started) was something:
@@ -66,7 +78,7 @@ impl Returning {
                 ports
             },
             check: runtime.health.as_ref().and_then(check_for).or(before.check),
-            waited: None,
+            wait: None,
             unknown: false,
         }
     }
@@ -108,35 +120,40 @@ impl Awaited {
 }
 
 impl<F: Fs> Engine<F> {
-    /// Waits until `id`, which was woken, is back; the log says what was still missing when patience ran out.
-    pub(super) fn wait_back(self: &Arc<Self>, id: &str) {
-        let (returning, generation) = {
-            let mut inner = self.lock();
-            let Some(runtime) = inner.runtime.get_mut(id) else {
-                return;
-            };
-            let generation = runtime.generation;
-            let Some(returning) = runtime.returning.as_mut() else {
-                return;
-            };
-            if returning.waited.replace(generation) == Some(generation) {
-                drop(inner);
-                return self.wait_with_another((id, generation));
-            }
-            (returning.clone(), generation)
-        };
+    /// Waits until `id`, which was woken, is back; the log says what was still missing when patience ran out. `false` if
+    /// only a moment was given to its health check, for it is not known to be `needed`, and it has not passed.
+    pub(super) fn wait_back(self: &Arc<Self>, id: &str, needed: bool) -> bool {
         let until = Instant::now() + NEIGHBOUR_PATIENCE;
+        let (returning, generation) = match self.turn_to_wait(id, needed, until) {
+            Ok(turn) => turn,
+            Err(back) => return back,
+        };
         let run = (id, generation);
         if returning.unknown {
             self.listens_at_all(run);
         }
+        let mut late = false;
         let back = self
             .listens_again(run, &returning.ports, until)
             .and_then(|()| self.probe_passed(run, until))
-            .and_then(|()| match returning.check {
-                Some(most) => self.passes_its_check(run, until.min(Instant::now() + most)),
-                None => Ok(()),
+            .and_then(|()| {
+                let Some(most) = returning.check else {
+                    return Ok(());
+                };
+                self.wait_is(run, Wait::Checks);
+                let moment = if needed {
+                    most
+                } else {
+                    most.min(PERHAPS_PATIENCE)
+                };
+                let passed = self.passes_its_check(run, until.min(Instant::now() + moment));
+                late = passed.is_err() && moment < most;
+                passed
             });
+        if late {
+            self.wait_is(run, Wait::Late);
+            return false;
+        }
         if let Err(missing) = back {
             eprintln!("{id} was woken and is waited for no longer: {missing}");
         }
@@ -148,20 +165,74 @@ impl<F: Fs> Engine<F> {
             runtime.returning = None;
             self.changed.notify_all();
         }
+        true
     }
 
-    /// Waits until whoever waits for that run already has done. The use of one connection asks twice when its wake takes
-    /// long (`ports.rs`), the second time a second later.
-    fn wait_with_another(&self, (id, generation): (&str, u64)) {
-        let inner = self.lock();
-        let waited = |inner: &mut Inner<F>| {
-            inner.runtime.get(id).is_some_and(|r| {
-                r.generation == generation && r.ticket.is_some() && r.returning.is_some()
-            })
-        };
-        let _ = self
-            .changed
-            .wait_timeout_while(inner, NEIGHBOUR_PATIENCE, waited);
+    /// Takes on the wait for `id`: what it was, and its run. Not while somebody else has it (the use of one connection asks
+    /// twice when its wake takes long, `ports.rs`, the second time a second later): they are waited for, and `Err` says as
+    /// [`Engine::wait_back`] does what came of it.
+    fn turn_to_wait(
+        &self,
+        id: &str,
+        needed: bool,
+        until: Instant,
+    ) -> Result<(Returning, u64), bool> {
+        let mut checked_until = None;
+        let mut inner = self.lock();
+        loop {
+            // One that sleeps (its wake failed) is kept as it is noted, for its next wake.
+            if inner.store.containers.get(id).is_none_or(|c| c.asleep) {
+                return Err(true);
+            }
+            let runtime = inner.runtime.get_mut(id).ok_or(true)?;
+            let (generation, runs) = (runtime.generation, runtime.ticket.is_some());
+            let healthy =
+                runtime.health.as_ref().map(Health::status) == Some(HealthStatus::Healthy);
+            let returning = runtime.returning.as_mut().ok_or(true)?;
+            let now = Instant::now();
+            let last = match returning.wait.filter(|(run, _)| *run == generation) {
+                Some((_, Wait::Late)) if !needed => {
+                    if healthy {
+                        // It passed at its own time.
+                        runtime.returning = None;
+                    }
+                    return Err(healthy);
+                }
+                None | Some((_, Wait::Late)) => {
+                    returning.wait = Some((generation, Wait::Listens));
+                    return Ok((returning.clone(), generation));
+                }
+                Some((_, Wait::Checks)) if !needed => {
+                    until.min(*checked_until.get_or_insert(now + PERHAPS_PATIENCE))
+                }
+                Some(_) => until,
+            };
+            if !runs || now >= last {
+                return Err(!runs || needed);
+            }
+            let wait = returning.wait;
+            let same = |inner: &mut Inner<F>| {
+                let runtime = inner.runtime.get(id).filter(|r| r.ticket.is_some());
+                runtime.and_then(|r| r.returning.as_ref()).map(|r| r.wait) == Some(wait)
+            };
+            inner = self
+                .changed
+                .wait_timeout_while(inner, last - now, same)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Says how far the wait for that run is.
+    fn wait_is(&self, (id, generation): (&str, u64), wait: Wait) {
+        let mut inner = self.lock();
+        if let Some(runtime) = inner.runtime.get_mut(id)
+            && let Some(returning) = runtime.returning.as_mut()
+            && runtime.generation == generation
+        {
+            returning.wait = Some((generation, wait));
+            self.changed.notify_all();
+        }
     }
 
     /// Whether that run of the container still goes on.

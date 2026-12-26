@@ -56,6 +56,7 @@ mod reconcile;
 mod remove;
 mod rmi;
 mod rouse;
+pub(crate) use rouse::Came;
 pub use rouse::{CONTAINER, ENGINE, Roused, Trigger, phase_of, roused};
 mod saveload;
 mod settings;

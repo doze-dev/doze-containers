@@ -14,6 +14,21 @@ const SERVICE: &str = "com.docker.compose.service";
 /// `db:service_healthy:false,cache:service_started:false`
 const DEPENDS_ON: &str = "com.docker.compose.depends_on";
 
+/// What `id` needs among `ids`, by the labels: directly, or through others.
+pub(super) fn needs<F: Fs>(inner: &Inner<F>, id: &str, ids: &[String]) -> BTreeSet<String> {
+    let of = |id: &str| inner.store.containers.get(id);
+    let mut needed = BTreeSet::new();
+    let mut asked = vec![id.to_owned()];
+    while let Some(record) = asked.pop().and_then(|id| of(&id)) {
+        for other in ids.iter().filter_map(|id| of(id)) {
+            if depends_on(record, other) && needed.insert(other.id.clone()) {
+                asked.push(other.id.clone());
+            }
+        }
+    }
+    needed
+}
+
 /// `others`, which are oldest first, as those to wake before `id` and those to wake after it: those that depend on it,
 /// directly or through others.
 pub(super) fn around<F: Fs>(

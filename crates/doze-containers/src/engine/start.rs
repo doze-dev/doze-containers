@@ -23,12 +23,24 @@ impl<F: Fs> Engine<F> {
     /// `unchanged` if it runs already; `wake-failed`; the agent's fault for a process that could not be started,
     /// with Docker's exit code in it.
     pub fn start(self: &Arc<Self>, name: &str) -> Result<ContainerRecord, Fault> {
+        self.start_since(name, self.came())
+    }
+
+    /// [`Engine::start`] for a request that came before.
+    pub(super) fn start_since(
+        self: &Arc<Self>,
+        name: &str,
+        came: super::Came,
+    ) -> Result<ContainerRecord, Fault> {
         let id = self.resolve(name)?;
-        let _kept = self.rouse_group(&id, super::Trigger::Start);
+        let _kept = self.rouse_group(&id, super::Trigger::Start, came);
         let lock = self.container_lock(&id);
         let _one = lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !came.holds(&self.lock()) {
+            return Err(super::rouse::stopped_since());
+        }
         self.start_locked(&id, false)
     }
 

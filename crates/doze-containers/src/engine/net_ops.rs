@@ -335,7 +335,7 @@ impl<F: Fs> Engine<F> {
         drop(_one);
         // It has new neighbours it may want at once, and one asleep has no name to be asked for by.
         if connect && running {
-            drop(self.rouse_group(&id, super::Trigger::Start));
+            drop(self.rouse_group(&id, super::Trigger::Start, self.came()));
         }
         Ok(())
     }

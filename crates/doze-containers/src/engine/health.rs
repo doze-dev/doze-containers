@@ -141,7 +141,7 @@ impl<F: Fs> Engine<F> {
         argv: Vec<String>,
         patience: Duration,
     ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
-        let exec = self.exec_make(captured(id, argv))?;
+        let exec = self.exec_make(captured(id, argv), self.came())?;
         self.capture_exec(exec, patience)
     }
 
