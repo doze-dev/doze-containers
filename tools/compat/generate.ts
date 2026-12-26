@@ -1,10 +1,12 @@
 // Writes docs/port/containers/COMPATIBILITY.md: what doze-containers answers to each operation of Docker's Engine API,
-// from three sources that cannot drift apart:
+// from four sources that cannot drift apart:
 //   - Docker's own specification, vendored at crates/doze-dockerapi/spec/swagger.yaml (pinned by tag and sha256 in the
 //     notes): every path and method in it is one operation;
 //   - crates/doze-dockerapi/spec/answers.tsv: what the router answers to each operation (built, answered as Docker
 //     answers outside a swarm, refused by name), written from the route table by crates/doze-dockerapi/tests/spec.rs,
 //     which fails when an operation has no row;
+//   - crates/doze-dockerapi/spec/host-options.tsv: what the engine does with each option of a container
+//     (`HostConfig`), which crates/doze-containers/src/tests/hostoptions.rs holds to what it answers;
 //   - docs/port/containers/compatibility-notes.toml: why each operation not built is answered as it is.
 //
 //   bun tools/compat/generate.ts [--check]
@@ -20,6 +22,7 @@ const root = join(import.meta.dir, "..", "..");
 const check = process.argv.includes("--check");
 const NOTES = "docs/port/containers/compatibility-notes.toml";
 const ANSWERS = "crates/doze-dockerapi/spec/answers.tsv";
+const OPTIONS = "crates/doze-dockerapi/spec/host-options.tsv";
 const OUT = "docs/port/containers/COMPATIBILITY.md";
 
 type Notes = {
@@ -97,6 +100,11 @@ for (const op of ops) {
 const areaOf = (tag: string) => notes.spec.areas.find((a) => a.tags.includes(tag));
 for (const op of ops) if (!areaOf(op.tag)) problems.push(`${op.key} has the tag "${op.tag}", which no area takes`);
 
+// The options of a container: field, option, class, example, says.
+const CLASSES: Record<string, string> = { works: "Works", "no-effect": "Taken, no effect", warned: "Taken with a warning", refused: "Refused" };
+const options = read(OPTIONS).split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split("\t"));
+for (const o of options) if (o.length !== 5 || !(o[2]! in CLASSES)) problems.push(`${OPTIONS}: not a row: ${o.join(" ")}`);
+
 if (problems.length) {
   console.error(problems.join("\n"));
   process.exit(1);
@@ -157,6 +165,22 @@ for (const a of areas) {
     for (const o of not) if (!reasons.includes(why.get(o.key)!)) reasons.push(why.get(o.key)!);
     md += `\n${reasons.map((r) => `Why: ${r}`).join("\n\n")}\n`;
   }
+}
+
+md += `\n## Container options
+
+What each option of a container (\`HostConfig\` of \`POST /containers/create\`) does. "Host" is the VM the containers run
+in on a Mac, and the machine on Linux. A refusal fails the create with the message shown; a warning is printed by the
+docker CLI and the container is made. From ${code(OPTIONS)}, whose examples
+\`crates/doze-containers/src/tests/hostoptions.rs\` sends to the engine. Docker's fields for Windows containers
+(\`CpuCount\`, \`CpuPercent\`, \`IOMaximumIOps\`, \`IOMaximumBandwidth\`) are not read.
+
+| Option | Field | Here |
+|---|---|---|
+`;
+for (const [field, option, cls, , says] of options) {
+  const text = cls === "refused" || cls === "warned" ? `"${says}"` : says!;
+  md += `| ${cell(option!)} | ${code(field!)} | ${CLASSES[cls!]}${says ? `: ${cell(text)}` : ""} |\n`;
 }
 
 md += `\n## Outside the specification\n\nCalls Docker's daemon routes that its specification does not list.\n\n| Call | Class | Answer | Why |\n|---|---|---|---|\n`;

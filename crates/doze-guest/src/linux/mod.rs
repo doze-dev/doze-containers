@@ -37,6 +37,7 @@ mod pressure;
 mod procs;
 mod reserve;
 mod rootfs;
+mod rootmark;
 mod rosetta;
 mod runtime;
 mod serve;

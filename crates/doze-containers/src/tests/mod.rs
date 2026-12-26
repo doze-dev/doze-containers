@@ -25,6 +25,7 @@ mod filters;
 mod framed;
 mod held;
 mod holds;
+mod hostoptions;
 mod http;
 mod idle;
 mod images;

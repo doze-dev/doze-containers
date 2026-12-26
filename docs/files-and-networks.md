@@ -96,7 +96,13 @@ On Linux it reaches programs that listen on every address. Start yours on `0.0.0
 ## Names outside
 
 On a Mac the engine asks macOS, so a container finds what your computer finds, names from a VPN included.
-`docker run --dns 1.1.1.1` asks another server.
+
+`docker run --dns 1.1.1.1` asks another server, which can be another container: give that one's address. The servers you
+name are asked in order, and no other in their place, as with Docker. So such a container finds your computer's names, and
+`.doze` names, only if one of those servers knows them. To keep them, name your computer too: the address of
+`host.docker.internal`, usually `--dns 192.168.64.1`. The next one is asked only when a server does not answer, not when
+it says that there is no such name. Container names on a network of your own, and `host.docker.internal`, work with any
+`--dns`.
 
 ## `.doze` names
 

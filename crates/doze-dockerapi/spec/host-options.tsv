@@ -1,0 +1,87 @@
+# What doze-containers does with each field of Docker's HostConfig, the options of a container. Written by hand;
+# crates/doze-containers/src/tests/hostoptions.rs fails when a field has no row, or when the engine answers an example
+# otherwise than its row says. docs/port/containers/COMPATIBILITY.md is made from it.
+# class: works; no-effect (taken, and changes nothing here); warned (taken, and the create's answer says this warning);
+# refused (the create fails with this message).
+# field	option	class	example	says
+Binds	`-v`	works	{"Binds":["data:/data"]}	
+ContainerIDFile	`--cidfile`	no-effect	{"ContainerIDFile":"/tmp/id"}	The client writes the file itself, as with Docker.
+LogConfig	`--log-driver json-file`, `local`	no-effect	{"LogConfig":{"Type":"json-file","Config":{"max-size":"10m"}}}	The engine keeps the output itself, whichever is named, for `docker logs`. How much it keeps is its own rule: `max-size` and the other `--log-opt` options are not read.
+LogConfig	`--log-driver none`	warned	{"LogConfig":{"Type":"none"}}	Doze Containers keeps every container's newest output: the log driver "none" is not used.
+LogConfig	`--log-driver`, any other	refused	{"LogConfig":{"Type":"syslog"}}	Doze Containers does not send a container's output to the log driver "syslog": it keeps the output itself, for `docker logs`
+NetworkMode	`--network`	works	{"NetworkMode":"none"}	`host` is the network of the VM the containers run in on a Mac, and of the machine on Linux.
+PortBindings	`-p`	works	{"PortBindings":{"80/tcp":[{"HostPort":""}]}}	
+RestartPolicy	`--restart`	works	{"RestartPolicy":{"Name":"always"}}	
+AutoRemove	`--rm`	works	{"AutoRemove":true}	
+VolumeDriver	`--volume-driver local`	works	{"VolumeDriver":"local"}	
+VolumeDriver	`--volume-driver`, any other	refused	{"VolumeDriver":"nfs"}	plugin "nfs" not found
+VolumesFrom	`--volumes-from`	works	{"VolumesFrom":["other:ro"]}	
+ConsoleSize	(the client's terminal)	no-effect	{"ConsoleSize":[40,120]}	The size is set by the resize call the docker CLI sends once the container runs.
+Annotations	`--annotation`	no-effect	{"Annotations":{"a":"b"}}	Shown by `docker inspect`; nothing else reads them.
+CapAdd	`--cap-add`	works	{"CapAdd":["NET_ADMIN"]}	
+CapDrop	`--cap-drop`	works	{"CapDrop":["ALL"]}	
+CgroupnsMode	`--cgroupns private`	works	{"CgroupnsMode":"private"}	What every container has.
+CgroupnsMode	`--cgroupns host`	refused	{"CgroupnsMode":"host"}	Doze Containers does not give a container the host's cgroups (`--cgroupns host`): each has a cgroup namespace of its own
+Dns	`--dns`	works	{"Dns":["10.0.0.2"]}	The servers named are asked, in order, and none other in their place.
+DnsOptions	`--dns-option`	works	{"DnsOptions":["ndots:2"]}	
+DnsSearch	`--dns-search`	works	{"DnsSearch":["example.com"]}	
+ExtraHosts	`--add-host`	works	{"ExtraHosts":["db:10.0.0.3"]}	
+GroupAdd	`--group-add`	works	{"GroupAdd":["100"]}	
+IpcMode	`--ipc private`, `shareable`	works	{"IpcMode":"private"}	Every container has its own; none can be shared.
+IpcMode	`--ipc host`	refused	{"IpcMode":"host"}	Doze Containers does not give a container the host's shared memory (`--ipc host`): `--shm-size` makes its own larger
+IpcMode	`--ipc container:NAME`	refused	{"IpcMode":"container:other"}	Doze Containers does not share another container's shared memory (`--ipc container:...`): each has its own
+IpcMode	`--ipc none`	refused	{"IpcMode":"none"}	Doze Containers does not leave out a container's shared memory (`--ipc none`): each has its own
+Cgroup	(the API only)	refused	{"Cgroup":"container:other"}	Doze Containers does not run a container in another container's cgroup
+Links	`--link`	works	{"Links":["other:db"]}	
+OomScoreAdj	`--oom-score-adj`	works	{"OomScoreAdj":100}	
+PidMode	`--pid host`	refused	{"PidMode":"host"}	Doze Containers does not give a container the host's processes (`--pid host`): each has a process namespace of its own
+PidMode	`--pid container:NAME`	refused	{"PidMode":"container:other"}	Doze Containers does not share another container's processes (`--pid container:...`): `docker exec` runs a program beside them
+Privileged	`--privileged`	works	{"Privileged":true}	The devices are the ones every container has: no device of the host is added.
+PublishAllPorts	`-P`	works	{"PublishAllPorts":true}	
+ReadonlyRootfs	`--read-only`	works	{"ReadonlyRootfs":true}	
+SecurityOpt	`--security-opt`	works	{"SecurityOpt":["no-new-privileges"]}	`no-new-privileges`, `seccomp=unconfined` and `systempaths=unconfined`; `apparmor` and `label` change nothing; a seccomp profile of your own is refused.
+StorageOpt	`--storage-opt`	refused	{"StorageOpt":{"size":"1g"}}	Doze Containers does not limit the size of a container's files (`--storage-opt`)
+Tmpfs	`--tmpfs`	works	{"Tmpfs":{"/scratch":"size=16m"}}	
+UTSMode	`--uts host`	refused	{"UTSMode":"host"}	Doze Containers does not give a container the host's name (`--uts host`): `--hostname` sets its own
+UsernsMode	`--userns host`	works	{"UsernsMode":"host"}	What every container has: users are not remapped.
+ShmSize	`--shm-size`	works	{"ShmSize":134217728}	
+Sysctls	`--sysctl`	works	{"Sysctls":{"net.core.somaxconn":"1024"}}	
+Runtime	`--runtime runc`	no-effect	{"Runtime":"runc"}	Docker's default runtime by name: the engine's own is used.
+Runtime	`--runtime`, any other	refused	{"Runtime":"nvidia"}	unknown or invalid runtime name: nvidia
+Isolation	`--isolation` (Windows)	refused	{"Isolation":"hyperv"}	invalid isolation 'hyperv' on linux
+MaskedPaths	`--security-opt systempaths=unconfined`	works	{"MaskedPaths":[],"ReadonlyPaths":[]}	The docker CLI sends it as two empty lists.
+MaskedPaths	(a list of its own; the API only)	refused	{"MaskedPaths":["/proc/kcore"]}	Doze Containers does not take a list of its own of paths to hide or protect: `--security-opt systempaths=unconfined` opens them all
+ReadonlyPaths	(a list of its own; the API only)	refused	{"ReadonlyPaths":["/proc/sys"]}	Doze Containers does not take a list of its own of paths to hide or protect: `--security-opt systempaths=unconfined` opens them all
+Mounts	`--mount`	works	{"Mounts":[{"Type":"volume","Source":"data","Target":"/data"}]}	`bind`, `volume` and `tmpfs`.
+Mounts	`--mount type=image`	refused	{"Mounts":[{"Type":"image","Source":"alpine","Target":"/data"}]}	invalid mount config for type "image": Doze Containers has bind, volume and tmpfs mounts
+Mounts	`--mount type=volume,volume-driver=NAME`	refused	{"Mounts":[{"Type":"volume","Source":"data","Target":"/data","VolumeOptions":{"DriverConfig":{"Name":"nfs"}}}]}	plugin "nfs" not found
+Mounts	`--mount type=volume,volume-opt=...`	refused	{"Mounts":[{"Type":"volume","Source":"data","Target":"/data","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"nfs"}}}}]}	Doze Containers does not mount a volume from elsewhere (`volume-opt`, such as NFS): a volume is a folder on the engine's disk
+Mounts	`--mount type=bind,bind-recursive=...`	refused	{"Mounts":[{"Type":"bind","Source":"/tmp","Target":"/data","BindOptions":{"NonRecursive":true}}]}	Doze Containers does not treat the mounts inside a folder it mounts apart from the folder (`bind-recursive`)
+Mounts	`--mount type=tmpfs` with further options (the API only)	refused	{"Mounts":[{"Type":"tmpfs","Target":"/data","TmpfsOptions":{"Options":[["noexec"]]}}]}	Doze Containers does not take further options with `--mount type=tmpfs`: `--tmpfs PATH:OPTIONS` does
+Init	`--init`	works	{"Init":true}	
+CpuShares	`--cpu-shares`	works	{"CpuShares":512}	
+Memory	`--memory`	works	{"Memory":134217728}	
+NanoCpus	`--cpus`	works	{"NanoCpus":500000000}	
+CgroupParent	`--cgroup-parent`	warned	{"CgroupParent":"/docker/buildx"}	Doze Containers keeps every container in a cgroup of its own: the parent cgroup is not used.
+BlkioWeight	`--blkio-weight`	warned	{"BlkioWeight":300}	Your kernel does not support Block I/O weight or the cgroup is not mounted. Weight discarded.
+BlkioWeightDevice	`--blkio-weight-device`	warned	{"BlkioWeightDevice":[{"Path":"/dev/vda","Weight":300}]}	Your kernel does not support Block I/O weight_device or the cgroup is not mounted. Weight-device discarded.
+BlkioDeviceReadBps	`--device-read-bps`	refused	{"BlkioDeviceReadBps":[{"Path":"/dev/vda","Rate":1048576}]}	Doze Containers does not limit how fast a container reads or writes a disk (`--device-read-bps` and its like)
+BlkioDeviceWriteBps	`--device-write-bps`	refused	{"BlkioDeviceWriteBps":[{"Path":"/dev/vda","Rate":1048576}]}	Doze Containers does not limit how fast a container reads or writes a disk (`--device-read-bps` and its like)
+BlkioDeviceReadIOps	`--device-read-iops`	refused	{"BlkioDeviceReadIOps":[{"Path":"/dev/vda","Rate":1048576}]}	Doze Containers does not limit how fast a container reads or writes a disk (`--device-read-bps` and its like)
+BlkioDeviceWriteIOps	`--device-write-iops`	refused	{"BlkioDeviceWriteIOps":[{"Path":"/dev/vda","Rate":1048576}]}	Doze Containers does not limit how fast a container reads or writes a disk (`--device-read-bps` and its like)
+CpuPeriod	`--cpu-period`	works	{"CpuPeriod":50000,"CpuQuota":25000}	With `--cpu-quota`.
+CpuQuota	`--cpu-quota`	works	{"CpuQuota":50000}	
+CpuRealtimePeriod	`--cpu-rt-period`	refused	{"CpuRealtimePeriod":1000000}	Doze Containers does not give a container real-time CPU time (`--cpu-rt-runtime`)
+CpuRealtimeRuntime	`--cpu-rt-runtime`	refused	{"CpuRealtimeRuntime":950000}	Doze Containers does not give a container real-time CPU time (`--cpu-rt-runtime`)
+CpusetCpus	`--cpuset-cpus`	works	{"CpusetCpus":"0"}	
+CpusetMems	`--cpuset-mems 0`	works	{"CpusetMems":"0"}	There is one memory node.
+CpusetMems	`--cpuset-mems`, any other	refused	{"CpusetMems":"1"}	Requested memory nodes are not available - requested 1, available: 0
+Devices	`--device`	refused	{"Devices":[{"PathOnHost":"/dev/fuse","PathInContainer":"/dev/fuse","CgroupPermissions":"rwm"}]}	Doze Containers does not give a container a device of the host (`--device /dev/fuse`)
+DeviceCgroupRules	`--device-cgroup-rule`	refused	{"DeviceCgroupRules":["c 42:* rmw"]}	Doze Containers does not give a container access to more devices (`--device-cgroup-rule`)
+DeviceRequests	`--gpus`	refused	{"DeviceRequests":[{"Driver":"","Count":-1,"Capabilities":[["gpu"]]}]}	Doze Containers does not give a container a GPU (`--gpus`)
+MemoryReservation	`--memory-reservation`	works	{"MemoryReservation":67108864}	
+MemorySwap	`--memory-swap`	works	{"Memory":134217728,"MemorySwap":134217728}	
+MemorySwappiness	`--memory-swappiness`	warned	{"MemorySwappiness":10}	Your kernel does not support memory swappiness capabilities or the cgroup is not mounted. Memory swappiness discarded.
+OomKillDisable	`--oom-kill-disable`	warned	{"OomKillDisable":true}	Your kernel does not support OomKillDisable. OomKillDisable discarded.
+PidsLimit	`--pids-limit`	works	{"PidsLimit":100}	
+Ulimits	`--ulimit`	works	{"Ulimits":[{"Name":"nofile","Soft":1024,"Hard":2048}]}	

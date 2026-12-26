@@ -110,12 +110,17 @@ fn machine<F: Fs>(engine: &crate::engine::Engine<F>) -> (u64, u64) {
     (cpus, memory)
 }
 
+/// The product's name in `/version`. Clients that tell engines apart look for the word "docker" or "podman" in it (Floci's
+/// `ContainerEngineDetector` does, and treats an engine with neither as unknown). It says whose engine this is, and
+/// what it is compatible with.
+const PLATFORM: &str = "Doze Containers (Docker-compatible)";
+
 fn version<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     let (api, min) = (VERSIONS.max.to_string(), VERSIONS.min.to_string());
     let kernel = kernel(x.engine.config.hosted);
     let (docker_arch, _) = arch();
     x.json(200, &json!({
-        "Platform": { "Name": "Doze Containers" },
+        "Platform": { "Name": PLATFORM },
         "Components": [{ "Name": "Engine", "Version": SERVER_VERSION, "Details": {
             "ApiVersion": api, "MinAPIVersion": min, "Arch": docker_arch, "Os": "linux", "KernelVersion": kernel,
             "GitCommit": "", "GoVersion": "none (Rust)", "BuildTime": "", "Experimental": "false" } }],
