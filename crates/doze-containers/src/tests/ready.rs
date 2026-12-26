@@ -402,6 +402,9 @@ fn an_exec_probe_never_wakes_a_container_that_was_put_to_sleep() {
         spec("one", 0, Sleep::After(3600), &[(READY, "exec:false")]),
     );
     engine.sleep_now(&id).unwrap();
+    assert!(engine.inspect(&id).unwrap().asleep);
+    // A probe that looked just before the sleep is counted after it: it is let finish first.
+    std::thread::sleep(MS(300));
     let execs = calls(&world, "exec");
     nothing_is_probed(&engine, "once put to sleep");
     assert_eq!(calls(&world, "exec"), execs);
