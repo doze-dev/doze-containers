@@ -153,3 +153,27 @@ fn an_anonymous_volume_is_written_as_anonymous_at_create() {
         store.volumes[&volume]
     );
 }
+
+/// `rm -f` with an exec still ending in the guest (nobody reads its output): the agent refuses the release, and the
+/// writable layer stayed for good.
+#[test]
+fn a_release_the_agent_refuses_is_asked_for_again() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let kept = engine.create(anonymous_volume(false, "kept")).unwrap();
+    let volume = kept.anonymous_volumes[0].clone();
+    engine.start(&kept.id).unwrap();
+    world.state.lock().unwrap().refuses_release = 2;
+    engine.remove(&kept.id, true, true).unwrap();
+    let garbage = || Store::open(fs.clone(), &config().state()).unwrap().garbage;
+    assert_eq!(
+        garbage().len(),
+        1,
+        "a daemon that goes now leaves word of it"
+    );
+    eventually("it is released", || {
+        world.state.lock().unwrap().released == [(kept.id.clone(), vec![volume.clone()])]
+    });
+    eventually("and forgotten", || garbage().is_empty());
+}

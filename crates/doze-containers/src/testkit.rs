@@ -138,6 +138,8 @@ pub struct State {
     /// Every `release`, in order, whether the agent held the container or not: the container and the volumes
     /// named.
     pub released: Vec<(String, Vec<String>)>,
+    /// How many of the next releases the agent refuses, because an exec of the container is still ending.
+    pub refuses_release: u32,
     /// The ports every running container listens on, as an agent with the `listening` feature says (`None`: without it).
     pub listening: Option<Vec<u16>>,
     /// The ports every running container listens on its loopback alone, as an agent with the `listeners` feature

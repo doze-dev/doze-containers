@@ -10,6 +10,16 @@ use doze_fs::fs::Fs;
 use super::{Engine, fault, host};
 use crate::state::{ContainerRecord, Garbage};
 
+/// How long after a refusal the agent is asked again to release a container, and how often. It ends what the container
+/// left within about two seconds of the first refusal.
+const RELEASE_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 3_000 });
+const RELEASE_TRIES: u32 = 3;
+
+/// Whether the agent holds the container still, because something of it has not ended.
+fn refused(released: &Result<doze_containers_proto::guest::Answer, Fault>) -> bool {
+    matches!(released, Err(why) if why.code == ErrorCode::Conflict)
+}
+
 impl<F: Fs> Engine<F> {
     /// `container.remove`.
     ///
@@ -103,36 +113,20 @@ impl<F: Fs> Engine<F> {
                 // released, and `rm` of any other left its writable layer there for good: 20 directories
                 // (150 MB) after the kill tests on Linux 6.8. The volumes named are only those no other
                 // container uses: an agent that does not hold those containers cannot tell.
-                let _ = agent.call(Op::Release {
+                let released = agent.call(Op::Release {
                     container: id.clone(),
-                    volumes: unshared,
+                    volumes: unshared.clone(),
                 });
+                if refused(&released) {
+                    // An exec of it is still ending (nobody reads its output): asked again in a moment, and at the
+                    // latest at the next wake.
+                    self.leave_garbage(record, unshared)?;
+                    self.release_later(id.clone(), RELEASE_TRIES);
+                }
             }
             None if record.started_ms.is_some() => {
                 // Its writable layer is on the data disk of a VM that sleeps: released at the next wake.
-                let mut inner = self.lock();
-                let layers = if record.layer_files.is_empty() {
-                    inner
-                        .store
-                        .images
-                        .iter()
-                        .find(|i| i.digest == record.image_digest)
-                        .map(|i| {
-                            i.layers
-                                .iter()
-                                .map(crate::state::LayerRecord::file_name)
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                } else {
-                    record.layer_files.clone()
-                };
-                inner.store.garbage.push(Garbage {
-                    id: id.clone(),
-                    layers,
-                    volumes: unshared,
-                });
-                inner.store.save_garbage().map_err(host)?;
+                self.leave_garbage(record, unshared)?;
             }
             None => {}
         }
@@ -163,6 +157,62 @@ impl<F: Fs> Engine<F> {
         drop(inner);
         self.unshare_unused();
         Ok(())
+    }
+
+    /// Notes that the guest still has to release a removed container.
+    fn leave_garbage(&self, record: &ContainerRecord, volumes: Vec<String>) -> Result<(), Fault> {
+        let mut inner = self.lock();
+        let layers = if record.layer_files.is_empty() {
+            inner
+                .store
+                .images
+                .iter()
+                .find(|i| i.digest == record.image_digest)
+                .map(|i| {
+                    i.layers
+                        .iter()
+                        .map(crate::state::LayerRecord::file_name)
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            record.layer_files.clone()
+        };
+        inner.store.garbage.push(Garbage {
+            id: record.id.clone(),
+            layers,
+            volumes,
+        });
+        inner.store.save_garbage().map_err(host)
+    }
+
+    /// Asks the agent again to release a removed container it refused to, while the VM is awake: it is not woken or kept
+    /// awake for this. What is left after `tries` waits for the next wake.
+    fn release_later(self: &Arc<Self>, id: String, tries: u32) {
+        let engine = Arc::clone(self);
+        self.timers.after(RELEASE_AGAIN, move || {
+            let volumes = {
+                let inner = engine.lock();
+                let left = inner.store.garbage.iter().find(|g| g.id == id);
+                left.map(|g| g.volumes.clone())
+            };
+            let (Some(volumes), Some(hold)) = (volumes, engine.hold_awake_vm()) else {
+                return;
+            };
+            let released = hold.agent().call(Op::Release {
+                container: id.clone(),
+                volumes,
+            });
+            match released {
+                Err(why) if why.code == ErrorCode::NotFound => {}
+                Ok(_) => {}
+                Err(_) if tries > 1 => return engine.release_later(id, tries - 1),
+                Err(_) => return,
+            }
+            let mut inner = engine.lock();
+            inner.store.garbage.retain(|g| g.id != id);
+            super::written(inner.store.save_garbage(), "the layers to release");
+        });
     }
 
     /// A container that ran is going: the volumes it mounted were last used when it last stopped (or fell
@@ -237,18 +287,24 @@ impl<F: Fs> Engine<F> {
         if garbage.is_empty() {
             return;
         }
-        for item in &garbage {
+        let mut left = Vec::new();
+        for item in garbage {
             let layers = item.layers.iter().map(|l| self.layer_source(l)).collect();
             let _ = agent.call(Op::Prepare {
                 container: item.id.clone(),
                 layers,
                 read_only: false,
             });
-            let _ = agent.call(Op::Release {
+            let released = agent.call(Op::Release {
                 container: item.id.clone(),
                 volumes: item.volumes.clone(),
             });
+            if refused(&released) {
+                left.push(item);
+            }
         }
-        super::written(self.lock().store.save_garbage(), "the layers to release");
+        let mut inner = self.lock();
+        inner.store.garbage.append(&mut left);
+        super::written(inner.store.save_garbage(), "the layers to release");
     }
 }

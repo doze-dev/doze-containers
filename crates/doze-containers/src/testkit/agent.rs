@@ -309,6 +309,13 @@ impl Agent for FakeAgent {
                 }
                 done()
             }
+            Op::Release { .. } if state.refuses_release > 0 => {
+                state.refuses_release -= 1;
+                Err(Fault::new(
+                    ErrorCode::Conflict,
+                    "still has processes ending",
+                ))
+            }
             Op::Release { container, volumes } => {
                 state.held.remove(&container);
                 state.released.push((container, volumes));

@@ -323,12 +323,7 @@ impl<R: Runtime> Agent<R> {
             }
             Some(Phase::Prepared | Phase::Exited) => {}
         }
-        if self.processes.values().any(|p| p.container == container) {
-            return Err(fault(
-                ErrorCode::Conflict,
-                format!("container {container} still has processes ending"),
-            ));
-        }
+        self.all_ended(container)?;
         self.free_ticket(&stdio)?;
         let plan = Self::plan(plan, "start")?;
         let volumes = named_volumes(&plan)?;
@@ -394,6 +389,19 @@ impl<R: Runtime> Agent<R> {
         Ok(DONE)
     }
 
+    /// Refuses while something of a container that does not run is still ending. What is left (an exec whose output nobody
+    /// reads) is killed, so that it ends in a moment: the engine asks again.
+    fn all_ended(&mut self, container: &str) -> Result<(), Fault> {
+        if self.processes.values().any(|p| p.container == container) {
+            let _ = self.runtime.signal_all(container, 9);
+            return Err(fault(
+                ErrorCode::Conflict,
+                format!("container {container} still has processes ending"),
+            ));
+        }
+        Ok(())
+    }
+
     fn release(&mut self, container: &str, volumes: &[String]) -> Result<Answer, Fault> {
         // A name that is no volume's name refuses the whole request, before anything is undone.
         for name in volumes {
@@ -418,12 +426,7 @@ impl<R: Runtime> Agent<R> {
             }
             Some(_) => {}
         }
-        if self.processes.values().any(|p| p.container == container) {
-            return Err(fault(
-                ErrorCode::Conflict,
-                format!("container {container} still has processes ending"),
-            ));
-        }
+        self.all_ended(container)?;
         self.runtime.release(container)?;
         self.containers.remove(container);
         self.last_exit.remove(container);
