@@ -149,9 +149,15 @@ the folder and the group `doze-containers`.
 
 - Swarm, plugins and `docker search` are refused with a message that says so.
 - Networks are Docker's `bridge`, `host`, `none` and `container:<name>`. There is no `macvlan` or `overlay`.
-- A container gets no device and no graphics card of your computer. `--gpus all` is accepted and does nothing; `docker
-  run` prints a warning that says so.
+- A container gets no device and no graphics card of your computer. `--device` is refused. `--gpus all`, and a Compose
+  file that reserves a graphics card, are accepted and do nothing; `docker run` prints a warning that says so.
+- A container does not share your computer's processes, host name or cgroups, or another container's: `--pid host`,
+  `--uts host` and `--cgroupns host` are refused.
+- `--ipc host` gives a container a `/dev/shm` of its own with half the memory containers have (`--shm-size` sets
+  another size), which is what a browser or PyTorch asks it for. Nothing is shared with your computer, and `docker run`
+  prints a warning that says so. `--ipc container:NAME` is refused.
 - `seccomp=unconfined` works; a seccomp profile of your own is refused.
 - There is no version for Windows or for Macs with Intel processors.
 
-[Docker's API, call by call](port/containers/COMPATIBILITY.md) has the full list.
+[Docker's API, call by call](port/containers/COMPATIBILITY.md) has the full list, with
+[each option of `docker run`](port/containers/COMPATIBILITY.md#container-options).

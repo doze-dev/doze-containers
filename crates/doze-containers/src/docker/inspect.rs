@@ -334,7 +334,10 @@ fn host_defaults(object: &mut serde_json::Map<String, Value>, record: &Container
         object.insert("IpcMode".into(), json!("private"));
     }
     if is(object, "ShmSize", json!(0)) {
-        object.insert("ShmSize".into(), json!(64 << 20));
+        object.insert(
+            "ShmSize".into(),
+            json!(record.request.resources.shm_size.unwrap_or(64 << 20)),
+        );
     }
     if is(object, "MemorySwappiness", json!(-1)) {
         object.insert("MemorySwappiness".into(), Value::Null);

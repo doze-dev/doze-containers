@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use doze_containers_client::Client;
 use doze_containers_proto::ErrorCode;
-use doze_containers_proto::control::{Answer, ContainerPhase, Op, ReadyState, ReadyView, Sleep};
+use doze_containers_proto::control::{
+    Answer, ContainerPhase, Op, ReadyAsk, ReadyState, ReadyView, Sleep,
+};
 use doze_containers_proto::labels::{READY, READY_WITHIN};
 use doze_fs::sim::SimFs;
 use doze_runspec::{ContainerRequest, parse_port_spec};
@@ -759,7 +761,7 @@ fn a_dead_port_keeps_no_other_port_from_a_linux_hosts_kernel() {
     ] {
         let labels: Vec<_> = probe
             .iter()
-            .flat_map(|p| [(READY, *p), (READY_WITHIN, "700ms")])
+            .flat_map(|p| [(READY, *p), (READY_WITHIN, "3600s")])
             .collect();
         let mut spec = spec(name, free_port(), Sleep::Default, &labels);
         for more in [":9999", ":5353/udp"] {
@@ -775,6 +777,12 @@ fn a_dead_port_keeps_no_other_port_from_a_linux_hosts_kernel() {
         }
         if probe.is_some() {
             assert!(!given()[2], "{name}: its UDP port may not be bound yet");
+            // Its time is over now, however long the lines above took.
+            let over = ReadyAsk {
+                probe: None,
+                within_ms: Some(1),
+            };
+            engine.ask_ready(&id, &over).unwrap();
         }
         let settled = || given() == [true, false, true];
         eventually("all but the dead one are the kernel's", settled);

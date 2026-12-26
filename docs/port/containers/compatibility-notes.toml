@@ -39,8 +39,9 @@ differences = [
   "API versions 1.44 to 1.54 are served (`/v1.NN/` or none). A body has one shape whatever version the client asked for: the 1.54 one. A request for a version above 1.54 is refused in Docker's words; the docker CLI negotiates down from `/_ping`'s `Api-Version`.",
   "A path no operation has, and a known path under a method it does not take, are 404 `page not found`, as Docker answers them.",
   "The answers Docker gives outside a swarm (503) are given before the request is read further: Docker checks some queries and bodies first (a bad `version` on `/swarm/update`, a body that is not JSON on `/services/create`), so a malformed request can get a 400 from Docker where it gets the 503 here.",
+  "`/version` gives the platform as `Doze Containers (Docker-compatible)`: it says whose engine this is, and has the word clients look for when they tell engines apart.",
   "Nothing that is answered as Docker answers outside a swarm, or refused, wakes the VM.",
-  "Query parameters of built operations that the engine does not read (on `/build`, `/images/json` and `/system/df`) are listed in `crates/doze-dockerapi/NOTES.md`; request and response bodies have not been compared field by field with the specification.",
+  "Query parameters of built operations that the engine does not read (on `/build`, `/images/json` and `/system/df`) are listed in `crates/doze-dockerapi/NOTES.md`; of request bodies, only the options of a container have been compared field by field (\"Container options\", below); the other bodies, and the answers, have not.",
 ]
 
 [[decision]]

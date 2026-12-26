@@ -111,6 +111,12 @@ impl<F: Fs> Engine<F> {
             resolv_conf: b"",
             passwd_group: None,
         };
+        let gateway = self
+            .config
+            .hosted
+            .then(|| super::hosted::host_gateway(&self.lock().store.net.state))
+            .flatten();
+        let request = &super::hostnet::without_gateway(request, gateway);
         let plan = RunPlan::new(&config, request, &host, facts).map_err(|e| refused(&e))?;
         Ok(match self.root_to_trust(&request.labels) {
             Some(root) => plan.trusting(&root),

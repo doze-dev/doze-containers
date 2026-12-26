@@ -21,25 +21,34 @@ const PASSWORD: &str = "correct horse";
 fn serving(tag: &str) -> (Arc<crate::engine::Engine<SimFs>>, std::path::PathBuf) {
     let engine = engine(&SimFs::new(), &Arc::new(World::default()), config());
     engine.set_wire(Box::new(Guarded::new(Scheme::Bearer, PASSWORD)));
+    let socket = on_socket(&engine, tag);
+    (engine, socket)
+}
+
+/// `engine` served on a socket of its own: the socket's path.
+pub(super) fn on_socket(
+    engine: &Arc<crate::engine::Engine<SimFs>>,
+    tag: &str,
+) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("dzun-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let socket = dir.join("engine.sock");
     let listener = UnixListener::bind(&socket).unwrap();
-    let serving = Arc::clone(&engine);
+    let serving = Arc::clone(engine);
     std::thread::spawn(move || crate::serve::accept(&serving, &listener));
-    (engine, socket)
+    socket
 }
 
 /// The status line's code and the body of an answer.
-fn split(answer: &str) -> (u16, &str) {
+pub(super) fn split(answer: &str) -> (u16, &str) {
     let code = answer.get(9..12).unwrap_or_default().parse().unwrap_or(0);
     let body = answer.split_once("\r\n\r\n").map_or("", |(_, b)| b);
     (code, body)
 }
 
 /// A JSON body, chunked or not.
-fn json(answer: &str) -> serde_json::Value {
+pub(super) fn json(answer: &str) -> serde_json::Value {
     let body = split(answer).1;
     let start = body.find(['{', '[']).unwrap();
     let end = body.rfind(['}', ']']).unwrap();
@@ -181,4 +190,23 @@ fn distribution_inspect_asks_the_registry_and_pulls_nothing() {
     assert!(id.contains("no manifest found for full image ID"), "{id}");
     // nothing was pulled
     assert!(engine.image("guarded.test/open/app:1").is_err());
+}
+
+/// `/version` says whose engine this is, and has the word clients tell an engine of Docker's API by: Floci lower-cases the
+/// platform's and every component's name and looks for "podman", then for "docker" or "moby".
+#[test]
+fn version_names_this_engine_and_what_it_is_compatible_with() {
+    let (_engine, socket) = serving("version");
+    let version = json(&http(&socket, "GET /version HTTP/1.1", b""));
+    let platform = version["Platform"]["Name"].as_str().unwrap();
+    assert!(platform.starts_with("Doze Containers"), "{platform}");
+    let components = version["Components"].as_array().unwrap();
+    let names: Vec<String> = components
+        .iter()
+        .filter_map(|c| c["Name"].as_str())
+        .chain([platform])
+        .map(str::to_lowercase)
+        .collect();
+    assert!(names.iter().any(|n| n.contains("docker")), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("podman")), "{names:?}");
 }
