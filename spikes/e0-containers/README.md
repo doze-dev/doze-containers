@@ -28,6 +28,7 @@ Linux it uses **the installed engine**, so run them there in a virtual machine y
 | `engine/host-loopback.sh`, `engine/dns-wake.sh`, `engine/first-out.sh` | from a container to the Mac; names and the internet right after a wake |
 | `engine/exec_stress.py`, `engine/portstress.py`, `engine/soak.py` | many at once. `soak.py` kills the daemon as it goes |
 | `engine/unread-stream.ts` | clients that stop reading, or send and read a lot at once, must not hold up the others. Run it after a change to streams or ports |
+| `engine/stream-losses.ts` | bytes that must arrive, and containers that must stop, start again and be removed beside a client that does not read. Its last check stops the engine |
 | `engine/gates.py` | how long a wake takes and what memory it needs |
 | `parity/cp.sh`, `ports.sh`, `watch.sh`, `prunes.sh` | the same steps on any Docker engine, to compare. `prunes.sh` **prunes** by label |
 | `parity/testcontainers` | Testcontainers for Go |

@@ -52,10 +52,15 @@ fn agents_hello() -> Vec<u8> {
 /// A link to an agent that names `features`. One with [`FEATURE`] heeds the windows a line asks for, as today's does;
 /// one without does not know them.
 fn linked(name: &str, features: &[&str]) -> Fake {
+    linked_late(name, features, Duration::ZERO)
+}
+
+/// As [`linked`], with a helper that takes `late` for each connection after its first few.
+fn linked_late(name: &str, features: &[&str], late: Duration) -> Fake {
     let dir = std::env::temp_dir().join(format!("dzlink-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let helper = crate::handover::fake::helper(&dir, true);
+    let helper = crate::handover::fake::helper_late(&dir, true, late);
     let features: Vec<String> = features.iter().map(|f| (*f).to_owned()).collect();
     let knows = features.iter().any(|f| f == FEATURE);
     let (tell, lines) = channel();
@@ -234,4 +239,26 @@ fn an_engine_from_before_windows_gets_the_frames_of_before() {
         written.join().unwrap().unwrap();
         assert_eq!(served.join().unwrap(), Some(Vec::new()));
     }
+}
+
+/// A published port's connection waits for one to the agent when none is idle: not so short that it takes the road by the
+/// VM's address when the helper is only busy, and not for ever.
+#[test]
+fn a_ports_connection_waits_a_second_for_one_to_the_agent() {
+    let late = |late| {
+        let fake = linked_late(&format!("late-{late:?}"), &[FEATURE], late);
+        // Those made ahead, all in use.
+        let dial = || fake.link.dial_port("web", 80, b"", 0);
+        let ready: Vec<_> = (0..crate::handover::LOW).map(|_| dial().unwrap()).collect();
+        let began = std::time::Instant::now();
+        let came = dial().is_some();
+        drop(ready);
+        (came, began.elapsed())
+    };
+    let (came, waited) = late(Duration::from_millis(600));
+    assert!(came, "one that comes after {waited:?} is taken");
+    let (came, waited) = late(Duration::from_secs(20));
+    assert!(!came);
+    let second = Duration::from_millis(900)..Duration::from_secs(5);
+    assert!(second.contains(&waited), "{waited:?}");
 }
