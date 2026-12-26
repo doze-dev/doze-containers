@@ -204,7 +204,7 @@ fn a_share_in_use_is_not_removed_and_the_list_says_who() {
     );
     // One that has ended has no mount of it left.
     agent.runtime().running.remove(&pid);
-    agent.exited(pid, crate::runtime::ExitStatus::Code(0));
+    gone(&mut agent, pid, crate::runtime::ExitStatus::Code(0));
     remove(&mut agent, "/Users/me/app").unwrap();
     ask(&mut agent, release("a")).unwrap();
     // A share the runtime could not mount is not held.

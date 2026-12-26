@@ -74,7 +74,7 @@ fn a_container_lives_and_dies_in_order() {
     );
 
     agent.runtime().running.remove(&exec_pid);
-    let exited = agent.exited(exec_pid, ExitStatus::Code(3)).unwrap();
+    let exited = gone(&mut agent, exec_pid, ExitStatus::Code(3)).unwrap();
     assert_eq!(
         exited,
         Frame::Event(Event::Exited {
@@ -91,7 +91,7 @@ fn a_container_lives_and_dies_in_order() {
     );
 
     agent.runtime().running.remove(&pid);
-    let exited = agent.exited(pid, ExitStatus::Signal(9)).unwrap();
+    let exited = gone(&mut agent, pid, ExitStatus::Signal(9)).unwrap();
     assert_eq!(
         exited,
         Frame::Event(Event::Exited {
@@ -329,7 +329,7 @@ fn a_runtime_refusal_changes_nothing() {
     agent.runtime().refuse.remove("exec");
     started(ask(&mut agent, exec("c", "t2")));
     agent.runtime().running.clear();
-    agent.exited(pid, ExitStatus::Code(0)).unwrap();
+    gone(&mut agent, pid, ExitStatus::Code(0)).unwrap();
     assert_eq!(
         code(ask(
             &mut agent,
@@ -341,7 +341,7 @@ fn a_runtime_refusal_changes_nothing() {
         ErrorCode::Conflict,
         "the exec has not been reaped"
     );
-    agent.exited(pid + 1, ExitStatus::Signal(9)).unwrap();
+    gone(&mut agent, pid + 1, ExitStatus::Signal(9)).unwrap();
     assert_eq!(
         code(ask(
             &mut agent,
@@ -406,9 +406,9 @@ fn a_container_killed_while_paused_starts_unpaused_and_pauses_again() {
 }
 
 /// The kernel's part in `end`, without the agent's: `pid` was reaped, and its last output is not delivered yet.
-fn reap(agent: &mut Agent<Fake>, pid: u32) {
+fn reap(agent: &mut Agent<Fake>, pid: u32) -> StreamTicket {
     agent.runtime().running.remove(&pid);
-    agent.reaped(pid);
+    agent.reaped(pid).unwrap()
 }
 
 /// An exec whose output nobody reads is reaped with its container and told as ended only once its client has read or left.
@@ -421,18 +421,18 @@ fn a_container_starts_again_beside_an_exec_whose_output_is_not_delivered_yet() {
     let first = started(ask(&mut agent, start("c", "first")));
     let unread = started(ask(&mut agent, exec("c", "unread")));
     let status = ExitStatus::Code(0);
-    reap(&mut agent, first);
-    assert!(agent.exited(first, status).is_some());
+    let ticket = reap(&mut agent, first);
+    assert!(agent.exited(&ticket, status).is_some());
     let refused = ask(&mut agent, start("c", "early"));
     assert_eq!(code(refused), ErrorCode::Conflict, "it runs still");
-    reap(&mut agent, unread);
+    let unread = reap(&mut agent, unread);
     let next = started(ask(&mut agent, start("c", "next")));
     let kills = |agent: &mut Agent<Fake>| {
         let calls = &agent.runtime().calls;
         calls.iter().filter(|c| c.starts_with("signal_all")).count()
     };
     assert_eq!(kills(&mut agent), 0, "its output is the client's still");
-    let told = agent.exited(unread, status);
+    let told = agent.exited(&unread, status);
     assert!(
         matches!(&told, Some(Frame::Event(Event::Exited { stdio, .. })) if stdio.0 == "unread"),
         "{told:?}"
@@ -451,9 +451,9 @@ fn a_release_ends_the_wait_for_an_execs_reader() {
     let first = started(ask(&mut agent, start("c", "first")));
     let unread = started(ask(&mut agent, exec("c", "unread")));
     let status = ExitStatus::Code(0);
-    reap(&mut agent, first);
-    reap(&mut agent, unread);
-    let _ = agent.exited(first, status);
+    let first = reap(&mut agent, first);
+    let unread = reap(&mut agent, unread);
+    let _ = agent.exited(&first, status);
     let release = || Op::Release {
         container: "c".into(),
         volumes: Vec::new(),
@@ -463,7 +463,7 @@ fn a_release_ends_the_wait_for_an_execs_reader() {
         agent.runtime().calls.last().map(String::as_str),
         Some("signal_all c 9")
     );
-    let _ = agent.exited(unread, status);
+    let _ = agent.exited(&unread, status);
     ask(&mut agent, release()).unwrap();
 }
 
@@ -486,4 +486,65 @@ fn a_reaped_process_is_sent_no_signal_by_its_number() {
     }
     assert_eq!(code(ask(&mut agent, exec("c", "x"))), ErrorCode::Conflict);
     ask(&mut agent, signal(9, true)).unwrap();
+}
+
+/// While what a process printed waits for a reader, the kernel gives its number to another. Each keeps its own exit: the
+/// late one's was told of the other, and a container that ran was called exited.
+#[test]
+fn a_number_used_again_ends_only_the_process_that_has_ended() {
+    let status = ExitStatus::Code(0);
+    for (late, exec_is_late) in [("an exec", true), ("a first process", false)] {
+        for next_is_exec in [true, false] {
+            let mut agent = Agent::new(Fake::default());
+            for c in ["old", "web"] {
+                ask(&mut agent, prepare(c)).unwrap();
+            }
+            let mut old = started(ask(&mut agent, start("old", "late")));
+            let mut name = "late";
+            if exec_is_late {
+                old = started(ask(&mut agent, exec("old", "late-exec")));
+                name = "late-exec";
+            }
+            if next_is_exec {
+                started(ask(&mut agent, start("web", "first")));
+            }
+            let unread = reap(&mut agent, old);
+            // The fake counts up from here: the next process gets that number.
+            agent.runtime().next_pid = old - 101;
+            let next = if next_is_exec {
+                exec("web", "next")
+            } else {
+                start("web", "next")
+            };
+            assert_eq!(started(ask(&mut agent, next)), old, "the same number");
+            let told = |frame: Option<Frame>| match frame {
+                Some(Frame::Event(Event::Exited {
+                    container, stdio, ..
+                })) => (container, stdio.0),
+                other => panic!("no exit: {other:?}"),
+            };
+            let what = format!("{late}, then an exec: {next_is_exec}");
+            let late = told(agent.exited(&unread, status));
+            assert_eq!(late, ("old".to_owned(), name.to_owned()), "{what}");
+            assert!(
+                matches!(agent.phase("web"), Some(Phase::Running { .. })),
+                "{what}"
+            );
+            assert!(agent.tracks(old), "{what}: the new process runs");
+            let ended = told(gone(&mut agent, old, status));
+            assert_eq!(ended, ("web".to_owned(), "next".to_owned()), "{what}");
+        }
+    }
+    // The other way round: the new one ends first.
+    let mut agent = Agent::new(Fake::default());
+    ask(&mut agent, prepare("c")).unwrap();
+    started(ask(&mut agent, start("c", "first")));
+    let number = started(ask(&mut agent, exec("c", "late")));
+    let unread = reap(&mut agent, number);
+    agent.runtime().next_pid = number - 101;
+    started(ask(&mut agent, exec("c", "next")));
+    assert_eq!(reap(&mut agent, number).0, "next");
+    assert_eq!(unread.0, "late");
+    assert!(agent.exited(&unread, status).is_some());
+    assert!(agent.exited(&ticket("next"), status).is_some());
 }

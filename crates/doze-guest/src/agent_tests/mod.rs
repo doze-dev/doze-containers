@@ -383,7 +383,7 @@ fn end(
         agent.phase(&container),
         Some(crate::agent::Phase::Running { pid: p, .. }) if p == pid
     );
-    let mut gone = vec![pid];
+    let mut pids = vec![pid];
     if first {
         let fake = agent.runtime();
         fake.frozen.remove(&container);
@@ -396,9 +396,15 @@ fn end(
         for p in &rest {
             fake.running.remove(p);
         }
-        gone.extend(rest);
+        pids.extend(rest);
     }
-    gone.into_iter().map(|p| agent.exited(p, status)).collect()
+    pids.into_iter().map(|p| gone(agent, p, status)).collect()
+}
+
+/// `pid` ends with no output left to deliver: reaped, and its exit told at once.
+fn gone(agent: &mut Agent<Fake>, pid: u32, status: crate::runtime::ExitStatus) -> Option<Frame> {
+    let ticket = agent.reaped(pid)?;
+    agent.exited(&ticket, status)
 }
 
 mod dial;
