@@ -140,8 +140,10 @@ brew uninstall doze-containers
 ```
 
 Your images, volumes and containers stay on the disk. `dzc uninstall --delete-data` deletes them too, after you type a
-word to confirm. On Linux, remove the package. `apt purge` also deletes the data; `dnf` never does, so delete
-`/var/lib/doze-containers` and the group `doze-containers` by hand if you want them gone.
+word to confirm. On Linux, remove the package. `apt purge` also deletes the data, unless a disk is mounted in it: then it
+keeps the data, says so and names the commands to delete it. `dnf` never deletes it. To do it by hand, look first with
+`findmnt -R /var/lib/doze-containers` that no disk is mounted there, because `rm` would empty that disk too. Then delete
+the folder and the group `doze-containers`.
 
 ## What it does not do
 
