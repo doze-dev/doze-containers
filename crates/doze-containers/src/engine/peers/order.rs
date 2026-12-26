@@ -1,0 +1,57 @@
+//! The order a group is woken in: what a container was made to use comes before it. Compose says so with a label
+//! (`depends_on`), which holds when one service was made anew since; otherwise the older comes first, for what was made
+//! first is what the later ones were made to use.
+
+use doze_fs::fs::Fs;
+
+use super::super::Inner;
+use crate::state::ContainerRecord;
+
+const PROJECT: &str = "com.docker.compose.project";
+const SERVICE: &str = "com.docker.compose.service";
+/// `db:service_healthy:false,cache:service_started:false`
+const DEPENDS_ON: &str = "com.docker.compose.depends_on";
+
+/// `others`, which are oldest first, as those to wake before `id` and those after it.
+pub(super) fn around<F: Fs>(
+    inner: &Inner<F>,
+    id: &str,
+    others: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let ids = others.iter().map(String::as_str).chain([id]);
+    let mut all: Vec<&ContainerRecord> = ids
+        .filter_map(|id| inner.store.containers.get(id))
+        .collect();
+    all.sort_by_key(|c| (c.created_ms, &c.id));
+    let mut order = in_order(&all).into_iter().map(|c| c.id.clone());
+    let before = order.by_ref().take_while(|other| other != id).collect();
+    (before, order.collect())
+}
+
+fn label<'a>(record: &'a ContainerRecord, name: &str) -> Option<&'a str> {
+    record.request.labels.get(name).map(String::as_str)
+}
+
+fn depends_on(record: &ContainerRecord, other: &ContainerRecord) -> bool {
+    let project = label(record, PROJECT);
+    let (Some(needs), Some(service)) = (label(record, DEPENDS_ON), label(other, SERVICE)) else {
+        return false;
+    };
+    let mut services = needs.split(',').filter_map(|need| need.split(':').next());
+    project.is_some() && project == label(other, PROJECT) && services.any(|s| s.trim() == service)
+}
+
+/// `all`, each after those of them it depends on, and otherwise as they were. In a circle the first goes first.
+fn in_order<'a>(all: &[&'a ContainerRecord]) -> Vec<&'a ContainerRecord> {
+    let mut left = all.to_vec();
+    let mut order = Vec::with_capacity(all.len());
+    while !left.is_empty() {
+        let free = |c: &&ContainerRecord| {
+            let mut needs = left.iter().filter(|o| o.id != c.id);
+            !needs.any(|o| depends_on(c, o))
+        };
+        let next = left.iter().position(free).unwrap_or(0);
+        order.push(left.remove(next));
+    }
+    order
+}

@@ -111,6 +111,8 @@ pub struct State {
     pub deaf: Vec<String>,
     /// The ports one container listens on, in place of `listening`'s.
     pub listening_of: HashMap<String, Vec<u16>>,
+    /// The container of every `start`, in order.
+    pub started: Vec<String>,
     /// Every request the agent got, by name.
     pub calls: Vec<String>,
     /// Run once, in the middle of the agent's next request of this name (before it answers): what happens to the

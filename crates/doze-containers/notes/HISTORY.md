@@ -2771,3 +2771,37 @@ Each with a test that failed first (`tests::collected`, `tests::pulls`, `tests::
 
 Not changed: a pull that failed is said to its client only when its other downloads have ended, and one of those may
 be waiting for another pull's layer.
+
+## 2026-12-25: a whole project's wake took ten seconds
+
+A Compose project (nginx, an API run by bun, Postgres 18, Valkey 9, Mailpit; `dev.doze.sleep=25`, one network), used
+again after its own sleep: 10.0 s at worst, less the longer it had slept, and 0.2 s from 11 s on. The API never got its
+SIGTERM (the first process of a pid namespace without a handler for it: the kernel throws the signal away), so its end
+took the whole grace and a SIGKILL; the container reads asleep from the beginning of its end, and its wake waited for
+the container's lock. The neighbours were never the wait: each was up in 13 to 28 ms and listened 20 to 45 ms later. Put to
+sleep by hand it looked quick only because the sleep's own answer took those ten seconds.
+
+| the same project, a use as soon as all read asleep | before | after |
+|---|---|---|
+| slept by its rule, median (worst) | 10,019 ms of 10 (10,071) | 442 ms of 12 (576) |
+| slept by hand, median (worst) | 203 ms of 10 (240) | 222 ms of 12 (267) |
+| `container.sleep` of all five | 10.8 s | 0.65 to 0.8 s |
+
+What is left of the half second is the ends of the others: Mailpit takes 0.35 s over its own.
+
+The first build of this still took ten seconds in 2 wakes of 12: bun, just thawed, starts threads, and the C library blocks
+every signal for that moment, so the agent took it for a program that waits for its signals by hand. A blocked signal is
+looked at again, for up to 20 ms (then 72 ends of nine such containers by their rule, none slow).
+
+A neighbour that also listens on a port the kernel chose was waited for ten seconds, as that port never came back: 10.03 s,
+now 1.1 s.
+
+The API ended with 1 in three ways, each now closed and held by a test:
+
+- a use of the database (`psql` at its published port) woke the API first: "Failed to connect to db:5432", every time;
+- Postgres listens before it answers. Of 60 first queries to a Postgres just woken in a busy VM, 44 were refused with
+  "the database system is starting up"; the API met it once in some 100 wakes. The neighbour's health check is asked now;
+- a freeze in flight when a neighbour was used was not taken back (found by reading, not seen in a run). The database then
+  takes connections (the kernel does) and answers none; bun's client gives up after 30 s. With `docker pause` in place of
+  the freeze the API ends just so. It would explain first answers of 18 to 20 s seen before (ten for the API's end, ten for
+  its port), which no run here showed.

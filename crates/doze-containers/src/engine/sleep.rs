@@ -370,6 +370,7 @@ impl<F: Fs> Engine<F> {
             record.slept_ms = Some(now_ms());
             if let Some(runtime) = inner.runtime.get_mut(id) {
                 record.bound.clone_from(&runtime.bound);
+                runtime.returning = Some(super::peers::Returning::of(runtime));
                 runtime.frozen = false;
             } else {
                 record.bound.clear();
@@ -541,6 +542,9 @@ impl<F: Fs> Engine<F> {
         record.exit_code = Some(0);
         record.finished_ms = Some(now_ms());
         let mut inner = self.lock();
+        if let Some(runtime) = inner.runtime.get_mut(&record.id) {
+            runtime.returning = None;
+        }
         inner
             .store
             .put_container(record.clone(), true)

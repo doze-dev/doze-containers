@@ -205,6 +205,7 @@ impl Agent for FakeAgent {
                 ..
             } => {
                 state.shares.bind(&container, plan.as_deref())?;
+                state.started.push(container.clone());
                 let held = state
                     .held
                     .get_mut(&container)

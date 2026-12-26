@@ -115,6 +115,8 @@ pub(crate) struct Runtime {
     pub use_pending: bool,
     /// Uses under way that wake a container of its group, itself perhaps (`peers.rs`): it is kept up until they are over.
     pub wanted: u32,
+    /// What it was as it was last put to sleep, until somebody has waited for it to be back (`peers/back.rs`).
+    pub returning: Option<super::peers::Returning>,
     /// A look is due because a neighbour keeps it awake (`peers.rs`): one timer, however often it is asked.
     pub held: bool,
     /// The TCP ports it listens on as the agent last said them, and when it was asked ([`Engine::look_listening`]).

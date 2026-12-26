@@ -721,7 +721,7 @@ client (`engine/ending.rs`). It is thawed if it is frozen, gets its own stop sig
 the image, else SIGTERM), and is killed after its own time (`StopTimeout`, else 10 s; a stop may name another). A signal that finds its process gone
 is no failure: its end is waited for as if it had been asked. A signal that is not heard is not waited for by a sleep: the
 kernel throws away one sent to the first process of a container that has no handler for it (`bun server.ts`, `node`,
-`python`, `sh -c`; `docker run --init` is Docker's cure), the agent looks (`doze-guest`, `procinfo::unheard`) and answers
+`python`, `sh -c`; `docker run --init` is Docker's cure), the agent looks (`doze-guest`, `procinfo::reach`) and answers
 `signal` with that process in place of `done`, and the sleep kills it there and then. It would have been killed ten seconds
 later having heard nothing, and whoever used it meanwhile waited those seconds out, for the wake waits for the end. A stop,
 a restart and the engine's stop give the whole time, as Docker does. Postgres
@@ -751,14 +751,27 @@ daemon.
 has ended, so it is on no network: no neighbour can resolve its name, and nothing a neighbour does can wake it. So
 for the running containers joined by user-defined networks (`docker network create`, a Compose project's), directly
 or through others: none is put to sleep while another is in use, is still within its own idle time or never sleeps;
-and a use of one (any wake trigger, a start, a restart, a `network connect`) first wakes the sleepers among the
-others, oldest first, waiting up to 10 s for each to listen where it listened before, thaws the frozen and starts
-every idle clock again. Where it listened is the list from before its sleep: a look while it is ending does not count, for a
-server closes its ports first. A port in Linux's range for "any port" that the container neither exposes nor publishes may
-be another number in each run (a worker's, a debugger's), so it gets 1 s after the others; the log names what did not come
-back in 10 s. **Until the use has its own container running, none of the group freezes or sleeps** (`peers::Kept`, counted
-in `Runtime::wanted`), however short its idle time: what was woken first is up when what needs it runs. A program that
-hears its stop signal and takes long over it is waited for by a use that comes meanwhile, up to its stop time. The default bridge (no names), a stack's containers and the builder are left out, and the
+and a use of one (any wake trigger, a start, a restart, a `network connect`) wakes the sleepers among the others, thaws
+the frozen and starts every idle clock again.
+
+- **The order** (`peers/order.rs`) is that in which they were made to use each other: Compose's `depends_on` label, else
+  the older first. The sleepers that come before the used container are woken first, each waited for until it is back; then
+  the used one; then, on a thread of their own, those that come after it, which the use does not need. An API that asks its
+  database once as it starts ended with 1 whenever the use was of the database, for the API was woken before it.
+- **Back** (`peers/back.rs`), for at most 10 s in all, the log naming what was missing then: it listens where it did before
+  its sleep, the readiness probe it names has passed, and its health check passes if it was passing before. The check is
+  run at once and again every 20 ms, not at its own interval. It is what knows that Postgres listens before it answers
+  ("the database system is starting up"); a database without a check is taken at its port's word. A check not made yet
+  before the sleep gets 1 s, and one that was failing is not asked. A port in Linux's range for "any port" that the
+  container neither exposes nor publishes may be another number in each run (a worker's, a debugger's), so it gets 1 s
+  after the others. What a container was is noted as it is put to sleep (`Runtime::returning`) and kept until somebody has
+  waited, so a second use does not run ahead of the first. A daemon that starts while it sleeps does not know it.
+- **Until all that is done none of the group freezes or sleeps** (`peers::Kept`, counted in `Runtime::wanted`), however
+  short its idle time: what was woken first is up when what needs it runs.
+- A program that hears its stop signal and takes long over it is waited for by a use that comes meanwhile, up to its stop
+  time.
+
+The default bridge (no names), a stack's containers and the builder are left out, and the
 engine's own commands (a health probe, `docker top`) keep and wake no one. The cost: one neighbour with no rule, or
 whose health check never lets it rest, keeps the rest of its network up.
 

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use doze_containers_proto::guest::ProcessInfo;
 
-use crate::procinfo;
+use crate::procinfo::{self, Reach};
 
 /// How deep under a container's cgroup processes are looked for (a container that may write its cgroup
 /// tree can make cgroups of its own).
@@ -73,12 +73,22 @@ fn read(pid: u32, boot: u64) -> Option<ProcessInfo> {
     )
 }
 
+/// How often a process that has the signal blocked is looked at, and the time between: a program that was just thawed
+/// starts threads, each with every signal blocked for a moment (bun, one end in ten: 25 Dec), and was taken for one that
+/// waits for its signals by hand.
+const BLOCKED_LOOKS: u32 = 20;
+const BLOCKED_BETWEEN: std::time::Duration = std::time::Duration::from_millis(1);
+
 /// The process `pid`, if the kernel would throw `signal` away on its way to it.
 pub(crate) fn unheard(pid: u32, signal: i32) -> Option<ProcessInfo> {
-    if !procinfo::unheard(&text(pid, "status")?, signal) {
-        return None;
+    for _ in 0..BLOCKED_LOOKS {
+        match procinfo::reach(&text(pid, "status")?, signal) {
+            Reach::Heard => return None,
+            Reach::Unheard => return read(pid, boot_time()),
+            Reach::Blocked => std::thread::sleep(BLOCKED_BETWEEN),
+        }
     }
-    read(pid, boot_time())
+    None
 }
 
 /// The program an `exec` ran: the children, in the container, of the agent's helper `helper`, which waits

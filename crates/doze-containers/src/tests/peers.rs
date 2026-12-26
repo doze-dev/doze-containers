@@ -9,7 +9,7 @@ use doze_fs::sim::SimFs;
 use doze_runspec::net::NetworkRequest;
 use doze_runspec::{ContainerRequest, NetworkMode};
 
-use super::net::{on, up};
+use super::net::up;
 use crate::engine::{CreateSpec, Engine, Trigger};
 use crate::state::{Phase, What};
 use crate::testkit::{IMAGE, PATIENCE, World, joined};
@@ -38,6 +38,18 @@ fn until(what: &str, done: impl Fn() -> bool) {
     }
 }
 
+/// Lists and wakes are in the order things were made, by the millisecond.
+fn on(
+    engine: &Arc<Engine<SimFs>>,
+    name: &str,
+    mode: NetworkMode,
+    ports: &str,
+    sleep: Sleep,
+) -> String {
+    std::thread::sleep(Duration::from_millis(3));
+    super::net::on(engine, name, mode, ports, sleep)
+}
+
 /// A container on `networks`, the first of which it is created on.
 fn spanning(engine: &Arc<Engine<SimFs>>, name: &str, networks: &[&str], sleep: Sleep) -> String {
     let request = ContainerRequest {
@@ -52,8 +64,7 @@ fn spanning(engine: &Arc<Engine<SimFs>>, name: &str, networks: &[&str], sleep: S
         sleep,
         ..CreateSpec::default()
     };
-    // Lists and wakes are in the order things were made, by the millisecond.
-    std::thread::sleep(std::time::Duration::from_millis(3));
+    std::thread::sleep(Duration::from_millis(3));
     let id = engine.create(spec).unwrap().id;
     engine.start(&id).unwrap();
     id
@@ -326,4 +337,166 @@ fn a_port_the_kernel_chose_is_not_waited_for_as_the_others_are() {
     assert!(same < Duration::from_millis(900), "all there: {same:?}");
     let other = wake(&[5432, 41_873], &[5432, 50_222]);
     assert!(other < Duration::from_secs(5), "{other:?}");
+
+    // A second use that comes meanwhile waits for the first to have done, and not a second of its own.
+    engine.sleep_now(&web).unwrap();
+    listens(&[5432, 41_873]);
+    let agent = engine.lock().agent.clone().unwrap();
+    engine.look_listening(&*agent, std::slice::from_ref(&db), true);
+    engine.sleep_now(&db).unwrap();
+    listens(&[5432, 50_222]);
+    let (user, of) = (Arc::clone(&engine), web.clone());
+    let first = std::thread::spawn(move || user.rouse(&of, USE).unwrap());
+    until("the database runs", || !asleep(&engine, &db));
+    std::thread::sleep(Duration::from_millis(700));
+    let from = Instant::now();
+    engine.rouse(&web, USE).unwrap();
+    let second = from.elapsed();
+    joined(first, "the first use");
+    assert!(second < Duration::from_millis(800), "{second:?}");
+}
+
+/// The containers in the order their processes were started.
+fn starts(world: &World) -> Vec<String> {
+    world.state.lock().unwrap().started.clone()
+}
+
+/// The API asks its database once as it starts, and ends if it is not there. A use of the database woke the API first,
+/// for the database was the one used.
+#[test]
+fn what_needs_the_used_container_is_woken_after_it_and_not_waited_for() {
+    let (_, world, engine) = up();
+    let shop = network(&engine, "shop");
+    let cache = on(&engine, "cache", shop.clone(), "", Sleep::After(3600));
+    let db = on(&engine, "db", shop.clone(), "", Sleep::After(3600));
+    let api = on(&engine, "api", shop, "", Sleep::After(3600));
+    for id in [&api, &db, &cache] {
+        engine.sleep_now(id).unwrap();
+    }
+    world.state.lock().unwrap().started.clear();
+    engine.rouse(&db, USE).unwrap();
+    assert!(!asleep(&engine, &cache) && !asleep(&engine, &db));
+    until("the API is woken too", || !asleep(&engine, &api));
+    assert_eq!(starts(&world), [cache, db, api]);
+    until("nothing is kept up for it", || {
+        engine.lock().runtime.values().all(|r| r.wanted == 0)
+    });
+}
+
+/// Made anew alone, a database is younger than the API that depends on it. Compose's label says which comes first.
+#[test]
+fn a_service_made_anew_is_still_woken_before_those_that_depend_on_it() {
+    let (_, world, engine) = up();
+    let shop = network(&engine, "shop");
+    let compose = |id: &str, service: &str, needs: &str| {
+        let mut record = engine.inspect(id).unwrap();
+        for (name, value) in [
+            ("project", "shop"),
+            ("service", service),
+            ("depends_on", needs),
+        ] {
+            let name = format!("com.docker.compose.{name}");
+            record.request.labels.insert(name, value.into());
+        }
+        engine.lock().store.put_container(record, false).unwrap();
+    };
+    let web = on(&engine, "web", shop.clone(), "", Sleep::After(3600));
+    let api = on(&engine, "api", shop.clone(), "", Sleep::After(3600));
+    let db = on(&engine, "db", shop, "", Sleep::After(3600));
+    compose(&web, "web", "api:service_started:false");
+    compose(
+        &api,
+        "api",
+        "mail:service_started:false,db:service_healthy:true",
+    );
+    compose(&db, "db", "");
+    for id in [&web, &api, &db] {
+        engine.sleep_now(id).unwrap();
+    }
+    world.state.lock().unwrap().started.clear();
+    engine.rouse(&web, USE).unwrap();
+    assert_eq!(starts(&world), [db, api, web]);
+}
+
+fn checked(engine: &Arc<Engine<SimFs>>, name: &str) -> String {
+    let request = ContainerRequest {
+        network_mode: network(engine, "shop"),
+        healthcheck: Some(doze_runspec::HealthOverride {
+            test: vec!["CMD".into(), "pg_isready".into()],
+            ..doze_runspec::HealthOverride::default()
+        }),
+        ..ContainerRequest::default()
+    };
+    let spec = CreateSpec {
+        name: Some(name.into()),
+        image: IMAGE.into(),
+        request,
+        sleep: Sleep::After(3600),
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    engine.start(&id).unwrap();
+    id
+}
+
+/// Postgres listens before it answers ("the database system is starting up"), and its health check knows. The API that
+/// was woken once it listened asked, was refused, and ended.
+#[test]
+fn a_neighbour_with_a_health_check_is_waited_for_until_it_passes() {
+    let (_, world, engine) = up();
+    let db = checked(&engine, "db");
+    let shop = NetworkMode::Named("shop".into());
+    let api = on(&engine, "api", shop, "", Sleep::After(3600));
+    let wake = |ends: &[(i32, &'static str)]| {
+        engine.sleep_now(&api).unwrap();
+        engine.sleep_now(&db).unwrap();
+        let before = super::net::calls(&world, "exec");
+        world.state.lock().unwrap().exec_ends = ends.iter().copied().collect();
+        let from = Instant::now();
+        engine.rouse(&api, USE).unwrap();
+        (super::net::calls(&world, "exec") - before, from.elapsed())
+    };
+    let (asked, _) = wake(&[(2, "rejecting connections"), (2, ""), (0, "accepting")]);
+    assert_eq!(asked, 3, "until it passes");
+    // It has never passed under the engine's eyes: it may be broken, and is not waited for as one that has.
+    let (_, took) = wake(&[(1, "pg_isready: not found")]);
+    assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
+/// The first use has woken the database and waits for it; a second one, of the API itself, found the database running
+/// and started the API beside a database that did not listen yet.
+#[test]
+fn a_second_use_waits_for_a_neighbour_the_first_has_only_just_woken() {
+    let (_, world, engine) = up();
+    let shop = network(&engine, "shop");
+    let db = on(&engine, "db", shop.clone(), "", Sleep::After(3600));
+    let api = on(&engine, "api", shop.clone(), "", Sleep::After(3600));
+    let web = on(&engine, "web", shop, "", Sleep::After(3600));
+    let listens = |ports: &[u16]| {
+        let mut state = world.state.lock().unwrap();
+        state.listening = Some(Vec::new());
+        state.listening_of.insert(db.clone(), ports.to_vec());
+    };
+    listens(&[5432]);
+    let agent = engine.lock().agent.clone().unwrap();
+    engine.look_listening(&*agent, std::slice::from_ref(&db), true);
+    for id in [&web, &api, &db] {
+        engine.sleep_now(id).unwrap();
+    }
+    listens(&[]);
+    let uses = |id: &str| {
+        let (user, id) = (Arc::clone(&engine), id.to_owned());
+        std::thread::spawn(move || user.rouse(&id, USE).unwrap())
+    };
+    let first = uses(&web);
+    until("the database runs", || !asleep(&engine, &db));
+    let second = uses(&api);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        asleep(&engine, &api),
+        "it would ask a database that is not there"
+    );
+    listens(&[5432]);
+    joined(first, "the first use");
+    joined(second, "the second");
 }

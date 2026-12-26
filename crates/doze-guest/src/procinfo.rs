@@ -38,15 +38,28 @@ pub fn status(text: &str) -> Option<Status> {
     })
 }
 
+/// What becomes of a signal sent to a process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// The process gets it, or the kernel acts on it.
+    Heard,
+    /// The kernel throws it away: the process never knows of it.
+    Unheard,
+    /// It would be thrown away, and waits, for the process has it blocked now. One that takes its signals by hand
+    /// (`sigwait`, `signalfd`) keeps them blocked and hears it; the C library blocks every signal for the moment it takes
+    /// to start a thread, and then it is thrown away after all. A later look tells them apart.
+    Blocked,
+}
+
 /// Whether the kernel throws `signal` away when it is sent to the process this `/proc/PID/status` is of, so that the
 /// process never knows of it: it is ignored, or the process is the first of its process-id namespace (a container's is)
-/// and has no handler for it; a signal's default action is not taken on such a process, whoever sends it. A blocked
-/// signal is kept for it (`sigwait`), and so counts as heard, as does whatever cannot be read here.
+/// and has no handler for it; a signal's default action is not taken on such a process, whoever sends it. What cannot be
+/// read here counts as heard.
 #[must_use]
-pub fn unheard(status: &str, signal: i32) -> bool {
+pub fn reach(status: &str, signal: i32) -> Reach {
     // SIGKILL and SIGSTOP are always obeyed.
     if !(1..=64).contains(&signal) || signal == 9 || signal == 19 {
-        return false;
+        return Reach::Heard;
     }
     let line = |key: &str| {
         let found = status.lines().find_map(|line| line.strip_prefix(key));
@@ -60,10 +73,14 @@ pub fn unheard(status: &str, signal: i32) -> bool {
     let (Some(blocked), Some(ignored), Some(caught)) =
         (has("SigBlk"), has("SigIgn"), has("SigCgt"))
     else {
-        return false;
+        return Reach::Heard;
     };
     let first = line("NSpid").and_then(|ids| ids.split_whitespace().last()) == Some("1");
-    !blocked && (ignored || first && !caught)
+    match (ignored || first && !caught, blocked) {
+        (false, _) => Reach::Heard,
+        (true, false) => Reach::Unheard,
+        (true, true) => Reach::Blocked,
+    }
 }
 
 /// What `/proc/PID/stat` says that is used here.
@@ -228,6 +245,7 @@ mod tests {
     /// Every (set, first or not) for SIGTERM: what the kernel does with it, written out.
     #[test]
     fn a_signal_is_unheard_when_the_kernel_throws_it_away() {
+        use Reach::{Blocked, Heard, Unheard};
         const TERM: u64 = 1 << 14;
         let of = |ns: &str, (blocked, ignored, caught): (u64, u64, u64)| {
             format!(
@@ -237,33 +255,38 @@ mod tests {
         };
         let table = [
             // The first process of a container (its last id is 1), and another one.
-            ((0, 0, 0), true, false),
-            ((0, 0, TERM), false, false),
-            ((0, TERM, 0), true, true),
-            ((TERM, 0, 0), false, false),
-            ((TERM, TERM, 0), false, false),
-            ((!TERM, 0, !TERM), true, false),
+            ((0, 0, 0), Unheard, Heard),
+            ((0, 0, TERM), Heard, Heard),
+            ((0, TERM, 0), Unheard, Unheard),
+            ((TERM, 0, 0), Blocked, Heard),
+            ((TERM, 0, TERM), Heard, Heard),
+            ((TERM, TERM, 0), Blocked, Blocked),
+            ((!TERM, 0, !TERM), Unheard, Heard),
         ];
         for (sets, first, other) in table {
-            assert_eq!(unheard(&of("4242\t1", sets), 15), first, "{sets:x?}");
-            assert_eq!(unheard(&of("4242\t27", sets), 15), other, "{sets:x?}");
-            assert_eq!(
-                unheard(&of("4242", sets), 15),
-                other,
-                "in the agent's own namespace"
-            );
+            assert_eq!(reach(&of("4242\t1", sets), 15), first, "{sets:x?}");
+            assert_eq!(reach(&of("4242\t27", sets), 15), other, "{sets:x?}");
+            let own = reach(&of("4242", sets), 15);
+            assert_eq!(own, other, "in the agent's own namespace");
         }
         let deaf = of("4242\t1", (0, 0, 0));
-        assert!(unheard(&deaf, 1) && unheard(&deaf, 64));
-        for always in [9, 19, 0, -1, 65] {
-            assert!(!unheard(&deaf, always), "{always}");
+        for (signal, is) in [
+            (1, Unheard),
+            (64, Unheard),
+            (9, Heard),
+            (19, Heard),
+            (0, Heard),
+            (-1, Heard),
+            (65, Heard),
+        ] {
+            assert_eq!(reach(&deaf, signal), is, "{signal}");
         }
         for unread in [
             "",
             "NSpid:\t4242\t1\n",
             "SigBlk:\tx\nSigIgn:\t0\nSigCgt:\t0\n",
         ] {
-            assert!(!unheard(unread, 15), "{unread:?}");
+            assert_eq!(reach(unread, 15), Heard, "{unread:?}");
         }
     }
 
