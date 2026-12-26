@@ -399,7 +399,7 @@ func serveHandover(_ path: String) {
                 var line = [UInt8]()
                 var buffer = [UInt8](repeating: 0, count: 4096)
                 reading: while true {
-                    let n = read(client, &buffer, buffer.count)
+                    let n = readWaiting(client, &buffer, buffer.count)
                     if n <= 0 { break }
                     for b in buffer.prefix(n) {
                         if b != 10 { if line.count < 64 { line.append(b) }; continue }
@@ -438,7 +438,7 @@ func stop(graceMs: Int) {
         stopping = true
         state = "stopping"
         // Every copy of the descriptor ends with it, the daemon's too.
-        if let daemons = daemonsControl, daemons.fileDescriptor >= 0 { shutdown(daemons.fileDescriptor, SHUT_RDWR) }
+        if let daemons = daemonsControl, daemons.fileDescriptor >= 0 { endBothWays(daemons.fileDescriptor) }
         dial(10240, until: Date().addingTimeInterval(Double(graceMs) / 1000)) { connection in
             guard let connection = connection else { return }
             let fd = connection.fileDescriptor
@@ -607,7 +607,7 @@ func serveAdmin(_ path: String) {
             Thread.detachNewThread {
                 var line = Data()
                 var byte: UInt8 = 0
-                while line.count < 4096, read(client, &byte, 1) == 1, byte != 10 { line.append(byte) }
+                while line.count < 4096, readWaiting(client, &byte, 1) == 1, byte != 10 { line.append(byte) }
                 var answer = (try? JSONSerialization.data(withJSONObject: admin(line))) ?? Data("{\"ok\":false}".utf8)
                 answer.append(10)
                 answer.withUnsafeBytes { _ = write(client, $0.baseAddress, answer.count) }

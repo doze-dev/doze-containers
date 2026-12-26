@@ -13,8 +13,8 @@
 //!   container starts again. A port found speaking TLS moves the route to [`doze_names::front::TLS_UNCHECKED`], so the
 //!   front door speaks TLS to it; that first plain request is answered with a page that loads again at once.
 
-use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::io::Write;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,7 @@ use doze_containers_proto::frames::Deframer;
 use doze_containers_proto::guest::{Answer, DIAL_CONNECTED, LISTENING_FEATURE, Op};
 use doze_fs::fs::Fs;
 use doze_guest::webprobe::{self, Speaks};
+use doze_session::unix::{end, read};
 
 use super::Plan;
 use crate::engine::listen::Bound;
@@ -317,13 +318,13 @@ fn probe(agent: &dyn crate::agent::Agent, id: &str, port: u16, host: &str) -> Op
 /// The first bytes the container sends back on a dial-port session, within [`ANSWER_WAIT`]. The session is not given
 /// back: it is closed with the probe.
 fn answer_of(session: &crate::handover::Handed) -> Vec<u8> {
-    let mut conn = session.stream();
+    let conn = session.stream();
     let _ = conn.set_read_timeout(Some(ANSWER_WAIT));
     let until = Instant::now() + ANSWER_WAIT;
     let (mut frames, mut got, mut answered) = (Deframer::new(), Vec::new(), false);
     let mut chunk = [0u8; 4096];
     while got.len() < webprobe::ANSWER_BYTES && Instant::now() < until && !frames.ended() {
-        let n = match conn.read(&mut chunk) {
+        let n = match read(conn, &mut chunk) {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
@@ -343,7 +344,7 @@ fn answer_of(session: &crate::handover::Handed) -> Vec<u8> {
             break;
         }
     }
-    let _ = conn.shutdown(Shutdown::Both);
+    end(conn);
     got.truncate(webprobe::ANSWER_BYTES);
     got
 }
@@ -358,7 +359,7 @@ fn answer(client: &TcpStream, status: &str, more: &str, body: &str) {
     let _ = out
         .write_all(head.as_bytes())
         .and_then(|()| out.write_all(body.as_bytes()));
-    let _ = client.shutdown(Shutdown::Both);
+    end(client);
 }
 
 impl<F: Fs> Engine<F> {

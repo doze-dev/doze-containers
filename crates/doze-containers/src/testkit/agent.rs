@@ -503,7 +503,7 @@ impl Agent for FakeAgent {
         self.waited(ticket, &|| false)?;
         let raw = self.open_raw(ticket)?;
         if !self.0.state.lock().unwrap().framed {
-            return Ok(Box::new(raw));
+            return Ok(Box::new(doze_session::unix::Waited(raw)));
         }
         const WINDOWS: Option<doze_session::Windows> = Some(doze_session::Windows::ASKED);
         let fail = |e: std::io::Error| Fault::new(ErrorCode::Internal, e.to_string());

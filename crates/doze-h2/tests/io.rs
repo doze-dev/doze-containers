@@ -19,6 +19,7 @@ use std::thread;
 use doze_h2::grpc::{Message, frame};
 use doze_h2::io::connection;
 use doze_h2::{Config, Event, Field, Role};
+use doze_session::unix::{Waited, end};
 
 const STREAMS: usize = 4;
 const BODY: usize = 6 << 20;
@@ -31,8 +32,11 @@ fn body(seed: usize) -> Vec<u8> {
 
 /// A server that answers every stream with what it is sent, releasing each piece once it has written it back.
 fn echo(socket: UnixStream) {
-    let (handle, mut reader) =
-        connection(Role::Server, Config::default(), socket.try_clone().unwrap());
+    let (handle, mut reader) = connection(
+        Role::Server,
+        Config::default(),
+        Waited(socket.try_clone().unwrap()),
+    );
     let writer = handle.clone();
     let out = socket.try_clone().unwrap();
     let w = thread::spawn(move || {
@@ -63,7 +67,7 @@ fn echo(socket: UnixStream) {
     }
     handle.close();
     w.join().unwrap();
-    let _ = socket.shutdown(Shutdown::Both);
+    end(&socket);
 }
 
 #[test]
@@ -83,8 +87,8 @@ fn bodies_both_ways_through_a_relay() {
         let shut_down = move || drop(d2.shutdown(Shutdown::Write));
         let shut_up = move || drop(u2.shutdown(Shutdown::Write));
         doze_h2::relay::relay(
-            (relay_down, dw),
-            (relay_up, uw),
+            (Waited(relay_down), dw),
+            (Waited(relay_up), uw),
             (&shut_down, &shut_up),
             &doze_h2::relay::Bytes,
         )
@@ -93,7 +97,7 @@ fn bodies_both_ways_through_a_relay() {
     let (handle, mut reader) = connection(
         Role::Client,
         Config::default(),
-        client_end.try_clone().unwrap(),
+        Waited(client_end.try_clone().unwrap()),
     );
     let writer = handle.clone();
     let out = client_end.try_clone().unwrap();
@@ -134,7 +138,7 @@ fn bodies_both_ways_through_a_relay() {
     }
     handle.close();
     w.join().unwrap().unwrap();
-    client_end.shutdown(Shutdown::Both).unwrap();
+    end(&client_end);
     let (client_why, _) = relay.join().unwrap();
     assert_eq!(client_why, "closed");
     server.join().unwrap();
@@ -174,8 +178,8 @@ fn a_tapped_stream_is_carried_as_messages_and_rewritten_both_ways() {
         let shut_down = move || drop(d2.shutdown(Shutdown::Write));
         let shut_up = move || drop(u2.shutdown(Shutdown::Write));
         doze_h2::relay::relay(
-            (relay_down, dw),
-            (relay_up, uw),
+            (Waited(relay_down), dw),
+            (Waited(relay_up), uw),
             (&shut_down, &shut_up),
             &Turn,
         )
@@ -183,7 +187,7 @@ fn a_tapped_stream_is_carried_as_messages_and_rewritten_both_ways() {
     let (handle, mut reader) = connection(
         Role::Client,
         Config::default(),
-        client_end.try_clone().unwrap(),
+        Waited(client_end.try_clone().unwrap()),
     );
     let writer = handle.clone();
     let out = client_end.try_clone().unwrap();
@@ -226,7 +230,7 @@ fn a_tapped_stream_is_carried_as_messages_and_rewritten_both_ways() {
     assert_eq!(bodies, [&b"cba!"[..], b"olleh!"]);
     handle.close();
     w.join().unwrap().unwrap();
-    client_end.shutdown(Shutdown::Both).unwrap();
+    end(&client_end);
     relay.join().unwrap();
     server.join().unwrap();
 }

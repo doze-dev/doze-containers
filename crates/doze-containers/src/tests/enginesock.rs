@@ -1,7 +1,7 @@
 //! A container's connection to the engine's socket (`engine/vm.rs`, the agent's `socket-connection` event): the
 //! stream is a framed session, its bytes reach the API's server through `Framed::unix`'s socket pair, and the
 //! program's end arrives there as a half-close of that pair. macOS can leave a blocking read asleep through such
-//! a half-close (`crate::readable`); the connection's thread and its hold on the daemon's idle exit must end
+//! a half-close (`doze_session::unix`); the connection's thread and its hold on the daemon's idle exit must end
 //! all the same. The tests speak the agent's side of the session themselves, in frames.
 
 use std::io::{Read, Write};
@@ -43,7 +43,7 @@ fn frames(
     let (mut got, mut chunk) = (Vec::new(), [0u8; 4096]);
     while !deframer.ended() && !enough(&got) {
         let left = until.checked_duration_since(Instant::now())?;
-        if !crate::readable::wait(agent, Some(left)).unwrap() {
+        if !doze_session::unix::wait(agent, Some(left)).unwrap() {
             return None;
         }
         let n = (&mut &*agent).read(&mut chunk).unwrap();
@@ -121,7 +121,7 @@ fn a_connection_whose_end_came_before_any_read_still_gives_back_its_hold() {
     assert!(engine.may_exit(), "an idle daemon may exit");
 }
 
-/// The stress behind `crate::readable`: connections from containers, 6 at a time, each ended as its answer is
+/// The stress behind `doze_session::unix`: connections from containers, 6 at a time, each ended as its answer is
 /// read. Run with:
 /// `cargo test -p doze-containers --lib -- --ignored --nocapture a_program_s_end_never_strands`
 /// and with `DOZE_CONTAINERS_UNBOUNDED_READS=1` before it to take the waits away and see connections stranded

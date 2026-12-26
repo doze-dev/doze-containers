@@ -1,11 +1,12 @@
 //! The engine's side of a container's connection to the engine's socket: wait for the agent to say that one
 //! arrived, then open the stream connection that is it.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::net::UnixStream;
 
 use doze_containers_proto::guest::Frame;
 use doze_containers_proto::{Fault, GUEST_PROTO, Hello, StreamTicket, wire};
+use doze_session::unix::read;
 
 use super::{Client, gone};
 
@@ -42,7 +43,7 @@ impl Client {
         let mut answer = Vec::new();
         let mut byte = [0u8; 1];
         while byte != *b"\n" {
-            if conn.read(&mut byte).map_err(|e| gone(what, e))? == 0 {
+            if read(&conn, &mut byte).map_err(|e| gone(what, e))? == 0 {
                 return Err(gone(what, "the agent closed the connection"));
             }
             answer.extend_from_slice(&byte);

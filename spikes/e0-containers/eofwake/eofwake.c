@@ -1,6 +1,6 @@
 // Is a peer's half-close on an AF_UNIX stream socket reliably delivered to the reader's wait?
 // Same question as ../guest-boot/eof-wakeup.c, asked of several kinds of wait:
-//   read    blocking read() with SO_RCVTIMEO (the engine's `Bounded` read; the baseline)
+//   read    blocking read() with SO_RCVTIMEO (the baseline)
 //   poll    poll(POLLIN) on a non-blocking socket, then read
 //   kqclear kqueue EVFILT_READ with EV_CLEAR (edge), then read until EAGAIN / 0
 //   kqlevel kqueue EVFILT_READ level-triggered, then read

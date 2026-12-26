@@ -1,7 +1,6 @@
 //! The connection a session is carried on.
 
-use std::io::{self, Read, Write};
-use std::net::Shutdown;
+use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
@@ -95,7 +94,7 @@ fn uninterrupted(mut read: impl FnMut() -> io::Result<usize>) -> io::Result<usiz
 
 impl Wire for UnixStream {
     fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
-        uninterrupted(|| Read::read(&mut &*self, buffer))
+        uninterrupted(|| crate::unix::read(self, buffer))
     }
     fn write_all(&self, bytes: &[u8]) -> io::Result<()> {
         Write::write_all(&mut &*self, bytes)
@@ -106,7 +105,7 @@ impl Wire for UnixStream {
         })
     }
     fn close(&self) {
-        let _ = self.shutdown(Shutdown::Both);
+        crate::unix::end(self);
     }
 }
 

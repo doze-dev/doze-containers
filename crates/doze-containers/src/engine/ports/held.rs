@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
+use doze_session::unix::end;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::engine::{Engine, fault};
@@ -395,7 +396,7 @@ pub(super) fn close_cleanly(client: &TcpStream) {
             _ => break,
         }
     }
-    let _ = client.shutdown(Shutdown::Both);
+    end(client);
 }
 
 /// How long a client that was told the end is still listened to.

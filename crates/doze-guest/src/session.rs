@@ -12,11 +12,12 @@
 //! The frames, and the window that keeps one stream from stopping the VM's every connection, are `doze-session`'s.
 //! Pure over [`Wire`] and a Unix socket pair, so that it is tested on any Unix.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 
 use doze_session::Windows;
+use doze_session::unix::{end, read};
 pub use doze_session::{Framed, Wire, write_two_with};
 
 /// The most read at once each way.
@@ -42,20 +43,20 @@ pub fn relay<W: Wire>(
                 let whole = upward(&frames, local);
                 if !whole {
                     // The engine is gone: the handler's side ends too, which ends the other direction.
-                    let _ = local.shutdown(Shutdown::Both);
+                    end(local);
                 }
                 whole
             });
         let Ok(up) = up else {
             frames.cut();
-            let _ = local.shutdown(Shutdown::Both);
+            end(local);
             return false;
         };
         let whole = downward(&frames, local);
         if !whole {
             // The engine's side cannot be written: it ends, which ends the other direction.
             frames.cut();
-            let _ = local.shutdown(Shutdown::Both);
+            end(local);
         }
         up.join().unwrap_or(false) && whole
     });
@@ -86,15 +87,14 @@ fn upward<W: Wire>(frames: &Framed<&W>, local: &UnixStream) -> bool {
 /// The handler's bytes to the engine, and its end (or a failed read) as the end frame. Whether the end was written.
 fn downward<W: Wire>(frames: &Framed<&W>, local: &UnixStream) -> bool {
     let mut buffer = vec![0u8; CHUNK];
-    let mut reading = local;
     loop {
-        let read = Read::read(&mut reading, &mut buffer).unwrap_or(0);
-        if read == 0 {
+        let got = read(local, &mut buffer).unwrap_or(0);
+        if got == 0 {
             frames.close_write();
             return !frames.broken();
         }
         if frames
-            .write_all(buffer.get(..read).unwrap_or_default())
+            .write_all(buffer.get(..got).unwrap_or_default())
             .is_err()
         {
             return false;

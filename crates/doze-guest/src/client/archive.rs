@@ -1,14 +1,14 @@
 //! The engine's side of a container's files: an archive read out or written in over a stream connection of
 //! its own, as `archive-get`, `archive-put`, `export` and `changes` have it.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
 use doze_containers_proto::guest::{Answer, Change, Frame, Op, PathStat};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket, wire};
+use doze_session::unix::read;
 
 use super::{Client, gone};
 
@@ -20,22 +20,17 @@ fn ticket() -> StreamTicket {
 }
 
 impl Client {
-    /// Everything the agent sends on `conn`, to its end. The read looks again every so often (`LOOK_AGAIN`
-    /// has the reason) and gives up when nothing has come for as long as the client's patience.
+    /// Everything the agent sends on `conn`, to its end. It gives up when nothing has come for as long as the client's
+    /// patience.
     fn read_to_end(&self, conn: &mut UnixStream) -> Result<Vec<u8>, Fault> {
         let what = "reading from an archive's stream";
-        let _ = conn.set_read_timeout(Some(super::LOOK_AGAIN));
+        let _ = conn.set_read_timeout(Some(self.patience));
         let mut bytes = Vec::new();
         let mut buffer = vec![0u8; 256 * 1024];
-        let mut quiet_since = Instant::now();
         loop {
-            match conn.read(&mut buffer) {
+            match read(conn, &mut buffer) {
                 Ok(0) => return Ok(bytes),
-                Ok(count) => {
-                    bytes.extend_from_slice(buffer.get(..count).unwrap_or_default());
-                    quiet_since = Instant::now();
-                }
-                Err(e) if super::only_waiting(&e) && quiet_since.elapsed() < self.patience => {}
+                Ok(count) => bytes.extend_from_slice(buffer.get(..count).unwrap_or_default()),
                 Err(e) => return Err(gone(what, e)),
             }
         }

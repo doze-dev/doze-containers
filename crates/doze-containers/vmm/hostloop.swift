@@ -94,7 +94,7 @@ func writeAll(_ fd: Int32, _ bytes: UnsafeRawBufferPointer) -> Bool {
 func readExactly(_ fd: Int32, _ buffer: UnsafeMutableRawBufferPointer, _ count: Int) -> Bool {
     var have = 0
     while have < count {
-        let got = read(fd, buffer.baseAddress! + have, count - have)
+        let got = readWaiting(fd, buffer.baseAddress! + have, count - have)
         if got < 0 && errno == EINTR { continue }
         if got <= 0 { return false }
         have += got
@@ -114,19 +114,19 @@ func fromGuest(_ vm: Int32, to mac: Int32) {
         let carried = buffer.withUnsafeMutableBytes { readExactly(vm, $0, length) && writeAll(mac, UnsafeRawBufferPointer(rebasing: $0[0..<length])) }
         if !carried { break }
     }
-    shutdown(mac, SHUT_RDWR)
+    endBothWays(mac)
 }
 
 /// The Mac's socket's bytes to the guest as frames, and their end as the empty frame.
 func toGuest(_ mac: Int32, to vm: Int32) {
     var buffer = [UInt8](repeating: 0, count: 4 + 256 * 1024)
     while true {
-        let got = buffer.withUnsafeMutableBytes { read(mac, $0.baseAddress! + 4, $0.count - 4) }
+        let got = buffer.withUnsafeMutableBytes { readWaiting(mac, $0.baseAddress! + 4, $0.count - 4) }
         if got < 0 && errno == EINTR { continue }
         let length = max(got, 0)
         buffer.replaceSubrange(0..<4, with: frameHeader(length))
         let sent = buffer.withUnsafeBytes { writeAll(vm, UnsafeRawBufferPointer(rebasing: $0[0..<(4 + length)])) }
-        if !sent { shutdown(mac, SHUT_RDWR); return }
+        if !sent { endBothWays(mac); return }
         if length == 0 { return }
     }
 }

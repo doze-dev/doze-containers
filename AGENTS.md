@@ -29,6 +29,12 @@ with. British spelling in docs and messages. Say what a thing does not do.
 - CI runs no macOS job and nothing in `packaging/`. A change there, or to `engine-release.yml`, needs a dry run
   ([Releasing](docs/releasing.md#trying-it-without-publishing)).
 
+## Sockets on macOS
+
+Read a Unix socket with `doze_session::unix::read` (or `Waited`), and end a connection with its `end`, not with
+`shutdown(Both)`: macOS loses the wake-up of a plain read and refuses that shutdown. The helper has `readWaiting` and
+`endBothWays`. `crates/doze-session/src/unix.rs` says why.
+
 ## Where a change needs a second change
 
 - `dzc` has no behaviour of its own. What it lacks is a change to `doze-containers-cli` in doze, then a new SDK tag here.

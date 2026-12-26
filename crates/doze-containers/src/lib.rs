@@ -39,7 +39,6 @@ pub(crate) mod paxrecords;
 pub mod private;
 pub mod proxy;
 #[cfg(unix)]
-pub mod readable;
 pub mod remote;
 #[cfg(unix)]
 pub mod serve;

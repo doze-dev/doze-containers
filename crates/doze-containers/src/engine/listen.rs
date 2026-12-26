@@ -1,7 +1,7 @@
 //! The Mac's side of published ports: a socket for each binding (TCP or UDP, IPv4 or IPv6), its thread, and taking
 //! them away. What a connection does once accepted is `ports.rs`; a datagram, `udp.rs`.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,6 +9,7 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_runspec::Protocol;
 use doze_runspec::net::Published;
+use doze_session::unix::end;
 
 use super::closing::{self, Closer, Open};
 use super::{Engine, fault};
@@ -244,7 +245,7 @@ impl<F: Fs> Engine<F> {
                 open.accept(listener, |connection| {
                     let to = connection.local_addr().map(|a| a.ip());
                     if only.is_some_and(|ip| to.ok() != Some(ip)) {
-                        let _ = connection.shutdown(Shutdown::Both);
+                        end(&connection);
                         return;
                     }
                     engine.carry(id, port, host_port, connection);

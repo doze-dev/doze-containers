@@ -80,7 +80,7 @@ final class UDPCarry {
     var ended: Bool { locked { over } }
 
     /// Ends the session for both threads.
-    func end() { locked { over = true }; shutdown(vm, SHUT_RDWR) }
+    func end() { locked { over = true }; endBothWays(vm) }
 
     /// One datagram to the guest, with its length; false if the guest's side is gone.
     func toGuest(_ bytes: UnsafeRawBufferPointer) -> Bool {

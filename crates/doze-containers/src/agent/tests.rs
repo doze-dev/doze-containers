@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)] // WHY: tests
 
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
@@ -35,7 +35,7 @@ impl Drop for Fake {
 fn read_line(end: &UnixStream) -> String {
     let (mut line, mut byte) = (Vec::new(), [0u8; 1]);
     while !line.ends_with(b"\n") {
-        if !matches!((&*end).read(&mut byte), Ok(1)) {
+        if !matches!(doze_session::unix::read(end, &mut byte), Ok(1)) {
             return String::new();
         }
         line.push(byte[0]);
@@ -111,7 +111,7 @@ fn serve(end: &UnixStream, line: &str, windows: Option<Windows>) -> Option<Vec<u
     if doze_guest::link::stream_session(line.as_bytes()).is_some() {
         let (local, handler) = UnixStream::pair().unwrap();
         std::thread::spawn(move || {
-            let mut from = crate::readable::Waited(handler.try_clone().unwrap());
+            let mut from = doze_session::unix::Waited(handler.try_clone().unwrap());
             (&handler).write_all(&agents_hello()).unwrap();
             let _ = io::copy(&mut from, &mut &handler);
             let _ = handler.shutdown(Shutdown::Write);
