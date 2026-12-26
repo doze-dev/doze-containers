@@ -143,6 +143,23 @@ fn a_refused_session_is_the_agents_fault_and_its_connection_is_closed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The guest's end of a connection, each read of it after a wait in `poll`: macOS now and then leaves a plain read asleep
+/// when the other end is shut (`readable`; about 1 run in 50 of the test below on a busy Mac). The real agent is on Linux.
+struct Guest(UnixStream);
+
+impl doze_session::Wire for Guest {
+    fn read(&self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        crate::readable::before_read(&self.0);
+        doze_session::Wire::read(&self.0, buffer)
+    }
+    fn write_all(&self, bytes: &[u8]) -> std::io::Result<()> {
+        doze_session::Wire::write_all(&self.0, bytes)
+    }
+    fn close(&self) {
+        doze_session::Wire::close(&self.0);
+    }
+}
+
 /// A client that reads nothing of an endless answer: the session's connection is read empty all the same (while it is full
 /// the framework stops the whole VM), and the program is held back. Then the client reads on, and leaves.
 #[test]
@@ -172,8 +189,9 @@ fn a_client_that_does_not_read_leaves_the_connection_empty() {
     rustix::net::sockopt::set_socket_recv_buffer_size(&look, 1 << 19).unwrap();
     rustix::net::sockopt::set_socket_send_buffer_size(&guest, 1 << 19).unwrap();
     let (mut program, theirs) = client();
-    let agent =
-        std::thread::spawn(move || doze_guest::portsession::carry(&guest, &theirs, &[], windows));
+    let agent = std::thread::spawn(move || {
+        doze_guest::portsession::carry(&Guest(guest), &theirs, &[], windows)
+    });
     let loud = std::thread::spawn(move || {
         let mut sent = 0;
         while let Ok(n) = program.write(&[7; 50_000]) {
