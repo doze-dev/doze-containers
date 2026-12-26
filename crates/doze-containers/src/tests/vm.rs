@@ -466,3 +466,27 @@ fn a_daemon_that_comes_back_makes_a_container_with_no_published_port_reachable_t
     assert!(inner.listeners.contains_key(&runs), "what runs");
     assert!(inner.listeners.contains_key(&sleeps), "what sleeps");
 }
+
+/// The kernel tells of stalls on memory when one container meets its own limit too: the VM has room, and nothing may
+/// say that it has not.
+#[test]
+fn a_moment_of_memory_pressure_is_no_problem_of_the_vm() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let mut settings = config();
+    settings.balloon_continuous = true;
+    settings.balloon_tick_ms = 10;
+    settings.memory_mb = 2048;
+    let engine = engine(&fs, &world, settings);
+    engine.agent().unwrap();
+    eventually("the balloon holds some", || {
+        world.state.lock().unwrap().balloons.last() == Some(&Some(256))
+    });
+    world.event(doze_containers_proto::guest::Event::Pressure {
+        level: "full".into(),
+    });
+    eventually("the event is taken: the balloon lets go", || {
+        world.state.lock().unwrap().balloons.last() == Some(&None)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(engine.engine_view().problem, None);
+}

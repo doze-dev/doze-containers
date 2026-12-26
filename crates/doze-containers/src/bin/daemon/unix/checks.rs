@@ -47,7 +47,7 @@ pub(super) fn preflight(config: &Config) -> Result<Option<&'static str>, String>
     }
     // On the data directory's file system, where the layers are: a file-backed mount needs a file system that
     // reads pages (ext4, xfs, btrfs); tmpfs (where RUN is) is refused with the same ENOTBLK as an old kernel.
-    let probed = host::probe_layer_mounts(&config.data.join("probe"));
+    let probed = host::probe_layer_mounts(&config.data.join(doze_containers::private::PROBE));
     let layers = match &probed {
         Ok("file") => "file-backed EROFS (the kernel mounts layer files directly)",
         Ok(_) => "EROFS through loop devices (this kernel cannot mount EROFS from a file)",

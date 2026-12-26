@@ -32,40 +32,17 @@ impl<F: Fs> Engine<F> {
         Ok(self.engine_view())
     }
 
-    /// `engine.stop {force, exit}`: refused with `conflict`, naming them, while containers run, unless `force`;
-    /// then as [`Engine::stop_engine`]. With `exit` the daemon is asked to exit once the VM is stopped
+    /// `engine.stop {force, exit}`: refused with `conflict`, naming them, while containers run or a build does, unless
+    /// `force`; then as [`Engine::stop_engine`]. The engine's own builder, waiting for the next build, holds nothing
+    /// back: it is stopped as it would have been a moment later. With `exit` the daemon is asked to exit once the VM is stopped
     /// ([`Engine::exit_asked`]).
     ///
     /// # Errors
     /// `conflict` for running containers without `force`; else as [`Engine::stop_engine`].
     pub fn engine_stop(self: &Arc<Self>, force: bool, exit: bool) -> Result<EngineView, Fault> {
         if !force {
-            let running: Vec<String> = {
-                let inner = self.lock();
-                let mut names: Vec<String> = inner
-                    .store
-                    .containers
-                    .values()
-                    .filter(|c| matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep)
-                    .map(|c| c.name.clone())
-                    .collect();
-                names.sort();
-                names
-            };
-            if !running.is_empty() {
-                let mut refusal = fault(
-                    ErrorCode::Conflict,
-                    format!(
-                        "{} container{} running ({}): stopping the engine would stop {}",
-                        running.len(),
-                        if running.len() == 1 { " is" } else { "s are" },
-                        running.join(", "),
-                        if running.len() == 1 { "it" } else { "them" },
-                    ),
-                );
-                refusal.hint = Some("stop them first, or force it".into());
-                return Err(refusal);
-            }
+            self.may_stop()?;
+            self.builder_stop_idle();
         }
         let view = self.stop_engine()?;
         if exit {
@@ -76,6 +53,40 @@ impl<F: Fs> Engine<F> {
             }
         }
         Ok(view)
+    }
+
+    /// Refuses while stopping the engine would cut something short: containers that run, or a build.
+    fn may_stop(&self) -> Result<(), Fault> {
+        let mut running: Vec<String> = {
+            let inner = self.lock();
+            let up = |c: &&crate::state::ContainerRecord| {
+                matches!(c.phase, Phase::Running | Phase::Paused)
+                    && !c.asleep
+                    && !crate::build::kit::is_managed(&c.request.labels)
+            };
+            let names = inner.store.containers.values().filter(up);
+            names.map(|c| c.name.clone()).collect()
+        };
+        running.sort();
+        let (message, hint) = if !running.is_empty() {
+            let one = running.len() == 1;
+            let message = format!(
+                "{} container{} running ({}): stopping the engine would stop {}",
+                running.len(),
+                if one { " is" } else { "s are" },
+                running.join(", "),
+                if one { "it" } else { "them" },
+            );
+            (message, "stop them first, or force it")
+        } else if self.builder_builds() {
+            let message = "a build is running: stopping the engine would end it".to_owned();
+            (message, "wait until it is done, or force it")
+        } else {
+            return Ok(());
+        };
+        let mut refusal = fault(ErrorCode::Conflict, message);
+        refusal.hint = Some(hint.into());
+        Err(refusal)
     }
 
     /// Called when `engine.stop` with `exit` is done: it wakes the daemon's main thread, which sleeps until then.

@@ -11,6 +11,7 @@ mod archiveput;
 mod binds;
 mod browse;
 mod build_login;
+mod builder_idle;
 mod builder_registry;
 mod collected;
 mod cpufit;

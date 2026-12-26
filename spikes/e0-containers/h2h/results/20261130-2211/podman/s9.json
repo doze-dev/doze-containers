@@ -48,7 +48,7 @@
    [
     69877,
     2.3,
-    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/srini/.local/share/con"
+    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/you/.local/share/con"
    ]
   ]
  },
@@ -114,7 +114,7 @@
     "swap_used_mb": 8917,
     "at": "03:35:49"
    },
-   "note": "/Users/srini/.local/share/containers/podman/machine/libkrun/doze-h2h-arm64.raw, /Users/srini/.config/containers/podman/machine/libkrun/doze-h2h.ign, /Users/srini/.config/containers/podman/machine/libkrun/doze-h2h.lock, /Users/srini/.config/containers/podman/machine/libkrun/doze-h2h.json"
+   "note": "/Users/you/.local/share/containers/podman/machine/libkrun/doze-h2h-arm64.raw, /Users/you/.config/containers/podman/machine/libkrun/doze-h2h.ign, /Users/you/.config/containers/podman/machine/libkrun/doze-h2h.lock, /Users/you/.config/containers/podman/machine/libkrun/doze-h2h.json"
   },
   "install size on the Mac": {
    "n": 1,
@@ -155,7 +155,7 @@
    [
     69877,
     4.3,
-    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/srini/.local/share/con"
+    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/you/.local/share/con"
    ],
    [
     608,

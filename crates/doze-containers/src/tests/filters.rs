@@ -127,3 +127,50 @@ fn a_filter_the_engine_does_not_take_is_refused_not_passed_over() {
     let (status, _) = get(&socket, r#"{"before":["nobody"]}"#);
     assert_eq!(status, 404);
 }
+
+/// `docker ps` shows the ports a running container exposes beside the published ones, and `inspect` has them as `null`:
+/// Docker's `5432/tcp`, without an address.
+#[test]
+fn a_port_that_is_only_exposed_is_listed_while_the_container_runs() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, _, engine) = up();
+    let port = free_port();
+    let request = |network_mode| ContainerRequest {
+        network_mode,
+        expose: vec!["9000/tcp".into(), "53/udp".into(), "80/tcp".into()],
+        ..ContainerRequest::default()
+    };
+    let web = made(
+        &engine,
+        "web",
+        ContainerRequest {
+            ports: doze_runspec::parse_port_spec(&format!("127.0.0.1:{port}:80")).unwrap(),
+            ..request(NetworkMode::Bridge)
+        },
+    );
+    let host = made(&engine, "onhost", request(NetworkMode::Host));
+    let rows = |id: &str| {
+        let row = crate::docker::inspect::summary(&engine, &engine.inspect(id).unwrap());
+        let ports = row["Ports"].as_array().unwrap().iter();
+        let mut said: Vec<String> = ports
+            .map(|p| format!("{} {} {}", p["PrivatePort"], p["Type"], p["PublicPort"]))
+            .collect();
+        said.sort();
+        // The image exposes ports of its own.
+        said.retain(|s| ["53 ", "80 ", "9000 "].iter().any(|p| s.starts_with(p)));
+        said
+    };
+    assert_eq!(
+        rows(&web),
+        [
+            "53 \"udp\" null".to_owned(),
+            format!("80 \"tcp\" {port}"),
+            "9000 \"tcp\" null".to_owned()
+        ]
+    );
+    assert!(rows(&host).is_empty(), "the host's network has them all");
+    engine.stop(&web, Some(0)).unwrap();
+    assert!(rows(&web).is_empty(), "as Docker, none once it has stopped");
+}

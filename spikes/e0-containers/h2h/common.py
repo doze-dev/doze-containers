@@ -417,8 +417,8 @@ if LINUX:
     import linuxhost
 
     def _repo():
-        """The repository: $H2H_REPO, else the one this folder is in, else the read-only mount of the Mac's."""
-        cands = [os.environ.get("H2H_REPO", ""), REPO, "/Users/srini/Code/doze-dev/doze-rs"]
+        """The repository: $H2H_REPO (the harness's copy in a guest names the mount of it), else the one this folder is in."""
+        cands = [os.environ.get("H2H_REPO", ""), REPO]
         for c in cands:
             if c and os.path.isdir(os.path.join(c, "spikes", "e0-containers")):
                 return c

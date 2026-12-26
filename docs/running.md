@@ -147,8 +147,8 @@ word to confirm. On Linux, remove the package. `apt purge` also deletes the data
 
 - Swarm, plugins and `docker search` are refused with a message that says so.
 - Networks are Docker's `bridge`, `host`, `none` and `container:<name>`. There is no `macvlan` or `overlay`.
-- A container gets no device and no graphics card of your computer. Do not go by `--gpus all`: it is accepted and does
-  nothing.
+- A container gets no device and no graphics card of your computer. `--gpus all` is accepted and does nothing; `docker
+  run` prints a warning that says so.
 - `seccomp=unconfined` works; a seccomp profile of your own is refused.
 - There is no version for Windows or for Macs with Intel processors.
 

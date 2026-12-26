@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::containerfilter::ContainerFilter;
 use super::create::{labels, spec};
-use super::{Exchange, api_error, inspect, not_yet};
+use super::{Exchange, api_error, dockers_words, inspect, not_yet};
 use crate::state::ContainerRecord;
 
 fn listed<F: Fs>(
@@ -109,8 +109,9 @@ fn create<F: Fs>(
         )));
     }
     let spec = spec(name, &body, raw)?;
-    let record = x.engine.create(spec).map_err(api_error)?;
-    let warnings = x.engine.bind_warnings(&record.request);
+    let record = x.engine.create(spec).map_err(dockers_words)?;
+    let mut warnings = super::warnings::of(&body);
+    warnings.extend(x.engine.bind_warnings(&record.request));
     x.json(201, &json!({ "Id": record.id, "Warnings": warnings }))
 }
 
@@ -215,7 +216,7 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
                 )
                 .map_err(api_error)?;
         }
-        Route::ContainerRename { id, name } => engine.rename(&id, &name).map_err(api_error)?,
+        Route::ContainerRename { id, name } => engine.rename(&id, &name).map_err(dockers_words)?,
         Route::ContainerPause { id } => engine.pause(&id, true).map_err(api_error)?,
         Route::ContainerUnpause { id } => engine.pause(&id, false).map_err(api_error)?,
         other => return Err(absent(&other)),

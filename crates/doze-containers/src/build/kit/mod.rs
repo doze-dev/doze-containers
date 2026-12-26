@@ -100,6 +100,8 @@ pub enum Phase {
     Starting,
     /// Its container, running.
     Running { id: String },
+    /// No build uses it, and its container is being removed; a build that comes now waits, and makes another.
+    Stopping,
 }
 
 /// What BuildKit's cache held when the engine last asked (just before each stop): `docker system df` says it
@@ -142,10 +144,15 @@ impl Kit {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Waits until the builder is not starting; returns the state then.
+    /// Waits until the builder is neither starting nor stopping; returns the state then.
     pub fn settled(&self) -> MutexGuard<'_, State> {
+        self.once_not(&[Phase::Starting, Phase::Stopping])
+    }
+
+    /// Waits until the builder is in none of `phases`; returns the state then.
+    pub fn once_not(&self, phases: &[Phase]) -> MutexGuard<'_, State> {
         let mut state = self.lock();
-        while state.phase == Phase::Starting {
+        while phases.contains(&state.phase) {
             state = self
                 .changed
                 .wait(state)
