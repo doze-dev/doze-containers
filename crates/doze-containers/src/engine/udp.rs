@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -14,6 +13,7 @@ use doze_containers_proto::{Fault, StreamTicket};
 use doze_fs::fs::Fs;
 
 use super::Engine;
+use super::closing::{Datagram, Open};
 use crate::agent::Duplex;
 
 /// The send buffer of a published UDP socket: room for the largest datagram, twice.
@@ -74,40 +74,18 @@ fn read_frame(from: &mut dyn Read, buf: &mut [u8]) -> Option<usize> {
 }
 
 impl<F: Fs> Engine<F> {
-    /// Carries datagrams between `socket` and the container's `port` until `closed` is set.
-    pub(super) fn serve_udp(
-        self: &Arc<Self>,
-        id: &str,
-        port: u16,
-        socket: &UdpSocket,
-        closed: &AtomicBool,
-    ) {
+    /// Carries datagrams between `socket` and the container's `port` until the closer of `open` ends it.
+    pub(super) fn serve_udp(self: &Arc<Self>, id: &str, port: u16, socket: UdpSocket, open: Open) {
         let mut sessions = Sessions::new();
         // Two bytes in front for the length the guest's stream is framed with: a datagram is received behind
         // them and sent on from the same buffer.
         let mut buf = vec![0u8; 65_536 + 2];
-        while !closed.load(Ordering::Relaxed) {
-            // The wait is for a datagram, and ends by itself only to expire a session: with none there is no
-            // timer (a published UDP port used to wake once a second for as long as it existed, VM asleep or
-            // not). `Bound::close` wakes it with a datagram of its own.
-            let _ = socket.set_read_timeout(next_expiry(&sessions));
-            // The wait itself asks for no address. `Bound::close` also shuts the socket down, which is what wakes
-            // this thread on a Linux host, and a receive that a shutdown ends comes back with no datagram and no
-            // sender: `recv_from` then reads an address the kernel never wrote, and std panics on one that
-            // happens to look like IPv4 but is too short (the daemon aborts on a panic). So the thread waits in
-            // `peek`, looks at `closed` (set before the shutdown), and only then takes the datagram that is
-            // there with its sender.
-            let waited = socket.peek(&mut [0u8; 1]);
-            if closed.load(Ordering::Relaxed) {
-                break;
-            }
-            let received = match (waited, buf.get_mut(2..)) {
-                (Ok(_), Some(room)) => socket.recv_from(room),
-                (Err(e), Some(_)) => Err(e),
-                (_, None) => break,
-            };
+        while let Some(room) = buf.get_mut(2..) {
+            // The wait ends by itself only to expire a session: with none there is no timer (a published UDP port
+            // used to wake once a second for as long as it existed, VM asleep or not).
+            let received = open.datagram(&socket, room, next_expiry(&sessions));
             #[cfg(test)]
-            if received.is_err() {
+            if received == Datagram::None {
                 crate::testkit::wakes::woke(self, "udp");
             }
             sessions.retain(|_, s| {
@@ -122,17 +100,16 @@ impl<F: Fs> Engine<F> {
                 }
                 live
             });
-            let Ok((n, peer)) = received else {
-                continue;
+            let (n, peer) = match received {
+                Datagram::Closed => break,
+                Datagram::None => continue,
+                Datagram::From(n, peer) => (n, peer),
             };
-            if closed.load(Ordering::Relaxed) {
-                break;
-            }
             let session = match sessions.entry(peer) {
                 std::collections::hash_map::Entry::Occupied(found) => found.into_mut(),
                 std::collections::hash_map::Entry::Vacant(free) => {
                     // A wake runs here, and other clients wait for it: their datagrams queue in the socket.
-                    match self.udp_session(id, port, peer, socket) {
+                    match self.udp_session(id, port, peer, &socket) {
                         Ok(session) => free.insert(session),
                         Err(_) => continue,
                     }
@@ -151,6 +128,8 @@ impl<F: Fs> Engine<F> {
         for session in sessions.values() {
             session.to_guest.close();
         }
+        // Before `open`, which says it is let go.
+        drop(socket);
     }
 
     /// A new client: the container is woken if it sleeps, the agent makes its socket, and a thread sends what

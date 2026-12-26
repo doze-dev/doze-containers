@@ -14,7 +14,7 @@ use super::ports::{PORTS, ask, free_port};
 use crate::control::event_of;
 use crate::engine::{Engine, Roused, Trigger, roused};
 use crate::state::{Happening, What};
-use crate::testkit::eventually;
+use crate::testkit::{doze, eventually};
 
 const TRIGGERS: [Trigger; 6] = [
     Trigger::Connection { port: 5432 },
@@ -32,8 +32,7 @@ fn phase(engine: &Engine<SimFs>, id: &str) -> ContainerPhase {
 /// A running container with a sleep rule an hour away, frozen now as the policy freezes an idle one.
 fn dozing(engine: &Arc<Engine<SimFs>>, name: &str, ports: &str) -> String {
     let id = on(engine, name, NetworkMode::Bridge, ports, Sleep::After(3600));
-    let agent = engine.lock().agent.clone().unwrap();
-    engine.freeze_idle(&id, &agent);
+    doze(engine, &id);
     id
 }
 
@@ -91,9 +90,8 @@ fn entering_and_leaving_the_frozen_stretch_are_container_events() {
     let (_, world, engine) = up();
     let id = on(&engine, "pg", NetworkMode::Bridge, "", Sleep::After(3600));
     let (_, live) = engine.subscribe(None);
-    let agent = engine.lock().agent.clone().unwrap();
 
-    engine.freeze_idle(&id, &agent);
+    doze(&engine, &id);
     assert_eq!(told(&engine, &live, &id), [ContainerPhase::Dozing]);
     assert_eq!(
         engine
@@ -111,7 +109,7 @@ fn entering_and_leaving_the_frozen_stretch_are_container_events() {
     // A freeze the agent refuses changes nothing: it stays `running` and nothing is said.
     world.forget(&id);
     world.state.lock().unwrap().vm_up = false;
-    engine.freeze_idle(&id, &agent);
+    doze(&engine, &id);
     assert_eq!(phase(&engine, &id), ContainerPhase::Running);
     assert_eq!(told(&engine, &live, &id), []);
 }

@@ -447,3 +447,34 @@ fn a_published_udp_port_with_no_client_wakes_for_nothing() {
         std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok()
     });
 }
+
+/// macOS gives the wildcard of a port to one program while another holds the port on 127.0.0.1, and connections to
+/// 127.0.0.1 then reach the other. Linux refuses the second bind, so there the case does not arise.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_port_beside_another_programs_on_loopback_is_let_go_and_bound_again() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, _world, engine) = up();
+    let port = free_port();
+    let theirs = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    theirs.set_nonblocking(true).unwrap();
+    let id = on(
+        &engine,
+        "web",
+        NetworkMode::Bridge,
+        &format!("0.0.0.0:{port}:80"),
+        Sleep::Default,
+    );
+    for round in 0..3 {
+        let from = std::time::Instant::now();
+        engine.close_ports(&id);
+        let took = from.elapsed();
+        assert!(took.as_millis() < 1000, "round {round}: {took:?}");
+        let published = engine.net_of(&id).1;
+        engine.open_ports(&id, "web", &published).unwrap();
+    }
+    let reached = theirs.accept();
+    assert!(reached.is_err(), "a close connected to the other program");
+}

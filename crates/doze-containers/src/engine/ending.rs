@@ -3,9 +3,9 @@
 //! the start, for the end that is its own to make: the VM's, with the container running.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use doze_containers_proto::guest::{Op, StopRule};
+use doze_containers_proto::guest::{Answer, Op, StopRule};
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_runspec::parse_signal;
@@ -17,6 +17,48 @@ use crate::state::ContainerRecord;
 const SIGKILL: i32 = 9;
 /// How long the end of a process that a signal did not find is waited for.
 const ENDED: Duration = Duration::from_secs(2);
+
+/// How many looks in a row must find that a signal would be thrown away.
+const LOOKS: u32 = 3;
+/// Between two of them. A program that was just thawed starts threads, and has every signal blocked for a moment.
+const LOOK_EVERY: Duration = Duration::from_millis(2);
+/// How long it is looked at. One that cannot be told by then hears it.
+const LOOK_FOR: Duration = Duration::from_millis(150);
+
+/// One look at whether `signal` would reach the container's first process: a request of its own, a few files read, so that
+/// nobody waits long for the agent meanwhile. `None`: the agent is not sure this time. One that cannot say refuses it, and
+/// that is a yes.
+fn look(agent: &Arc<dyn Agent>, id: &str, signal: i32) -> Option<bool> {
+    let look = agent.call(Op::Signal {
+        container: id.to_owned(),
+        signal: -signal,
+        all: false,
+    });
+    match look {
+        Ok(Answer::Processes(it)) if it.is_empty() => None,
+        Ok(Answer::Processes(_)) => Some(false),
+        _ => Some(true),
+    }
+}
+
+/// Whether `signal` would reach the container's first process, for all that can be told: only what the agent is sure of,
+/// [`LOOKS`] times running, is no.
+fn hears(agent: &Arc<dyn Agent>, id: &str, signal: i32) -> bool {
+    let until = Instant::now() + LOOK_FOR;
+    let mut unheard = 0;
+    while Instant::now() < until {
+        match look(agent, id, signal) {
+            None => unheard = 0,
+            Some(false) => unheard += 1,
+            Some(true) => return true,
+        }
+        if unheard >= LOOKS {
+            return false;
+        }
+        std::thread::sleep(LOOK_EVERY);
+    }
+    true
+}
 
 /// What an end is to those who watch the container.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +103,12 @@ impl<F: Fs> Engine<F> {
     /// It is thawed first: paused by the user, or dozing before it sleeps, its process would take no signal but the
     /// last.
     ///
+    /// A sleep does not wait for a process the signal never reached: the first process of a container that has no handler
+    /// for it (`sh -c`, a program run by `node`, `bun` or `python`) has it thrown away by the kernel, and would run on
+    /// untold until it is killed. The agent is asked before it is sent ([`hears`]) and once after. Killed at once it ends no differently,
+    /// and whoever uses it meanwhile does not wait out its ten seconds. With any doubt it is given its time: a program
+    /// that did hear it is writing down what it holds. A stop keeps Docker's rule, and always gives the time.
+    ///
     /// # Errors
     /// The agent could not signal it, or it did not die of SIGKILL.
     pub(super) fn end(
@@ -96,8 +144,15 @@ impl<F: Fs> Engine<F> {
         let _ = agent.call(Op::Thaw {
             container: id.clone(),
         });
+        let told = ending == Ending::Stop || hears(agent, id, rule.signal);
         signal(rule.signal)?;
-        let grace = Duration::from_secs(u64::from(grace_secs));
+        // Its handler may have come between the last look and the signal. Then it is there now.
+        let told = told || hears(agent, id, rule.signal);
+        let grace = if told {
+            Duration::from_secs(u64::from(grace_secs))
+        } else {
+            Duration::ZERO
+        };
         if !matches!(self.wait_until(id, grace, &down), Some((_, false))) {
             return Ok(());
         }

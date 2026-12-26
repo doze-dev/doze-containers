@@ -106,6 +106,16 @@ pub struct State {
     pub signals: Vec<(String, i32)>,
     /// Containers whose first process ignores SIGTERM.
     pub stubborn: Vec<String>,
+    /// Containers whose first process has no handler for any signal but SIGKILL: the kernel throws the others away, and
+    /// the agent says so when it is asked.
+    pub deaf: Vec<String>,
+    /// What the agent's next looks at whether a signal would be heard come to, before it answers by `deaf`: `Some(false)`
+    /// that it would not, `None` that the look could not tell.
+    pub looks: std::collections::VecDeque<Option<bool>>,
+    /// The ports one container listens on, in place of `listening`'s.
+    pub listening_of: HashMap<String, Vec<u16>>,
+    /// The container of every `start`, in order.
+    pub started: Vec<String>,
     /// Every request the agent got, by name.
     pub calls: Vec<String>,
     /// Run once, in the middle of the agent's next request of this name (before it answers): what happens to the
@@ -169,6 +179,42 @@ pub struct State {
 #[derive(Default)]
 pub struct World {
     pub state: Mutex<State>,
+}
+
+/// A container's first process, as `top` lists it.
+fn first_process() -> doze_containers_proto::guest::ProcessInfo {
+    doze_containers_proto::guest::ProcessInfo {
+        pid: 42,
+        container_pid: 1,
+        ppid: 1,
+        uid: 0,
+        gid: 0,
+        state: "S".into(),
+        tty: None,
+        cpu_usec: 0,
+        start_unix_secs: 0,
+        command: vec!["bun".into(), "server.ts".into()],
+        stdio: None,
+    }
+}
+
+/// Freezes a container as its sleep policy does once it is idle, without the wait: the policy counts it frozen, then the
+/// agent is asked.
+pub fn doze(engine: &Engine<SimFs>, id: &str) {
+    let agent = engine.lock().agent.clone().unwrap();
+    if let Some(service) = engine
+        .lock()
+        .runtime
+        .get_mut(id)
+        .and_then(|r| r.service.as_mut())
+    {
+        let at = service.deadline().unwrap();
+        assert_eq!(
+            service.tick(at),
+            Some(doze_containers_policy::ServiceAction::Freeze)
+        );
+    }
+    engine.freeze_idle(id, &agent);
 }
 
 impl World {
@@ -271,7 +317,8 @@ impl World {
             .listens_after
             .zip(started)
             .is_some_and(|(d, at)| at.elapsed() < d);
-        let listening = state.listening.clone().unwrap_or_default();
+        let own = state.listening_of.get(id).or(state.listening.as_ref());
+        let listening = own.cloned().unwrap_or_default();
         if late { Vec::new() } else { listening }
     }
 

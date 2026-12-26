@@ -86,6 +86,86 @@ fn every_end_gives_the_containers_own_time_before_it_kills() {
     }
 }
 
+/// A process the signal never reaches (the first of a container, with no handler for it: `bun server.ts`) is not waited for
+/// by a sleep: nothing uses it, and it does not know it is to end. Whoever does come to use it waited out the ten seconds.
+/// To a stop it is as Docker has it.
+#[test]
+fn a_sleep_does_not_wait_for_a_process_that_cannot_hear_its_signal() {
+    for (what, sleep, end) in ENDS {
+        let (_, world, engine) = up();
+        let mut spec = spec("api", 0, sleep, &[]);
+        spec.request.stop_timeout = Some(3);
+        let id = started(&engine, spec);
+        world.state.lock().unwrap().deaf.push(id.clone());
+        let from = Instant::now();
+        end(&engine, &id);
+        let (took, sleeps) = (from.elapsed(), what.contains("sleep"));
+        let state = world.state.lock().unwrap();
+        let sent: Vec<i32> = state.signals.iter().map(|(_, s)| *s).collect();
+        assert_eq!(sent, [SIGTERM, SIGKILL], "{what}: it is asked all the same");
+        let waited = took >= Duration::from_secs(3);
+        assert_eq!(waited, !sleeps, "{what}: {took:?}");
+    }
+}
+
+/// It is killed unasked only when that is certain. Whatever leaves a doubt (a look that cannot tell, one that finds it
+/// would hear it after others that did not, an agent that never can tell) gives it its whole time: it may be a database
+/// behind an init that waits for its signals by hand.
+#[test]
+fn a_sleep_gives_a_process_its_time_unless_it_surely_cannot_hear_its_signal() {
+    let (no, unsure) = (Some(false), None);
+    let rows: [(&str, Vec<Option<bool>>, bool); 9] = [
+        ("sure at once", vec![no; 6], false),
+        (
+            "sure after a while",
+            vec![unsure, no, unsure, no, no, no, no, no, no],
+            false,
+        ),
+        ("it would hear it", vec![Some(true)], true),
+        ("found out late", vec![no, no, Some(true)], true),
+        (
+            "a handler came just before the signal",
+            vec![no, no, no, Some(true)],
+            true,
+        ),
+        (
+            "unsure for a moment once it was sent",
+            vec![no, no, no, unsure, no, no, no],
+            false,
+        ),
+        (
+            "unsure ever after it was sent",
+            [vec![no; 3], vec![unsure; 500]].concat(),
+            true,
+        ),
+        ("never sure", vec![unsure; 500], true),
+        (
+            "never sure for long enough",
+            [no, no, unsure].repeat(200),
+            true,
+        ),
+    ];
+    for (what, looks, waits) in rows {
+        let (_, world, engine) = up();
+        let mut spec = spec("db", 0, Sleep::After(3600), &[]);
+        spec.request.stop_timeout = Some(2);
+        let id = started(&engine, spec);
+        {
+            let mut state = world.state.lock().unwrap();
+            state.stubborn.push(id.clone());
+            state.looks = looks.into();
+        }
+        let from = Instant::now();
+        engine.sleep_now(&id).unwrap();
+        let took = from.elapsed();
+        let waited = took >= Duration::from_secs(2);
+        assert_eq!(waited, waits, "{what}: {took:?}");
+        let state = world.state.lock().unwrap();
+        let sent: Vec<i32> = state.signals.iter().map(|(_, s)| *s).collect();
+        assert_eq!(sent, [SIGTERM, SIGKILL], "{what}");
+    }
+}
+
 /// Its process may end by itself while it is being asked to: the agent then refuses the signal, and that is the end that
 /// was asked for, not a failure (`docker restart -t 0` answered 409 now and then).
 #[test]
@@ -119,6 +199,33 @@ fn the_engines_stop_waits_for_a_container_that_is_going_to_sleep() {
     crate::testkit::joined(sleep, "the sleep").unwrap();
     assert!(!world.state.lock().unwrap().vm_up);
     assert!(engine.inspect(&id).unwrap().asleep);
+}
+
+/// The ends of those going to sleep and of those the stop ends run beside each other: one after the other, their times
+/// added up.
+#[test]
+fn the_engines_stop_ends_the_others_while_a_container_goes_to_sleep() {
+    let (_, world, engine) = up();
+    let made = ["pg", "web"].map(|name| {
+        let mut spec = spec(name, 0, Sleep::Never, &[]);
+        spec.request.stop_timeout = Some(2);
+        started(&engine, spec)
+    });
+    let [pg, web] = &made;
+    world.state.lock().unwrap().stubborn.push(pg.clone());
+    let (sleeping, name) = (Arc::clone(&engine), pg.clone());
+    let sleep = std::thread::spawn(move || sleeping.sleep_now(&name).map(|_| ()));
+    eventually("it is asked to end", || {
+        !world.state.lock().unwrap().signals.is_empty()
+    });
+    engine.engine_stop(true, false).unwrap();
+    crate::testkit::joined(sleep, "the sleep").unwrap();
+    let sent = world.state.lock().unwrap().signals.clone();
+    let sent: Vec<(&str, i32)> = sent.iter().map(|(c, s)| (c.as_str(), *s)).collect();
+    assert_eq!(
+        sent,
+        [(pg.as_str(), SIGTERM), (web, SIGTERM), (pg, SIGKILL)]
+    );
 }
 
 /// The agent is told with the start, for the one end that is its own to make: the VM's, with the container running.

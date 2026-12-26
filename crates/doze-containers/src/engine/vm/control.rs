@@ -94,6 +94,8 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// A container that would not stop, or a VM that would not.
     pub fn stop_engine(self: &Arc<Self>) -> Result<EngineView, Fault> {
+        // From here no use that came before wakes anything.
+        self.lock().stops += 1;
         // A VM the last daemon left running (it exited idle and left the VM its warm window) is this one's to
         // stop: taken over first, so its containers are stopped and the guest shut down as usual. Before, a
         // daemon started just for `dzc-test engine stop` had not taken it over yet and stopped nothing.
@@ -102,6 +104,7 @@ impl<F: Fs> Engine<F> {
             // Its agent could not be reached: the helper is stopped anyway (and killed if it will not go).
             self.stop_vm(asked())?;
         }
+        self.wakes_end();
         let running: Vec<String> = {
             let inner = self.lock();
             let up = |c: &&crate::state::ContainerRecord| {

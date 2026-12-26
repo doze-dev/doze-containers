@@ -4,16 +4,20 @@ use std::io::Read;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use doze_containers_proto::ErrorCode;
 use doze_containers_proto::control::Exec;
 use doze_containers_proto::guest::Op;
 use doze_fs::fs::Fs;
 use doze_runspec::{Health, HealthConfig, HealthEvent, ProbeResult};
 
 use super::Engine;
+use crate::util::now_ms;
 
 const SIGKILL: i32 = 9;
 /// How long the end of a killed probe is waited for.
 const KILLED: Duration = Duration::from_secs(1);
+/// When a probe that met the same command being run for somebody else (`peers/back.rs`) is made instead.
+const AGAIN: Duration = Duration::from_secs(1);
 
 /// The exec of a command whose output is collected: no terminal, the container's own user and environment.
 fn captured(id: &str, argv: Vec<String>) -> Exec {
@@ -60,8 +64,9 @@ impl<F: Fs> Engine<F> {
             .after(wait, move || engine.probe(&id, generation));
     }
 
-    /// One probe: an exec of the check's command, its output kept, its exit code (or its timeout) recorded.
-    fn probe(self: &Arc<Self>, id: &str, generation: u64) {
+    /// One probe: an exec of the check's command, its output kept, its exit code (or its timeout) recorded. It is put off
+    /// if the same command runs for somebody else just now: that says nothing of the container.
+    pub(crate) fn probe(self: &Arc<Self>, id: &str, generation: u64) {
         let config = {
             let inner = self.lock();
             let Some(runtime) = inner
@@ -77,7 +82,9 @@ impl<F: Fs> Engine<F> {
             health.config().clone()
         };
         let start = Self::mono();
-        let result = self.run_probe(id, generation, &config, start);
+        let Some(result) = self.run_probe(id, generation, &config, start) else {
+            return self.schedule_probe(id, generation, AGAIN);
+        };
         let mut inner = self.lock();
         let Some(runtime) = inner
             .runtime
@@ -101,20 +108,26 @@ impl<F: Fs> Engine<F> {
         self.schedule_probe(id, generation, wait);
     }
 
+    /// `None`: it was not made, for the same command is being run for somebody else.
     fn run_probe(
         self: &Arc<Self>,
         id: &str,
         generation: u64,
         config: &HealthConfig,
         start: Duration,
-    ) -> ProbeResult {
-        match self.probed(id, generation, &config.argv, config.timeout) {
-            Ok((Some(code), output)) => ProbeResult::finished(start, Self::mono(), code, &output),
-            Ok((None, output)) => {
-                ProbeResult::timed_out(start, Self::mono(), config.timeout, &output)
-            }
-            Err(why) => ProbeResult::finished(start, Self::mono(), -1, why.message.as_bytes()),
-        }
+    ) -> Option<ProbeResult> {
+        Some(
+            match self.probed(id, generation, &config.argv, config.timeout) {
+                Ok((Some(code), output)) => {
+                    ProbeResult::finished(start, Self::mono(), code, &output)
+                }
+                Ok((None, output)) => {
+                    ProbeResult::timed_out(start, Self::mono(), config.timeout, &output)
+                }
+                Err(why) if why.code == ErrorCode::InUse => return None,
+                Err(why) => ProbeResult::finished(start, Self::mono(), -1, why.message.as_bytes()),
+            },
+        )
     }
 
     /// Runs a command in a container and collects what it writes: its exit code (`None` if it was still running
@@ -128,7 +141,7 @@ impl<F: Fs> Engine<F> {
         argv: Vec<String>,
         patience: Duration,
     ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
-        let exec = self.exec_make(captured(id, argv))?;
+        let exec = self.exec_make(captured(id, argv), self.came())?;
         self.capture_exec(exec, patience)
     }
 
@@ -138,18 +151,27 @@ impl<F: Fs> Engine<F> {
     /// taken too long.
     ///
     /// # Errors
-    /// The container is not running, or the program cannot be run.
-    pub(super) fn probed(
+    /// The container is not running, or the program cannot be run; `in-use`: the same command is being run, and not
+    /// for as long as `patience` yet.
+    pub(crate) fn probed(
         self: &Arc<Self>,
         id: &str,
         generation: u64,
         argv: &[String],
         patience: Duration,
     ) -> Result<(Option<i32>, Vec<u8>), doze_containers_proto::Fault> {
-        let still =
-            |e: &super::ExecState| e.probe && e.running && e.container == id && e.spec.argv == argv;
-        if self.lock().execs.values().any(still) {
-            return Ok((None, Vec::new()));
+        let begun = {
+            let inner = self.lock();
+            let same = inner.execs.values().filter(|e| e.probes(id, argv));
+            same.map(|e| e.made_ms).min()
+        };
+        if let Some(begun) = begun {
+            let runs = Duration::from_millis(now_ms().saturating_sub(begun));
+            if runs >= patience {
+                return Ok((None, Vec::new()));
+            }
+            let why = "the command is being run already";
+            return Err(super::fault(ErrorCode::InUse, why));
         }
         let exec = self.exec_of_the_awake(captured(id, argv.to_vec()), true)?;
         let same = {
@@ -160,7 +182,7 @@ impl<F: Fs> Engine<F> {
         if !same {
             self.lock().execs.remove(&exec);
             return Err(super::fault(
-                doze_containers_proto::ErrorCode::Conflict,
+                ErrorCode::Conflict,
                 format!("Container {id} is not running"),
             ));
         }

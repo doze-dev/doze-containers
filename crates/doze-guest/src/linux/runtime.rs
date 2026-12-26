@@ -225,6 +225,14 @@ impl Runtime for LinuxRuntime {
             .map_err(|e| Fault::new(ErrorCode::Invalid, format!("sending signal {signal}: {e}")))
     }
 
+    fn unheard(
+        &mut self,
+        pid: u32,
+        signal: i32,
+    ) -> Option<Vec<doze_containers_proto::guest::ProcessInfo>> {
+        crate::linux::procs::unheard(pid, signal)
+    }
+
     fn signal_all(&mut self, container: &str, signal: i32) -> Result<(), Fault> {
         let cgroup = self.layout.cgroup(container);
         if signal == libc::SIGKILL && cgroupfs::kill_all(&cgroup).is_ok() {
