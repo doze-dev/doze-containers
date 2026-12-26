@@ -11,7 +11,8 @@
 # in xtask/containers-asset-limits.txt.
 # 2026-12-22, with the settings a person changes (proxy, mirrors, addresses, the VM's size): 8,303,776 B (CI), the line
 # that plus 5% (WEIGHT.md).
-doze-containers 8719000 80 0
+# 2026-12-26, with the wake of a whole project: 8,737,368 B (CI; main had 8,676,096), the line that plus 2% (WEIGHT.md).
+doze-containers 8912000 80 0
 #
 # dzc (crates/dzc: doze-containers' command, a main over doze's doze-containers-cli with its live view), 2026-12-08:
 # 2,327,360 B and 87 packages on x86_64 Linux (CI's weight-containers); the line is that plus 5%
