@@ -500,3 +500,35 @@ fn a_commit_keeps_what_setcap_gave_a_program() {
         "in a directory taken whole, and a file by itself"
     );
 }
+
+/// A container whose name is taken is told what to do about it, beside Docker's words.
+#[test]
+fn a_name_that_is_taken_comes_with_what_to_do() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let make = |name: &str| {
+        engine.create(CreateSpec {
+            name: Some(name.into()),
+            image: IMAGE.into(),
+            ..CreateSpec::default()
+        })
+    };
+    make("web").unwrap();
+    make("other").unwrap();
+    let refused = [
+        make("web").unwrap_err(),
+        engine.rename("other", "web").unwrap_err(),
+    ];
+    for taken in refused {
+        assert!(taken.message.contains("is already in use by container"));
+        assert!(
+            taken
+                .hint
+                .as_deref()
+                .is_some_and(|h| h.contains("dzc rm web")),
+            "{:?}",
+            taken.hint
+        );
+    }
+}

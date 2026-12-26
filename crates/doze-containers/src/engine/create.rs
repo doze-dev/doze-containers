@@ -59,13 +59,24 @@ fn pick_name<F: Fs>(
     }
     match holder(&name) {
         None => Ok(name),
-        Some(by) => Err(fault(
-            ErrorCode::Conflict,
-            format!(
-                "Conflict. The container name \"/{name}\" is already in use by container \"{by}\". You have to remove (or rename) that container to be able to reuse that name."
-            ),
+        Some(by) => Err(name_taken(
+            &name,
+            &by,
+            &format!("dzc rm {name}, or take another --name"),
         )),
     }
+}
+
+/// The name belongs to another container: Docker's words, and what to do.
+pub(super) fn name_taken(name: &str, by: &str, instead: &str) -> Fault {
+    let mut taken = fault(
+        ErrorCode::Conflict,
+        format!(
+            "Conflict. The container name \"/{name}\" is already in use by container \"{by}\". You have to remove (or rename) that container to be able to reuse that name."
+        ),
+    );
+    taken.hint = Some(instead.to_owned());
+    taken
 }
 
 impl<F: Fs> Engine<F> {
