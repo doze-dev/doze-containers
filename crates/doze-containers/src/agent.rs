@@ -66,6 +66,9 @@ impl Duplex for UnixStream {
     }
 }
 
+/// How long a published port's connection waits for one to the agent before it takes another road.
+const DIAL_PATIENCE: Duration = Duration::from_secs(1);
+
 /// Ends a wait for a stream.
 pub type Stop = Box<dyn Fn() + Send>;
 
@@ -469,7 +472,9 @@ impl Agent for AgentLink {
         let Streams::Sessions(ports) = &self.streams else {
             return None;
         };
-        let session = ports.take(Duration::from_millis(100))?;
+        // Long: the road by the VM's address, taken without one, is a state in the Mac's packet filter and more of its
+        // network memory for each connection, just when there are too many of them. A road that is gone answers at once.
+        let session = ports.take(DIAL_PATIENCE)?;
         let windows = self.windows();
         let line = PortDial {
             container: container.to_owned(),

@@ -71,6 +71,14 @@ send the same end. macOS tells them apart about 58 s later, when it drops the co
 at all while that one's system still holds bytes for us, so we make room for those in our socket. Not covered: a client
 that leaves after the program has ended its answer but not read the upload, and the agent's older `dial` road.
 
+## The Mac's network memory
+
+All sockets of a Mac share one pool of network buffers (`netstat -m`). 600 clients of a published port, each with 5 MB it
+had not read, used it up on 26 December 2026: every network of the Mac, vmnet's too, then stalled for 30 to 100 seconds.
+The windows do not prevent that. They bound what a stream holds in the engine and the VM; those bytes were in the clients'
+own TCP connections, and on the road by the VM's address in vmnet's. That road is taken without a budget when no dial
+connection comes in time, which is now a second and not 100 ms: a crowd is what makes them late.
+
 ## Tests
 
 `tests/window.rs` counts the bytes on the way beside a reader that stopped, sends back far more than the window, and runs
