@@ -3,8 +3,8 @@
 //! The engine daemon exits when it is idle and comes back, and its stream connections go with it; a container
 //! keeps running and keeps printing. Each stream holds the latest [`BOUND`] bytes of output for whoever connects
 //! next. Past the bound the oldest output is thrown away, whole frames at a time, and counted: the count is in
-//! the `list` answer while the process runs and in its `exited` event. With a connection attached nothing is
-//! thrown away: the process is held back by its own pipe, as under any reader.
+//! the `list` answer while the process runs and in its `exited` event. With a connection attached, or before the
+//! first has come, nothing is thrown away: the process is held back by its own pipe, as under any reader.
 
 use std::collections::VecDeque;
 
@@ -39,10 +39,20 @@ impl Backlog {
     }
 
     /// Adds a frame as it will go on the wire; `payload` is how many of its bytes are the process's output (a
-    /// frame's header is not output). Frames from the front make room if the bound is passed.
+    /// frame's header is not output).
     pub fn push(&mut self, frame: Vec<u8>, payload: usize) {
         self.bytes += frame.len();
         self.frames.push_back((frame, payload));
+    }
+
+    /// Whether as much is held as may be.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.bytes >= self.bound
+    }
+
+    /// Throws frames away from the front, and counts them, until the bound holds.
+    pub fn shed(&mut self) {
         while self.bytes > self.bound && self.frames.len() > 1 {
             if let Some((old, payload)) = self.frames.pop_front() {
                 self.bytes -= old.len();
@@ -96,6 +106,11 @@ mod tests {
             // 8 bytes on the wire, 6 of them output.
             backlog.push(vec![n; 8], 6);
         }
+        assert!(
+            backlog.is_full() && backlog.dropped() == 0,
+            "nothing goes unasked"
+        );
+        backlog.shed();
         assert_eq!(
             (backlog.bytes(), backlog.dropped()),
             (16, 18),
@@ -107,8 +122,10 @@ mod tests {
         assert_eq!(backlog.bytes(), 0);
         // One frame larger than the bound is still kept: the newest output is never the one thrown away.
         backlog.push(vec![9; 100], 100);
+        backlog.shed();
         assert_eq!((backlog.bytes(), backlog.dropped()), (100, 18));
         backlog.push(vec![1; 4], 4);
+        backlog.shed();
         assert_eq!((backlog.bytes(), backlog.dropped()), (4, 118));
         let (frame, payload) = backlog.pop().unwrap();
         backlog.put_back(frame, payload);
@@ -128,6 +145,7 @@ mod tests {
             let mut total = 0u64;
             for (n, size) in sizes.iter().enumerate() {
                 backlog.push(vec![(n % 251) as u8; *size], *size);
+                backlog.shed();
                 total += *size as u64;
                 prop_assert!(backlog.bytes() <= bound as u64 || backlog.frames.len() == 1);
             }

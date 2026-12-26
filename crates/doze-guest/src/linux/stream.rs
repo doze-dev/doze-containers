@@ -2,7 +2,8 @@
 //!
 //! Output is read from the process by one thread per pipe, framed ([`crate::stdcopy`], or raw for a terminal),
 //! and queued; whoever queued it then drains the queue to the connection, if there is one. With no connection
-//! the queue is the bounded [`Backlog`]. Input is read from the connection by a thread started at each attach
+//! the queue is the bounded [`Backlog`]: full before the first connection came, it holds the process back
+//! ([`FIRST_COMES`]); later it lets the oldest go. Input is read from the connection by a thread started at each attach
 //! and written to the process; the end of the connection's input is the end of the process's.
 //!
 //! A stream lives in the registry, where a new connection finds it by its ticket, from `start` until its output
@@ -12,8 +13,9 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd, OwnedFd};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use doze_containers_proto::{ErrorCode, Fault};
 
@@ -26,6 +28,11 @@ use crate::stdcopy::{CHUNK, Channel, frame};
 /// The streams a connection can attach to, by ticket.
 pub(crate) type Registry = Arc<Mutex<BTreeMap<String, Arc<Stream>>>>;
 
+/// How long a process whose output nobody has come for yet is held back once the backlog is full. The engine
+/// connects just after it started the process, so what is printed meanwhile must not be lost; one that does not
+/// (it was killed in between) must not hold the process for ever.
+const FIRST_COMES: Duration = Duration::from_millis(if cfg!(test) { 1_000 } else { 10_000 });
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -34,6 +41,8 @@ struct State {
     backlog: Backlog,
     /// Whether a connection is attached (the connection itself is behind its own lock).
     attached: bool,
+    /// Whether a connection has come, or none is waited for any more.
+    met: bool,
     /// Whether the attached connection's input reached its end.
     input_done: bool,
     /// Counts attachments, so that a thread of an earlier one cannot detach a later one.
@@ -52,6 +61,8 @@ pub(crate) struct Stream {
     pub(crate) container: String,
     tty: bool,
     state: Mutex<State>,
+    /// `met` came true.
+    changed: Condvar,
     /// The attached connection. Held while frames are written, so two outputs never interleave inside a frame.
     conn: Mutex<Option<Conn>>,
     terminal: Option<OwnedFd>,
@@ -78,6 +89,7 @@ impl Stream {
         let state = State {
             backlog: Backlog::default(),
             attached: false,
+            met: false,
             input_done: false,
             generation: 0,
             open_outputs: ends.outputs.len(),
@@ -90,6 +102,7 @@ impl Stream {
             container: container.to_owned(),
             tty,
             state: Mutex::new(state),
+            changed: Condvar::new(),
             conn: Mutex::new(None),
             terminal: ends.terminal,
             registry: registry.clone(),
@@ -162,7 +175,18 @@ impl Stream {
         };
         let attached = {
             let mut state = lock(&self.state);
+            if state.backlog.is_full() && !state.met {
+                state = self
+                    .changed
+                    .wait_timeout_while(state, FIRST_COMES, |state| !state.met)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+                state.met = true;
+            }
             state.backlog.push(framed, bytes.len());
+            if state.met && !state.attached {
+                state.backlog.shed();
+            }
             state.attached
         };
         if attached {
@@ -225,6 +249,7 @@ impl Stream {
         let (stdin, generation) = {
             let mut state = lock(&self.state);
             state.attached = true;
+            state.met = true;
             state.input_done = false;
             state.generation += 1;
             (
@@ -232,6 +257,7 @@ impl Stream {
                 state.generation,
             )
         };
+        self.changed.notify_all();
         drop(slot);
         let stream = self.clone();
         std::thread::spawn(move || stream.input(&reader, stdin, generation));
@@ -316,7 +342,15 @@ impl Stream {
         if let Some(conn) = slot.take() {
             conn.close();
         }
-        lock(&self.state).attached = false;
+        self.let_go();
+    }
+
+    /// No connection is attached, and none is waited for.
+    fn let_go(&self) {
+        let mut state = lock(&self.state);
+        (state.attached, state.met) = (false, true);
+        drop(state);
+        self.changed.notify_all();
     }
 
     /// Takes the stream out of the registry and ends its connection, if any: its container is released, or its
@@ -333,6 +367,9 @@ impl Stream {
         if let Some(conn) = lock(&self.conn).take() {
             conn.close();
         }
-        lock(&self.state).attached = false;
+        self.let_go();
     }
 }
+
+#[cfg(test)]
+mod tests;
