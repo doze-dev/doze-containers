@@ -33,6 +33,7 @@ pub(crate) fn read(body: &[u8]) -> Result<Tree, String> {
                         mtime: 0,
                         size: body.len() as u64,
                         layer: 0,
+                        xattrs: Vec::new(),
                         data: Some(std::sync::Arc::new(body.to_vec())),
                     },
                 );

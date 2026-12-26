@@ -11,6 +11,7 @@ fn node(kind: Kind, mode: u32, data: Option<&[u8]>) -> Node {
         mtime: 1_700_000_000,
         size: data.map_or(0, |d| d.len() as u64),
         layer: 0,
+        xattrs: Vec::new(),
         data: data.map(|d| Arc::new(d.to_vec())),
     }
 }
@@ -141,6 +142,56 @@ fn files_into_a_directory_and_onto_a_name() {
             "opt/app/a.txt f 644 1000:1000"
         ]
     );
+}
+
+/// `COPY --from` of a program with `setcap`'s attribute: read from the other image's layer, and written with it, as is
+/// its other name in that layer.
+#[test]
+fn an_extended_attribute_is_copied_with_its_file() {
+    let capability: &[u8] = &[1, 0, 0, 2, 10, 4, 0, 0];
+    let mut layer = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_mode(0o755);
+    header.set_size(3);
+    layer
+        .append_pax_extensions([("SCHILY.xattr.security.capability", capability)])
+        .unwrap();
+    layer
+        .append_data(&mut header, "bin/ping", &b"elf"[..])
+        .unwrap();
+    let mut from = Tree::default();
+    let keep = |_: &[u8]| true;
+    from.read(
+        &layer.into_inner().unwrap()[..],
+        doze_oci::LayerKind::Tar,
+        0,
+        &keep,
+    )
+    .unwrap();
+    let target = Tree::default();
+    let placement = Placement {
+        target: &target,
+        dest: "/ping",
+        identity: None,
+        chmod: None,
+        now: 0,
+    };
+    let sources = collect(&from, &["bin/ping".to_owned()], "missing").unwrap();
+    let written = tar(&plan(&placement, &sources, "COPY").unwrap()).unwrap();
+    let mut found = Vec::new();
+    doze_oci::read_layer(
+        &written[..],
+        doze_oci::LayerKind::Tar,
+        &doze_oci::LayerLimits::default(),
+        |entry, _| {
+            found.push((entry.path.clone(), entry.xattrs.clone()));
+            Ok(())
+        },
+    )
+    .unwrap();
+    let xattrs = vec![(b"security.capability".to_vec(), capability.to_vec())];
+    assert_eq!(found, [(b"ping".to_vec(), xattrs)]);
 }
 
 #[test]

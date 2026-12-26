@@ -90,6 +90,8 @@ pub struct State {
     pub wires: Vec<UnixStream>,
     /// Tickets of processes that have ended: their stream, opened later, is at its end at once.
     ended: std::collections::HashSet<String>,
+    /// The extended attributes of a path of `writable`, as `archive-get` sends them.
+    pub xattrs: HashMap<String, Vec<(String, Vec<u8>)>>,
     /// The writable layer `changes` and `archive-get` answer from: a path, what happened to it, and a file's
     /// contents (`None` for a directory).
     pub writable: Vec<(
@@ -339,7 +341,13 @@ impl World {
             })?;
         let base = path.rsplit('/').next().unwrap_or_default().to_owned();
         let mut out = tar::Builder::new(Vec::new());
-        let mut add = |name: &str, contents: &Option<Vec<u8>>| {
+        let mut add = |name: &str, contents: &Option<Vec<u8>>, at: &str| {
+            let xattrs = state.xattrs.get(at).into_iter().flatten();
+            let records: Vec<(String, &[u8])> = xattrs
+                .map(|(k, v)| (format!("SCHILY.xattr.{k}"), v.as_slice()))
+                .collect();
+            out.append_pax_extensions(records.iter().map(|(k, v)| (k.as_str(), *v)))
+                .unwrap();
             let mut header = tar::Header::new_gnu();
             match contents {
                 Some(bytes) => {
@@ -357,11 +365,11 @@ impl World {
                 }
             }
         };
-        add(&base, contents);
+        add(&base, contents, path);
         if contents.is_none() {
             for (p, _, c) in &state.writable {
                 if let Some(rest) = p.strip_prefix(&format!("{path}/")) {
-                    add(&format!("{base}/{rest}"), c);
+                    add(&format!("{base}/{rest}"), c, p);
                 }
             }
         }

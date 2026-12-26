@@ -437,3 +437,66 @@ fn an_image_removed_while_another_loads_neither_waits_for_it_nor_takes_its_blobs
     let left = engine.blobs().size(&other).unwrap();
     assert_eq!(left, None, "its blobs went when the load ended");
 }
+
+/// What `setcap` gave a program is an extended attribute of its file: a commit left it out, and the program of the
+/// new image could not open its port. The value is bytes, a newline among them.
+#[test]
+fn a_commit_keeps_what_setcap_gave_a_program() {
+    use doze_containers_proto::guest::ChangeKind::{Added, Modified};
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let spec = CreateSpec {
+        image: IMAGE.into(),
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    engine.start(&id).unwrap();
+    let capability = vec![1, 0, 0, 2, 0, 10, 0, 0, b'=', 0, 0, 0];
+    {
+        let mut state = world.state.lock().unwrap();
+        state.writable = vec![
+            ("/srv".into(), Added, None),
+            ("/srv/web".into(), Added, Some(b"new".to_vec())),
+            ("/usr".into(), Modified, None),
+            ("/usr/ping".into(), Added, Some(b"program".to_vec())),
+        ];
+        for path in ["/srv/web", "/usr/ping"] {
+            let one = ("security.capability".to_owned(), capability.clone());
+            state.xattrs.insert(path.into(), vec![one]);
+        }
+    }
+    let spec = crate::engine::CommitSpec {
+        reference: Some("registry.test/capable:1".into()),
+        comment: String::new(),
+        author: String::new(),
+        pause: false,
+        changes: Vec::new(),
+    };
+    engine.commit(&id, &spec).unwrap();
+    let image = engine.image("registry.test/capable:1").unwrap();
+    let layer = engine.blob(&image.layers.last().unwrap().blob).unwrap();
+    let mut found = Vec::new();
+    doze_oci::read_layer(
+        &layer[..],
+        doze_oci::LayerKind::Tar,
+        &doze_oci::LayerLimits::default(),
+        |entry, _| {
+            if !entry.xattrs.is_empty() {
+                let path = String::from_utf8_lossy(&entry.path).into_owned();
+                found.push((path, entry.xattrs.clone()));
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    let want = vec![(b"security.capability".to_vec(), capability)];
+    assert_eq!(
+        found,
+        [
+            ("srv/web".to_owned(), want.clone()),
+            ("usr/ping".to_owned(), want)
+        ],
+        "in a directory taken whole, and a file by itself"
+    );
+}

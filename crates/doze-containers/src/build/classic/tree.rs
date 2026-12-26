@@ -37,6 +37,8 @@ pub(crate) struct Node {
     pub size: u64,
     /// The layer it comes from (an image's), counted from the lowest.
     pub layer: usize,
+    /// Its extended attributes: what `setcap` gave a program is one.
+    pub xattrs: crate::paxrecords::Pairs,
     /// Its contents, when they were kept.
     pub data: Option<Arc<Vec<u8>>>,
 }
@@ -151,6 +153,11 @@ impl Tree {
             Kind::Hardlink(target) => self.get(target).map_or(size, |n| n.size),
             _ => size,
         };
+        // Another name of a file has what the file has.
+        let xattrs = match &kind {
+            Kind::Hardlink(target) => self.get(target).map(|n| n.xattrs.clone()),
+            _ => None,
+        };
         self.nodes.insert(
             path,
             Node {
@@ -161,6 +168,7 @@ impl Tree {
                 mtime: entry.mtime,
                 size,
                 layer,
+                xattrs: xattrs.unwrap_or_else(|| entry.xattrs.clone()),
                 data: data.map(Arc::new),
             },
         );

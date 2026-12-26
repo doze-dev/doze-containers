@@ -54,6 +54,7 @@ fn source_at(tree: &Tree, real: &[u8], name: &[u8]) -> Option<Source> {
             mtime: 0,
             size: 0,
             layer: 0,
+            xattrs: Vec::new(),
             data: None,
         }
     } else {
@@ -256,6 +257,7 @@ fn made_dir(placement: &Placement<'_>) -> Node {
         mtime: placement.now,
         size: 0,
         layer: 0,
+        xattrs: Vec::new(),
         data: None,
     }
 }
@@ -334,6 +336,7 @@ pub(crate) fn tar(planned: &Planned) -> Result<Vec<u8>, String> {
         header.set_gid(u64::from(node.gid));
         header.set_mtime(u64::try_from(node.mtime).unwrap_or(0));
         header.set_size(0);
+        crate::paxrecords::append_xattrs(&mut out, &node.xattrs).map_err(io)?;
         match &node.kind {
             Kind::Dir => {
                 header.set_entry_type(tar::EntryType::Directory);
