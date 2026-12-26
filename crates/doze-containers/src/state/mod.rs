@@ -309,8 +309,8 @@ impl<F: Fs> Store<F> {
         let auto_remove = record.auto_remove;
         let known = self.containers.insert(record.id.clone(), record).is_some();
         // A new record is flushed (an acknowledged create survives a power cut), except a `--rm` one: it is gone
-        // after it runs anyway, and a power cut may lose it. Its create waited 8 ms for the flush (two
-        // F_FULLFSYNC), and its removal 4 ms more (spikes/e0-containers/idle/README.md).
+        // after it runs anyway, and a power cut may lose it. Flushing it cost its create 8 ms (two
+        // F_FULLFSYNC) and its removal 4 ms more.
         let id = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())

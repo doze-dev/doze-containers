@@ -1,4 +1,4 @@
-//! Root tests of the UDP road to the Mac (`hostloop_udp`, decision 0026), on a real kernel
+//! Root tests of the UDP road to the Mac (`hostloop_udp`), on a real kernel
 //! (`guest-boot/test-linux.sh`, or as root in the Lima VM with `--include-ignored --test-threads=1`).
 //!
 //! The stand-in container is `hostloop_tests`'s: a namespace whose router is 10.99.0.1. With no vsock transport
@@ -80,7 +80,7 @@ fn ip_recvorigdstaddr_gives_the_rewritten_destination_not_the_original() {
     assert_eq!(
         original,
         Some(listener),
-        "IP_RECVORIGDSTADDR gave the destination before the rewrite: decision 0026 can use it"
+        "IP_RECVORIGDSTADDR gave the destination before the rewrite"
     );
 }
 

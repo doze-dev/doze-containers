@@ -1,4 +1,4 @@
-//! The track E1c additions as a client sees them over the control socket: a pull's steps on `events` for every
+//! What the engine tells, as a client sees it over the control socket: a pull's steps on `events` for every
 //! client, with the image named; a log read with each line's time; network bytes in a `stats` sample; and the
 //! client's name on a wake it asked for.
 

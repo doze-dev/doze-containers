@@ -34,16 +34,16 @@
 //   DIR/console.log         the kernel's messages and the agent's log
 //
 // Two vsock ports the guest connects to, and this process serves itself: 10243, the VM's names asked of the Mac's
-// resolver (dns.swift, decision 0017), and 10244, containers' connections to the Mac's loopback (hostloop.swift,
-// decision 0022). Neither is a socket on the Mac. One more port this process connects to by itself: 10241, the
+// resolver (dns.swift), and 10244, containers' connections to the Mac's loopback (hostloop.swift).
+// Neither is a socket on the Mac. One more port this process connects to by itself: 10241, the
 // agent's stream port, for the heartbeat (a stream hello the agent refuses and closes).
 //
 // --memory is the VM's ceiling; with --boot-memory under it the kernel is started with that much (`mem=`) and the
-// agent adds the rest as containers need it (decision 0020). --cpus is clamped to what the framework allows; with
+// agent adds the rest as containers need it. --cpus is clamped to what the framework allows; with
 // --boot-cpus under it the kernel brings up that many (`maxcpus=`) and the agent the rest while containers wait for one.
 //
 // The VM: our kernel and the agent as its initramfs; DISK read-write with the serial `doze-data`; the directory
-// --layers as a read-only virtio-fs share with the tag `doze-layers` (spikes/e0-containers/engine/LAYERS.md);
+// --layers as a read-only virtio-fs share with the tag `doze-layers`;
 // a NAT network device unless --no-net; a vsock device.
 //
 // Exit codes: 0 the guest powered off or was stopped; 1 it could not start; 3 the guest died; 64 usage;
@@ -169,7 +169,7 @@ if VZLinuxRosettaDirectoryShare.availability == .installed, let rosetta = try? V
 cfg.directorySharingDevices = devices
 do {
     // The data disk: its writes are on the host's disk when the guest is told so (fsync); the host's cache may
-    // hold the rest (crates/doze-guest/notes/HISTORY.md, "The transport", point 5).
+    // hold the rest. `.fsync` makes a guest's fsync an fsync of the image: without it a database's commit is not safe.
     let attachment = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: data), readOnly: false, cachingMode: .cached, synchronizationMode: .fsync)
     let disk = VZVirtioBlockDeviceConfiguration(attachment: attachment)
     disk.blockDeviceIdentifier = "doze-data"
@@ -179,11 +179,11 @@ do {
 
 // The data disk's writes sit in the Mac's cache until something writes them out. When the guest then asks for a
 // flush (an fsync in a container), the framework's fsync of the image waits for all of them: after a 1 GiB write
-// that was 150-200 ms of an otherwise idle disk, most of the time a large fsync took (crates/doze-containers/notes/HISTORY.md,
-// "1 Dec: the data disk, large files"). So while the guest writes, this starts the write-out early: at most every 20 ms
-// after a write, `F_FLUSH_DATA` (the start of a write-out, not a wait for it, and not a promise of anything: the
-// guest's own flush is still the framework's fsync). Woken by the file's write events only: nothing runs while the
-// disk is idle. DOZE_VMM_NO_EARLY_FLUSH=1 turns it off (to measure without it).
+// that was 150-200 ms of an otherwise idle disk, most of the time a large fsync took. So while the guest writes,
+// this starts the write-out early: at most every 20 ms after a write, `F_FLUSH_DATA` (the start of a write-out, not
+// a wait for it, and not a promise of anything: the guest's own flush is still the framework's fsync). Woken by the
+// file's write events only: nothing runs while the disk is idle. DOZE_VMM_NO_EARLY_FLUSH=1 turns it off (to measure
+// without it).
 let earlyFlushQueue = DispatchQueue(label: "data-disk-early-flush", qos: .utility)
 var earlyFlush: DispatchSourceFileSystemObject? = nil
 if getenv("DOZE_VMM_NO_EARLY_FLUSH") == nil {
@@ -237,8 +237,7 @@ func vmPid() -> pid_t? {
 func footprintOf(_ pid: pid_t) -> UInt64 { memoryOf(pid).footprint }
 /// A process's physical footprint and resident size (what `ps` shows as RSS). For the VM's process the difference
 /// is the guest's pages that macOS has compressed or swapped out: the only pages the balloon gives back to the Mac
-/// (Virtualization.framework frees a ballooned page that is compressed at once, and keeps one that is resident;
-/// spikes/e0-containers/engine/memory/REPORT.md, "1 Dec").
+/// (Virtualization.framework frees a ballooned page that is compressed at once, and keeps one that is resident).
 func memoryOf(_ pid: pid_t) -> (footprint: UInt64, resident: UInt64) {
     var info = rusage_info_v4()
     let ok = withUnsafeMutablePointer(to: &info) {

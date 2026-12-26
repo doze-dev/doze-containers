@@ -70,8 +70,8 @@ mod tests {
         assert_eq!(asked, run);
     }
 
-    /// A release's set is held to these lines on the owner's Mac, after the tag: a file over its line must be seen
-    /// here before (the initramfs was not, until 2026-12-25). Only the kernel is left out.
+    /// A release's set is held to these lines on a maintainer's Mac, after the tag: a file over its line must be seen
+    /// here before. Only the kernel is left out.
     #[test]
     fn every_file_with_a_size_line_is_built_here_but_the_kernel() {
         let assets = PARTS.iter().find(|p| p.job == "macos-assets").unwrap();

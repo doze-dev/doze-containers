@@ -64,7 +64,7 @@ fn mount_erofs(source: &Path, at: &Path) -> Result<(), Fault> {
     fs::create_dir_all(at).map_err(|e| host(format!("making {}", shown(at)), e))?;
     let flags = MountFlags::RDONLY | MountFlags::NODEV | MountFlags::NOSUID;
     // An image FILE is read with direct I/O: without it every page is held twice, once as the file's own and
-    // once as EROFS's (the engine measured 428 MB against 750 MB: spikes/e0-containers/engine/LAYERS.md). A
+    // once as EROFS's (measured: 428 MB against 750 MB). A
     // kernel that does not know the option says EINVAL, and the mount is made without it.
     let direct: Option<&std::ffi::CStr> = source.is_file().then_some(c"directio");
     let mounted = match mount(source, at, "erofs", flags, direct) {
@@ -278,7 +278,7 @@ fn forget(layout: &Layout, id: &str) -> Result<(), Fault> {
 ///
 /// On a host this is done on a thread of its own, after the answer: unmounting a container's overlayfs syncs the
 /// whole file system under its upper layer (`ovl_sync_fs`, a journal commit of the host's ext4: 6.4 ms of the
-/// 9.6 ms a `docker run --rm` spent in `release`, traced 1 Dec on Linux 6.8), and nothing of a released
+/// 9.6 ms a `docker run --rm` spent in `release`, traced on Linux 6.8), and nothing of a released
 /// container is used again. Its process is gone; its mounts are the agent's own namespace's, which goes with the
 /// agent if it dies before they are down; a `prepare` of the same id, and the agent's shutdown, wait for it.
 pub(crate) fn release(layout: &Layout, id: &str) -> Result<(), Fault> {

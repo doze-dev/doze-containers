@@ -2,7 +2,7 @@
 //!
 //! The VM's namespace has a DNS server and the road to the Mac once such a container starts (the agent's
 //! `dns::Server::start_vm`): what is sent to the router's port 53 is answered by the Mac's resolver, and TCP to the
-//! router or to the doze zone reaches the Mac (decisions 0017, 0022, 0024). Without a net plan of its own the
+//! router or to the doze zone reaches the Mac. Without a net plan of its own the
 //! container got the run plan's default `resolv.conf` (public resolvers, which know no `.doze` name and bypass the
 //! Mac's DNS) and no names for the Mac. Here it gets the router as its resolver and the Mac's names
 //! (`net::HOST_NAMES`), as every other container has them. A Linux host is unchanged: its host network is the

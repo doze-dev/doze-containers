@@ -5,7 +5,7 @@
 export const JOBS = ["check", "containers-kernel", "containers-guest-root", "weight-containers"] as const;
 export type Job = (typeof JOBS)[number];
 
-/** What only a Mac can check, by part. CI has no macOS job for any event (owner 2026-12-24: GitHub rarely has a Mac
+/** What only a Mac can check, by part. CI has no macOS job for any event (GitHub rarely has a Mac
  * runner free); these were two of its jobs. The same rules plan them, apart from the jobs, and `cargo xtask mac-check`
  * runs both (xtask/src/mac_check.rs, held to this list by its test). */
 export const MAC_CHECKS = ["macos-check", "macos-assets"] as const;

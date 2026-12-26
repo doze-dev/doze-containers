@@ -2,7 +2,7 @@
 //! fails fastest: format, lint, the file-size gate, the docs, then the tests. Prints one line per
 //! step with its time. `--quick` skips the tests; `--keep-going` runs every step even after a failure.
 //!
-//! One cargo at a time and few jobs: a loaded machine gave false failures before (see the PLAN log).
+//! One cargo at a time and few jobs: a loaded machine gives false failures.
 //! `GATES_JOBS` sets the job count (default 4). Run it under `nice -n 19`.
 //!
 //! A full run that passes stamps the tree it checked (`stamp.rs`); `.githooks/pre-push` lets only stamped trees

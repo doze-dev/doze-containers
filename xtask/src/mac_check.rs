@@ -1,9 +1,9 @@
-//! `cargo xtask mac-check` (`just mac-check`): what CI's macOS jobs ran, on this Mac. CI has no macOS job for any event
-//! since 2026-12-24 (the owner's call: GitHub rarely has a Mac runner free), so this is the only thing that checks a
+//! `cargo xtask mac-check` (`just mac-check`): the checks that need macOS, on this Mac. CI has no macOS job for any event
+//! (GitHub rarely has a Mac runner free), so this is the only thing that checks a
 //! change on macOS before a release builds it. The parts are in `mac_parts.rs`.
 //!
 //! By default it runs what the change needs: the planner (`bun tools/ci-plan/plan.ts --mac-checks`) reads the working
-//! tree against `origin/main` and names the parts, as it did for the jobs. `--all` runs every part
+//! tree against `origin/main` and names the parts. `--all` runs every part
 //! whole: for `main` before a release.
 //!
 //! What passed is stamped beside the tree in `<git-dir>/doze-mac-ok` (`stamp.rs`), in the planner's own words: `macos-check`

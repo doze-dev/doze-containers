@@ -1,8 +1,8 @@
-# Release the engine, which is also the standalone product doze-containers (docs/port/containers/PACKAGING.md §11).
+# Release the engine, which is also the standalone product doze-containers (docs/releasing.md).
 #
 # - A tag `engine/v<version>` (engine/v0.1.0) pushed here releases that version: it builds the kernel and the Linux
 #   files, proves them (the smoke job), checks the macOS files, and publishes a GitHub release on that tag.
-# - The macOS files are built on the owner's Mac (owner 2026-12-24: GitHub rarely has a Mac runner free), by `just
+# - The macOS files are built on a maintainer's Mac (GitHub rarely has a Mac runner free), by `just
 #   release-mac engine/v<version> --upload`, which leaves them on the tag's draft release. `mac-files` checks them. Until
 #   they are there it fails and says what to type, and nothing is published; then `gh run rerun <run> --failed` goes on
 #   from there without building the rest again (within 30 days).
@@ -34,8 +34,8 @@
 #
 # Signing: ad hoc, on the Mac. A Developer ID signature and notarisation would be made there too.
 #
-# Trust: GitHub does not see the macOS build. What stands in for that is the owner's signature on mac-build.json, by a
-# key tools/release-mac/allowed-signers on main lists (docs/port/containers/PACKAGING.md §12). Both are published with
+# Trust: GitHub does not see the macOS build. What stands in for that is a maintainer's signature on mac-build.json, by a
+# key tools/release-mac/allowed-signers on main lists (docs/releasing.md). Both are published with
 # the release, so its files say where each was built.
 name: engine-release
 
@@ -144,7 +144,7 @@ jobs:
 
   # Linux, natively per architecture: the tarball (static musl programs, the units, install.sh, a manifest of its own;
   # no kernel: on Linux the engine runs on the host's) and the deb and rpm made from that tarball, so that the three
-  # carry the same bytes under one manifest (PACKAGING.md §8).
+  # carry the same bytes under one manifest.
   linux:
     needs: plan
     strategy:
@@ -241,7 +241,7 @@ jobs:
           docker --version
           sudo sh packaging/linux/smoke.sh "dist/doze-containers_${VERSION}_${{ matrix.deb }}.deb" "$VERSION"
 
-  # The macOS tarball, built, signed and smoke-tested on the owner's Mac, checked here before anything is published
+  # The macOS tarball, built, signed and smoke-tested on a maintainer's Mac, checked here before anything is published
   # (tools/release-mac/check.ts says what it refuses; packaging/release/verify-mac.sh looks inside). It never waits: it
   # comes after the Linux jobs, and without the Mac's files it fails at once, with what to type. The jobs after it take
   # the files it checked from this run, never from the draft again. `contents: write` is only because GitHub shows a
@@ -262,7 +262,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.0
-      - name: The owner's signature, the tag, the commit, the checks that passed, and each sha256
+      - name: The maintainer's signature, the tag, the commit, the checks that passed, and each sha256
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun tools/release-mac/check.ts --tag "engine/v$VERSION" --out dist
@@ -298,7 +298,7 @@ jobs:
           merge-multiple: true
           path: dist
       # The Homebrew formula for this release (the url of the tag's release, the tarball's sha256), as a release asset;
-      # after a real release the `tap` job proposes it to doze-dev/homebrew-tap (PACKAGING.md §11, "Homebrew").
+      # after a real release the `tap` job proposes it to doze-dev/homebrew-tap (docs/releasing.md).
       - name: doze-containers.rb
         if: env.DRY_RUN != 'true'
         run: |
@@ -368,7 +368,7 @@ jobs:
           bun tools/release-mac/publish.ts release --tag "engine/v$VERSION" --dir dist --title "doze-containers $VERSION" --notes "$RUNNER_TEMP/notes.md"
           echo "::notice::doze-containers $VERSION: https://github.com/${{ github.repository }}/releases/tag/engine/v$VERSION"
 
-  # The formula, as a pull request on doze-dev/homebrew-tap (merged by the owner, never pushed to its main here), as
+  # The formula, as a pull request on doze-dev/homebrew-tap (merged by a maintainer, never pushed to its main here), as
   # doze's own release does for doze.rb. Real runs only, after the release exists (the formula's url is the release's).
   # The token is HOMEBREW_TAP_TOKEN (contents and pull-requests write on doze-dev/homebrew-tap). Without it this job
   # says so and ends green: the release stands, and the formula is its asset for a person to use by hand.

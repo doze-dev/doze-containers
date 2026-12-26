@@ -190,8 +190,8 @@ fn until_the_end(
 ) {
     loop {
         // Woken by a signal, by `engine.stop` with `exit`, or when the idle exit may be due (once per idle time
-        // while something is in use); with no idle exit only by the first two. It was a look every 100 ms: about
-        // ten wakeups a second of an idle daemon (decision record in STATUS.md, "The daemon at idle").
+        // while something is in use); with no idle exit only by the first two. No polling: a look every 100 ms cost an
+        // idle daemon about ten wakeups a second.
         let _ = bell.set_read_timeout(engine.idle_exit_in());
         let _ = std::io::Read::read(&mut &*bell, &mut [0u8; 64]);
         if asked_to_stop.load(std::sync::atomic::Ordering::Relaxed) {

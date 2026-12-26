@@ -35,7 +35,7 @@ pub(crate) fn human(ms: u64) -> String {
 }
 
 /// `running`, `exited`, ... as Docker names a container's state. A sleeping one is `running`: to Docker's clients a sleeper
-/// runs, and any action of theirs wakes it (`docs/port/containers/UX.md`, row D11 of its decisions table).
+/// runs, and any action of theirs wakes it.
 pub(crate) fn state_word(record: &ContainerRecord) -> &'static str {
     match (record.phase, record.asleep) {
         (_, true) | (Phase::Running, _) => "running",
@@ -384,7 +384,7 @@ fn config_json(
     config
 }
 
-/// The merged labels, with the one a sleeping container shows (`dev.doze.state=sleeping`; `UX.md`, row D11).
+/// The merged labels, with the one a sleeping container shows (`dev.doze.state=sleeping`).
 fn labels_over(
     record: &ContainerRecord,
     merged: &std::collections::BTreeMap<String, String>,

@@ -1,9 +1,8 @@
 //! Changes the agent has been told of already, heard again from the host's watcher.
 //!
 //! A write made in the guest comes back from FSEvents, and a change both FSEvents and the poller see is reported
-//! twice; telling the agent again would have the kernel raise a second modify event. (Until 2026-12-08 the agent
-//! raised an event by setting the file's modification time to what it was, which came back as a change and once
-//! told one edit to a watcher about ten times a second; it now writes nothing to the Mac's files.) A path is
+//! twice; telling the agent again would have the kernel raise a second modify event. The agent writes nothing to the Mac's files
+//! to raise an event: that would come back as a change, and tell one edit about ten times a second. A path is
 //! told only when what the host says of it (modification time, size, inode) differs from what was last
 //! told for it; a path that is gone is told once.
 

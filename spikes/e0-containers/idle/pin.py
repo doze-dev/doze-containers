@@ -1,6 +1,6 @@
 """pin.py FILE [--touch S]: keeps FILE in the page cache until killed: maps it read-only and mlocks the mapping, or
 with --touch reads one byte of each page every S seconds instead. A causal test for the after-idle launch penalty
-(README.md), not a proposal: it holds the whole file in memory."""
+(an experiment), not a proposal: it holds the whole file in memory."""
 import ctypes, mmap, os, sys, time
 
 path = os.path.realpath(sys.argv[1]); size = os.path.getsize(path)

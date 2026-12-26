@@ -1,4 +1,4 @@
-// The VM's names, resolved on the Mac (decision 0017). The agent in the VM connects to vsock port 10243 and sends
+// The VM's names, resolved on the Mac. The agent in the VM connects to vsock port 10243 and sends
 // questions (`dnsquestion.swift`); each is asked of the Mac's own resolver with libresolv's `dns_query`, which
 // follows the system's DNS configuration (split DNS, a VPN's domains, /etc/resolver, search domains) and gives the
 // whole answer as the wire has it, any record type, its TTLs kept. Each answer goes back with the question's tag.

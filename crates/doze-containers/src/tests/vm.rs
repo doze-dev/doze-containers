@@ -108,7 +108,7 @@ fn a_vm_that_dies_takes_its_containers_with_it_and_the_next_request_boots_anothe
     );
 }
 
-/// The h2h soak's failure: a daemon left the warm VM a deadline and exited; the next daemon ran containers on it
+/// A daemon left the warm VM a deadline and exited; the next daemon ran containers on it
 /// and the deadline powered the guest off under them ("unexpected EOF"). Starts run across the deadline, under a
 /// daemon that took the VM over before it and under one that came after it.
 #[test]
@@ -250,7 +250,7 @@ fn a_change_on_the_mac_under_a_bound_directory_is_told_to_the_agent() {
     );
 }
 
-/// Kiri's balloon: the guest is shrunk gradually towards what it uses plus headroom, and let go at once under
+/// The continuous balloon: the guest is shrunk gradually towards what it uses plus headroom, and let go at once under
 /// pressure.
 #[test]
 fn the_continuous_balloon_shrinks_in_steps_and_lets_go_at_once_under_pressure() {
@@ -295,7 +295,7 @@ fn the_continuous_balloon_shrinks_in_steps_and_lets_go_at_once_under_pressure() 
 
 /// A daemon that came back serves no request before it has taken up what the last one left: a request in that
 /// first moment (socket activation starts the daemon for it) found containers the agent still ran not taken over
-/// yet, and `docker exec` of one answered 409 "is not running" (seen on Linux, 1 Dec).
+/// yet, and `docker exec` of one answered 409 "is not running" (seen on Linux).
 #[test]
 fn a_request_waits_until_the_engine_has_taken_up_what_the_last_daemon_left() {
     use std::io::{Read, Write};

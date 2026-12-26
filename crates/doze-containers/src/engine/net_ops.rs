@@ -255,7 +255,7 @@ impl<F: Fs> Engine<F> {
             .cloned()
             .collect();
         if published.is_empty() {
-            // A sleeping container shows exactly what a running one shows (`UX.md`, row D11): the ports its listeners hold.
+            // A sleeping container shows exactly what a running one shows: the ports its listeners hold.
             published = inner
                 .store
                 .containers

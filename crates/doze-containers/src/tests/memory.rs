@@ -135,7 +135,7 @@ fn with_the_setting_off_a_heavy_idle_vm_stays_warm() {
     assert_eq!(world.state.lock().unwrap().stops, 0);
 }
 
-/// The default is the owner's: a heavy VM sleeps after 60 s idle.
+/// The default: a heavy VM sleeps after 60 s idle.
 #[test]
 fn a_heavy_idle_vm_sleeps_after_sixty_seconds_by_default() {
     assert_eq!(

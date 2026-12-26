@@ -41,8 +41,7 @@
 //! - [`client`]: the engine's side of the channel, small and blocking, as the tests and the VM harness use it.
 //!
 //! **Linux only**: `sys` (every `unsafe` block of the crate, each a thin wrapper with its invariant written
-//! down) and `linux` (the real runtime, the child, PID 1's duties). `notes/HISTORY.md` lists the unsafe blocks, what each
-//! test ring covers, and what is not verified.
+//! down) and `linux` (the real runtime, the child, PID 1's duties).
 
 pub mod agent;
 pub mod backlog;

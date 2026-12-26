@@ -47,7 +47,7 @@ What it does (`inside/run.sh`, `vm/init.sh`):
 
 ## Result
 
-2026-11-29, `mke2fs` 1.47.0 (Alpine 3.20), Linux 6.8.0-117-generic aarch64 (Colima) and our Linux 6.18.58 (arm64,
+`mke2fs` 1.47.0 (Alpine 3.20), Linux 6.8.0-117-generic aarch64 (Colima) and our Linux 6.18.58 (arm64,
 Virtualization.framework, macOS 27):
 
 | Check | Cases | Passed | |

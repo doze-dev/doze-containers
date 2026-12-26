@@ -4,7 +4,7 @@ Listens on LISTEN, connects each client to TARGET, copies both ways, and appends
     <time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)> <conn> <event> <bytes> <first 160 bytes, repr>
 events: open (client accepted), up (target connected), c>s (client to server), s>c, cend / send (that side's
 half ended), close. Single thread, selectors: one process, so its own wake-up after idle is part of what it measures
-(priced in README.md).
+(an experiment).
 """
 import os, selectors, socket, sys, time
 

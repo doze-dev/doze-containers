@@ -1,8 +1,8 @@
 #!/bin/sh
 # restart.sh: our daemon and helper started again from scratch (VM stopped first, so a new agent or kernel in the
 # assets is used), at normal priority (renice 0: a user's daemon would not be niced, and this script may be run
-# from a niced shell). Only our run directory's processes are touched. The directories are env.sh's: the W3 layout
-# under DOZE_HOME (else ~/.doze), unless DOZE_CONTAINERS_DATA/RUN name others; extra daemon flags (such as
+# from a niced shell). Only our run directory's processes are touched. The directories are env.sh's: under
+# DOZE_HOME (else ~/.doze-engine-dev/home), unless DOZE_CONTAINERS_DATA/RUN name others; extra daemon flags (such as
 # `--idle-exit-secs never`) come from DOZE_CONTAINERS_DAEMON_ARGS.
 here=$(cd "$(dirname "$0")" && pwd); . "$here/env.sh"
 "$DZC" engine stop > /dev/null 2>&1

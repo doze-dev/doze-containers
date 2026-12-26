@@ -1,4 +1,4 @@
-//! The ports a container was found listening on, reached at its name too (decision 0023, amended 12 Dec): an API
+//! The ports a container was found listening on, reached at its name too: an API
 //! on 3000 that its image never exposed is `api.blog.containers.doze:3000`, with no `--expose` and no `-p`.
 //!
 //! The agent's `listening` look (`engine/listening.rs`) finds them; each one the name does not answer on yet, and not

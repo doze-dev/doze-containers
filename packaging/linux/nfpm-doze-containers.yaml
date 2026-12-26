@@ -1,5 +1,5 @@
 # The `doze-containers` package (deb and rpm): the Doze Containers engine for a Linux host, as a root system service
-# started by its socket (docs/port/containers/PACKAGING.md §8). `doze` recommends it (nfpm-doze.yaml), so
+# started by its socket (docs/releasing.md). `doze` recommends it (nfpm-doze.yaml), so
 # `apt install doze` brings it by default and a minimal server can leave it out.
 #
 # Built by packaging/linux/doze-containers-pkg.sh from the release's engine tarball (`cargo xtask containers-assets
@@ -10,7 +10,7 @@
 #
 # Why /usr/libexec and not /usr/lib: SELinux. Fedora's policy labels /usr/libexec(/.*)? `bin_t`, and systemd runs a
 # `bin_t` program as `unconfined_service_t`; under /usr/lib the binaries are `lib_t`, the daemon runs as `init_t`
-# and every pull is denied (`name_connect` to port 443; Fedora 44, 3 Dec, crates/doze-containers/notes/HISTORY.md).
+# and every pull is denied (`name_connect` to port 443; seen on Fedora 44).
 # The label then comes from the distribution's own rules: rpm sets it at install, it survives a relabel, and nothing
 # needs semanage (policycoreutils-python-utils, often absent). Debian and Ubuntu use /usr/libexec too (FHS 3.0).
 #

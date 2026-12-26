@@ -47,7 +47,7 @@ fn frame(reader: &mut BufReader<UnixStream>) -> Frame {
     wire::decode(line.as_bytes()).unwrap()
 }
 
-/// The owner's measurement, as a test: with the VM asleep, one client holding an `events` stream and a `stats`
+/// With the VM asleep, one client holding an `events` stream and a `stats`
 /// stream (the live view) cost the daemon 14.6 context switches a second, and `events` alone 5, for as long as it
 /// was attached. The two streams' threads woke 5 and 10 times a second to look at a cancel flag. They now wake
 /// for nothing: the meter once, when its first interval is up, and then not again while the VM sleeps.

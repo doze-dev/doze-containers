@@ -18,7 +18,7 @@ pub(super) fn read_again(from: &mut impl Read, buffer: &mut [u8]) -> std::io::Re
 /// One direction of a TCP connection carried to another, until it ends (the caller passes the end on). On
 /// Linux by `splice(2)` through a pipe: the bytes go from one socket's buffers to the other's inside the kernel,
 /// never through this process (a published port on a Linux host is a relay between two TCP connections of the
-/// same machine, and a copy through user space halved its throughput: h2h section 4, 1 Dec). Elsewhere, or if
+/// same machine, and a copy through user space halved its throughput). Elsewhere, or if
 /// the kernel will not splice these, by `read` and `write`.
 pub(super) fn carry_one_way(from: &TcpStream, to: &TcpStream) {
     #[cfg(target_os = "linux")]

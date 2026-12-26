@@ -70,7 +70,7 @@ describe("everything", () => {
     expect(parts(p)).toEqual(ALL);
   });
   test.each(["newdir/file.rs", "tools/other/x.ts", ".gitattributes", "crates/doze-gone/src/lib.rs", "crates/README.txt"])("%s is placed by no rule, so every job runs", (file) => {
-    const p = decide(WS, { files: [file, "docs/port/containers/PLAN.md"] });
+    const p = decide(WS, { files: [file, "docs/architecture.md"] });
     expect(p.full).toBe(true);
     expect(p.unplaced).toEqual([file]);
   });
@@ -84,8 +84,8 @@ describe("everything", () => {
 
 describe("nothing", () => {
   test("docs, notes, licences, spikes and packaging run no job", () => {
-    const files = ["README.md", "SECURITY.md", "AGENTS.md", "docs/port/containers/STATUS.md", "docs/port/containers/decisions/x.png", "LICENSE", "NOTICE"];
-    expect(ran(...files, "crates/doze-guest/NOTES.md", "crates/doze-containers/notes/HISTORY.md", "crates/doze-containers/ARCHITECTURE.md")).toEqual([]);
+    const files = ["README.md", "SECURITY.md", "AGENTS.md", "docs/architecture.md", "docs/images/x.png", "LICENSE", "NOTICE"];
+    expect(ran(...files, "crates/doze-ext4/NOTES.md", "packaging/darwin/README.md")).toEqual([]);
     expect(ran("spikes/e0-containers/x2_wake.py", "spikes/e0-containers/kernel/build.sh", "packaging/linux/nfpm-doze-containers.yaml")).toEqual([]);
     // The release's files: engine-release.yml's dry run is their check, not a job of ci.yml.
     expect(ran("packaging/release/verify-set.sh", "packaging/darwin/smoke.sh", "packaging/linux/smoke.sh", "packaging/homebrew/doze-containers.rb.tmpl")).toEqual([]);
@@ -160,7 +160,7 @@ describe("files only some jobs read", () => {
   test("the compatibility page, its notes and its generator: the check, which runs the generator", () => {
     expect(ran("tools/compat/generate.ts")).toEqual(["check"]);
     expect(ran("docs/port/containers/compatibility-notes.toml", "docs/port/containers/COMPATIBILITY.md")).toEqual(["check"]);
-    expect(ran("docs/port/containers/STATUS.md")).toEqual([]);
+    expect(ran("docs/architecture.md")).toEqual([]);
   });
   test("reasons add up across files", () => {
     const p = decide(WS, { files: ["crates/doze-containers/assets/kernel/run.config", "crates/doze-guest/src/main.rs", "docs/x.md"] });

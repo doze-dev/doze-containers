@@ -10,7 +10,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 export CARGO_TARGET_DIR="${DOZE_GUEST_TARGET:-$repo/target-guest}"
-# Inside a Linux test VM (spikes/e0-containers/linux/README.md) the binaries are cross-built on the Mac first and
+# Inside a Linux test VM the binaries are cross-built on the Mac first and
 # named here: DOZE_GUEST_TESTS (the test executables, space-separated) and DOZE_GUEST_MKDISK; nothing is built.
 if [ -n "${DOZE_GUEST_TESTS:-}" ]; then
   tests=$DOZE_GUEST_TESTS; mkdisk=$DOZE_GUEST_MKDISK

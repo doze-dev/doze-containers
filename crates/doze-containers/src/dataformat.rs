@@ -1,6 +1,6 @@
 //! The data directory's format: a number in `DATA/FORMAT`, so that an engine never opens data a newer engine wrote.
 //!
-//! One step back is kept after an update (doze-containers' `PACKAGING.md`, section 11): `install --previous` points
+//! One step back is kept after an update (docs/architecture.md): `install --previous` points
 //! the launchd job at the engine before. If the newer engine had changed how it keeps its data, the older one would
 //! read it wrongly and could damage it without a word. So each engine writes the format it keeps, and refuses at
 //! start, in words, a format above its own. An engine that finds an older format either moves it to its own (a

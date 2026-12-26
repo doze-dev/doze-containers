@@ -5,7 +5,7 @@
 # - install: doze-containers.socket enabled and listening. Nothing else starts: the first connection starts the daemon.
 # - upgrade: the socket left as it was (enabled or not). A running engine with no container switches to the new
 #   programs now (stopped; the next connection starts the new one); with containers it keeps the old programs until
-#   it is idle, as the macOS engine is updated only when idle (docs/port/containers/PACKAGING.md §8).
+#   it is idle, as the macOS engine is updated only when idle (docs/releasing.md).
 # Nothing here is fatal: a package that installed its files is installed; what failed is printed.
 lib=/usr/libexec/doze-containers
 group=doze-containers

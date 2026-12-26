@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use super::once::Stopped;
 
 /// The most images pulled at once. Each has up to four downloads (`Config::pull_workers`) and one conversion under
-/// way, and the memory for them (docs/port/containers/WEIGHT.md, "Pulls side by side").
+/// way, and the memory for them.
 pub(crate) const AT_ONCE: usize = 6;
 /// The most of them from one registry.
 pub(crate) const FROM_ONE: usize = 3;

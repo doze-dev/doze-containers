@@ -1,5 +1,5 @@
 #!/bin/bash
-# host-loopback.sh: a container reaches the Mac's loopback through host.docker.internal (decision 0022), on macOS.
+# host-loopback.sh: a container reaches the Mac's loopback through host.docker.internal, on macOS.
 # Starts four servers on the Mac (bun): on 127.0.0.1, on every address, on the VM's bridge address only, and on ::1;
 # then, from containers on the default bridge and on a user network, fetches each by host.docker.internal (and the
 # first by gateway.docker.internal and host.containers.internal), sends a body and half-closes, and times requests

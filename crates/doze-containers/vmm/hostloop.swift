@@ -8,7 +8,7 @@
 // names' addresses), with the address: doze's network daemon answers those only for connections made on the Mac,
 // so this connects to it from the Mac, and to no address outside the block (`hostlooprequest.swift`).
 //
-// UDP to either comes here too, as a version 3 request, and is carried by `hostloopudp.swift` (decision 0026).
+// UDP to either comes here too, as a version 3 request, and is carried by `hostloopudp.swift`.
 //
 // The Mac's side dials loopback or the zone's block only. No socket listens on the Mac for this. Nothing
 // runs until a connection comes: the listener is the VM's socket device's, and each connection has two threads

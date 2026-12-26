@@ -11,7 +11,7 @@
 //! | `disk-nearly-full` | empty (the engine) | the disk is nearly full and could not grow (the agent grows it first when its device has room) | it has room again, or is full |
 //! | `out-of-memory` | the container's id | the kernel killed its process for memory (`oom`), said with the limit it met and the fix ([`oom`]) | a later run ends another way, somebody starts it again, or it is removed |
 //!
-//! Nothing here tries anything again (decision 0014): a notice says what happened and waits for a person.
+//! Nothing here tries anything again: a notice says what happened and waits for a person.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

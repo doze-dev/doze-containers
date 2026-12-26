@@ -6,7 +6,7 @@
 //! `codesign --verify`; `packaging/release/darwin-tarball.sh` takes it as the tarball's `bin/dzc`. On Linux the
 //! tarball's `bin/dzc` is built by `containers-assets --linux` with the engine's static programs, not here.
 //!
-//! `dzc` is not in an engine set's manifest: the manifest describes the engine alone (PACKAGING.md §11).
+//! `dzc` is not in an engine set's manifest: the manifest describes the engine alone.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};

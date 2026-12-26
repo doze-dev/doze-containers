@@ -2,7 +2,7 @@
 //!
 //! This crate is pure: text and an injected environment and file lookup go in, a typed model comes out. It has
 //! no runtime, no network and no disk access of its own, and nothing else in the workspace depends on it.
-//! Background: `docs/port/containers/PLAN.md` section 6.1. It is compared with the real `docker compose config`
+//! It is compared with the real `docker compose config`
 //! by `tests/oracle.rs`; what agrees, what knowingly differs and what is unchecked is in this crate's `NOTES.md`.
 //!
 //! - [`load`]: one or more files merged in order by Compose's rules, with `include`, `extends`, anchors and

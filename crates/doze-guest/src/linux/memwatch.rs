@@ -1,5 +1,5 @@
 //! Memory on demand, in the VM: adds blocks of the memory the kernel was not started with while containers need them
-//! ([`crate::memgrow`] decides; decision 0020).
+//! ([`crate::memgrow`] decides).
 //!
 //! One thread. It sets the containers' `memory.high` just under what the kernel has and waits on their
 //! `memory.events` (`poll`, the kernel's change notice: no sampling loop). A `high` event wakes it; it reads what the

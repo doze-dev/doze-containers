@@ -152,7 +152,7 @@ impl<F: Fs> Engine<F> {
     ///
     /// One look, under one lock: with the check and the keeping apart, a start recorded between them made the
     /// exit look like a second report, and it was dropped; the container stayed "running" with nothing in it
-    /// (`docker run --rm alpine echo hi`, 8 at a time: 1 to 13 in 10,000 waited for ever, 1 Dec).
+    /// (`docker run --rm alpine echo hi`, 8 at a time: 1 to 13 in 10,000 waited for ever).
     #[allow(clippy::type_complexity)] // WHY: a pair in two options, used once
     fn current_process(
         &self,

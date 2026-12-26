@@ -2,7 +2,7 @@
 """replay.py: the 423 requests real clients sent in S2 (crates/doze-dockerapi/tests/fixtures/s2-requests.jsonl),
 replayed against our socket as raw HTTP where a request stands by itself: every HEAD and every GET (pings, version,
 info, lists, df, inspects of things by name). For each, the status is checked against the statuses the S2 matrix
-(docs/port/containers/spikes/s2-api-matrix.md) recorded for that endpoint on Moby, and the headers every answer must
+(spikes/e0-containers/s2/api-matrix.md) recorded for that endpoint on Moby, and the headers every answer must
 carry are checked. A GET that names a container or image of the S2 run cannot find it here: for those the status
 must be one the matrix recorded or a 404 with Docker's error body. Requests that change state (POST, PUT, DELETE)
 and streams that never end (events without `until`, attach, logs?follow) are counted and not sent: the battery and
@@ -14,7 +14,7 @@ here = os.path.dirname(os.path.abspath(__file__)); repo = os.path.abspath(here +
 run = subprocess.run(["bash", "-c", f"source {here}/env.sh && echo $DOZE_CONTAINERS_RUN"], capture_output=True, text=True).stdout.strip()
 rows = [json.loads(l) for l in open(repo + "/crates/doze-dockerapi/tests/fixtures/s2-requests.jsonl")]
 matrix = {}
-for line in open(repo + "/docs/port/containers/spikes/s2-api-matrix.md"):
+for line in open(repo + "/spikes/e0-containers/s2/api-matrix.md"):
     cells = [c.strip() for c in line.split("|")]
     if len(cells) > 10 and cells[1] in ("GET", "HEAD", "POST", "PUT", "DELETE"):
         pattern = re.sub(r"\{[^}]+\}", "[^/]+(?:/[^/]+)*?", cells[2].strip("`"))

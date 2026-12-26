@@ -27,9 +27,9 @@ pub fn repo() -> PathBuf {
 }
 
 pub(crate) fn layers_dir() -> PathBuf {
-    std::env::var_os("DOZE_LAYERS").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from("/private/tmp/claude-501/-Users-srini-Code-doze-dev-wt-cutover/fb33548f-84d9-444c-9fec-4ad626240fd6/scratchpad/real")
-    })
+    std::env::var_os("DOZE_LAYERS")
+        .map(PathBuf::from)
+        .expect("DOZE_LAYERS: the folder of the images' EROFS layers, one directory per image")
 }
 
 /// An image's layers as the agent is to find them: disks by serial number, or files of the layer share.

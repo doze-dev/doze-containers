@@ -467,8 +467,8 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    /// Starts the wake now, on a thread of its own, for a request that is very likely to need the VM in a moment
-    /// (UX section 8, point 3). Does nothing if the VM is up or already waking.
+    /// Starts the wake now, on a thread of its own, for a request that is very likely to need the VM in a moment.
+    /// Does nothing if the VM is up or already waking.
     pub fn wake_early(self: &Arc<Self>, cause: &str) {
         {
             let inner = self.lock();

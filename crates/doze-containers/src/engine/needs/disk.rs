@@ -1,4 +1,4 @@
-//! `disk-full` and `disk-nearly-full`: the containers' data disk, from the agent's `disk` events (decision 0021).
+//! `disk-full` and `disk-nearly-full`: the containers' data disk, from the agent's `disk` events.
 //!
 //! The agent grows the disk's file system while it is mounted when its device has room, and says the level when it
 //! crosses a mark: full (`full: true`), nearly full or room again (`full: false` with the level). Nearly full is read
