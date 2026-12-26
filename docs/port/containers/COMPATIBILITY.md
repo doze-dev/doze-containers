@@ -83,7 +83,7 @@ Built: `GET /images/json` (ImageList), `POST /build` (ImageBuild), `POST /build/
 |---|---|---|
 | `GET /images/search` (ImageSearch) | Refused | 501 Doze Containers does not search for images: `docker search` asks Docker Hub's index, which is not part of a registry; search on the registry's own site, then `docker pull` the name |
 
-Why: `docker search` asks Docker Hub's search index (`index.docker.io/v1/search`), a service of Docker's that is no part of the registry API the engine speaks (the OCI distribution API has no search). A pass-through would be small (one GET and Docker's `is-official` and `stars` filters), but it would be the one call where the engine talks to Docker's own services rather than to registries, and it would search Docker Hub alone whatever registry the person uses. Refused by name (501), as decided on 2026-12-09, with where to search instead.
+Why: `docker search` asks Docker Hub's search index (`index.docker.io/v1/search`), a service of Docker's that is no part of the registry API the engine speaks (the OCI distribution API has no search). A pass-through would be small (one GET and Docker's `is-official` and `stars` filters), but it would be the one call where the engine talks to Docker's own services rather than to registries, and it would search Docker Hub alone whatever registry the person uses. Refused by name (501), with where to search instead.
 
 ## Registries (distribution)
 
@@ -131,7 +131,7 @@ Built: `POST /session` (Session).
 
 Why: The engine is never in a swarm, so it answers as a Docker daemon in no swarm does: 503 with Docker's own words, read from moby's source at `docker-v29.5.2` (`daemon/cluster/cluster.go`, `errNoManager`: every manager call; `daemon/cluster/errors.go`, `errNoSwarm`: `POST /swarm/leave`). `/info` and `/_ping` say `Swarm: inactive` as Docker's do. A client that probes for swarm (Compose, Testcontainers, an IDE) sees what it sees on a plain Docker engine, not an error it has never met.
 
-Why: These would make this machine a swarm node, which the engine does not do: it runs containers on one machine, and `docker compose` runs several together. Refused by name (501) rather than `page not found`, which is what `docker swarm init` said before (audit 2026-12-09).
+Why: These would make this machine a swarm node, which the engine does not do: it runs containers on one machine, and `docker compose` runs several together. Refused by name (501) rather than with `page not found`.
 
 ## Nodes
 
@@ -229,7 +229,7 @@ Calls Docker's daemon routes that its specification does not list.
 
 | Call | Class | Answer | Why |
 |---|---|---|---|
-| `POST /grpc` | Built | the engine's | BuildKit's control API over an `h2c` upgrade, which buildx calls for every build: relayed to a builder the engine manages (decision 0016). Docker routes it outside its specification. |
+| `POST /grpc` | Built | the engine's | BuildKit's control API over an `h2c` upgrade, which buildx calls for every build: relayed to a builder the engine manages. Docker routes it outside its specification. |
 | `POST /build/cancel` | As Docker | 400 `build ID not provided` without an `id`, otherwise 200: what Docker answers for an id it is not building, and no build here has one | Docker routes it outside its specification (`daemon/server/router/build/build.go`); the legacy CLI calls it to cancel a BuildKit build it started by id. With no `id` Docker answers 400 `build ID not provided`, and for an id it is not building, 200; the engine gives both answers, which are true: no build here has an id (BuildKit builds go through `/grpc`, where cancelling is BuildKit's own, and the classic builder's is cancelled by closing its connection). |
 | `GET /containers/{id}/checkpoints` | Refused | 501 Doze Containers does not checkpoint containers (`docker checkpoint`, an experimental feature of Docker's) | Checkpoints are an experimental feature of Docker's (CRIU), outside its specification; a Docker daemon not in experimental mode answers 501 too. Refused by name. `DELETE /containers/{id}/checkpoints/{checkpoint}` is not routed: it reads as the removal of a container of that name, which is 404 `No such container`. |
 | `POST /containers/{id}/checkpoints` | Refused | 501 Doze Containers does not checkpoint containers (`docker checkpoint`, an experimental feature of Docker's) | As `GET /containers/{id}/checkpoints`. |
