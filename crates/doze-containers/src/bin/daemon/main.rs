@@ -6,6 +6,8 @@
 //!                  [--stream-min-mb N] [--push-chunk-mb N]
 //!                  [--heartbeat-ms N]
 //!                  [--balloon-continuous] [--idle-exit-secs N|never] [--sleep-heavy-secs N|never] [--no-net]
+//!                  [--reclaim-idle-secs N|never] [--waking-page-ms N]
+//!                  [--builder-image REF] [--builder-idle-secs N] [--builder-cache-mb N]
 //!                  [--share-root DIR]... [--names-home DIR | --no-names]
 //!                  [--inherit | --launchd] [--socket-group NAME]
 //! doze-containerd --doctor --json [the directory flags]
