@@ -274,11 +274,16 @@ impl Agent for FakeAgent {
                         format!("container {container} is not running"),
                     ));
                 }
-                Self::signal(&mut state, &container, signal);
-                if signal != 9 && state.deaf.contains(&container) {
-                    return Ok(Answer::Processes(vec![super::first_process()]));
+                if signal >= 0 {
+                    Self::signal(&mut state, &container, signal);
+                    return done();
                 }
-                done()
+                let deaf = state.deaf.contains(&container);
+                match state.looks.pop_front().unwrap_or(Some(!deaf)) {
+                    Some(true) => done(),
+                    Some(false) => Ok(Answer::Processes(vec![super::first_process()])),
+                    None => Ok(Answer::Processes(Vec::new())),
+                }
             }
             Op::Freeze { container } | Op::Thaw { container } => {
                 let frozen = state.calls.last().is_some_and(|c| c == "freeze");

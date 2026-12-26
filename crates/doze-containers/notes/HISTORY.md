@@ -2819,3 +2819,18 @@ named, on macOS and Linux. That took the place of the shutdown that woke the thr
 second descriptor of the socket; a listener costs one descriptor more (three, for two). The listener does not block, for a
 client may leave between the wait and the `accept`; a UDP socket does, for the threads that answer send on copies of it.
 Whether a wildcard beside another program's 127.0.0.1 should be refused is not decided here.
+
+**What a review found in it, the same day.** None of it was in a released engine; all are held by tests now.
+
+- A process in `sigwait` was taken for deaf and killed unasked with everything behind it: our own init, `tini`.
+  The kernel keeps such a thread's true mask in `real_blocked` and `/proc/PID/status` shows the other. Each
+  thread's system call is asked now, three looks in a row must agree, and every doubt gives the whole grace.
+  In a real guest, arm64 and amd64, the trap of a program behind `--init` or `tini`, and of one in `sigwait` or in
+  `sigtimedwait` over and over, ran in none of the ends before and in all of them after; `dumb-init`, `signalfd`, a
+  `sigwait` thread and a handler were heard before too; bun and `sh -c` without a handler still end in 0.1 s. The
+  valkey image starts with `tini`, so the project above had it too.
+- The thread that wakes what depends on the used container went on after `docker stop` of that one, and booted the VM again
+  after the engine's stop.
+- A neighbour started again while it was waited for cost each later use ten seconds.
+- A younger neighbour without labels was woken after the use was served. Only a label puts one there now.
+- A health check at its own time that met the wake's was put on record as a failure.

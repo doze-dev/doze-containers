@@ -719,12 +719,22 @@ socket in it did, and answered for an address the next container had by then.
 **A container is ended in one way**, whoever asks: a stop, a restart, the engine's stop, a sleep by its rule or by a
 client (`engine/ending.rs`). It is thawed if it is frozen, gets its own stop signal (`StopSignal` of the request, else of
 the image, else SIGTERM), and is killed after its own time (`StopTimeout`, else 10 s; a stop may name another). A signal that finds its process gone
-is no failure: its end is waited for as if it had been asked. A signal that is not heard is not waited for by a sleep: the
+is no failure: its end is waited for as if it had been asked. A signal that surely will not be heard is not waited for by a sleep: the
 kernel throws away one sent to the first process of a container that has no handler for it (`bun server.ts`, `node`,
-`python`, `sh -c`; `docker run --init` is Docker's cure), the agent looks (`doze-guest`, `procinfo::reach`) and answers
-`signal` with that process in place of `done`, and the sleep kills it there and then. It would have been killed ten seconds
+`python`, `sh -c`), and the sleep then kills it there and then. It would have been killed ten seconds
 later having heard nothing, and whoever used it meanwhile waited those seconds out, for the wake waits for the end. A stop,
-a restart and the engine's stop give the whole time, as Docker does. Postgres
+a restart and the engine's stop give the whole time, as Docker does, and so does a sleep with any doubt:
+
+- before the signal is sent the engine asks the agent, up to 150 ms long, with `signal` below zero (`-15`: would SIGTERM reach
+  it? nothing is sent). Each is a request of its own that reads a few files, so nobody waits for the agent. Three looks in a
+  row must be sure. An agent that does not know the question refuses it, and that is a doubt;
+- a look (`doze-guest`, `procinfo::reach`) is sure if the first thread neither handles nor blocks the signal, every thread
+  waits in a system call that is not `sigwait` (`/proc/PID/task/*/syscall`), and the first thread did not run meanwhile. The
+  status alone is not enough: a thread in `sigwait` reads as if it did not block what it waits for. That is how the init of
+  `docker run --init` and `tini` (the valkey image's) wait, with a database behind them perhaps;
+- a program that is always running is never sure to be deaf, and is given its time.
+
+With `docker run --init` (Compose: `init: true`) a program without a handler does get the signal, and ends by it at once. Postgres
 is why it matters: its image asks for SIGINT, and at SIGTERM it waits for its clients until it is killed, and recovers from
 the crash at its next start. The agent is told the rule with each `start`, for the end that is its own to make: a VM that
 is shut down with containers running, because the Mac shuts down and ends the helper (SIGTERM), or because this daemon
@@ -754,10 +764,13 @@ or through others: none is put to sleep while another is in use, is still within
 and a use of one (any wake trigger, a start, a restart, a `network connect`) wakes the sleepers among the others, thaws
 the frozen and starts every idle clock again.
 
-- **The order** (`peers/order.rs`) is that in which they were made to use each other: Compose's `depends_on` label, else
-  the older first. The sleepers that come before the used container are woken first, each waited for until it is back; then
-  the used one; then, on a thread of their own, those that come after it, which the use does not need. An API that asks its
-  database once as it starts ended with 1 whenever the use was of the database, for the API was woken before it.
+- **The order** (`peers/order.rs`): the sleepers are woken first, each waited for until it is back, and then the used
+  container. Among them what a container depends on by Compose's label comes before it, else the older first. Only those
+  whose labels say that they depend on the used one, directly or through others, come after it, on a thread of their own, for
+  the use does not need them. An API that asks its database once as it starts ended with 1 whenever the use was of the
+  database, for the API was woken before it. Without labels it still is: age is a guess, and a neighbour that is not up
+  when the use is served is worse. That thread wakes nothing more once the used container has stopped or started again, or the
+  engine was asked to stop; the engine's stop waits for a wake under way and stops what it woke.
 - **Back** (`peers/back.rs`), for at most 10 s in all, the log naming what was missing then: it listens where it did before
   its sleep, the readiness probe it names has passed, and its health check passes if it was passing before. The check is
   run at once and again every 20 ms, not at its own interval. It is what knows that Postgres listens before it answers
@@ -765,7 +778,9 @@ the frozen and starts every idle clock again.
   before the sleep gets 1 s, and one that was failing is not asked. A port in Linux's range for "any port" that the
   container neither exposes nor publishes may be another number in each run (a worker's, a debugger's), so it gets 1 s
   after the others. What a container was is noted as it is put to sleep (`Runtime::returning`) and kept until somebody has
-  waited, so a second use does not run ahead of the first. A daemon that starts while it sleeps does not know it.
+  waited for that run, so a second use does not run ahead of the first; the used container is seen back too, once its use is
+  served. A daemon that starts while it sleeps does not know it: the ports it declares (one of them) and its health check
+  stand in, for 1 s each. The container's own health check, due while the same command runs for a wake, is put off by 1 s.
 - **Until all that is done none of the group freezes or sleeps** (`peers::Kept`, counted in `Runtime::wanted`), however
   short its idle time: what was woken first is up when what needs it runs.
 - A program that hears its stop signal and takes long over it is waited for by a use that comes meanwhile, up to its stop

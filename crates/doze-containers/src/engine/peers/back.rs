@@ -10,6 +10,7 @@
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
+use doze_containers_proto::ErrorCode;
 use doze_fs::fs::Fs;
 use doze_runspec::{Health, HealthStatus, Protocol};
 
@@ -31,8 +32,25 @@ pub(crate) struct Returning {
     ports: Vec<u16>,
     /// How long its health check is waited for, if it is.
     check: Option<Duration>,
-    /// Somebody waits already: the others wait for that one to have done, and do not begin the whole time again.
-    waited: bool,
+    /// The run somebody waits for already: the others wait for that one to have done, and do not begin the whole time
+    /// again. In another run (it was started again meanwhile) nobody does.
+    waited: Option<u64>,
+    /// Not known: this daemon did not put it to sleep.
+    unknown: bool,
+}
+
+/// Notes that a sleeper which this daemon did not put to sleep (it slept already when the daemon started) was something:
+/// what it says of itself stands in, the ports it declares and its health check, but none of it was ever seen to come true,
+/// so it gets a moment only.
+pub(super) fn unknown<F: Fs>(inner: &mut Inner<F>, id: &str) {
+    if inner.store.containers.get(id).is_some_and(|c| c.asleep) {
+        let runtime = inner.runtime.entry(id.to_owned()).or_default();
+        runtime.returning.get_or_insert_with(|| Returning {
+            check: Some(PERHAPS_PATIENCE),
+            unknown: true,
+            ..Returning::default()
+        });
+    }
 }
 
 impl Returning {
@@ -48,7 +66,8 @@ impl Returning {
                 ports
             },
             check: runtime.health.as_ref().and_then(check_for).or(before.check),
-            waited: false,
+            waited: None,
+            unknown: false,
         }
     }
 }
@@ -100,7 +119,7 @@ impl<F: Fs> Engine<F> {
             let Some(returning) = runtime.returning.as_mut() else {
                 return;
             };
-            if std::mem::replace(&mut returning.waited, true) {
+            if returning.waited.replace(generation) == Some(generation) {
                 drop(inner);
                 return self.wait_with_another((id, generation));
             }
@@ -108,6 +127,9 @@ impl<F: Fs> Engine<F> {
         };
         let until = Instant::now() + NEIGHBOUR_PATIENCE;
         let run = (id, generation);
+        if returning.unknown {
+            self.listens_at_all(run);
+        }
         let back = self
             .listens_again(run, &returning.ports, until)
             .and_then(|()| self.probe_passed(run, until))
@@ -116,7 +138,7 @@ impl<F: Fs> Engine<F> {
                 None => Ok(()),
             });
         if let Err(missing) = back {
-            eprintln!("{id} was woken for a neighbour, which waited no longer: {missing}");
+            eprintln!("{id} was woken and is waited for no longer: {missing}");
         }
         // Whoever comes next does not wait for what did not come.
         let mut inner = self.lock();
@@ -161,6 +183,21 @@ impl<F: Fs> Engine<F> {
                 .map(|p| p.container_port),
         );
         ports
+    }
+
+    /// Waits a moment for a container that declares ports to listen on one of them.
+    fn listens_at_all(&self, run: (&str, u64)) {
+        let declared = self.declared(run.0);
+        let until = Instant::now() + PERHAPS_PATIENCE;
+        while !declared.is_empty() && self.goes_on(run) && Instant::now() < until {
+            let agent = self.lock().agent.clone();
+            match agent.and_then(|a| listening::ask(&*a, run.0)) {
+                Some(heard) if !heard.open.iter().any(|p| declared.contains(p)) => {
+                    std::thread::sleep(LOOK_EVERY);
+                }
+                _ => return,
+            }
+        }
     }
 
     fn listens_again(&self, run: (&str, u64), ports: &[u16], until: Instant) -> Result<(), String> {
@@ -222,8 +259,10 @@ impl<F: Fs> Engine<F> {
                 return Err("its health check does not pass".to_owned());
             }
             match self.probed(id, generation, &check.argv, check.timeout.min(left)) {
-                Ok((Some(0), _)) | Err(_) => break,
-                Ok(_) => std::thread::sleep(LOOK_EVERY),
+                Ok((Some(0), _)) => break,
+                // Asked at its own time just now.
+                Err(why) if why.code != ErrorCode::InUse => break,
+                _ => std::thread::sleep(LOOK_EVERY),
             }
         }
         Ok(())

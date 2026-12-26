@@ -75,16 +75,6 @@ fn exit_codes_signals_and_failures_to_start() {
             .code,
         ErrorCode::Conflict
     );
-    // No handler: as the first process of its namespace it never gets SIGTERM, and the answer names it.
-    let unheard = agent.call(Op::Signal {
-        container: "c".into(),
-        signal: 15,
-        all: false,
-    });
-    assert!(
-        matches!(&unheard, Ok(Answer::Processes(p)) if p.len() == 1 && p[0].container_pid == 1),
-        "{unheard:?}"
-    );
     agent.signal("c", 9, false);
     assert_eq!(agent.wait(&spin).0.code, 137);
     let trap = agent
@@ -97,12 +87,7 @@ fn exit_codes_signals_and_failures_to_start() {
         .client
         .wait_output(&trap, |o| o.stdout.starts_with(b"up"))
         .unwrap();
-    let heard = agent.call(Op::Signal {
-        container: "c".into(),
-        signal: 15,
-        all: false,
-    });
-    assert_eq!(heard, Ok(Answer::Done {}), "it has a handler");
+    agent.signal("c", 15, false);
     let (exit, out, _) = agent.wait(&trap);
     assert_eq!((exit.code, out.as_str()), (3, "up\ngot\n"));
     assert_eq!(
@@ -156,6 +141,90 @@ fn exit_codes_signals_and_failures_to_start() {
     assert_eq!(exit.code, 143);
     assert_ne!(lines(&out)[0], "1");
     assert_eq!(lines(&out)[1], "0", "the init reaped the orphan: {out}");
+    agent.release("c");
+    agent.shutdown();
+}
+
+/// Three looks in a row, as the engine takes them before a sleep's signal, within its patience: whether the agent is sure
+/// that SIGTERM would be thrown away.
+fn surely_unheard(agent: &mut Agent) -> bool {
+    let mut row = 0;
+    for _ in 0..50 {
+        let look = agent.call(Op::Signal {
+            container: "c".into(),
+            signal: -15,
+            all: false,
+        });
+        match look {
+            Ok(Answer::Processes(it)) if it.is_empty() => row = 0,
+            Ok(Answer::Processes(it)) => {
+                assert!(it.len() == 1 && it[0].container_pid == 1, "{it:?}");
+                row += 1;
+            }
+            other => {
+                assert_eq!(other, Ok(Answer::Done {}));
+                return false;
+            }
+        }
+        if row == 3 {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    false
+}
+
+/// Our own init waits for its signals by hand, and reads in `/proc` as a process that would never know of one. Judged by
+/// that, it was killed with everything behind it, a database that was never asked included.
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn a_signal_is_said_to_be_thrown_away_only_where_it_is() {
+    let mut agent = Agent::start("unheard");
+    agent.prepare("c");
+    let up = |agent: &mut Agent, script: &str, init: bool| {
+        let run = agent
+            .begin(
+                "c",
+                &ContainerRequest {
+                    init: Some(init),
+                    ..request(script)
+                },
+            )
+            .unwrap();
+        agent
+            .client
+            .wait_output(&run, |o| o.stdout.starts_with(b"up"))
+            .unwrap();
+        // The shell is on its way from the word to its wait.
+        std::thread::sleep(Duration::from_millis(100));
+        run
+    };
+    let traps = "trap 'echo got; exit 3' TERM; echo up; while :; do sleep 0.05; done";
+    for init in [false, true] {
+        let run = up(&mut agent, traps, init);
+        for _ in 0..20 {
+            assert!(!surely_unheard(&mut agent), "init: {init}");
+        }
+        agent.signal("c", 15, false);
+        let (exit, out, _) = agent.wait(&run);
+        assert_eq!((exit.code, out.as_str()), (3, "up\ngot\n"), "init: {init}");
+    }
+    // No handler, and the first process: asking sends nothing, and the signal itself changes nothing.
+    let deaf = up(&mut agent, "echo up; sleep 100; exit 4", false);
+    assert!(surely_unheard(&mut agent));
+    agent.signal("c", 15, false);
+    assert!(surely_unheard(&mut agent), "it runs on");
+    agent.signal("c", 9, true);
+    assert_eq!(agent.wait(&deaf).0.code, 137);
+    // It ignores the signal itself.
+    let ignores = up(
+        &mut agent,
+        "trap '' TERM; echo up; sleep 100; exit 4",
+        false,
+    );
+    assert!(surely_unheard(&mut agent));
+    agent.signal("c", 9, true);
+    agent.wait(&ignores);
     agent.release("c");
     agent.shutdown();
 }

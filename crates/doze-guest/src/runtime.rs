@@ -79,9 +79,9 @@ pub trait Runtime {
     /// The kernel refused (a number that is no signal).
     fn signal(&mut self, pid: u32, signal: i32) -> Result<(), Fault>;
 
-    /// The process as `top` lists it if the kernel throws `signal` away when it is sent to it, so that it never knows
-    /// of it (`procinfo::unheard`); `None` for one that hears it, and where that cannot be told.
-    fn unheard(&mut self, _pid: u32, _signal: i32) -> Option<ProcessInfo> {
+    /// One look at whether `signal` would reach a process: `None` if it may, the process as `top` lists it if the kernel
+    /// would throw it away, nobody if another look may tell (`procinfo::reach`).
+    fn unheard(&mut self, _pid: u32, _signal: i32) -> Option<Vec<ProcessInfo>> {
         None
     }
 

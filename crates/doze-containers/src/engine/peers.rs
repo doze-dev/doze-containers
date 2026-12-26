@@ -4,8 +4,8 @@
 //!
 //! - none of them is put to sleep while another is in use, is still within its own idle time, or never sleeps;
 //! - a use of any of them is a use of all of them: the frozen are thawed, every idle clock starts again, and the
-//!   sleepers are woken, in the order they were made to use each other (`peers/order.rs`): first those the used
-//!   container needs, each waited for until it is back (`peers/back.rs`), then that container, then those that need it;
+//!   sleepers are woken (`peers/order.rs`), each waited for until it is back (`peers/back.rs`), then the used container,
+//!   then those whose labels say that they depend on it;
 //! - while such a wake is under way none of them freezes or sleeps ([`Kept`]), however short its own idle time: what was
 //!   woken first is still up when what needs it runs.
 //!
@@ -13,7 +13,7 @@
 //! sleep) and the builder are left out.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use doze_containers_policy::{SECOND, ServiceState};
 use doze_containers_proto::control::Sleep;
@@ -88,15 +88,26 @@ fn group<F: Fs>(inner: &Inner<F>, id: &str) -> Vec<String> {
     found.into_iter().map(|c| c.id.clone()).collect()
 }
 
-/// The group of a use that wakes some of it, kept up until this is dropped: when the use has its container running. Then
-/// those made to use that container are woken, on a thread of their own, for the use does not need them; and the group
-/// is kept until they are up too.
+/// What is left to do once a use that woke its container is served: that container is seen back, and the sleepers that
+/// depend on it are woken.
+struct After {
+    /// The container that is used.
+    used: String,
+    /// Those that depend on it, in order.
+    sleepers: Vec<String>,
+    by: Trigger,
+    /// [`Inner::stops`] when the use came.
+    stops: u64,
+}
+
+/// The group of a use that wakes some of it, kept up until this is dropped: when the use has its container running. What
+/// is left then ([`After`]) is done on a thread of its own, for the use does not need it; and the group is kept until
+/// that is done too.
 #[must_use]
 pub(super) struct Kept<F: Fs> {
     engine: Arc<Engine<F>>,
     ids: Vec<String>,
-    /// The container that is used, and the sleepers to wake after it, in order.
-    after: Option<(String, Vec<String>, Trigger)>,
+    after: Option<After>,
 }
 
 impl<F: Fs> Kept<F> {
@@ -119,7 +130,7 @@ impl<F: Fs> Kept<F> {
 
 impl<F: Fs> Drop for Kept<F> {
     fn drop(&mut self) {
-        let Some((used, after, by)) = self.after.take() else {
+        let Some(after) = self.after.take() else {
             return self.let_go();
         };
         let kept = Self {
@@ -131,7 +142,7 @@ impl<F: Fs> Drop for Kept<F> {
         let _ = std::thread::Builder::new()
             .name("wake-after".into())
             .stack_size(512 * 1024)
-            .spawn(move || kept.engine.wake_after(&used, &after, by));
+            .spawn(move || kept.engine.wake_after(&after));
     }
 }
 
@@ -207,7 +218,11 @@ impl<F: Fs> Engine<F> {
                 after: None,
             };
             // With everything up already (nearly every connection) nothing is noted.
-            if !others.is_empty() && (!down.is_empty() || is_down(&inner, id)) {
+            let used_down = is_asleep(&inner, id);
+            if !others.is_empty() && (!down.is_empty() || used_down) {
+                for other in &down {
+                    back::unknown(&mut inner, other);
+                }
                 let (before, after) = order::around(&inner, id, &others);
                 kept.ids = others;
                 kept.ids.push(id.to_owned());
@@ -217,9 +232,19 @@ impl<F: Fs> Engine<F> {
                 let of = |all: Vec<String>| -> Vec<String> {
                     all.into_iter().filter(|o| down.contains(o)).collect()
                 };
-                let after = of(after);
-                kept.after = (!after.is_empty()).then(|| (id.to_owned(), after, by));
+                let after = After {
+                    used: id.to_owned(),
+                    sleepers: of(after),
+                    by,
+                    stops: inner.stops,
+                };
+                kept.after = (used_down || !after.sleepers.is_empty()).then_some(after);
                 down = of(before);
+            } else if others.is_empty()
+                && let Some(runtime) = inner.runtime.get_mut(id)
+            {
+                // Nobody will wait for it.
+                runtime.returning = None;
             }
             (down, frozen, awake, kept)
         };
@@ -231,38 +256,65 @@ impl<F: Fs> Engine<F> {
                 eprintln!("waking {other} for its neighbour {id}: {}", why.message);
             }
         }
-        self.wake_each(id, &before, by);
-        kept
-    }
-
-    fn wake_each(self: &Arc<Self>, id: &str, others: &[String], by: Trigger) {
-        for other in others {
+        for other in &before {
             match self.wake_sleeper(other, by, self.clock.now()) {
                 Ok(()) => self.wait_back(other),
                 Err(why) => eprintln!("waking {other} for its neighbour {id}: {}", why.message),
             }
         }
+        kept
     }
 
-    /// Wakes the sleepers `after`, which were made to use `id`, once `id` is back; not if its own wake failed.
-    fn wake_after(self: &Arc<Self>, id: &str, after: &[String], by: Trigger) {
-        let up = self
-            .inspect(id)
-            .is_ok_and(|c| c.phase == Phase::Running && !c.asleep);
-        if up {
-            self.wait_back(id);
-            self.wake_each(id, after, by);
+    /// Sees the used container back, then wakes those that depend on it. Not if its own wake failed; and no more of them
+    /// once it is stopped or started again (nobody waits for them, and they would run without what they need), or the
+    /// engine is asked to stop (its VM would boot again). That is asked under the lock of the container to wake.
+    fn wake_after(self: &Arc<Self>, after: &After) {
+        let id = &after.used;
+        let run = self.lock().runtime.get(id).map(|r| r.generation);
+        let goes_on = |inner: &Inner<F>| {
+            let record = inner.store.containers.get(id);
+            inner.stops == after.stops
+                && record.is_some_and(|c| c.phase == Phase::Running && !c.asleep)
+                && inner.runtime.get(id).map(|r| r.generation) == run
+        };
+        if !goes_on(&self.lock()) {
+            return;
+        }
+        self.wait_back(id);
+        for other in &after.sleepers {
+            match self.wake_sleeper_while(other, after.by, self.clock.now(), &goes_on) {
+                Ok(true) => self.wait_back(other),
+                Ok(false) => return,
+                Err(why) => eprintln!("waking {other}, which uses {id}: {}", why.message),
+            }
+        }
+    }
+
+    /// Lets every wake under way end, so that what is up is up: a wake holds its container's lock. For the engine's stop,
+    /// which then stops what they woke; [`Inner::stops`] was counted before, so that no other begins but for a new use.
+    pub(super) fn wakes_end(&self) {
+        let sleepers: Vec<String> = {
+            let inner = self.lock();
+            let asleep = inner.store.containers.values().filter(|c| c.asleep);
+            asleep.map(|c| c.id.clone()).collect()
+        };
+        for id in sleepers {
+            let lock = self.container_lock(&id);
+            drop(lock.lock().unwrap_or_else(PoisonError::into_inner));
         }
     }
 }
 
-/// Whether a use has to wait for `id` to be back: it is asleep, its policy has decided to stop it and the record may not
-/// say so yet (its wake waits for its lock), or it was woken and nobody has seen it back yet.
+/// Whether `id` sleeps, or its policy has decided to stop it and the record may not say so yet (its wake waits for its
+/// lock).
+fn is_asleep<F: Fs>(inner: &Inner<F>, id: &str) -> bool {
+    let service = inner.runtime.get(id).and_then(|r| r.service.as_ref());
+    inner.store.containers.get(id).is_some_and(|c| c.asleep)
+        || service.is_some_and(|s| s.state() == ServiceState::Asleep)
+}
+
+/// Whether a use of a neighbour has to wait for `id` to be back: it is asleep, or was woken and nobody has seen it back
+/// yet.
 fn is_down<F: Fs>(inner: &Inner<F>, id: &str) -> bool {
-    let asleep = inner.store.containers.get(id).is_some_and(|c| c.asleep);
-    asleep
-        || inner.runtime.get(id).is_some_and(|r| {
-            let going = r.service.as_ref();
-            r.returning.is_some() || going.is_some_and(|s| s.state() == ServiceState::Asleep)
-        })
+    is_asleep(inner, id) || inner.runtime.get(id).is_some_and(|r| r.returning.is_some())
 }

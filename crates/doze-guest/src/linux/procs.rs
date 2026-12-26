@@ -6,7 +6,7 @@ use std::path::Path;
 
 use doze_containers_proto::guest::ProcessInfo;
 
-use crate::procinfo::{self, Reach};
+use crate::procinfo::{self, Look, Reach};
 
 /// How deep under a container's cgroup processes are looked for (a container that may write its cgroup
 /// tree can make cgroups of its own).
@@ -73,22 +73,34 @@ fn read(pid: u32, boot: u64) -> Option<ProcessInfo> {
     )
 }
 
-/// How often a process that has the signal blocked is looked at, and the time between: a program that was just thawed
-/// starts threads, each with every signal blocked for a moment (bun, one end in ten: 25 Dec), and was taken for one that
-/// waits for its signals by hand.
-const BLOCKED_LOOKS: u32 = 20;
-const BLOCKED_BETWEEN: std::time::Duration = std::time::Duration::from_millis(1);
+/// The most threads of a process that are looked at; one with more hears its signals, for all that is said here.
+const MOST_THREADS: usize = 512;
 
-/// The process `pid`, if the kernel would throw `signal` away on its way to it.
-pub(crate) fn unheard(pid: u32, signal: i32) -> Option<ProcessInfo> {
-    for _ in 0..BLOCKED_LOOKS {
-        match procinfo::reach(&text(pid, "status")?, signal) {
-            Reach::Heard => return None,
-            Reach::Unheard => return read(pid, boot_time()),
-            Reach::Blocked => std::thread::sleep(BLOCKED_BETWEEN),
+/// The process `pid` as the answer to whether `signal` would reach it, by one look (`procinfo::reach`): `None` if it may,
+/// the process itself if the kernel would throw the signal away, nobody if this look could not tell.
+pub(crate) fn unheard(pid: u32, signal: i32) -> Option<Vec<ProcessInfo>> {
+    let before = text(pid, "status")?;
+    // The first thread has the process's own number.
+    let mut threads = vec![text(pid, &format!("task/{pid}/syscall"))];
+    for entry in fs::read_dir(format!("/proc/{pid}/task")).ok()? {
+        let name = entry.ok()?.file_name().into_string().ok()?;
+        if name != pid.to_string() {
+            threads.push(text(pid, &format!("task/{name}/syscall")));
+        }
+        if threads.len() > MOST_THREADS {
+            return None;
         }
     }
-    None
+    let look = Look {
+        before: &before,
+        threads: &threads,
+        after: &text(pid, "status")?,
+    };
+    match procinfo::reach(look, signal) {
+        Reach::Heard => None,
+        Reach::Unsure => Some(Vec::new()),
+        Reach::Unheard => read(pid, boot_time()).map(|process| vec![process]),
+    }
 }
 
 /// The program an `exec` ran: the children, in the container, of the agent's helper `helper`, which waits

@@ -107,8 +107,11 @@ pub struct State {
     /// Containers whose first process ignores SIGTERM.
     pub stubborn: Vec<String>,
     /// Containers whose first process has no handler for any signal but SIGKILL: the kernel throws the others away, and
-    /// the agent says so.
+    /// the agent says so when it is asked.
     pub deaf: Vec<String>,
+    /// What the agent's next looks at whether a signal would be heard come to, before it answers by `deaf`: `Some(false)`
+    /// that it would not, `None` that the look could not tell.
+    pub looks: std::collections::VecDeque<Option<bool>>,
     /// The ports one container listens on, in place of `listening`'s.
     pub listening_of: HashMap<String, Vec<u16>>,
     /// The container of every `start`, in order.

@@ -215,11 +215,25 @@ impl<F: Fs> Engine<F> {
         by: Trigger,
         began: Instant,
     ) -> Result<(), Fault> {
+        self.wake_sleeper_while(id, by, began, &|_| true).map(drop)
+    }
+
+    /// [`Engine::wake_sleeper`], if `still` holds once the container's lock is had: whether it did.
+    pub(super) fn wake_sleeper_while(
+        self: &Arc<Self>,
+        id: &str,
+        by: Trigger,
+        began: Instant,
+        still: &dyn Fn(&super::Inner<F>) -> bool,
+    ) -> Result<bool, Fault> {
         let lock = self.container_lock(id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if !still(&self.lock()) {
+            return Ok(false);
+        }
         if !self.inspect(id)?.asleep {
             // Woken by another use, or left up by a sleep that found it wanted: frozen still, then.
-            return self.touch_running(id);
+            return self.touch_running(id).map(|()| true);
         }
         let cause = by.cause();
         // If the VM sleeps too, its wake has the same cause.
@@ -242,6 +256,7 @@ impl<F: Fs> Engine<F> {
             }
         };
         self.sleeper_woke(id, by, began, record.wakes, stages)
+            .map(|()| true)
     }
 
     /// A sleeper's process runs: its wake is counted, kept and announced, as the whole wait the caller had and

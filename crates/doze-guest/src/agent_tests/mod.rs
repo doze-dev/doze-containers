@@ -128,19 +128,22 @@ impl Runtime for Fake {
         );
         self.call("signal", format!("{pid} {signal}"))
     }
-    fn unheard(&mut self, pid: u32, _signal: i32) -> Option<ProcessInfo> {
-        self.deaf.contains(&pid).then(|| ProcessInfo {
-            pid,
-            container_pid: 1,
-            ppid: 1,
-            uid: 0,
-            gid: 0,
-            state: "S".into(),
-            tty: None,
-            cpu_usec: 0,
-            start_unix_secs: 0,
-            command: vec!["bun".into()],
-            stdio: None,
+    fn unheard(&mut self, pid: u32, signal: i32) -> Option<Vec<ProcessInfo>> {
+        self.call("look", format!("{pid} {signal}")).ok()?;
+        self.deaf.contains(&pid).then(|| {
+            vec![ProcessInfo {
+                pid,
+                container_pid: 1,
+                ppid: 1,
+                uid: 0,
+                gid: 0,
+                state: "S".into(),
+                tty: None,
+                cpu_usec: 0,
+                start_unix_secs: 0,
+                command: vec!["bun".into()],
+                stdio: None,
+            }]
         })
     }
     fn signal_all(&mut self, container: &str, signal: i32) -> Result<(), Fault> {

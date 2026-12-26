@@ -115,7 +115,7 @@ pub(crate) struct Runtime {
     pub use_pending: bool,
     /// Uses under way that wake a container of its group, itself perhaps (`peers.rs`): it is kept up until they are over.
     pub wanted: u32,
-    /// What it was as it was last put to sleep, until somebody has waited for it to be back (`peers/back.rs`).
+    /// What it was as it was last put to sleep, from then until somebody has waited for it to be back (`peers/back.rs`).
     pub returning: Option<super::peers::Returning>,
     /// A look is due because a neighbour keeps it awake (`peers.rs`): one timer, however often it is asked.
     pub held: bool,
@@ -157,6 +157,11 @@ impl ExecState {
     pub(crate) fn in_use(&self) -> bool {
         self.running && !self.probe
     }
+
+    /// Whether it is a look of the engine's own at that container with that command, which runs.
+    pub(crate) fn probes(&self, id: &str, argv: &[String]) -> bool {
+        self.probe && self.running && self.container == id && self.spec.argv == argv
+    }
 }
 
 pub(crate) struct Inner<F: Fs> {
@@ -177,6 +182,8 @@ pub(crate) struct Inner<F: Fs> {
     /// The number of the last subscription.
     pub subscribed: u64,
     pub configs: HashMap<String, Arc<ImageConfig>>,
+    /// How often the engine was asked to stop: nothing is woken after that for a use that came before (`peers.rs`).
+    pub stops: u64,
     /// Clients connected, and things in flight that are nobody's connection (a pull, a start).
     pub busy: u32,
     pub last_use_ms: u64,
@@ -306,6 +313,7 @@ impl<F: Fs> Inner<F> {
             busy: 0,
             last_use_ms: crate::util::now_ms(),
             clock_set: None,
+            stops: 0,
             volumes_bytes: 0,
             containers_bytes: 0,
             departed: HashMap::new(),

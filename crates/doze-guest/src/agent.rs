@@ -207,19 +207,7 @@ impl<R: Runtime> Agent<R> {
                 container,
                 signal,
                 all,
-            } => {
-                let pid = self.running(&container)?.0;
-                if all {
-                    self.runtime.signal_all(&container, signal)?;
-                    return Ok(DONE);
-                }
-                // Asked before it is sent: a process that hears it may be gone right after. Sent whatever the answer.
-                let unheard = self.runtime.unheard(pid, signal);
-                self.runtime.signal(pid, signal)?;
-                // The process, for the engine that would wait for it to act on the signal: an engine that does not
-                // know of this takes any `ok` as done.
-                Ok(unheard.map_or(DONE, |process| Answer::Processes(vec![process])))
-            }
+            } => self.signal(&container, signal, all),
             Op::Freeze { container } => self.freeze(&container, true),
             Op::Thaw { container } => self.freeze(&container, false),
             Op::Release { container, volumes } => self.release(&container, &volumes),
@@ -244,6 +232,26 @@ impl<R: Runtime> Agent<R> {
             op if host::about_host(&op) => self.host_op(op),
             op => self.net_op(op),
         }
+    }
+
+    /// Sends a signal to a container, its first process or `all` of them.
+    ///
+    /// Below zero nothing is sent: the engine asks whether that signal would reach the first process, by one short look.
+    /// `done`: it may. The process: the kernel would throw it away. No process: this look could not tell. An agent that
+    /// does not know of this has the kernel refuse such a number.
+    fn signal(&mut self, container: &str, signal: i32, all: bool) -> Result<Answer, Fault> {
+        let pid = self.running(container)?.0;
+        if signal < 0 {
+            let look = signal.checked_neg();
+            let unheard = look.and_then(|signal| self.runtime.unheard(pid, signal));
+            return Ok(unheard.map_or(DONE, Answer::Processes));
+        }
+        if all {
+            self.runtime.signal_all(container, signal)?;
+        } else {
+            self.runtime.signal(pid, signal)?;
+        }
+        Ok(DONE)
     }
 
     /// Ends what runs. A shutdown goes ahead whatever the runtime says: the VM is about to be stopped anyway.

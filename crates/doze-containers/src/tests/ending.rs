@@ -108,6 +108,49 @@ fn a_sleep_does_not_wait_for_a_process_that_cannot_hear_its_signal() {
     }
 }
 
+/// It is killed unasked only when that is certain. Whatever leaves a doubt (a look that cannot tell, one that finds it
+/// would hear it after others that did not, an agent that never can tell) gives it its whole time: it may be a database
+/// behind an init that waits for its signals by hand.
+#[test]
+fn a_sleep_gives_a_process_its_time_unless_it_surely_cannot_hear_its_signal() {
+    let (no, unsure) = (Some(false), None);
+    let rows: [(&str, Vec<Option<bool>>, bool); 6] = [
+        ("sure at once", vec![no, no, no], false),
+        (
+            "sure after a while",
+            vec![unsure, no, unsure, no, no, no],
+            false,
+        ),
+        ("it would hear it", vec![Some(true)], true),
+        ("found out late", vec![no, no, Some(true)], true),
+        ("never sure", vec![unsure; 500], true),
+        (
+            "never sure for long enough",
+            [no, no, unsure].repeat(200),
+            true,
+        ),
+    ];
+    for (what, looks, waits) in rows {
+        let (_, world, engine) = up();
+        let mut spec = spec("db", 0, Sleep::After(3600), &[]);
+        spec.request.stop_timeout = Some(2);
+        let id = started(&engine, spec);
+        {
+            let mut state = world.state.lock().unwrap();
+            state.stubborn.push(id.clone());
+            state.looks = looks.into();
+        }
+        let from = Instant::now();
+        engine.sleep_now(&id).unwrap();
+        let took = from.elapsed();
+        let waited = took >= Duration::from_secs(2);
+        assert_eq!(waited, waits, "{what}: {took:?}");
+        let state = world.state.lock().unwrap();
+        let sent: Vec<i32> = state.signals.iter().map(|(_, s)| *s).collect();
+        assert_eq!(sent, [SIGTERM, SIGKILL], "{what}");
+    }
+}
+
 /// Its process may end by itself while it is being asked to: the agent then refuses the signal, and that is the end that
 /// was asked for, not a failure (`docker restart -t 0` answered 409 now and then).
 #[test]

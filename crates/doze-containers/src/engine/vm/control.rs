@@ -102,6 +102,8 @@ impl<F: Fs> Engine<F> {
             // Its agent could not be reached: the helper is stopped anyway (and killed if it will not go).
             self.stop_vm(asked())?;
         }
+        self.lock().stops += 1;
+        self.wakes_end();
         let running: Vec<String> = {
             let inner = self.lock();
             let up = |c: &&crate::state::ContainerRecord| {

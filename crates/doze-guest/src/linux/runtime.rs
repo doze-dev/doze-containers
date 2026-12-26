@@ -229,7 +229,7 @@ impl Runtime for LinuxRuntime {
         &mut self,
         pid: u32,
         signal: i32,
-    ) -> Option<doze_containers_proto::guest::ProcessInfo> {
+    ) -> Option<Vec<doze_containers_proto::guest::ProcessInfo>> {
         crate::linux::procs::unheard(pid, signal)
     }
 

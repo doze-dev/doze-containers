@@ -3,7 +3,7 @@
 //! the start, for the end that is its own to make: the VM's, with the container running.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use doze_containers_proto::guest::{Answer, Op, StopRule};
 use doze_containers_proto::{ErrorCode, Fault};
@@ -17,6 +17,38 @@ use crate::state::ContainerRecord;
 const SIGKILL: i32 = 9;
 /// How long the end of a process that a signal did not find is waited for.
 const ENDED: Duration = Duration::from_secs(2);
+
+/// How many looks in a row must find that a signal would be thrown away.
+const LOOKS: u32 = 3;
+/// Between two of them. A program that was just thawed starts threads, and has every signal blocked for a moment.
+const LOOK_EVERY: Duration = Duration::from_millis(2);
+/// How long it is looked at. One that cannot be told by then hears it.
+const LOOK_FOR: Duration = Duration::from_millis(150);
+
+/// Whether `signal` would reach the container's first process, for all that can be told: only what the agent is sure of,
+/// [`LOOKS`] times running, is no. Each look is a request of its own, a few files read, so that nobody waits long for the
+/// agent meanwhile. An agent that cannot say refuses it.
+fn hears(agent: &Arc<dyn Agent>, id: &str, signal: i32) -> bool {
+    let until = Instant::now() + LOOK_FOR;
+    let mut unheard = 0;
+    while Instant::now() < until {
+        let look = agent.call(Op::Signal {
+            container: id.to_owned(),
+            signal: -signal,
+            all: false,
+        });
+        match look {
+            Ok(Answer::Processes(it)) if it.is_empty() => unheard = 0,
+            Ok(Answer::Processes(_)) => unheard += 1,
+            _ => return true,
+        }
+        if unheard >= LOOKS {
+            return false;
+        }
+        std::thread::sleep(LOOK_EVERY);
+    }
+    true
+}
 
 /// What an end is to those who watch the container.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,8 +95,9 @@ impl<F: Fs> Engine<F> {
     ///
     /// A sleep does not wait for a process the signal never reached: the first process of a container that has no handler
     /// for it (`sh -c`, a program run by `node`, `bun` or `python`) has it thrown away by the kernel, and would run on
-    /// untold until it is killed. The agent says so with its answer. Killed at once it ends no differently, and whoever uses
-    /// it meanwhile does not wait out its ten seconds. A stop keeps Docker's rule, and gives the time.
+    /// untold until it is killed. The agent is asked before it is sent ([`hears`]). Killed at once it ends no differently,
+    /// and whoever uses it meanwhile does not wait out its ten seconds. With any doubt it is given its time: a program
+    /// that did hear it is writing down what it holds. A stop keeps Docker's rule, and always gives the time.
     ///
     /// # Errors
     /// The agent could not signal it, or it did not die of SIGKILL.
@@ -79,37 +112,34 @@ impl<F: Fs> Engine<F> {
         let id = &record.id;
         let rule = self.stop_rule(record);
         let grace_secs = grace_secs.unwrap_or(rule.grace_secs);
-        // Whether the process hears it.
         let signal = |signal: i32| {
             let sent = agent.call(Op::Signal {
                 container: id.clone(),
                 signal,
                 all: signal == SIGKILL,
             });
-            let heard = match sent {
-                Ok(Answer::Processes(unheard)) => unheard.is_empty(),
-                Ok(_) => true,
-                Err(why) => {
-                    // Its process may have ended just before: then its end is on its way, and is the one asked for.
-                    return match self.wait_until(id, ENDED, &down) {
-                        Some((_, false)) => Err(why),
-                        _ => Ok(true),
-                    };
-                }
-            };
+            if let Err(why) = sent {
+                // Its process may have ended just before: then its end is on its way, and is the one asked for.
+                return match self.wait_until(id, ENDED, &down) {
+                    Some((_, false)) => Err(why),
+                    _ => Ok(()),
+                };
+            }
             if ending == Ending::Stop {
                 self.emit_kill(record, signal);
             }
-            Ok::<bool, Fault>(heard)
+            Ok::<(), Fault>(())
         };
         // One that is not frozen is refused, and is as it should be.
         let _ = agent.call(Op::Thaw {
             container: id.clone(),
         });
-        let heard = signal(rule.signal)?;
-        let grace = match ending {
-            Ending::Sleep if !heard => Duration::ZERO,
-            _ => Duration::from_secs(u64::from(grace_secs)),
+        let told = ending == Ending::Stop || hears(agent, id, rule.signal);
+        signal(rule.signal)?;
+        let grace = if told {
+            Duration::from_secs(u64::from(grace_secs))
+        } else {
+            Duration::ZERO
         };
         if !matches!(self.wait_until(id, grace, &down), Some((_, false))) {
             return Ok(());

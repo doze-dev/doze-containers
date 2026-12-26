@@ -8,30 +8,33 @@ use crate::agent::{Agent, Phase};
 use crate::plan::tests::plan;
 use crate::runtime::ExitStatus;
 
-/// A signal the kernel throws away is sent all the same, and the answer says which process did not hear it: whoever waits
-/// for the process to act on it need not. One sent to every process is `done`.
+/// Below zero nothing is sent: it is asked whether that signal would reach the process. A signal is sent without a look,
+/// for the look reads files and everyone else waits for the agent meanwhile.
 #[test]
-fn a_signal_its_process_cannot_hear_is_answered_with_the_process() {
+fn a_signal_below_zero_asks_whether_it_would_be_heard_and_sends_nothing() {
     let mut agent = Agent::new(Fake::default());
     ask(&mut agent, prepare("c1")).unwrap();
     let pid = started(ask(&mut agent, start("c1", "t1")));
-    let term = |all| Op::Signal {
+    let signal = |signal| Op::Signal {
         container: "c1".into(),
-        signal: 15,
-        all,
+        signal,
+        all: false,
     };
-    assert_eq!(ask(&mut agent, term(false)), Ok(Answer::Done {}));
+    assert_eq!(ask(&mut agent, signal(-15)), Ok(Answer::Done {}));
     agent.runtime().deaf.insert(pid);
-    let Ok(Answer::Processes(unheard)) = ask(&mut agent, term(false)) else {
-        panic!("the process that did not hear it")
+    let Ok(Answer::Processes(unheard)) = ask(&mut agent, signal(-15)) else {
+        panic!("the process that would not hear it")
     };
     assert_eq!(unheard.iter().map(|p| p.pid).collect::<Vec<_>>(), [pid]);
-    assert_eq!(ask(&mut agent, term(true)), Ok(Answer::Done {}));
-    let sent = agent.runtime().calls.iter();
-    assert_eq!(
-        sent.filter(|c| **c == format!("signal {pid} 15")).count(),
-        2
-    );
+    assert_eq!(ask(&mut agent, signal(i32::MIN)), Ok(Answer::Done {}));
+    assert_eq!(ask(&mut agent, signal(15)), Ok(Answer::Done {}));
+    let calls = agent.runtime().calls.iter();
+    let of_it: Vec<&str> = calls
+        .filter(|c| c.starts_with("signal") || c.starts_with("look"))
+        .map(String::as_str)
+        .collect();
+    let (look, sent) = (format!("look {pid} 15"), format!("signal {pid} 15"));
+    assert_eq!(of_it, [&look, &look, &sent]);
 }
 
 #[test]
