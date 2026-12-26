@@ -109,12 +109,10 @@ impl Drop for Handed {
     fn drop(&mut self) {
         if let Some(stream) = self.stream.take() {
             drop(stream);
-            let line = format!("c {}\n", self.number);
-            let _ = self
-                .requests
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .write_all(line.as_bytes());
+            done_with(
+                &self.requests.lock().unwrap_or_else(PoisonError::into_inner),
+                self.number,
+            );
         }
     }
 }
@@ -127,9 +125,30 @@ impl std::fmt::Debug for Handover {
     }
 }
 
-/// One answer of the helper: `Some(Some((connection, its number)))`, `Some(None)` for a connection it could not
-/// make, `None` at the end of its socket. The descriptor comes with the answer's first byte.
-fn answer(socket: &UnixStream) -> Option<Option<(UnixStream, u64)>> {
+/// One answer of the helper.
+enum Answer {
+    /// A connection, and its number.
+    Made(UnixStream, u64),
+    /// It made the connection of this number, and this process had no descriptor left to take it.
+    Lost(u64),
+    /// It could not make one.
+    Failed,
+}
+
+/// How long to wait after this process had no descriptor left.
+const NO_DESCRIPTOR: Duration = Duration::from_millis(50);
+
+/// Whether `recvmsg` failed because this process had no descriptor left. On macOS the descriptor that came is
+/// gone then, and the answer's bytes are still there to be read. A full table is reported there as a message too
+/// long or as too many files, by where the kernel notices it; the buffer has room for the one descriptor that an
+/// answer carries, so the first has no other cause here.
+fn no_descriptor(e: rustix::io::Errno) -> bool {
+    use rustix::io::Errno;
+    matches!(e, Errno::MFILE | Errno::NFILE | Errno::MSGSIZE)
+}
+
+/// The helper's next answer; `None` at the end of its socket. The descriptor comes with the answer's first byte.
+fn answer(socket: &UnixStream) -> Option<Answer> {
     let mut byte = [0u8; 1];
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = RecvAncillaryBuffer::new(&mut space);
@@ -141,7 +160,9 @@ fn answer(socket: &UnixStream) -> Option<Option<(UnixStream, u64)>> {
             RecvFlags::empty(),
         ) {
             Err(rustix::io::Errno::INTR) => {}
-            other => break other.ok()?,
+            Err(e) if no_descriptor(e) => std::thread::sleep(NO_DESCRIPTOR),
+            Err(_) => return None,
+            Ok(got) => break got,
         }
     };
     if got.bytes == 0 {
@@ -156,24 +177,37 @@ fn answer(socket: &UnixStream) -> Option<Option<(UnixStream, u64)>> {
         }
     }
     if byte != *b"k" {
-        return Some(None);
+        return Some(Answer::Failed);
     }
     let mut number = [0u8; 8];
     std::io::Read::read_exact(&mut &*socket, &mut number).ok()?;
-    Some(handed.map(|connection| (connection, u64::from_be_bytes(number))))
+    let number = u64::from_be_bytes(number);
+    Some(handed.map_or(Answer::Lost(number), |c| Answer::Made(c, number)))
 }
 
-fn receive(socket: &UnixStream, shared: &Shared) {
+/// Tells the helper that it may close its object of a connection.
+fn done_with(mut requests: &UnixStream, number: u64) {
+    let _ = requests.write_all(format!("c {number}\n").as_bytes());
+}
+
+fn receive(socket: &UnixStream, shared: &Shared, requests: &Mutex<UnixStream>) {
     while let Some(handed) = answer(socket) {
+        if let Answer::Lost(number) = handed {
+            done_with(
+                &requests.lock().unwrap_or_else(PoisonError::into_inner),
+                number,
+            );
+        }
         let mut state = shared.lock();
         state.asked = state.asked.saturating_sub(1);
         match handed {
-            Some((connection, number)) => {
+            Answer::Made(connection, number) => {
                 state.made += 1;
                 state.failed_in_a_row = 0;
                 state.idle.push((Arc::new(connection), number));
             }
-            None => {
+            Answer::Lost(_) => state.made += 1,
+            Answer::Failed => {
                 state.failed_in_a_row += 1;
                 if state.made == 0 && state.failed_in_a_row >= NEVER_MADE {
                     state.gone = true;
@@ -198,15 +232,16 @@ impl Handover {
             state: Mutex::default(),
             ready: Condvar::new(),
         });
-        let theirs = Arc::clone(&shared);
+        let requests = Arc::new(Mutex::new(socket));
+        let (theirs, telling) = (Arc::clone(&shared), Arc::clone(&requests));
         std::thread::Builder::new()
             .name("handover".into())
             .stack_size(128 * 1024)
-            .spawn(move || receive(&reading, &theirs))
+            .spawn(move || receive(&reading, &theirs, &telling))
             .ok()?;
         let handover = Self {
             shared,
-            requests: Arc::new(Mutex::new(socket)),
+            requests,
             port,
         };
         handover.top_up(&mut handover.shared.lock());
@@ -281,10 +316,14 @@ impl Kept {
         loop {
             client.write_all(format!("{port} 1\n").as_bytes()).ok()?;
             match answer(&client)? {
-                Some((stream, _)) => return Some((stream, Self { _client: client })),
-                None if Instant::now() < until => std::thread::sleep(Duration::from_millis(2)),
-                None => return None,
+                Answer::Made(stream, _) => return Some((stream, Self { _client: client })),
+                Answer::Lost(number) => done_with(&client, number),
+                Answer::Failed => {}
             }
+            if Instant::now() >= until {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 }

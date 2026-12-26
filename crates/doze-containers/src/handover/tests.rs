@@ -77,3 +77,43 @@ fn a_port_nobody_listens_on_is_taken_for_absent_at_once() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A connection that comes without its descriptor, as when this process had none left to take it: the helper is told that
+/// it is done with, and the ones after it are taken as ever.
+#[test]
+#[allow(clippy::unwrap_used)] // WHY: a test
+fn a_connection_lost_for_want_of_a_descriptor_does_not_end_the_road() {
+    use std::io::BufRead;
+    let dir = dir("lost");
+    let path = dir.join("vsock.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let helper = std::thread::spawn(move || {
+        let socket = listener.accept().unwrap().0;
+        let mut lines = std::io::BufReader::new(socket.try_clone().unwrap()).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "10242 8");
+        for number in 1..=8u64 {
+            (&socket).write_all(b"k").unwrap();
+            (&socket).write_all(&number.to_be_bytes()).unwrap();
+        }
+        let mut lost = Vec::new();
+        while lost.len() < 8 {
+            let line = lines.next().unwrap().unwrap();
+            if let Some(number) = line.strip_prefix("c ") {
+                lost.push(number.parse::<u64>().unwrap());
+            }
+        }
+        tell.send(lost).unwrap();
+        let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        super::fake::hand(&socket, Some((&ours, 9))).unwrap();
+        while lines.next().is_some_and(|line| line.is_ok()) {}
+    });
+    let handover = Handover::open(&path, 10_242).unwrap();
+    let taken = handover.take(Duration::from_secs(10)).unwrap();
+    assert_eq!(taken.number, 9);
+    let lost = told.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(lost, (1..=8).collect::<Vec<_>>());
+    drop((taken, handover));
+    crate::testkit::joined(helper, "the helper");
+    let _ = std::fs::remove_dir_all(&dir);
+}

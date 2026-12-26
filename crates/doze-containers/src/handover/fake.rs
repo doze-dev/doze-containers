@@ -16,7 +16,7 @@ pub(crate) struct Helper {
     pub(crate) released: Receiver<u64>,
 }
 
-fn hand(socket: &UnixStream, made: Option<(&UnixStream, u64)>) -> std::io::Result<()> {
+pub(crate) fn hand(socket: &UnixStream, made: Option<(&UnixStream, u64)>) -> std::io::Result<()> {
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = SendAncillaryBuffer::new(&mut space);
     let mut bytes = vec![b'x'];
