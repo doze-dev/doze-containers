@@ -300,11 +300,14 @@ script per step for both formats, told apart by their argument):
 | preinstall | | marks the upgrade (Debian's postinst cannot tell an upgrade from a reinstall after `remove`) | | |
 | postinstall | the group (`systemd-sysusers`, else `groupadd --system`); `restorecon`; `systemctl enable` + `start` of the socket only; prints the group line | the socket left as the administrator had it; an engine with no container is stopped (`dzc-test engine stop --exit`: the next connection starts the new programs); one with containers keeps the old programs until it is idle, and says so | | |
 | preremove | | nothing | stops the engine (only if something of it runs: a connection would start it), disables and stops the units, then removes what a stopped engine can leave: agent, cgroups, `inet doze_containers` and `ip doze_containers_ports`, the forward-chain rules, `dzc0`/`dz-*`, `/run/doze-containers` | |
-| postremove | | nothing | `daemon-reload`; data and group kept | data (`/var/lib/doze-containers`, refused if something is mounted under it) and the group removed |
+| postremove | | nothing | `daemon-reload`; data and group kept | data (`/var/lib/doze-containers`) and the group removed; both stay, and the purge says so and still exits 0, while something is mounted at the data or under it, or the list of mounts does not read |
 
 rpm has no purge: after `dnf remove` the data and the group stay (Fedora's guidelines keep groups);
-`sudo rm -rf /var/lib/doze-containers && sudo groupdel doze-containers` removes them (`doze containers uninstall
---delete-data` will, §9). The package never adds anyone to the group: membership is as good as root, as the docker
+`doze containers uninstall --delete-data` removes them (§9). By hand: see with `findmnt -R` that no disk is mounted there,
+for `rm` would empty it, then `sudo rm -rf /var/lib/doze-containers && sudo groupdel doze-containers`. A purge that keeps
+the data exits 0 because the package itself is gone: dpkg then has nothing left to finish, and the message names these two
+commands. `uninstall.sh --purge` looks before it removes anything and exits 3 with all still there.
+`packaging/linux/purge-test.sh` holds the deb, the rpm and the script to this, as root in a throwaway container. The package never adds anyone to the group: membership is as good as root, as the docker
 group's is, so it is the person's step (`sudo usermod -aG doze-containers $USER`) or `doze containers install`'s
 (§9), which asks.
 
@@ -404,8 +407,8 @@ agent keeps containers after an idle daemon exits, and its lock is root's.
 5. **The group.** Added in that same command when the person is not a member (`id -nG`; `--dry-run` says it would).
    Then: "log out and in, or run `newgrp doze-containers`", and the socket (`doze containers env`).
 6. **`--dry-run`** prints the URLs, the expected sha256 and the root command, and runs nothing.
-7. **Uninstall.** A package: `sudo apt-get remove doze-containers` (`purge` with `--delete-data`) or `sudo dnf remove
-   doze-containers` (and the two commands of §8 with `--delete-data`). A script install: `sudo
+7. **Uninstall.** A package: `sudo apt-get remove doze-containers` or `sudo dnf remove doze-containers`. With
+   `--delete-data` doze looks for mounts itself, deletes the data and then purges the package. A script install: `sudo
    /usr/local/lib/doze-containers/uninstall.sh [--purge]`.
 8. **Updates.** A `doze` newer than the engine's `RELEASE` or package version says so once (and `doze doctor`'s
    engine row does): `doze containers install` updates it. The running engine keeps its programs until it is idle,

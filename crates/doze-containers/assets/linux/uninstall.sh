@@ -1,6 +1,8 @@
 #!/bin/sh
 # uninstall.sh [--prefix DIR] [--purge]: stops the engine (its containers end), removes the binaries and the units.
-# --purge also removes /var/lib/doze-containers (images, volumes, containers' layers and logs).
+# --purge also removes /var/lib/doze-containers (images, volumes, containers' layers and logs). While a disk is mounted
+# there, or that cannot be told, it removes nothing at all and exits 3; if one is mounted while it works, the engine goes,
+# the data stays, and it exits 3.
 set -eu
 prefix=/usr/local; purge=0
 while [ $# -gt 0 ]; do
@@ -12,6 +14,27 @@ while [ $# -gt 0 ]; do
 done
 [ "$(id -u)" = 0 ] || { echo "uninstall.sh: run as root" >&2; exit 1; }
 lib="$prefix/lib/doze-containers"
+# Whether the data may go: `rm` would go into a disk that is mounted there. Fails, with $why, when something is mounted at
+# $data or under it, and also when the list of mounts does not say: that is not "nothing is mounted". The list has the
+# place itself, wherever a link above it leads. The same function is in the package's postremove.sh.
+data=/var/lib/doze-containers
+data_is_free() {
+  at=$(cd -P /var/lib 2>/dev/null && pwd)/doze-containers || at=$data
+  found=0
+  grep -qF -e " $at/" -e " $at " /proc/self/mounts 2>/dev/null || found=$?
+  case $found in
+    0) why="something is mounted at $data or under it" ;;
+    1) return 0 ;;
+    *) why="whether something is mounted under $data cannot be told (/proc/self/mounts does not read)" ;;
+  esac
+  return 1
+}
+
+if [ "$purge" = 1 ] && ! data_is_free; then
+  echo "uninstall.sh: nothing is removed: $why" >&2
+  echo "  Unmount it (findmnt -R shows what is mounted) and run this again, or leave --purge out to keep the data." >&2
+  exit 3
+fi
 # A clean stop through the engine, as the package's preremove does, only when something of it runs (a connection to
 # the socket would start a daemon just to stop it). The test client finds the one socket under systemd (docker.sock)
 # itself. An install from before it was renamed has it as $lib/dzc.
@@ -51,5 +74,13 @@ if [ -L "$prefix/bin/dzc" ] && [ "$(readlink "$prefix/bin/dzc")" = "$lib/dzc" ];
 # The product's command's link, if it is still this install's.
 if [ -L "$prefix/bin/dzc" ] && [ "$(readlink "$prefix/bin/dzc")" = "$lib/bin/dzc" ]; then rm -f "$prefix/bin/dzc"; fi
 rm -rf "$lib" /run/doze-containers
-[ "$purge" = 1 ] && rm -rf /var/lib/doze-containers
+if [ "$purge" = 1 ]; then
+  if ! data_is_free; then
+    echo "uninstall.sh: the engine is removed, $data stays: $why" >&2
+    echo "  Unmount it (findmnt -R shows what is mounted), then: sudo rm -rf $data" >&2
+    exit 3
+  fi
+  if [ -L "$data" ]; then echo "uninstall.sh: $data is a link and goes; the data is still in $(readlink "$data")" >&2; fi
+  rm -rf "$data"
+fi
 echo "removed"
