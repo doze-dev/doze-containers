@@ -252,6 +252,11 @@ pub(super) fn log_file(args: &[String]) -> Option<PathBuf> {
     }
 }
 
+/// Whether the log is in the home's folder for it, which is the engine's, and not where `--log` says.
+pub(super) fn log_is_the_homes(args: &[String]) -> bool {
+    option(args, "--log").is_none()
+}
+
 /// `--log-bytes N`: the log's bound over its two segments.
 pub(super) fn log_bytes(args: &[String]) -> Result<u64, String> {
     option(args, "--log-bytes").map_or(Ok(doze_containers::daemonlog::DEFAULT_BYTES), |v| {

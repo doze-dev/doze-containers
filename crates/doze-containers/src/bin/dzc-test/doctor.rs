@@ -129,7 +129,7 @@ pub(crate) fn doctor(run: &Path, data: &Path, args: &[String]) -> Result<u8, Str
     let checks = host::checks();
     let wsl = host::wsl();
     let layer_mounts = if root {
-        match host::probe_layer_mounts(&data.join("probe-doctor")) {
+        match host::probe_layer_mounts(&data.join(doze_containers::private::DOCTORS_PROBE)) {
             Ok(m) => json!(m),
             Err(why) => json!(format!("not found: {why}")),
         }

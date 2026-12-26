@@ -33,6 +33,8 @@ pub mod host;
 pub mod hostagent;
 pub mod launchd;
 pub mod logs;
+#[cfg(unix)]
+pub mod private;
 pub mod proxy;
 #[cfg(unix)]
 pub mod readable;
