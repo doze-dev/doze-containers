@@ -32,6 +32,10 @@ fn a_start_waits_until_the_last_run_has_left_the_network() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (_, world, engine) = up();
     let id = sleeper(&engine, &world, "db", &format!("{}:5432", free_port()));
+    // Its own exit takes its mark away last, and would take the one that is set here.
+    eventually("its exit is through", || {
+        !engine.lock().ports_closing.contains(&id)
+    });
     engine.lock().ports_closing.insert(id.clone());
     let (starting, name) = (Arc::clone(&engine), id.clone());
     let start = std::thread::spawn(move || starting.start(&name).map(|_| ()));
