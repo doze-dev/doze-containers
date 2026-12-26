@@ -83,9 +83,19 @@ pub fn write_two_with(
     Ok(())
 }
 
+/// `read` until a signal does not interrupt it: an interrupted read has read nothing and is no failure.
+fn uninterrupted(mut read: impl FnMut() -> io::Result<usize>) -> io::Result<usize> {
+    loop {
+        match read() {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            done => return done,
+        }
+    }
+}
+
 impl Wire for UnixStream {
     fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
-        Read::read(&mut &*self, buffer)
+        uninterrupted(|| Read::read(&mut &*self, buffer))
     }
     fn write_all(&self, bytes: &[u8]) -> io::Result<()> {
         Write::write_all(&mut &*self, bytes)
@@ -97,5 +107,27 @@ impl Wire for UnixStream {
     }
     fn close(&self) {
         let _ = self.shutdown(Shutdown::Both);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error, ErrorKind};
+
+    use super::uninterrupted;
+
+    #[test]
+    fn an_interrupted_read_is_read_again_and_any_other_outcome_is_given() {
+        let mut outcomes = vec![
+            Ok(7),
+            Err(Error::from(ErrorKind::Interrupted)),
+            Err(Error::from(ErrorKind::Interrupted)),
+        ];
+        let read = uninterrupted(|| outcomes.pop().unwrap_or(Ok(0)));
+        assert_eq!(read.ok(), Some(7));
+        for kind in [ErrorKind::WouldBlock, ErrorKind::ConnectionReset] {
+            let failed = uninterrupted(|| Err(kind.into()));
+            assert_eq!(failed.map_err(|e| e.kind()), Err(kind));
+        }
     }
 }

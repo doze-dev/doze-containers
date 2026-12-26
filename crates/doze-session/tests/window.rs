@@ -186,6 +186,7 @@ fn a_reader_that_stops_leaves_the_connection_empty() {
             std::thread::spawn(move || ours.read_ahead())
         };
         ours.widen(WINDOW);
+        ours.tell();
         std::thread::sleep(Duration::from_millis(300));
         assert!(!writer.is_finished(), "the writer is held back");
         assert_eq!(rustix::io::ioctl_fionread(&look).unwrap(), 0);

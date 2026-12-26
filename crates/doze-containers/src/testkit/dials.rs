@@ -73,10 +73,15 @@ impl Waits {
 }
 
 impl World {
-    /// Gives the agent a dial port: sessions made by a helper's hand-over, as on a Mac.
-    pub fn give_dial_port(self: &Arc<Self>, dir: &Path) {
+    /// Gives the agent a dial port: sessions made by a helper's hand-over, as on a Mac, with `windows` or, as with an agent
+    /// from before them, without.
+    pub fn give_dial_port(self: &Arc<Self>, dir: &Path, windows: bool) {
         let helper = fake::helper(dir, true);
-        self.state.lock().unwrap().dial_port = Handover::open(&helper.path, 1).map(Arc::new);
+        {
+            let mut state = self.state.lock().unwrap();
+            state.dial_port = Handover::open(&helper.path, 1).map(Arc::new);
+            state.windows = windows;
+        }
         let world = Arc::clone(self);
         std::thread::spawn(move || {
             for guest in helper.guest {
@@ -111,19 +116,23 @@ impl FakeAgent {
         first: &[u8],
         wait_ms: u64,
     ) -> Option<crate::agent::PortSession> {
-        let sessions = self.0.state.lock().unwrap().dial_port.clone()?;
+        let (sessions, windows) = {
+            let state = self.0.state.lock().unwrap();
+            let windows = state.windows.then_some(doze_session::Windows::ASKED);
+            (state.dial_port.clone()?, windows)
+        };
         let session = sessions.take(Duration::from_secs(5))?;
-        let mut opening = wire::encode(&PortDial {
+        let line = PortDial {
             container: container.to_owned(),
             port,
             wait_ms,
-        })
-        .unwrap();
+        };
+        let mut opening = crate::agent::opening_line(&line, windows).unwrap();
         if !first.is_empty() {
             push_frame(&mut opening, first);
         }
         session.stream().write_all(&opening).ok()?;
-        Some((session, None))
+        Some((session, windows))
     }
 }
 
@@ -139,6 +148,10 @@ fn serve(world: &Arc<World>, mut guest: UnixStream) {
             line.push(byte[0]);
         }
         let asked: PortDial = wire::decode(&line[..line.len() - 1]).unwrap();
+        // The engine asks an agent that knows windows for them, and no other. What goes each way here is too short for
+        // a word about them.
+        let known = world.state.lock().unwrap().windows;
+        assert_eq!(doze_session::windows_of(&line).is_some(), known);
         let dial = Waits::new(&asked.container, asked.port, asked.wait_ms);
         // The engine's end: what it wrote first is kept aside meanwhile, and its close seen behind that.
         let (reading, early) = (guest.try_clone().unwrap(), Arc::default());

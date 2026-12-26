@@ -46,6 +46,13 @@ struct State {
     broken: bool,
 }
 
+impl State {
+    /// Whether what our reader took is worth a word to the other side.
+    fn due(&self, windowed: bool) -> bool {
+        windowed && !self.far_ended && self.owed >= worth(self.take)
+    }
+}
+
 /// One side of a session on `wire`, after its opening line. One thread may read while another writes; a thread that
 /// does both in turn is served too, because a write that has to wait for room reads the connection itself.
 ///
@@ -170,11 +177,23 @@ impl<W: Wire> Framed<W> {
         e
     }
 
-    /// The other side's bytes; 0 at its end (and after).
+    /// The other side's bytes; 0 at its end (and after). It is told of the room this makes, which may wait for the connection
+    /// to take the word.
     ///
     /// # Errors
     /// The connection failed or ended inside the session, or what came is not a session's.
     pub fn read(&self, out: &mut [u8]) -> io::Result<usize> {
+        let n = self.read_untold(out)?;
+        self.tell();
+        Ok(n)
+    }
+
+    /// [`Framed::read`] without telling the other side: for a reader that must not wait while nobody else reads. It calls
+    /// [`Framed::tell_at_once`] next, or [`Framed::tell`].
+    ///
+    /// # Errors
+    /// As [`Framed::read`].
+    pub fn read_untold(&self, out: &mut [u8]) -> io::Result<usize> {
         if out.is_empty() {
             return Ok(0);
         }
@@ -182,8 +201,7 @@ impl<W: Wire> Framed<W> {
             let mut state = lock(&self.state);
             if !state.held.is_empty() {
                 let n = give(&mut state.held, out);
-                drop(state);
-                self.took(n);
+                state.owed += n;
                 return Ok(n);
             }
             if state.far_ended {
@@ -195,7 +213,7 @@ impl<W: Wire> Framed<W> {
             }
             let n = self.arrive(state, Some(out))?;
             if n > 0 {
-                self.took(n);
+                lock(&self.state).owed += n;
                 return Ok(n);
             }
         }
@@ -320,42 +338,58 @@ impl<W: Wire> Framed<W> {
         Ok(item == Item::End)
     }
 
-    /// Our reader took `n` bytes: the other side is told once it is worth a word. Not after its end, when it needs no
-    /// room any more. A word that cannot be written breaks the session for the next one, not for what is left to read.
-    fn took(&self, n: usize) {
-        if !self.windowed {
-            return;
+    /// Tells the other side what our reader took, once it is worth a word. Not after its end, when it needs no room any
+    /// more. A word that cannot be written breaks the session for the next one, not for what is left to read.
+    pub fn tell(&self) {
+        let owed = self.due();
+        if owed > 0 {
+            let _ = self.put(&mut lock(&self.writing), mark(owed), &[]);
         }
-        let owed = {
-            let mut state = lock(&self.state);
-            state.owed += n;
-            if state.far_ended || state.owed < worth(state.take) {
-                return;
-            }
-            std::mem::take(&mut state.owed)
-        };
-        self.tell(owed);
     }
 
-    fn tell(&self, owed: usize) {
-        let _ = self.put(&mut lock(&self.writing), mark(owed), &[]);
+    /// [`Framed::tell`] if it need not wait: nobody else writes, and the connection `takes` a few bytes now. `false` if it
+    /// would wait. The reader must then see to it that somebody else reads before it calls [`Framed::tell`]: our writer may
+    /// be waiting for the connection, and the connection for a read.
+    pub fn tell_at_once(&self, takes: impl FnOnce(&W) -> bool) -> bool {
+        // Only the reader makes more due, so what is not due now is not due below.
+        if !lock(&self.state).due(self.windowed) {
+            return true;
+        }
+        let Ok(mut before) = self.writing.try_lock() else {
+            return false;
+        };
+        if !takes(&self.wire) {
+            return false;
+        }
+        let owed = self.due();
+        if owed > 0 {
+            let _ = self.put(&mut before, mark(owed), &[]);
+        }
+        true
+    }
+
+    /// What the other side is to be told of now, noted as told; or 0.
+    fn due(&self) -> usize {
+        let mut state = lock(&self.state);
+        if state.due(self.windowed) {
+            std::mem::take(&mut state.owed)
+        } else {
+            0
+        }
     }
 
     /// Lets the other side have `take` bytes on their way here, if it was fewer. For whoever keeps reading
     /// ([`Framed::read_ahead`]): what the connection itself does not hold must be read whether or not somebody wants it yet.
-    /// Not before a quarter of the first window came: until then the other side expects no word.
+    /// Not before a quarter of the first window came: until then the other side expects no word. The next [`Framed::tell`]
+    /// says it.
     pub fn widen(&self, take: u32) {
-        let more = {
-            let mut state = lock(&self.state);
-            let take = usize::try_from(take).unwrap_or(usize::MAX);
-            let more = take.saturating_sub(state.take);
-            if !self.windowed || more == 0 || state.far_ended || state.came < state.worth_came {
-                return;
-            }
-            state.take = take;
-            more + std::mem::take(&mut state.owed)
-        };
-        self.tell(more);
+        let mut state = lock(&self.state);
+        let take = usize::try_from(take).unwrap_or(usize::MAX);
+        let more = take.saturating_sub(state.take);
+        if self.windowed && state.came >= state.worth_came {
+            state.take += more;
+            state.owed += more;
+        }
     }
 
     /// Reads what comes and holds it (never more than the window) until the other side's end, so that the connection is

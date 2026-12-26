@@ -101,8 +101,10 @@ pub(crate) fn helper_late(dir: &Path, make: bool, late: std::time::Duration) -> 
     let (guest, guest_end) = channel();
     let (released, released_end) = channel();
     std::thread::spawn(move || {
+        // Side by side: an agent's link holds two connections to the helper.
         for client in listener.incoming().flatten() {
-            serve(client, make, late, &guest, &released);
+            let (guest, released) = (guest.clone(), released.clone());
+            std::thread::spawn(move || serve(client, make, late, &guest, &released));
         }
     });
     Helper {

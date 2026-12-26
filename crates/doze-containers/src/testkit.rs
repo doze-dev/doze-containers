@@ -167,6 +167,8 @@ pub struct State {
     dials: HashMap<String, dials::Waits>,
     /// The agent's dial port, when it has one ([`World::give_dial_port`]).
     dial_port: Option<std::sync::Arc<crate::handover::Handover>>,
+    /// Whether the agent on it knows windows (`doze_session::FEATURE`).
+    windows: bool,
     /// How many dials wait in the agent for a port to listen, now and at most.
     pub dialling: usize,
     pub dialling_most: usize,

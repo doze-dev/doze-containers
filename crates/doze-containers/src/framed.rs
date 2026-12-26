@@ -44,6 +44,24 @@ struct Inner {
 }
 
 impl Inner {
+    /// The agent's bytes, and a word to it about the room this makes. That word may have to wait: another thread is writing,
+    /// or the socket is full; and what both wait for may be a read of this very connection. So before this waits, somebody
+    /// else reads.
+    fn read(&self, out: &mut [u8]) -> io::Result<usize> {
+        let n = self.frames.read_untold(out)?;
+        self.took(n);
+        if self.by_reader
+            && !self.ahead.load(Ordering::Relaxed)
+            && !self.frames.tell_at_once(|socket| takes_a_word(socket))
+            && !self.read_ahead()
+        {
+            self.frames.cut();
+            return Err(io::Error::other("no thread to read a session ahead"));
+        }
+        self.frames.tell();
+        Ok(n)
+    }
+
     /// A stream longer than a few lines is read ahead from here on, by a thread of its own: the framework's socket holds
     /// 8 KiB, and while it is full the whole VM waits (`doze_session`). The agent sends no more than the window, so that is
     /// the most held here for a client that does not read.
@@ -91,6 +109,17 @@ impl Inner {
             && socket.set_read_timeout(None).is_ok()
             && socket.set_write_timeout(None).is_ok()
     }
+}
+
+/// Whether a write of a few bytes would not wait now.
+fn takes_a_word(socket: &UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut asked = [PollFd::new(socket, PollFlags::OUT)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    poll(&mut asked, Some(&now)).is_ok_and(|n| n > 0)
 }
 
 impl Drop for Inner {
@@ -203,9 +232,7 @@ impl Framed {
 
 impl Read for Framed {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        let n = self.inner.frames.read(out)?;
-        self.inner.took(n);
-        Ok(n)
+        self.inner.read(out)
     }
 }
 

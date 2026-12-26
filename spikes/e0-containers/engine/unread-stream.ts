@@ -6,8 +6,9 @@
 // 1. A client reads nothing of an endless output (`docker exec`, `docker run`): execs in another container go on.
 // 2. Two clients of one published port read nothing (the first goes over TCP, the second over vsock): the same.
 // 3. `docker run -i ... cat` and `docker exec -i ... cat` give back all of 20 MB that is piped in.
+// 4. Eight clients of one published port send 20 MB each and read it back at the same time, and lose nothing.
 //
-// Until 26 December each of these stopped every exec of the VM (crates/doze-session/NOTES.md). Every command has a time
+// Until 26 December 1 to 3 stopped every exec of the VM (crates/doze-session/NOTES.md). Every command has a time
 // limit. It makes the containers doze-unread-* and removes them; exits 1 if anything failed. Name the socket of an
 // engine of your own: there is no default.
 import { spawn } from "node:child_process";
@@ -102,6 +103,33 @@ for (const echo of [
 ]) {
   const back = await docker(echo, data);
   check(`docker ${echo[0]} -i cat gives back ${SIZE} bytes`, back.code === 0 && back.out.equals(data), back);
+}
+
+// Both ways at once: the engine's reader has words to send while its writer has the connection full.
+const CLIENTS = 8;
+const echoes = await docker(["run", "-d", "--name", LOUD, "-p", `127.0.0.1:${PORT}:8001`, IMAGE, "nc", "-lk", "-p", "8001", "-e", "cat"]);
+check("a container with an echoing published port", echoes.code === 0, echoes);
+await Bun.sleep(1000);
+/** Sends all of `data` and its end, and gives what came back within PATIENCE_MS. */
+function echoed(): Promise<Buffer> {
+  const pieces: Buffer[] = [];
+  const client = connect({ port: PORT, host: "127.0.0.1", allowHalfOpen: true });
+  client.on("error", () => {});
+  client.on("data", (piece) => pieces.push(piece));
+  client.end(data);
+  const limit = setTimeout(() => client.destroy(), PATIENCE_MS);
+  return new Promise((done) =>
+    client.on("close", () => {
+      clearTimeout(limit);
+      done(Buffer.concat(pieces));
+    }),
+  );
+}
+for (let round = 1; round <= 3; round++) {
+  const back = await Promise.all(Array.from({ length: CLIENTS }, echoed));
+  const whole = back.filter((bytes) => bytes.equals(data)).length;
+  check(`round ${round}: ${CLIENTS} clients of a port got back all they sent (${whole} did)`, whole === CLIENTS, echoes);
+  await neighbour(`exec after round ${round}`);
 }
 
 await docker(["rm", "-f", BOX, LOUD]);

@@ -51,6 +51,15 @@ A port's agent writes one byte before its first word: its answer to the line.
   (`Framed::read_ahead`). For a published port that thread starts only when the client's socket is full, for until then
   the relay itself always reads.
 
+The word itself must not stop that reading. While the engine's writer has the socket full, a reader that waits to say
+"took" reads nothing, the VM's queue waits for it, and the writer waits for the queue: eight clients that sent and read
+20 MB each stopped the VM. So a reader with no thread beside it says the word only if that need not wait
+(`Framed::tell_at_once`), and otherwise has the thread started first. The agent's reader may wait: the engine always
+reads, so the agent's writer gets on.
+
+A session whose server ended first is closed after a second if the server has not read all of the upload by then. Nothing
+is lost: what was sent is in the VM already (600 uploads of 100 to 700 KB to a server that slept for 8 s, 26 December).
+
 A side says "took" after a quarter of the window. A writer with no room reads the connection itself if nobody else does,
 so a side with one thread that reads and writes in turn (an archive) cannot wait for itself.
 

@@ -234,3 +234,78 @@ fn a_session_on_a_connection_made_after_the_last_was_given_back_is_served() {
     // a session gave its connection back, and the next session takes the newest.
     sessions_end_whole("late", Duration::from_millis(30), Duration::from_millis(50));
 }
+
+/// A process prints, never reads its input, and exits while its client still types and so waits for room: the client's
+/// write ends, the output is whole, and the connection carries the next session.
+#[test]
+fn an_exit_lets_go_of_a_writer_that_waits_for_room() {
+    let (ours, guest) = UnixStream::pair().unwrap();
+    let ours = Arc::new(ours);
+    for printed in [0, 900, 5_000, 300_000] {
+        let (local, process) = UnixStream::pair().unwrap();
+        let guest = guest.try_clone().unwrap();
+        let relay =
+            std::thread::spawn(move || doze_guest::session::relay(&guest, &[], WINDOWS, &local));
+        let mut stream = Framed::over(Arc::clone(&ours), None, WINDOWS);
+        let mut typing = stream.split().unwrap();
+        let typist = std::thread::spawn(move || while typing.write_all(&[1; 50_000]).is_ok() {});
+        let ended = std::thread::spawn(move || {
+            (&process).write_all(&vec![3; printed]).unwrap();
+            // Long enough for the typist to have used up its room.
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = process.shutdown(std::net::Shutdown::Both);
+        });
+        let closer = stream.split().unwrap();
+        let output = crate::testkit::within("the output and its end", move || {
+            let mut output = Vec::new();
+            stream.read_to_end(&mut output).map(|_| output.len())
+        });
+        assert_eq!(output.unwrap(), printed);
+        closer.close();
+        crate::testkit::joined(typist, "the typist");
+        drop(closer);
+        crate::testkit::joined(ended, "the process");
+        let rest = crate::testkit::joined(relay, "the agent's relay");
+        assert_eq!(rest, Some(Vec::new()), "whole after {printed} bytes");
+    }
+}
+
+/// A server ends its answer first and then reads nothing for a while: the session is not held for it longer than
+/// [`LAST_WORDS`](super::LAST_WORDS), and all of the upload and its end are still read from the closed connection. In a VM
+/// the same (600 uploads of 100 to 700 KB to a server that slept for 8 s, 2026-12-26: none lost a byte).
+#[test]
+fn a_server_that_ends_first_and_reads_late_gets_the_whole_upload_from_a_connection_closed_after_a_second()
+ {
+    let (ours, agent) = pair();
+    // Room for the upload with nobody reading, as the VM's connection and the agent have.
+    for end in [&ours, &agent] {
+        rustix::net::sockopt::set_socket_send_buffer_size(end, 1 << 19).unwrap();
+        rustix::net::sockopt::set_socket_recv_buffer_size(end, 1 << 19).unwrap();
+    }
+    let served =
+        doze_session::Framed::new(agent, &[], WINDOWS.map(doze_session::Windows::at_the_agent));
+    served.write_last(b"bye").unwrap();
+    let upload = vec![7u8; 200_000];
+    let mut stream = Framed::over(Arc::new(ours), None, WINDOWS);
+    stream.write_all(&upload).unwrap();
+    stream.close_write();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    assert_eq!(answer, b"bye");
+    let begun = std::time::Instant::now();
+    drop(stream);
+    let held = begun.elapsed();
+    assert!(
+        held >= super::LAST_WORDS && held < 5 * super::LAST_WORDS,
+        "{held:?}"
+    );
+    let (mut got, mut chunk) = (Vec::new(), vec![0u8; 65_536]);
+    loop {
+        match served.read(&mut chunk).unwrap() {
+            0 => break,
+            n => got.extend_from_slice(&chunk[..n]),
+        }
+    }
+    assert!(got == upload, "{} bytes came", got.len());
+    assert_eq!(served.finish(), None, "closed, not used again");
+}

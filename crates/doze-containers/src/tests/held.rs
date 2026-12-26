@@ -19,18 +19,18 @@ use crate::testkit::{World, eventually, joined};
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
-/// Runs `test` with an agent that has no dial port, and with one that has.
+/// Runs `test` with an agent that has no dial port, and with one that has, from before windows on sessions and with them.
 fn on_both_roads(name: &str, test: impl Fn(&Arc<World>, &Arc<Engine<SimFs>>)) {
     let _one = PORTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for dial_port in [false, true] {
+    for dial_port in [None, Some(false), Some(true)] {
         let (_, world, engine) = up();
-        if dial_port {
+        if let Some(windows) = dial_port {
             let dir = std::env::temp_dir().join(format!("dzheld-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            world.give_dial_port(&dir);
+            world.give_dial_port(&dir, windows);
         }
         test(&world, &engine);
     }

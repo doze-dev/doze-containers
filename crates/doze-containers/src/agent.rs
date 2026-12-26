@@ -147,7 +147,10 @@ impl std::fmt::Debug for AgentLink {
 }
 
 /// A session's opening line, asking for `windows`.
-fn opening_line<T: serde::Serialize>(line: &T, windows: Option<Windows>) -> Result<Vec<u8>, Fault> {
+pub(crate) fn opening_line<T: serde::Serialize>(
+    line: &T,
+    windows: Option<Windows>,
+) -> Result<Vec<u8>, Fault> {
     match windows {
         Some(windows) => wire::encode(&doze_session::Windowed { line, windows }),
         None => wire::encode(line),
@@ -494,3 +497,6 @@ impl Agent for AgentLink {
             .shutdown(Shutdown::Both);
     }
 }
+
+#[cfg(test)]
+mod tests;
