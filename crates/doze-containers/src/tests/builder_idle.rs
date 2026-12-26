@@ -1,0 +1,78 @@
+//! The engine's own builder, which no list shows, against `engine.stop`: waiting for the next build it holds nothing back,
+//! under a build it does.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use doze_containers_proto::{ErrorCode, labels};
+use doze_fs::sim::SimFs;
+use doze_runspec::ContainerRequest;
+
+use super::net::up;
+use crate::build::kit::Phase;
+use crate::engine::{CreateSpec, Engine};
+use crate::testkit::IMAGE;
+
+fn managed() -> BTreeMap<String, String> {
+    [(labels::MANAGED.to_owned(), "builder".to_owned())].into()
+}
+
+/// The builder as a build left it: its container runs, and no connection to it is open.
+fn left_by_a_build(engine: &Arc<Engine<SimFs>>) -> String {
+    let request = ContainerRequest {
+        labels: managed(),
+        ..ContainerRequest::default()
+    };
+    let spec = CreateSpec {
+        name: Some("doze-builder".into()),
+        image: IMAGE.into(),
+        request,
+        ..CreateSpec::default()
+    };
+    let id = engine.create(spec).unwrap().id;
+    engine.start(&id).unwrap();
+    engine.kit.lock().phase = Phase::Running { id: id.clone() };
+    id
+}
+
+#[test]
+fn an_idle_builder_does_not_hold_the_engine_up() {
+    let (_, world, engine) = up();
+    let id = left_by_a_build(&engine);
+    engine.engine_stop(false, false).unwrap();
+    assert!(!world.running().contains(&id));
+    assert_eq!(
+        engine.kit.lock().phase,
+        Phase::Stopped,
+        "the next build makes one"
+    );
+}
+
+#[test]
+fn a_build_does_and_the_refusal_names_no_hidden_container() {
+    let (_, world, engine) = up();
+    let id = left_by_a_build(&engine);
+    engine.builder_opened();
+    let refused = engine.engine_stop(false, false).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(
+        refused.message,
+        "a build is running: stopping the engine would end it"
+    );
+    let request = ContainerRequest::default();
+    let spec = CreateSpec {
+        name: Some("web".into()),
+        image: IMAGE.into(),
+        request,
+        ..CreateSpec::default()
+    };
+    let web = engine.create(spec).unwrap().id;
+    engine.start(&web).unwrap();
+    let refused = engine.engine_stop(false, false).unwrap_err();
+    assert!(
+        refused.message.starts_with("1 container is running (web)"),
+        "{}",
+        refused.message
+    );
+    assert!(world.running().contains(&id), "a refusal stops nothing");
+}

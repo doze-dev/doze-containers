@@ -412,12 +412,26 @@ impl<F: Fs> Engine<F> {
         };
         let engine = Arc::clone(self);
         self.timers.after(self.config.builder.idle, move || {
-            engine.builder_stop_if(generation);
+            engine.builder_stop_if(generation, true);
         });
     }
 
-    /// Stops the builder if nothing has happened to it since the timer was set.
-    fn builder_stop_if(self: &Arc<Self>, generation: u64) {
+    /// Whether a build uses the builder now, or has it started for itself.
+    pub(crate) fn builder_builds(&self) -> bool {
+        let state = self.kit.lock();
+        state.open > 0 || state.phase == Phase::Starting
+    }
+
+    /// Stops the builder now if no build uses it, without waiting for its idle time. Somebody waits for this: it is not
+    /// asked what its cache holds first, and the figure of the time before stays.
+    pub(crate) fn builder_stop_idle(self: &Arc<Self>) {
+        let generation = self.kit.lock().generation;
+        self.builder_stop_if(generation, false);
+    }
+
+    /// Stops the builder if nothing has happened to it since `generation` was read; `measure`: asked first what its cache
+    /// holds.
+    fn builder_stop_if(self: &Arc<Self>, generation: u64, measure: bool) {
         let id = {
             let mut state = self.kit.lock();
             let quiet = state.generation == generation && state.open == 0;
@@ -432,7 +446,9 @@ impl<F: Fs> Engine<F> {
             id
         };
         // What the cache holds, kept for `docker system df` and `/build/prune` while the builder is stopped.
-        self.builder_measure(&id);
+        if measure {
+            self.builder_measure(&id);
+        }
         let _ = self.remove(&id, true, false);
         {
             let mut state = self.kit.lock();
