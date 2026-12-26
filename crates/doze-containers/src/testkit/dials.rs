@@ -92,6 +92,15 @@ impl World {
     }
 }
 
+impl World {
+    /// Takes the dial port away again, which closes its connections. The threads that serve them hold this world, and it
+    /// holds the port: left there, all of it stays open to the end of the test program.
+    pub fn end_dial_port(&self) {
+        let port = self.state.lock().unwrap().dial_port.take();
+        drop(port);
+    }
+}
+
 impl FakeAgent {
     /// The wait of the dial under `ticket`, if one waits there. A UDP one is made at its bound all the same.
     pub(super) fn waited(

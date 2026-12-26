@@ -33,6 +33,7 @@ fn on_both_roads(name: &str, test: impl Fn(&Arc<World>, &Arc<Engine<SimFs>>)) {
             world.give_dial_port(&dir, windows);
         }
         test(&world, &engine);
+        world.end_dial_port();
     }
 }
 
