@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// Pieces a slow client may have waiting before the process is held back.
-const QUEUE: usize = 256;
+pub(super) const QUEUE: usize = 256;
 
 #[derive(Default)]
 struct State {
@@ -59,9 +59,9 @@ impl Feed {
         true
     }
 
-    /// From now on whatever comes is queued at once.
-    pub(super) fn take_all(&self) {
-        self.0.change(|state| state.all = true);
+    /// Whether whatever comes from now on is queued at once.
+    pub(super) fn take_all(&self, all: bool) {
+        self.0.change(|state| state.all = all);
     }
 
     /// Nothing more comes, and whoever waits for room is let go. What is queued is still the client's.
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn once_the_process_has_ended_the_rest_is_queued_whole_and_all_of_it_read() {
         let (feed, output, put) = full();
-        feed.take_all();
+        feed.take_all(true);
         assert!(joined(put, "the piece"));
         for n in QUEUE + 1..3 * QUEUE {
             assert!(feed.put(&piece(n)));

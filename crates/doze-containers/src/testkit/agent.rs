@@ -40,7 +40,8 @@ impl FakeAgent {
         state.signals.push((container.to_owned(), signal));
         let mut ignoring = state.stubborn.iter().chain(&state.deaf);
         let ignores = signal != 9 && ignoring.any(|s| s == container);
-        if !ignores && matches!(signal, 9 | 15 | 2 | 3) {
+        let lasts = state.dying.iter().any(|s| s == container);
+        if !ignores && !lasts && matches!(signal, 9 | 15 | 2 | 3) {
             World::end(state, container, 128 + signal, false);
         }
     }

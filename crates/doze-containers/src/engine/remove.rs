@@ -140,6 +140,7 @@ impl<F: Fs> Engine<F> {
         }
         Self::forget_volumes(&mut inner, id, &anonymous);
         inner.held.remove(id);
+        Self::done_with_process(&mut inner, id);
         inner.runtime.remove(id);
         let _ = inner.hubs.remove(id).inspect(|hub| hub.close());
         inner.locks.remove(id);
@@ -160,6 +161,7 @@ impl<F: Fs> Engine<F> {
             self.release_later(id.clone(), RELEASE_TRIES);
         }
         self.unshare_unused();
+        self.schedule_vm_tick();
         Ok(())
     }
 

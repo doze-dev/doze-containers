@@ -112,6 +112,8 @@ pub struct State {
     /// Containers whose first process has ended by itself with output that nobody reads: there is no process for a signal,
     /// and the exit is told once the kill lets the output go.
     pub unread: Vec<String>,
+    /// Containers whose first process takes long to die once it is killed (it waits for a disk): [`World::exit`] ends it.
+    pub dying: Vec<String>,
     /// Every signal is refused, the kill too.
     pub refuses_signals: bool,
     /// What the agent's next looks at whether a signal would be heard come to, before it answers by `deaf`: `Some(false)`

@@ -86,7 +86,7 @@ impl Hub {
         let (feed, output) = client::client();
         let mut inner = self.lock();
         if inner.ended {
-            feed.take_all();
+            feed.take_all(true);
         }
         inner.next += 1;
         let id = inner.next;
@@ -197,6 +197,12 @@ impl Hub {
     pub fn expect(&self) -> u64 {
         let mut inner = self.lock();
         inner.running = true;
+        // Said of a process that this hub did not carry, it is not true of this one.
+        if std::mem::take(&mut inner.ended) {
+            for (_, feed) in &inner.subscribers {
+                feed.take_all(false);
+            }
+        }
         inner.runs
     }
 
@@ -257,7 +263,7 @@ impl Hub {
         if inner.runs == run {
             inner.ended = true;
             for (_, feed) in &inner.subscribers {
-                feed.take_all();
+                feed.take_all(true);
             }
         }
     }
@@ -428,6 +434,27 @@ mod tests {
         let end = std::thread::spawn(move || ending.end());
         assert!(hub.wait_run(run, Duration::from_millis(500)));
         end.join().unwrap();
+    }
+
+    /// An exit may be told of a process this hub never carried (one of an earlier daemon's, whose VM had gone). The next
+    /// one is held back by a client that does not read, attached before or after it began: else its queue grows for ever.
+    #[test]
+    fn an_exit_before_a_process_began_does_not_open_the_queues_of_its_clients() {
+        for early in [true, false] {
+            let hub = Arc::new(Hub::default());
+            let before = early.then(|| hub.subscribe());
+            hub.ended(hub.runs());
+            let run = hub.expect();
+            let unread = before.unwrap_or_else(|| hub.subscribe());
+            let printing = Arc::clone(&hub);
+            let print = std::thread::spawn(move || {
+                (0..=client::QUEUE).all(|_| printing.publish(run, b"more"))
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!print.is_finished(), "attached before the start: {early}");
+            drop(unread);
+            crate::testkit::joined(print, "the process");
+        }
     }
 
     /// A stream that gives one piece when it is told to, whatever was closed meanwhile.

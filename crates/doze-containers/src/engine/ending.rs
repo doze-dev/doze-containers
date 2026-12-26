@@ -71,6 +71,22 @@ pub(super) enum Ending {
     Sleep,
 }
 
+/// Why a process that was to end runs still.
+#[derive(Debug)]
+pub(super) enum NotEnded {
+    /// The agent could not kill it.
+    Refused(Fault),
+    /// It was killed, and its exit has not come in [`DIES`]: it may wait for a disk. It will come.
+    Dying(Fault),
+}
+
+impl From<NotEnded> for Fault {
+    fn from(why: NotEnded) -> Self {
+        let (NotEnded::Refused(why) | NotEnded::Dying(why)) = why;
+        why
+    }
+}
+
 impl<F: Fs> Engine<F> {
     /// The signal that asks this container to stop and the seconds it then gets: the request's, the image's,
     /// or SIGTERM and ten.
@@ -123,7 +139,7 @@ impl<F: Fs> Engine<F> {
         grace_secs: Option<u32>,
         ending: Ending,
         down: impl Fn(&Inner<F>, &ContainerRecord) -> bool,
-    ) -> Result<(), Fault> {
+    ) -> Result<(), NotEnded> {
         let id = &record.id;
         let rule = self.stop_rule(record);
         let grace_secs = grace_secs.unwrap_or(rule.grace_secs);
@@ -161,17 +177,17 @@ impl<F: Fs> Engine<F> {
                 return Ok(());
             }
             if ending == Ending::Stop {
-                self.forced(id, grace_secs)?;
+                self.forced(id, grace_secs).map_err(NotEnded::Refused)?;
             }
         }
         let killed = signal(SIGKILL);
         if is_down(if killed.is_ok() { DIES } else { ENDED }) {
             return Ok(());
         }
-        killed?;
-        Err(fault(
+        killed.map_err(NotEnded::Refused)?;
+        Err(NotEnded::Dying(fault(
             ErrorCode::Internal,
             format!("the container {} did not die of SIGKILL", record.name),
-        ))
+        )))
     }
 }

@@ -13,7 +13,7 @@ use doze_containers_proto::guest::{Answer, Op};
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
-use super::ending::Ending;
+use super::ending::{Ending, NotEnded};
 use super::{Engine, host};
 use crate::state::{ContainerRecord, Phase};
 use crate::util::now_ms;
@@ -386,13 +386,17 @@ impl<F: Fs> Engine<F> {
             let mut inner = self.lock();
             self.emit_container(&mut inner, &record, "sleep");
         }
-        self.end_sleeper(agent, &record)
-            .inspect_err(|_| self.did_not_sleep(id, agent))
+        self.end_sleeper(agent, &record).map_err(|why| {
+            // One that is dying does sleep, once its exit comes: that is no crash, and its next use waits for it.
+            if matches!(why, NotEnded::Refused(_)) {
+                self.did_not_sleep(id, agent);
+            }
+            why.into()
+        })
     }
 
-    /// Its process could not be ended: it runs still, and its record says so again. Left asleep, its next use would start a
-    /// second process, and its first one's exit would be told to nobody. If the VM has gone the process has too, and it
-    /// does sleep.
+    /// Its process could not be killed: it runs still, and its record says so again. If the VM has gone the process has
+    /// too, and it does sleep.
     fn did_not_sleep(self: &Arc<Self>, id: &str, agent: &Arc<dyn crate::agent::Agent>) {
         let awake = self.change_seeing(id, true, |inner, record| {
             let same = inner.agent.as_ref().is_some_and(|a| Arc::ptr_eq(a, agent));
@@ -416,7 +420,7 @@ impl<F: Fs> Engine<F> {
         &self,
         agent: &Arc<dyn crate::agent::Agent>,
         record: &ContainerRecord,
-    ) -> Result<(), Fault> {
+    ) -> Result<(), NotEnded> {
         // By its ticket: its record says nothing of it.
         let ended = |inner: &super::Inner<F>, record: &ContainerRecord| {
             let runtime = inner.runtime.get(&record.id);
@@ -544,9 +548,18 @@ impl<F: Fs> Engine<F> {
         self.changed.notify_all();
     }
 
+    /// The container is stopped or removed while its process may still be dying: it lets go of the VM here, and its exit,
+    /// which finds no such run any more, does not.
+    pub(super) fn done_with_process(inner: &mut super::Inner<F>, id: &str) {
+        let runtime = inner.runtime.get_mut(id);
+        if runtime.is_some_and(|r| r.ticket.take().is_some()) {
+            inner.vm.let_go(now_ms());
+        }
+    }
+
     /// `stop` of a container that sleeps: nothing runs, so it only has to be called stopped.
     pub(crate) fn stop_sleeper(
-        &self,
+        self: &Arc<Self>,
         mut record: ContainerRecord,
         by: Option<String>,
     ) -> Result<ContainerRecord, Fault> {
@@ -563,6 +576,7 @@ impl<F: Fs> Engine<F> {
         record.exit_code = Some(0);
         record.finished_ms = Some(now_ms());
         let mut inner = self.lock();
+        Self::done_with_process(&mut inner, &record.id);
         if let Some(runtime) = inner.runtime.get_mut(&record.id) {
             runtime.returning = None;
         }
@@ -572,6 +586,8 @@ impl<F: Fs> Engine<F> {
             .map_err(host)?;
         self.emit_container(&mut inner, &record, "die");
         self.emit_container(&mut inner, &record, "stop");
+        drop(inner);
+        self.schedule_vm_tick();
         Ok(record)
     }
 

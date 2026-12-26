@@ -245,16 +245,19 @@ impl<F: Fs> Engine<F> {
         ports
     }
 
-    /// Waits until the container's last run has let go of its network and its ports (`exits.rs`): it does so by the
-    /// container's id, after its exit is on the record, and would take this start's.
+    /// Waits until the container's last run is over: its process has gone (one put to sleep may take long to die), and it
+    /// has let go of its network and its ports (`exits.rs`). It does so by the container's id, after its exit is on the
+    /// record, and would take this start's.
     fn has_left(&self, record: &ContainerRecord) -> Result<(), Fault> {
-        let left =
-            |inner: &super::Inner<F>, r: &ContainerRecord| !inner.ports_closing.contains(&r.id);
+        let left = |inner: &super::Inner<F>, r: &ContainerRecord| {
+            let runtime = inner.runtime.get(&r.id);
+            runtime.is_none_or(|r| r.ticket.is_none()) && !inner.ports_closing.contains(&r.id)
+        };
         match self.wait_until(&record.id, LEAVES, left) {
             Some((_, false)) => Err(fault(
                 ErrorCode::Internal,
                 format!(
-                    "the last run of {} has not let go of its network",
+                    "the last run of {} has not ended and let go of its network",
                     record.name
                 ),
             )),
