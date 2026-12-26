@@ -58,7 +58,7 @@ The word itself must not stop that reading. While the engine's writer has the so
 reads, so the agent's writer gets on.
 
 A session whose server ended first is closed after a second if the server has not read all of the upload by then. Nothing
-is lost: what was sent is in the VM already (600 uploads of 100 to 700 KB to a server that slept for 8 s, 26 December).
+is lost: what was sent is in the VM already (500 uploads of 100 to 700 KB to a server that slept for 8 s, 26 December).
 
 A side says "took" after a quarter of the window. A writer with no room reads the connection itself if nobody else does,
 so a side with one thread that reads and writes in turn (an archive) cannot wait for itself.

@@ -272,7 +272,7 @@ fn an_exit_lets_go_of_a_writer_that_waits_for_room() {
 
 /// A server ends its answer first and then reads nothing for a while: the session is not held for it longer than
 /// [`LAST_WORDS`](super::LAST_WORDS), and all of the upload and its end are still read from the closed connection. In a VM
-/// the same (600 uploads of 100 to 700 KB to a server that slept for 8 s, 2026-12-26: none lost a byte).
+/// the same (500 uploads of 100 to 700 KB to a server that slept for 8 s, 2026-12-26: none lost a byte).
 #[test]
 fn a_server_that_ends_first_and_reads_late_gets_the_whole_upload_from_a_connection_closed_after_a_second()
  {
