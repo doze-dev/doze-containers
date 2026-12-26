@@ -31,6 +31,7 @@ use session::{carry_session, ready};
 mod budget;
 mod copy;
 mod early;
+mod gone;
 mod held;
 mod session;
 
@@ -381,9 +382,14 @@ impl<F: Fs> Engine<F> {
     fn carry_tcp(client: &TcpStream, server: TcpStream, early: &[u8]) -> Result<(), Fault> {
         let io = |e: std::io::Error| fault(ErrorCode::Internal, e.to_string());
         let _ = server.set_nodelay(true);
-        let (mut up_to, up_from) = (
+        // A write that waits this long looks whether the client is still there. Once the answer has ended that can no
+        // longer be told, and the upload goes on for as long as the server takes it.
+        server.set_write_timeout(Some(gone::LOOK)).map_err(io)?;
+        let answered = Arc::new(AtomicBool::new(false));
+        let (mut up_to, up_from, over) = (
             server.try_clone().map_err(io)?,
             client.try_clone().map_err(io)?,
+            Arc::clone(&answered),
         );
         if !early.is_empty() {
             up_to.write_all(early).map_err(io)?;
@@ -392,11 +398,17 @@ impl<F: Fs> Engine<F> {
             .name("relay-up".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                carry_one_way(&up_from, &up_to);
-                drop(up_to.shutdown(Shutdown::Write));
+                let still = || over.load(Ordering::Relaxed) || !gone::gone(&up_from);
+                if carry_one_way(&up_from, &up_to, &still) {
+                    drop(up_to.shutdown(Shutdown::Write));
+                } else {
+                    // Both ways: what waits for the server's answer waits for nobody.
+                    drop(up_to.shutdown(Shutdown::Both));
+                }
             });
         let to_client = client.try_clone().map_err(io)?;
-        carry_one_way(&server, &to_client);
+        carry_one_way(&server, &to_client, &|| true);
+        answered.store(true, Ordering::Relaxed);
         drop(to_client.shutdown(Shutdown::Write));
         if let Ok(up) = up {
             let _ = up.join();
@@ -425,12 +437,12 @@ impl<F: Fs> Engine<F> {
             .name("relay-up".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                copy(from_client, to_guest, || closer.close_write());
+                copy(from_client, to_guest, &|| true);
+                closer.close_write();
             });
         let to_client = client.try_clone().map_err(io)?;
-        copy(stream, &to_client, || {
-            drop(to_client.shutdown(Shutdown::Write))
-        });
+        copy(stream, &to_client, &|| true);
+        drop(to_client.shutdown(Shutdown::Write));
         if let Ok(up) = up {
             let _ = up.join();
         }

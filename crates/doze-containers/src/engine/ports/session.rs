@@ -39,7 +39,7 @@ pub(super) fn carry_session(
             .name("relay-up".into())
             .stack_size(128 * 1024)
             .spawn_scoped(scope, move || {
-                if !frames_up(client, &mut *to_agent, sent) {
+                if !frames_up(client, whole, &mut *to_agent, sent) {
                     // The client's side failed: the session ends, and the agent's side with it.
                     whole.cut();
                 }
@@ -71,7 +71,12 @@ pub(super) fn ready(client: &TcpStream) -> Vec<u8> {
 }
 
 /// The client's bytes to the agent as frames, and their end as the empty frame. Whether that end was written.
-fn frames_up(client: &TcpStream, session: &mut dyn Duplex, sent: &(dyn Fn() + Sync)) -> bool {
+fn frames_up(
+    client: &TcpStream,
+    whole: &Framed,
+    session: &mut dyn Duplex,
+    sent: &(dyn Fn() + Sync),
+) -> bool {
     let mut chunk = vec![0u8; CHUNK];
     let mut from = client;
     loop {
@@ -82,9 +87,17 @@ fn frames_up(client: &TcpStream, session: &mut dyn Duplex, sent: &(dyn Fn() + Sy
             }
             Ok(n) => {
                 sent();
-                let bytes = chunk.get(..n).unwrap_or_default();
-                if session.write_all(bytes).is_err() {
-                    return false;
+                let mut rest = chunk.get(..n).unwrap_or_default();
+                while !rest.is_empty() {
+                    let Some(room) = whole.room(super::gone::LOOK, &|| !super::gone::gone(client))
+                    else {
+                        return false;
+                    };
+                    let (now, later) = rest.split_at(room.min(rest.len()));
+                    if session.write_all(now).is_err() {
+                        return false;
+                    }
+                    rest = later;
                 }
             }
             Err(_) => return false,

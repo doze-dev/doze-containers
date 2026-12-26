@@ -248,3 +248,47 @@ impl PeekReady for &UnixStream {
             .map_err(std::io::Error::from)
     }
 }
+
+/// A client uploads into a program that does not read, and is gone. Its connection's threads end, though nothing of ours
+/// reads the client while the upload is stuck.
+#[test]
+#[allow(clippy::unwrap_used)] // WHY: a test
+fn a_client_that_leaves_a_stuck_upload_is_noticed() {
+    let dir = std::env::temp_dir().join(format!("dzc-left-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let helper = crate::handover::fake::helper(&dir, true);
+    let handover = crate::handover::Handover::open(&helper.path, 10_242).unwrap();
+    let windows = Some(doze_session::Windows::ASKED);
+    let (accepted, user) = client();
+    let session = handover.take(Duration::from_secs(5)).unwrap();
+    opening(&session, 80, b"");
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = carry_session(&accepted, (session, windows), 0, (&|| {}, &|| {}));
+        let _ = tell.send(());
+    });
+    // The agent takes what the window allows off the connection, and says of none of it that the program took it.
+    let mut guest = with_line(&mut Vec::new(), &helper.guest);
+    guest.write_all(&[DIAL_CONNECTED]).unwrap();
+    guest.set_read_timeout(None).unwrap();
+    std::thread::spawn(move || {
+        crate::readable::before_read(&guest);
+        while matches!(guest.read(&mut [0; 65_536]), Ok(n) if n > 0) {
+            crate::readable::before_read(&guest);
+        }
+    });
+    user.set_write_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    while (&user).write(&[7; 65_536]).is_ok() {}
+    assert!(
+        told.recv_timeout(Duration::from_millis(500)).is_err(),
+        "it waits"
+    );
+    socket2::SockRef::from(&user)
+        .set_linger(Some(Duration::ZERO))
+        .unwrap();
+    drop(user);
+    told.recv_timeout(Duration::from_secs(5)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

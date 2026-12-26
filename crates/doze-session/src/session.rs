@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use doze_containers_proto::frames::header;
 
@@ -431,6 +432,36 @@ impl<W: Wire> Framed<W> {
             }
             self.arrive(state, None)?;
             state = lock(&self.state);
+        }
+    }
+
+    /// How many bytes a write would send without waiting for room, once there is some; for a session that another thread
+    /// reads to its end. `still` is asked every `look` meanwhile: `None` once it says no, or the session is over. After the
+    /// other side's end nobody may be reading: then, and without a window, the write itself waits.
+    pub fn room(&self, look: Duration, still: &dyn Fn() -> bool) -> Option<usize> {
+        let mut state = lock(&self.state);
+        loop {
+            if state.sent_end || state.broken {
+                return None;
+            }
+            if !self.windowed || state.far_ended {
+                return Some(usize::MAX);
+            }
+            if state.room > HEAD {
+                return Some(state.room - HEAD);
+            }
+            let (waited, out) = self
+                .changed
+                .wait_timeout(state, look)
+                .unwrap_or_else(PoisonError::into_inner);
+            state = waited;
+            if out.timed_out() {
+                drop(state);
+                if !still() {
+                    return None;
+                }
+                state = lock(&self.state);
+            }
         }
     }
 

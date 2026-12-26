@@ -63,6 +63,14 @@ is lost: what was sent is in the VM already (500 uploads of 100 to 700 KB to a s
 A side says "took" after a quarter of the window. A writer with no room reads the connection itself if nobody else does,
 so a side with one thread that reads and writes in turn (an archive) cannot wait for itself.
 
+## A client that has gone
+
+An upload into a program that does not read waits for room, and nobody reads the client meanwhile. So the wait looks at the
+client every 5 seconds (`Framed::room`, `engine/ports/gone.rs`). A client that closed and one that only ended its sending
+send the same end. macOS tells them apart about 58 s later, when it drops the connection of the one that closed; and not
+at all while that one's system still holds bytes for us, so we make room for those in our socket. Not covered: a client
+that leaves after the program has ended its answer but not read the upload, and the agent's older `dial` road.
+
 ## Tests
 
 `tests/window.rs` counts the bytes on the way beside a reader that stopped, sends back far more than the window, and runs

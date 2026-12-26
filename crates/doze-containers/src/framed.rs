@@ -197,6 +197,12 @@ impl Framed {
         self.inner.frames.answer(ok)
     }
 
+    /// As [`doze_session::Framed::room`].
+    #[must_use]
+    pub fn room(&self, look: Duration, still: &dyn Fn() -> bool) -> Option<usize> {
+        self.inner.frames.room(look, still)
+    }
+
     /// Cuts the session short: whoever reads or writes it is woken, and the connection is closed.
     pub fn cut(&self) {
         self.inner.frames.cut();
