@@ -304,15 +304,11 @@ impl<F: Fs> Engine<F> {
                     .stack_size(512 * 1024)
                     .spawn(move || engine.exited(&container, Some(&stdio), exit_code, oom));
             }
-            AgentEvent::Guest(Event::Pressure { level }) => {
+            // A moment, and no problem of the VM's: the kernel says it too when one container meets its own limit
+            // and the rest has room. Whoever is killed for want of memory is told which limit it was (`needs/oom.rs`).
+            AgentEvent::Guest(Event::Pressure { .. }) => {
                 self.end_reclaim();
                 self.balloon_pressure();
-                let mut inner = self.lock();
-                inner.problem = Some(fault(
-                    ErrorCode::Host,
-                    format!("the VM is short of memory ({level})"),
-                ));
-                self.emit(&mut inner, What::Engine, None);
             }
             AgentEvent::Guest(Event::SocketConnection { socket, stdio, .. })
                 if socket == crate::build::kit::REGISTRY_SOCKET =>
