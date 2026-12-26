@@ -47,6 +47,7 @@ export const INERT: RegExp[] = [
   /^LICENSE$/,
   /^NOTICE$/,
   /^spikes\//, // the measurements behind the design (guest-boot is in SCOPED, above)
+  /^tools\/private\//, // a proof run by hand, with a set of the engine and docker
   /^packaging\//, // what a release runs (packages, tarball, smoke tests): engine-release.yml's dry run proves it, no job here
   /^crates\/doze-containers\/assets\/linux\//, // the Linux tarball's files: only `containers-assets --linux` reads them
   /^\.gitignore$/,

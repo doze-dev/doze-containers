@@ -35,7 +35,7 @@ On a Mac the daemon needs its set: the kernel, the agent, the helper and itself,
 
 ```sh
 rustup target add aarch64-unknown-linux-musl     # once, for the agent
-cargo xtask containers-assets                    # prints the folder it made, in target/containers-assets
+cargo xtask containers-assets --only kernel,agent,helper,daemon    # prints the folder it made, in target/containers-assets
 cargo xtask dzc
 ```
 
