@@ -240,19 +240,21 @@ impl Hub {
         if inner.runs != run {
             return;
         }
-        inner.subscribers.clear();
-        inner.input = None;
+        let let_go = (std::mem::take(&mut inner.subscribers), inner.input.take());
         let ending = inner.ending.take();
         inner.typed_early = Vec::new();
         inner.eof_early = false;
         inner.running = false;
         inner.runs += 1;
         drop(inner);
+        // First of all: the last handle on a stream may wait a second or two for the agent as it is dropped, and the
+        // container's exit is not to wait with it.
+        self.changed.notify_all();
         // Wakes a writer that still waits for the process to read.
         if let Some(ending) = ending {
             ending.close();
         }
-        self.changed.notify_all();
+        drop(let_go);
     }
 
     /// How many processes have ended on this hub; with [`Hub::wait_run`], how the engine waits for a process's
@@ -349,5 +351,47 @@ fn pump_frames<F: Fs>(
             done += 8 + size;
         }
         buffer.drain(..done);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// A stream whose close takes a second, as one does that waits for the agent's last word.
+    struct Slow;
+    impl io::Read for Slow {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Ok(0)
+        }
+    }
+    impl io::Write for Slow {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Duplex for Slow {
+        fn split(&self) -> io::Result<Box<dyn Duplex>> {
+            Ok(Box::new(Slow))
+        }
+        fn close_write(&self) {}
+        fn close(&self) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn whoever_waits_for_the_last_output_is_told_before_the_streams_are_closed() {
+        let hub = Arc::new(Hub::default());
+        let run = hub.expect();
+        hub.begin(Box::new(Slow), Box::new(Slow)).unwrap();
+        let ending = Arc::clone(&hub);
+        let end = std::thread::spawn(move || ending.end());
+        assert!(hub.wait_run(run, Duration::from_millis(500)));
+        end.join().unwrap();
     }
 }
