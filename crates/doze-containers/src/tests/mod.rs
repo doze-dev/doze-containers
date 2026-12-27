@@ -56,6 +56,7 @@ mod prune;
 mod pulls;
 mod pushes;
 mod ready;
+mod removals;
 mod replaced;
 mod rm_volumes;
 #[cfg(feature = "tls")]

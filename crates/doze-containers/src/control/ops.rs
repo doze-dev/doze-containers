@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use doze_containers_proto::control::{
-    Answer, ContainerStatsView, Event, EventKind, FrameBody, Op, PullProgress, ReadyAsk, StatsView,
+    Answer, ContainerStatsView, Create, Event, EventKind, FrameBody, Op, PullProgress, ReadyAsk,
+    StatsView,
 };
 use doze_containers_proto::{ErrorCode, Fault, labels};
 use doze_fs::fs::Fs;
@@ -14,17 +15,16 @@ use super::{Cancel, Out, done, event_of};
 use crate::engine::{CreateSpec, Engine, Ticket};
 
 /// Ops answered from stored state, in milliseconds, without waking anything: answered on the reading thread.
+/// Not a create of a container or a volume, which waits while a volume of that name is being removed.
 pub(super) fn is_quick(op: &Op) -> bool {
     matches!(
         op,
         Op::EngineStatus
             | Op::ImageList
-            | Op::ContainerCreate(_)
             | Op::ContainerList
             | Op::ContainerInspect { .. }
             | Op::ContainerLogs { .. }
             | Op::ContainerAttach { .. }
-            | Op::VolumeCreate { .. }
             | Op::VolumeList
             | Op::DiskUsage
             | Op::EngineSettings
@@ -42,19 +42,6 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
                 .map(|i| engine.image_view(i))
                 .collect(),
         ),
-        Op::ContainerCreate(create) => {
-            engine.wake_early("control: container.create");
-            let spec = CreateSpec {
-                name: create.name,
-                image: create.image,
-                request: create.request,
-                sleep: create.sleep,
-                stack: create.stack,
-                auto_remove: create.auto_remove,
-                ..CreateSpec::default()
-            };
-            Answer::Container(Box::new(engine.view(&engine.create(spec)?)))
-        }
         Op::ContainerList => containers(engine),
         Op::ContainerInspect { container } => {
             Answer::Container(Box::new(engine.view(&engine.inspect(&container)?)))
@@ -76,11 +63,6 @@ pub(super) fn quick<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fa
         Op::ContainerAttach { container } => {
             let container = engine.resolve(&container)?;
             Answer::Stream(engine.issue(Ticket::Attach { container })?)
-        }
-        Op::VolumeCreate { name, labels } => {
-            let record =
-                engine.volume_create(Some(name), labels, std::collections::BTreeMap::new())?;
-            Answer::Volume(Engine::<F>::volume_view(&record, Vec::new()))
         }
         // Sizes are measured when the VM is awake (asking wakes nothing); asleep, the last ones are kept.
         Op::VolumeList => {
@@ -177,6 +159,22 @@ fn slept<F: Fs>(
     Ok(Answer::Container(Box::new(engine.view(&c))))
 }
 
+/// `container.create`.
+fn create_container<F: Fs>(engine: &Arc<Engine<F>>, create: Create) -> Result<Answer, Fault> {
+    engine.wake_early("control: container.create");
+    let spec = CreateSpec {
+        name: create.name,
+        image: create.image,
+        request: create.request,
+        sleep: create.sleep,
+        stack: create.stack,
+        auto_remove: create.auto_remove,
+        ..CreateSpec::default()
+    };
+    let made = engine.create(spec)?;
+    Ok(Answer::Container(Box::new(engine.view(&made))))
+}
+
 fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
     refuse_managed(engine, &op)?;
     refuse_stacked(engine, &op)?;
@@ -188,6 +186,7 @@ fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
             engine.refresh_disk();
             Answer::Reclaimed(engine.reclaim_disk(dry_run, volumes)?)
         }
+        Op::ContainerCreate(create) => create_container(engine, *create)?,
         Op::ImageRemove { image } => engine.remove_image(&image, false).map(|_| done())?,
         Op::ContainerStart { container } => {
             let id = engine.resolve(&container)?;
@@ -237,6 +236,11 @@ fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
                     .resize(&stream.0, false, cols, rows)
                     .map(|()| done())?,
             }
+        }
+        Op::VolumeCreate { name, labels } => {
+            let record =
+                engine.volume_create(Some(name), labels, std::collections::BTreeMap::new())?;
+            Answer::Volume(Engine::<F>::volume_view(&record, Vec::new()))
         }
         Op::VolumeRemove { name } => engine.volume_remove(&name).map(|()| done())?,
         op @ (Op::ContainerFiles { .. } | Op::ContainerRead { .. }) => browse(engine, op)?,
