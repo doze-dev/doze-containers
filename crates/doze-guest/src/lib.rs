@@ -34,6 +34,7 @@
 //!   which are the echo of the agent's own touch.
 //! - [`ext4sb`]: reading the data disk's superblock, to decide whether the agent will mount it. The agent never
 //!   formats: the host does, and a disk the agent does not recognise is refused by name and not written to.
+//! - [`voldir`]: whether a volume is there, and when what is under its name may be cleared.
 //! - [`translate`]: images for another architecture: the `binfmt_misc` line that makes Rosetta the interpreter
 //!   of x86-64 programs.
 //! - [`zone`]: the doze zone's addresses on a Mac (198.19.0.0/17), which the agent carries through the helper.
@@ -85,6 +86,8 @@ pub mod tar;
 pub mod translate;
 pub mod trims;
 pub mod udproad;
+#[cfg(unix)]
+pub mod voldir;
 pub mod webprobe;
 pub mod zone;
 pub mod zonedns;

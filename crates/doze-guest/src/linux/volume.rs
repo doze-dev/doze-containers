@@ -16,8 +16,9 @@
 //!   name: a volume is never seen without its mark or with a mark it should not have.
 //! - **remove**: one `rename` to a `.del.` name takes it away; emptying it comes after.
 //! - **copy-up**: the marker `.copying` is made and flushed before the first file is copied and removed after
-//!   the last one has been flushed. A volume found with the marker was cut off mid-copy: it is emptied and
-//!   filled again, since it was empty when the copy began. An empty directory in the image needs neither: only
+//!   the last one has been flushed. A volume found with the marker was cut off mid-copy: the next
+//!   start that mounts it empties it, since it was empty when the copy began, takes the marker away and fills it again if it
+//!   is to be filled. An empty directory in the image needs neither: only
 //!   the owner, mode and times of `_data` are copied and flushed, and a cut before that leaves an empty volume,
 //!   filled again at the next start. "Flushed" is the whole data disk in a VM; on a Linux host, whose file system
 //!   is everybody's, the copied files and directories one by one.
@@ -34,12 +35,11 @@ use std::path::{Path, PathBuf};
 use doze_containers_proto::guest::VolumeListing;
 use doze_containers_proto::{ErrorCode, Fault};
 use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+use rustix::io::Errno;
 
 use crate::linux::copytree::copy_tree;
 use crate::linux::host;
-
-/// The file beside `_data` that marks a volume as anonymous (Docker's label `com.docker.volume.anonymous`).
-const ANONYMOUS: &str = ".anonymous";
+use crate::voldir::{self, ANONYMOUS, COPYING, DATA};
 
 /// The most files a size measurement looks at in one volume before it stops and says so.
 pub(crate) const SIZE_WALK: u64 = 200_000;
@@ -176,17 +176,19 @@ impl Volumes {
 
     /// What a container sees of the volume.
     pub(crate) fn data(&self, name: &str) -> PathBuf {
-        self.root.join(name).join("_data")
+        self.root.join(name).join(DATA)
     }
 
-    pub(crate) fn exists(&self, name: &str) -> bool {
-        self.data(name).is_dir()
+    /// Whether there is such a volume; a disk that does not say is an error.
+    pub(crate) fn exists(&self, name: &str) -> Result<bool, Fault> {
+        voldir::exists(&self.root.join(name))
+            .map_err(|e| disk(format!("looking at the volume {name}"), e))
     }
 
     /// Whether the volume was made anonymous. The mark is all the agent keeps about that: an anonymous volume
     /// is mounted, filled, measured and removed exactly as one with a name.
     pub(crate) fn is_anonymous(&self, name: &str) -> bool {
-        self.exists(name) && self.root.join(name).join(ANONYMOUS).exists()
+        self.root.join(name).join(ANONYMOUS).exists()
     }
 
     /// Makes an empty volume. `unchanged` if there is one already.
@@ -197,7 +199,7 @@ impl Volumes {
         mode: u32,
         anonymous: bool,
     ) -> Result<(), Fault> {
-        if self.exists(name) {
+        if self.exists(name)? {
             return Err(Fault::new(
                 ErrorCode::Unchanged,
                 format!("the volume {name} exists"),
@@ -210,7 +212,7 @@ impl Volumes {
             .mode(0o701)
             .create(&making)
             .map_err(failed)?;
-        let data = making.join("_data");
+        let data = making.join(DATA);
         fs::create_dir(&data).map_err(failed)?;
         std::os::unix::fs::chown(&data, Some(owner.0), Some(owner.1)).map_err(failed)?;
         fs::set_permissions(&data, fs::Permissions::from_mode(mode & 0o7777)).map_err(failed)?;
@@ -220,38 +222,44 @@ impl Volumes {
                 .map_err(failed)?;
         }
         sync(&data).and_then(|()| sync(&making)).map_err(failed)?;
-        // A leftover directory of the name without `_data` in it is not a volume; make way.
-        let _ = fs::remove_dir_all(self.root.join(name));
+        voldir::make_way(&self.root.join(name)).map_err(failed)?;
         fs::rename(&making, self.root.join(name))
             .and_then(|()| sync(&self.root))
             .map_err(failed)
     }
 
-    /// Makes the volume if it is not there, as root's and 0755: what the first mount of a name does.
+    /// Before a mount: makes the volume if it is not there, as root's and 0755, and empties one whose first filling was cut
+    /// off.
     pub(crate) fn ensure(&self, name: &str) -> Result<(), Fault> {
         match self.create(name, (0, 0), 0o755, false) {
             Err(fault) if fault.code != ErrorCode::Unchanged => Err(fault),
-            _ => Ok(()),
+            Err(_) => voldir::settle(&self.root.join(name))
+                .map_err(|e| disk(format!("emptying the half-filled volume {name}"), e)),
+            Ok(()) => Ok(()),
         }
     }
 
     /// Removes the volume and everything in it.
     pub(crate) fn remove(&self, name: &str) -> Result<(), Fault> {
-        if !self.root.join(name).is_dir() {
-            return Err(Fault::new(
-                ErrorCode::NotFound,
-                format!("get {name}: no such volume"),
-            ));
+        match fs::symlink_metadata(self.root.join(name)) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(Fault::new(
+                    ErrorCode::NotFound,
+                    format!("get {name}: no such volume"),
+                ));
+            }
+            Err(e) => return Err(disk(format!("looking at the volume {name}"), e)),
         }
         remove_tree(&self.root, name).map_err(|e| disk(format!("removing the volume {name}"), e))
     }
 
-    /// The names of the volumes there are, sorted.
+    /// The names of the volumes there are, sorted; one that cannot be looked at is there.
     pub(crate) fn names(&self) -> Vec<String> {
         let entries = fs::read_dir(&self.root).into_iter().flatten().flatten();
         let mut names: Vec<String> = entries
             .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| !name.starts_with('.') && self.exists(name))
+            .filter(|name| !name.starts_with('.') && self.exists(name).unwrap_or(true))
             .collect();
         names.sort();
         names
@@ -303,10 +311,9 @@ impl Volumes {
         ))
     }
 
-    /// Whether a volume has nothing in it, or was cut off while being filled (which is the same thing).
-    fn wants_content(&self, name: &str) -> bool {
-        self.root.join(name).join(".copying").exists()
-            || fs::read_dir(self.data(name)).is_ok_and(|mut entries| entries.next().is_none())
+    /// Whether a volume has nothing in it.
+    fn wants_content(&self, name: &str) -> io::Result<bool> {
+        Ok(fs::read_dir(self.data(name))?.next().is_none())
     }
 
     /// Copy-up: if the volume is empty, fills it with what the image has at `at` (a path of the container,
@@ -318,15 +325,15 @@ impl Volumes {
         container_root: &Path,
         at: &str,
     ) -> Result<(), Fault> {
-        if !self.wants_content(name) {
-            return Ok(());
-        }
         let failed = |e: io::Error| {
             disk(
                 format!("copying the image's {at} into the volume {name}"),
                 e,
             )
         };
+        if !self.wants_content(name).map_err(failed)? {
+            return Ok(());
+        }
         let root = File::open(container_root).map_err(failed)?;
         let relative = at.trim_start_matches('/');
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
@@ -339,11 +346,12 @@ impl Volumes {
         ) {
             Ok(source) => source,
             // Nothing there in the image, or not a directory: nothing to copy.
-            Err(_) => return Ok(()),
+            Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(()),
+            Err(e) => return Err(failed(e.into())),
         };
         let data = self.data(name);
-        let marker = self.root.join(name).join(".copying");
-        if is_empty(&source) && !marker.exists() {
+        let marker = self.root.join(name).join(COPYING);
+        if is_empty(&source) {
             // The usual case (postgres's, redis's, mysql's `VOLUME` is an empty directory): nothing to copy but
             // the directory's owner, mode and times, so no marker and one flush of the directory itself. A cut
             // before that flush leaves the volume empty, and an empty volume is filled again at the next start.
@@ -356,18 +364,6 @@ impl Volumes {
             })
             .map_err(failed)?;
             return sync(&data).map_err(failed);
-        }
-        if marker.exists() {
-            // Cut off mid-copy last time: back to empty, keeping the directory itself.
-            for entry in fs::read_dir(&data).map_err(failed)?.flatten() {
-                let path = entry.path();
-                let gone = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    fs::remove_dir_all(&path)
-                } else {
-                    fs::remove_file(&path)
-                };
-                gone.map_err(failed)?;
-            }
         }
         File::create(&marker)
             .and_then(|file| file.sync_all())
