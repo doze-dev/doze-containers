@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use doze_session::unix::{Waited, end, read, wait};
+#[cfg(target_os = "macos")]
+use doze_session::unix::Waited;
+use doze_session::unix::{end, read, wait};
 
 /// macOS loses an end only to a thread that goes to sleep in a read. A socket set not to block fails a plain read that finds
 /// nothing, so this read slept somewhere else.
