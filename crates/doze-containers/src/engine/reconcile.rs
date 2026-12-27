@@ -61,8 +61,17 @@ impl<F: Fs> Engine<F> {
                 .containers
                 .contains_key(&listing.container)
             {
-                // A container this engine does not know: removed while nobody was connected.
                 let container = listing.container.clone();
+                // One whose record is set aside: ended as a stop does, and its files stay.
+                if self.set_aside(&container) {
+                    let _ = agent.call(Op::Signal {
+                        container,
+                        signal: 15,
+                        all: false,
+                    });
+                    continue;
+                }
+                // A container this engine does not know: removed while nobody was connected.
                 let _ = agent.call(Op::Signal {
                     container: container.clone(),
                     signal: 9,
@@ -111,6 +120,12 @@ impl<F: Fs> Engine<F> {
         Ok(taken)
     }
 
+    /// Whether this container's record did not read, and was set aside.
+    fn set_aside(&self, container: &str) -> bool {
+        let aside = &self.lock().store.aside;
+        aside.iter().any(|a| a.id == container)
+    }
+
     /// On a Linux host the agent's data directory is on this machine: a writable layer there whose container
     /// this engine has no record of is released. That is what an agent killed while it released a removed
     /// container leaves (on a host the release runs on a thread of its own after the answer, and the record goes
@@ -128,6 +143,7 @@ impl<F: Fs> Engine<F> {
                 .filter_map(|entry| entry.file_name().into_string().ok())
                 .filter(|name| name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()))
                 .filter(|name| !inner.store.containers.contains_key(name))
+                .filter(|name| inner.store.aside.iter().all(|a| a.id != *name))
                 .collect()
         };
         for container in strays {

@@ -144,6 +144,9 @@ it.
   place and renamed. The data disk has a journal.
 - **An older engine meets newer data.** `data/FORMAT` holds a number, and a daemon refuses data with a higher one than
   it knows.
+- **A record is damaged.** One container's is moved to `state/damaged`, and everything else starts. Its files stay, the
+  engine says which container it is, and no clean-up takes a volume while the record is there. If the list of volumes or
+  images is damaged the daemon does not start, and its message says what to do.
 
 All reading and writing of records goes through `doze-fs`, so that tests can cut the power after every operation on a
 simulated disk.

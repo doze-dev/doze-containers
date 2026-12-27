@@ -312,6 +312,23 @@ impl<F: Fs> Engine<F> {
         self: &Arc<Self>,
         mut names: Vec<String>,
     ) -> Result<Vec<String>, Fault> {
+        if let Some(aside) = self
+            .lock()
+            .store
+            .aside
+            .first()
+            .filter(|_| !names.is_empty())
+        {
+            return Err(fault(
+                ErrorCode::Conflict,
+                format!(
+                    "no volume was removed: the record of the container {} is damaged, so which volumes it uses is not \
+                     known. Remove volumes by name, or delete {} once you no longer need that container's data",
+                    aside.id,
+                    aside.path.display()
+                ),
+            ));
+        }
         let mut why = None;
         names.retain(|name| {
             why.is_none()

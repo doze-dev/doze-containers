@@ -310,6 +310,7 @@ impl<F: Fs> Engine<F> {
         });
         #[cfg(test)]
         crate::testkit::wakes::begin(&engine);
+        engine.say_damaged();
         Ok(engine)
     }
 

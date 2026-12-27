@@ -4,6 +4,7 @@
 //! | kind | subject | begins | ends |
 //! |---|---|---|---|
 //! | `container-keeps-exiting` | the container's id | 3 failed exits within 60 s ([`doze_containers_policy::Exits`]) | it exits with 0, is stopped by the user, goes 60 s without failing, or is removed |
+//! | `record-damaged` | the container's id | the engine started and the container's record did not read: it was set aside | the engine starts with the file no longer there |
 //! | `port-taken` | the container's id | a start could not bind a published port another program holds | a start binds its ports, or it is removed |
 //! | `pull-failed` | the reference | a pull failed at the registry or on the disk | a pull of the same reference works |
 //! | `wake-failed` | empty (the engine) | a wake of the VM failed | a wake works |
@@ -38,6 +39,8 @@ pub use oom::OUT_OF_MEMORY;
 pub const KEEPS_EXITING: &str = "container-keeps-exiting";
 /// A published port could not be bound: another program holds it.
 pub const PORT_TAKEN: &str = "port-taken";
+/// A container's record did not read, and was set aside.
+pub const RECORD_DAMAGED: &str = "record-damaged";
 /// A pull failed.
 pub const PULL_FAILED: &str = "pull-failed";
 /// The VM could not be woken.
@@ -155,6 +158,28 @@ impl<F: Fs> Engine<F> {
             let oldest = inner.needs.remove(0);
             let (what, docker) = told(&oldest, true);
             self.emit(inner, what, Some(docker));
+        }
+    }
+
+    /// At the start: says which containers are not here because their records did not read.
+    pub(crate) fn say_damaged(&self) {
+        let mut inner = self.lock();
+        for aside in inner.store.aside.clone() {
+            let message = format!(
+                "the record of the container {} is damaged, so the container is not started. The record was moved to {}. \
+                 Its files and its volumes are kept: make the container again with the same volumes to go on with their \
+                 data",
+                aside.id,
+                aside.path.display()
+            );
+            eprintln!("state: {message}");
+            let why = fault(ErrorCode::Host, message);
+            self.need(
+                &mut inner,
+                (RECORD_DAMAGED, &aside.id),
+                why,
+                BTreeMap::new(),
+            );
         }
     }
 

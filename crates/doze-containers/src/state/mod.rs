@@ -5,6 +5,7 @@
 //! <state>/containers/<id>.json   one container each, as last flushed
 //! <state>/containers/<id>.run    the same container as last written, not flushed (its moves between running and exited);
 //!                                 for a `--rm` container, the only record: a power cut may lose it, and only it
+//! <state>/damaged/               records of containers that did not read, set aside with what is known of them kept
 //! <state>/volumes.json           what the agent does not keep about volumes: labels, options, who made them
 //! <state>/networks.json          networks, in name
 //! <state>/garbage.json           containers removed while the VM slept: writable layers to release at the next wake
@@ -22,6 +23,7 @@
 //! with `durable: false`): after a power cut the VM is gone too, and the record reads as it last was flushed,
 //! which the reconcile at start corrects.
 
+mod aside;
 mod events;
 pub mod images;
 mod records;
@@ -34,6 +36,7 @@ use doze_fs::fs::{Fs, FsFile, create_dirs_durably, read_file, write_durably};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub use aside::Aside;
 pub use events::{DockerEvent, EventLog, Happening, KEPT, What};
 pub use records::{
     COMMITTED, ContainerRecord, ImageRecord, LOADED, LayerRecord, NetworkRecord, Phase,
@@ -48,6 +51,8 @@ pub struct Store<F: Fs> {
     pub images: Vec<ImageRecord>,
     /// Containers by id.
     pub containers: BTreeMap<String, ContainerRecord>,
+    /// Containers whose record did not read. What they use is not known, so nothing is thrown away as unused.
+    pub aside: Vec<Aside>,
     /// Volumes by name.
     pub volumes: BTreeMap<String, VolumeRecord>,
     /// Networks by name.
@@ -169,7 +174,9 @@ impl<F: Fs> Store<F> {
                 }
                 continue;
             };
-            let record: Option<ContainerRecord> = load(&fs, &path)?;
+            let bytes = read_file(&fs, &path)?;
+            let record: Option<ContainerRecord> =
+                bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok());
             // What was written since the last flush, if it survived whole: it was never flushed, so after a
             // power cut it may be missing, short or zeros, and then the flushed record is the truth.
             let later = read_file(&fs, &containers_dir.join(format!("{id}.run")))?
@@ -177,13 +184,32 @@ impl<F: Fs> Store<F> {
                 .filter(|later| later.id == id);
             if let Some(record) = later.or(record) {
                 containers.insert(record.id.clone(), record);
+            } else {
+                aside::set_aside(&fs, root, id)?;
             }
         }
         Ok(Self {
-            images: load(&fs, &root.join("images.json"))?,
-            volumes: load(&fs, &root.join("volumes.json"))?,
-            networks: load(&fs, &root.join("networks.json"))?,
-            garbage: load(&fs, &root.join("garbage.json"))?,
+            images: aside::whole(
+                &fs,
+                &root.join("images.json"),
+                "images are then pulled or built again; containers and volumes stay",
+            )?,
+            volumes: aside::whole(
+                &fs,
+                &root.join("volumes.json"),
+                "a container that names a volume then finds its data again, but the volumes' labels and options are lost",
+            )?,
+            aside: aside::known(&fs, root)?,
+            networks: aside::whole(
+                &fs,
+                &root.join("networks.json"),
+                "networks are then made again by what uses them",
+            )?,
+            garbage: aside::whole(
+                &fs,
+                &root.join("garbage.json"),
+                "what removed containers left then stays on the disk",
+            )?,
             net: Self::load_net(&fs, root)?,
             // Never flushed: what does not read whole is nothing.
             volume_used: read_file(&fs, &root.join("volumes.run"))?

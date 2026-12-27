@@ -1,0 +1,102 @@
+//! State that does not read: one container's record is set aside and the rest starts; a list of everything refuses.
+
+use std::sync::Arc;
+
+use doze_fs::fs::{Fs, FsFile, read_file};
+use doze_fs::sim::SimFs;
+use doze_runspec::{ContainerRequest, Mount};
+
+use super::life::up;
+use crate::engine::needs::RECORD_DAMAGED;
+use crate::engine::{CreateSpec, Engine};
+use crate::state::Store;
+use crate::testkit::{FakeVmm, IMAGE, Registry, World, config, engine};
+
+fn write(fs: &SimFs, name: &str, bytes: &[u8]) {
+    let (file, _) = fs.open_or_create(&config().state().join(name)).unwrap();
+    file.set_len(0).unwrap();
+    file.write_all_at(bytes, 0).unwrap();
+}
+
+fn named(name: &str) -> CreateSpec {
+    CreateSpec {
+        name: Some(name.into()),
+        image: IMAGE.into(),
+        request: ContainerRequest {
+            mounts: vec![Mount::Volume {
+                name: Some(format!("{name}-data")),
+                target: "/data".into(),
+                read_only: false,
+                nocopy: false,
+                subpath: None,
+            }],
+            ..ContainerRequest::default()
+        },
+        ..CreateSpec::default()
+    }
+}
+
+#[test]
+fn one_damaged_container_record_is_set_aside_and_the_rest_starts() {
+    let (fs, world, first) = up();
+    let bad = first.create(named("bad")).unwrap().id;
+    let good = first.create(named("good")).unwrap().id;
+    first.start(&bad).unwrap();
+    first.start(&good).unwrap();
+    drop(first);
+    for ending in ["json", "run"] {
+        write(&fs, &format!("containers/{bad}.{ending}"), b"{\"id\":");
+    }
+    // Twice: what is set aside stays known at the next start.
+    for start in ["first", "next"] {
+        let next = engine(&fs, &world, config());
+        next.resume();
+        assert!(next.inspect(&bad).is_err());
+        assert_eq!(next.inspect(&good).unwrap().name, "good");
+        assert_eq!(
+            super::life::phase(&next, &good),
+            crate::state::Phase::Running
+        );
+        let needs = next.lock().needs.clone();
+        let said = needs.iter().find(|n| n.kind == RECORD_DAMAGED).unwrap();
+        assert!(said.fault.message.contains(&bad), "{start}: {said:?}");
+        let kept = config().state().join("damaged").join(format!("{bad}.json"));
+        assert_eq!(read_file(&fs, &kept).unwrap().unwrap(), b"{\"id\":");
+        // Nothing of it goes: not its files in the guest, not its layers, and no volume as unused.
+        assert!(world.state.lock().unwrap().released.is_empty(), "{start}");
+        let why = next.remove_unused(vec!["bad-data".into()]).unwrap_err();
+        assert!(why.message.contains("damaged"), "{why:?}");
+        assert!(next.volumes().iter().any(|(v, _)| v.name == "bad-data"));
+    }
+}
+
+#[test]
+fn a_whole_unflushed_record_stands_in_for_a_damaged_one() {
+    let (fs, _world, first) = up();
+    let id = first.create(named("pg")).unwrap().id;
+    first.start(&id).unwrap();
+    drop(first);
+    write(&fs, &format!("containers/{id}.json"), b"");
+    let store = Store::open(fs, &config().state()).unwrap();
+    assert_eq!(store.containers[&id].name, "pg");
+    assert!(store.aside.is_empty());
+}
+
+#[test]
+fn a_damaged_list_refuses_and_says_what_to_do() {
+    for name in ["volumes.json", "images.json"] {
+        let (fs, _world, first) = up();
+        first.create(named("pg")).unwrap();
+        drop(first);
+        write(&fs, name, b"\0\0");
+        let world = Arc::new(World::default());
+        let vmm = Arc::new(FakeVmm(world));
+        let opened = Engine::open(config(), fs.clone(), vmm, Box::new(Registry::new("no")));
+        let why = opened.err().unwrap().to_string();
+        assert!(why.contains(name), "{why}");
+        assert!(why.contains("still on the engine's disk"), "{why}");
+        assert!(why.contains("move it aside"), "{why}");
+        let left = read_file(&fs, &config().state().join(name)).unwrap();
+        assert_eq!(left.as_deref(), Some(&b"\0\0"[..]), "left as it was");
+    }
+}

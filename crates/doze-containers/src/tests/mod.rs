@@ -15,6 +15,7 @@ mod builder_idle;
 mod builder_registry;
 mod collected;
 mod cpufit;
+mod damaged;
 mod disk;
 mod doze;
 mod dozing;

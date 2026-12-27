@@ -191,6 +191,8 @@ pub fn settle<F: Fs>(
     if matches!(collect, Collect::Nothing) {
         return Ok(done);
     }
+    // Not while a container's record is set aside: which layers it is made of is not known.
+    let known = state.aside.is_empty();
     // A layer file stays while an image names it, or a container record does (the guest may have it mounted).
     let used: BTreeSet<String> = state
         .images
@@ -204,7 +206,7 @@ pub fn settle<F: Fs>(
                 .flat_map(|c| c.layer_files.iter().cloned()),
         )
         .collect();
-    for name in on_disk.difference(&used) {
+    for name in on_disk.difference(&used).filter(|_| known) {
         let path = layers.join(name);
         done.bytes += fs.stat(&path).map_or(0, |s| s.bytes);
         fs.remove_file(&path)?;
