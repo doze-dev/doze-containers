@@ -19,7 +19,7 @@ pub const DATA: &str = "_data";
 /// The mark that an agent before this one made in a volume while it copied the image's files straight into [`DATA`]. A copy cut
 /// off left it, and that agent still let containers that fill nothing write beside it.
 pub const COPYING: &str = ".copying";
-/// In a volume's own directory: the image's files on their way in, in [`STAGED`], and [`WHOLE`] once all are there.
+/// In a volume's own directory: the image's files on their way in, in `files`, and a file `whole` once all are there.
 pub const FILLING: &str = ".filling";
 const STAGED: &str = "files";
 const WHOLE: &str = "whole";
