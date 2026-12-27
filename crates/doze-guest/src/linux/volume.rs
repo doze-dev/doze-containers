@@ -246,8 +246,15 @@ impl Volumes {
 
     /// Before a mount that puts nothing into the volume ([`voldir::keep`]).
     pub(crate) fn keep(&self, name: &str) -> Result<(), Fault> {
-        voldir::keep(&self.root.join(name))
-            .map_err(|e| disk(format!("looking at the volume {name}"), e))
+        let marked = voldir::keep(&self.root.join(name))
+            .map_err(|e| disk(format!("looking at the volume {name}"), e))?;
+        if marked {
+            crate::linux::log(&format!(
+                "the volume {name} is used as it is: an engine before this one was cut off while it copied an image's files \
+                 into it, so some of those may be missing"
+            ));
+        }
+        Ok(())
     }
 
     /// Removes the volume and everything in it.

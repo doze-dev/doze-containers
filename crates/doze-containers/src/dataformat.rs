@@ -93,17 +93,23 @@ fn parse(text: &str) -> Option<u32> {
 }
 
 /// At the start, before anything is served: DATA's format for what it holds now, `held` being whether that is something an
-/// engine of format 1 would misread. It goes back to 1 only here, where nothing can be making such a thing meanwhile.
+/// engine of format 1 would misread. It goes back to 1 only here, where nothing can be making such a thing meanwhile. 2 is
+/// always safe, so a disk that refuses the 1 (a full one) does not keep the engine from starting: the next start tries.
 ///
 /// # Errors
-/// The disk refuses.
+/// The disk refuses what has to be 2.
 pub fn fit<F: Fs>(fs: &F, data: &Path, held: bool) -> Result<(), String> {
     // Not under the lock, which `raise` takes: nothing else runs yet.
     if held {
         return raise(fs, data);
     }
     match read(fs, data)? {
-        Some(DATA_FORMAT) => write(fs, data, FIRST),
+        Some(DATA_FORMAT) => {
+            if let Err(why) = write(fs, data, FIRST) {
+                eprintln!("doze-containerd: the data stays in format {DATA_FORMAT} for now: {why}");
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
@@ -213,6 +219,21 @@ mod tests {
             assert_eq!(std::fs::read_to_string(d.join(FILE)).unwrap(), "1\n");
             let _ = std::fs::remove_dir_all(&d);
         }
+    }
+
+    /// 2 where 1 would do costs a way back; an engine that does not start on a full disk costs everything.
+    #[test]
+    fn a_full_disk_does_not_keep_the_number_from_staying() {
+        let (fs, d) = (doze_fs::sim::SimFs::new(), Path::new("/data"));
+        fs.create_dir(d).unwrap();
+        write(&fs, d, DATA_FORMAT).unwrap();
+        fs.set_capacity(Some(0));
+        assert_eq!(fit(&fs, d, false), Ok(()));
+        assert_eq!(read(&fs, d), Ok(Some(DATA_FORMAT)));
+        fs.set_capacity(None);
+        write(&fs, d, FIRST).unwrap();
+        fs.set_capacity(Some(0));
+        assert!(fit(&fs, d, true).is_err());
     }
 
     #[test]

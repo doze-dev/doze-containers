@@ -179,14 +179,14 @@ pub fn settle(volume: &Path, dress: impl Fn(&File, &File) -> io::Result<()>) -> 
 }
 
 /// What an agent before this one left of a copy that was cut off, for a start that puts nothing into the volume: its mark goes
-/// and the files stay, for containers have worked with them.
+/// and the files stay, for containers have worked with them. Answers whether there was one: the files may be half a copy.
 ///
 /// # Errors
 /// The disk refuses.
-pub fn keep(volume: &Path) -> io::Result<()> {
+pub fn keep(volume: &Path) -> io::Result<bool> {
     match fs::remove_file(volume.join(COPYING)) {
-        Ok(()) => sync(volume),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Ok(()) => sync(volume).map(|()| true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }
 }
@@ -221,7 +221,7 @@ pub fn undecided(name: &str) -> String {
         "the volume {name} is not used: an older engine was cut off while it copied the image's files into it, and there are files \
          in it, a part of that copy or what a container has written since. Nothing was changed. To keep them as they are, start \
          a container once with nocopy (-v {name}:/path:nocopy); from then on it is a volume as any other. To begin again from \
-         the image, remove the volume (docker volume rm {name}), which deletes them"
+         the image, remove the containers that use the volume, then the volume (docker volume rm {name}), which deletes them"
     )
 }
 
@@ -352,7 +352,8 @@ mod tests {
         }
         assert_eq!(names_in(&volume), [COPYING, DATA]);
         // One that does not works on, as it did, and then it is a volume as any other.
-        keep(&volume).unwrap();
+        assert!(keep(&volume).unwrap());
+        assert!(!keep(&volume).unwrap());
         assert_eq!(names_in(&data), ["PG_VERSION"]);
         assert_eq!(first(&volume).unwrap(), First::Keep);
         // An empty volume with such a mark is just that.
