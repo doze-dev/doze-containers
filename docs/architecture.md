@@ -160,9 +160,10 @@ it.
   container's own files and leaves its volumes. Nothing starts on the data of one that still runs. If the list of
   volumes or images is damaged, or every one of several containers' records, the daemon does not start, and its message
   says what to do. Nor does it when a record is whole and was written by a newer engine.
-- **A volume's first copy from its image was cut off.** The copy is deleted and made again. An older agent could let a
-  container write to such a volume; what is found there is then moved to `volumes/_aside` on the data disk, and the
-  agent's log (`console.log` in the engine's `run` folder on a Mac) says so. No command lists or frees it.
+- **A volume's first copy from its image was cut off.** The image's files are copied beside the volume's own and moved in
+  only when all are there, so what is left of the copy is deleted, or the last moves are made. The volume itself is never
+  emptied. 0.1.11 copied straight into it: if it was cut off there and left files, a container that would have the volume
+  filled is refused, and the message says how to keep them or begin again.
 
 All reading and writing of records goes through `doze-fs`, so that tests can cut the power after every operation on a
 simulated disk.

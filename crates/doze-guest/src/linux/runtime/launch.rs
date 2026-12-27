@@ -101,6 +101,8 @@ impl LinuxRuntime {
             if *copy_up_if_empty {
                 let filled = volumes.fill_from(name, &root, &mount.destination);
                 filled.map_err(unstartable)?;
+            } else {
+                volumes.keep(name).map_err(unstartable)?;
             }
         }
         match self.stacks.get(container) {

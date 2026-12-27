@@ -2,9 +2,8 @@
 //!
 //! ```text
 //! <data>/volumes/<name>/_data        what a container sees
-//! <data>/volumes/<name>/.copying     there while the image's content is being copied in; see below
+//! <data>/volumes/<name>/.filling/    the image's content while it is being copied; see below
 //! <data>/volumes/<name>/.anonymous   there if the engine made the volume without a name of the user's
-//! <data>/volumes/_aside/<name>.<n>   files found beside an older agent's `.copying`: a container's, perhaps
 //! <data>/volumes/.new.<name>         a volume being made
 //! <data>/volumes/.del.<n>            a volume being removed
 //! ```
@@ -16,11 +15,12 @@
 //!   directory its `.anonymous` mark, if it is to have one), both are flushed, and one `rename` gives it its
 //!   name: a volume is never seen without its mark or with a mark it should not have.
 //! - **remove**: one `rename` to a `.del.` name takes it away; emptying it comes after.
-//! - **copy-up**: the marker `.copying` is made and flushed before the first file is copied and removed after
-//!   the last one has been flushed. A volume found with the marker was cut off mid-copy: the next
-//!   start that mounts it empties it, since it was empty when the copy began, takes the marker away and fills it again if it
-//!   is to be filled. An older agent let a container write beside the marker, so with a marker of its kind what is
-//!   there is moved to `_aside` instead, which nothing here deletes (`voldir.rs`). An empty directory in the image needs neither: only
+//! - **copy-up**: the image's files are copied to `.filling/files`, flushed, and called whole by a file beside them, flushed too.
+//!   Then each top entry is moved into `_data` with one rename that replaces nothing. A copy found without that file was cut
+//!   off, and is deleted; one with it is finished by the next start that mounts the volume. `_data` itself is never
+//!   emptied: another container may have it mounted and write to it all the while (`voldir.rs`). An agent before this one
+//!   copied straight into `_data` beside a marker `.copying`; with files beside such a marker a start that would fill the
+//!   volume is refused, and one that would not takes the marker away. An empty directory in the image needs none of it: only
 //!   the owner, mode and times of `_data` are copied and flushed, and a cut before that leaves an empty volume,
 //!   filled again at the next start. "Flushed" is the whole data disk in a VM; on a Linux host, whose file system
 //!   is everybody's, the copied files and directories one by one.
@@ -39,9 +39,9 @@ use doze_containers_proto::{ErrorCode, Fault};
 use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use rustix::io::Errno;
 
-use crate::linux::copytree::copy_tree;
-use crate::linux::{host, log};
-use crate::voldir::{self, ANONYMOUS, COPYING, DATA};
+use crate::linux::copytree::{copy_tree, dress};
+use crate::linux::host;
+use crate::voldir::{self, ANONYMOUS, DATA, First};
 
 /// The most files a size measurement looks at in one volume before it stops and says so.
 pub(crate) const SIZE_WALK: u64 = 200_000;
@@ -230,25 +230,24 @@ impl Volumes {
             .map_err(failed)
     }
 
-    /// Before a mount: makes the volume if it is not there, as root's and 0755, and empties one whose first filling was cut
-    /// off.
+    /// Before a mount: makes the volume if it is not there, as root's and 0755, and finishes or undoes a copy that was cut off.
     pub(crate) fn ensure(&self, name: &str) -> Result<(), Fault> {
         match self.create(name, (0, 0), 0o755, false) {
             Err(fault) if fault.code != ErrorCode::Unchanged => Err(fault),
-            Err(_) => {
-                let aside = voldir::settle(&self.root.join(name))
-                    .map_err(|e| disk(format!("emptying the half-filled volume {name}"), e))?;
-                if let Some(aside) = aside {
-                    log(&format!(
-                        "the volume {name} had files beside the mark of a first copy that was cut off, and they may be a \
-                         container's: they are kept in {}, and the volume starts empty",
-                        aside.display()
-                    ));
-                }
-                Ok(())
-            }
+            Err(_) => voldir::settle(&self.root.join(name), dress).map_err(|e| {
+                disk(
+                    format!("the first copy into the volume {name}, which was cut off"),
+                    e,
+                )
+            }),
             Ok(()) => Ok(()),
         }
+    }
+
+    /// Before a mount that puts nothing into the volume ([`voldir::keep`]).
+    pub(crate) fn keep(&self, name: &str) -> Result<(), Fault> {
+        voldir::keep(&self.root.join(name))
+            .map_err(|e| disk(format!("looking at the volume {name}"), e))
     }
 
     /// Removes the volume and everything in it.
@@ -317,11 +316,6 @@ impl Volumes {
         ))
     }
 
-    /// Whether a volume has nothing in it.
-    fn wants_content(&self, name: &str) -> io::Result<bool> {
-        Ok(fs::read_dir(self.data(name))?.next().is_none())
-    }
-
     /// Copy-up: if the volume is empty, fills it with what the image has at `at` (a path of the container,
     /// resolved inside the container's root whatever symlinks the image holds), owner and mode of the directory
     /// included. A volume with anything in it is not touched. An image with no directory there gives nothing.
@@ -337,7 +331,9 @@ impl Volumes {
                 e,
             )
         };
-        if !self.wants_content(name).map_err(failed)? {
+        let volume = self.root.join(name);
+        let first = voldir::first(&volume).map_err(failed)?;
+        if first == First::Keep {
             return Ok(());
         }
         let root = File::open(container_root).map_err(failed)?;
@@ -352,12 +348,15 @@ impl Volumes {
         ) {
             Ok(source) => source,
             // Nothing there in the image, or not a directory: nothing to copy.
-            Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(()),
+            Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return self.keep(name),
             Err(e) => return Err(failed(e.into())),
         };
         let data = self.data(name);
-        let marker = self.root.join(name).join(COPYING);
         if is_empty(&source) {
+            self.keep(name)?;
+            if first == First::Ask {
+                return Ok(());
+            }
             // The usual case (postgres's, redis's, mysql's `VOLUME` is an empty directory): nothing to copy but
             // the directory's owner, mode and times, so no marker and one flush of the directory itself. A cut
             // before that flush leaves the volume empty, and an empty volume is filled again at the next start.
@@ -371,24 +370,39 @@ impl Volumes {
             .map_err(failed)?;
             return sync(&data).map_err(failed);
         }
-        voldir::mark(&self.root.join(name)).map_err(failed)?;
-        let target: OwnedFd = File::open(&data).map_err(failed)?.into();
+        if first == First::Ask {
+            return Err(Fault::new(ErrorCode::Conflict, voldir::undecided(name)));
+        }
+        self.keep(name)?;
+        self.staged(&volume, &source, at).map_err(|e| {
+            // What is left of it is nobody's. If the disk refuses this too, the next start does it.
+            let _ = voldir::unstage(&volume);
+            failed(e)
+        })?;
+        // A container that has the volume mounted has written to it meanwhile: it has files of its own now.
+        if voldir::first(&volume).map_err(failed)? != First::Copy {
+            return voldir::unstage(&volume).map_err(failed);
+        }
+        voldir::staged_whole(&volume)
+            .and_then(|()| voldir::settle(&volume, dress))
+            .map_err(failed)
+    }
+
+    /// Copies what `source` holds, the container's `at`, beside the volume's files, and flushes it.
+    fn staged(&self, volume: &Path, source: &OwnedFd, at: &str) -> io::Result<()> {
+        let staged = voldir::stage(volume)?;
+        let target: OwnedFd = File::open(&staged)?.into();
         without_the_reserve(|| {
-            copy_tree(&source, &target)?;
-            as_dockers_init_layer(&data, at)
-        })
-        .map_err(failed)?;
-        // Everything copied is on the disk before the marker goes: without the marker the volume is whole. The
-        // data disk of a VM is the agent's own and is flushed whole; on a Linux host the data directory is on
+            copy_tree(source, &target)?;
+            as_dockers_init_layer(&staged, at)
+        })?;
+        // The data disk of a VM is the agent's own and is flushed whole; on a Linux host the data directory is on
         // the host's own file system, whose flush would wait for every other program's writes too, so there
         // the copy alone is flushed, file by file.
         if crate::linux::on_host() {
-            sync_tree(&data).map_err(failed)?;
+            sync_tree(&staged)
         } else {
-            rustix::fs::syncfs(&target).map_err(|e| failed(e.into()))?;
+            Ok(rustix::fs::syncfs(&target)?)
         }
-        fs::remove_file(&marker)
-            .and_then(|()| sync(&self.root.join(name)))
-            .map_err(failed)
     }
 }

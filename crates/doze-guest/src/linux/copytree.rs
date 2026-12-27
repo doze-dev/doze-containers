@@ -237,7 +237,7 @@ impl Copy<'_> {
 ///
 /// # Errors
 /// The first thing that could not be read or made. What was copied before it stays; the caller decides what a
-/// half-made copy means (for a volume: it is wiped and done again).
+/// half-made copy means (for a volume: it is deleted, `voldir.rs`).
 pub(crate) fn copy_tree(from: &OwnedFd, to: &OwnedFd) -> io::Result<()> {
     let mut copy = Copy {
         top: to.as_fd(),
@@ -245,5 +245,10 @@ pub(crate) fn copy_tree(from: &OwnedFd, to: &OwnedFd) -> io::Result<()> {
         buffer: vec![0u8; 1 << 20],
     };
     copy.directory(from.as_fd(), to.as_fd(), b"", 0)?;
+    meta(from.as_fd(), to.as_fd(), &fstat(from)?)
+}
+
+/// Gives an open directory `to` the owner, mode, extended attributes and times of `from`.
+pub(crate) fn dress(from: &std::fs::File, to: &std::fs::File) -> io::Result<()> {
     meta(from.as_fd(), to.as_fd(), &fstat(from)?)
 }

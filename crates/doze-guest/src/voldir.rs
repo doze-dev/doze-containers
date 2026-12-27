@@ -1,22 +1,28 @@
-//! A volume's directory: whether there is one, and when what is under its name may be cleared. Everything here answers an
-//! error of the disk as an error: "it cannot be looked at" is not "it is not there", for what is not there is made anew.
+//! A volume's directory: whether there is one, and how the image's files get into it. Everything here answers an error of the
+//! disk as an error: "it cannot be looked at" is not "it is not there", for what is not there is made anew.
+//!
+//! **Nothing here deletes a file in [`DATA`].** The image's files are copied into a directory beside it, [`FILLING`], and only
+//! when all of them are on the disk are they moved in, each with one rename that replaces nothing. So a copy that fails or is
+//! cut off is undone by deleting `FILLING`, whatever a container that has the volume mounted wrote meanwhile.
 //! The layout and the reasons are in `linux/volume.rs`.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::io::Errno;
 
 /// The directory a container sees, in the volume's own.
 pub const DATA: &str = "_data";
-/// The mark of a volume that is being filled from an image.
+/// The mark that an agent before this one made in a volume while it copied the image's files straight into [`DATA`]. A copy cut
+/// off left it, and that agent still let containers that fill nothing write beside it.
 pub const COPYING: &str = ".copying";
-/// What the mark holds since every start settles a volume before a container writes to it ([`settle`]): beside this mark
-/// there is nothing but half a copy. An agent from before that made an empty file, and let a start that fills nothing pass it.
-const TAG: &[u8] = b"settled before every mount\n";
-/// In the volumes' directory: what was found in a volume beside an empty mark. No volume can have this name, and it is not
-/// one of those that the agent clears.
-pub const ASIDE: &str = "_aside";
+/// In a volume's own directory: the image's files on their way in, in [`STAGED`], and [`WHOLE`] once all are there.
+pub const FILLING: &str = ".filling";
+const STAGED: &str = "files";
+const WHOLE: &str = "whole";
 /// The mark of a volume nobody named (Docker's label `com.docker.volume.anonymous`).
 pub const ANONYMOUS: &str = ".anonymous";
 
@@ -68,7 +74,7 @@ pub fn make_way(volume: &Path) -> io::Result<()> {
     };
     for entry in entries {
         let name = entry?.file_name();
-        if name != COPYING && name != ANONYMOUS {
+        if name != COPYING && name != ANONYMOUS && name != FILLING {
             return Err(io::Error::other(format!(
                 "{} is no volume and holds {}, so nothing is made in its place",
                 volume.display(),
@@ -79,80 +85,144 @@ pub fn make_way(volume: &Path) -> io::Result<()> {
     fs::remove_dir_all(volume)
 }
 
-/// Marks `volume` as being filled, on the disk before the first file is.
+fn is_empty(dir: &Path) -> io::Result<bool> {
+    Ok(fs::read_dir(dir)?.next().is_none())
+}
+
+/// Begins a copy of the image's files into `volume`: the empty directory they go to first.
 ///
 /// # Errors
 /// The disk refuses.
-pub fn mark(volume: &Path) -> io::Result<()> {
-    let mut mark = File::create(volume.join(COPYING))?;
-    mark.write_all(TAG)?;
-    mark.sync_all()?;
+pub fn stage(volume: &Path) -> io::Result<PathBuf> {
+    unstage(volume)?;
+    let staged = volume.join(FILLING).join(STAGED);
+    fs::create_dir_all(&staged)?;
+    // The mount's own directory is what keeps others out of a volume; this one is beside it.
+    fs::set_permissions(volume.join(FILLING), fs::Permissions::from_mode(0o700))?;
+    Ok(staged)
+}
+
+/// Undoes a copy that was not finished.
+///
+/// # Errors
+/// The disk refuses; the next start tries again.
+pub fn unstage(volume: &Path) -> io::Result<()> {
+    let filling = volume.join(FILLING);
+    // First, so that what is left of the rest is never taken for whole.
+    for undone in [
+        fs::remove_file(filling.join(WHOLE)),
+        fs::remove_dir_all(&filling),
+    ] {
+        match undone {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Every staged file is there and on the disk: from here on the copy is finished by any start, and not undone.
+///
+/// # Errors
+/// The disk refuses.
+pub fn staged_whole(volume: &Path) -> io::Result<()> {
+    let filling = volume.join(FILLING);
+    let whole = File::create(filling.join(WHOLE))?;
+    // The moves change the directory's own time, so it is kept here.
+    whole.set_modified(fs::metadata(filling.join(STAGED))?.modified()?)?;
+    whole.sync_all()?;
+    sync(&filling)?;
     sync(volume)
 }
 
-/// Moves what is in `data` to a directory of its own under [`ASIDE`], entry by entry, each with one rename. A cut in
-/// between is gone on with by the next start: the directory is named after the volume and the time of its mark.
-fn set_aside(volume: &Path, data: &Path, marked: &fs::Metadata) -> io::Result<PathBuf> {
-    let store = volume.parent().unwrap_or(volume);
-    let name = volume.file_name().unwrap_or_default().display();
-    let all = store.join(ASIDE);
-    let nanos = i128::from(marked.mtime()) * 1_000_000_000 + i128::from(marked.mtime_nsec());
-    let aside = all.join(format!("{name}.{nanos}"));
-    fs::create_dir_all(&aside)?;
-    // As private as a volume is, and the files' directory as it was.
-    fs::set_permissions(&all, fs::Permissions::from_mode(0o700))?;
-    let was = fs::metadata(data)?;
-    std::os::unix::fs::chown(&aside, Some(was.uid()), Some(was.gid()))?;
-    fs::set_permissions(&aside, fs::Permissions::from_mode(was.mode() & 0o7777))?;
-    sync(&all)?;
-    sync(store)?;
-    for entry in fs::read_dir(data)? {
-        let entry = entry?;
-        let to = aside.join(entry.file_name());
-        // A rename would replace it.
-        if fs::symlink_metadata(&to).is_ok() {
-            return Err(io::Error::other(format!(
-                "{} is there already",
-                to.display()
-            )));
+/// Moves one name, if the other is free: whether it was.
+fn move_new(from: &Path, to: &Path) -> io::Result<bool> {
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(true),
+        Err(Errno::EXIST | Errno::NOTEMPTY) => Ok(false),
+        // A file system of a Linux host that does not know the flag.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {
+            if fs::symlink_metadata(to).is_ok() {
+                return Ok(false);
+            }
+            fs::rename(from, to).map(|()| true)
         }
-        fs::rename(entry.path(), to)?;
+        Err(e) => Err(e.into()),
     }
-    sync(&aside)?;
-    Ok(aside)
 }
 
-/// Before a volume is mounted: one whose first filling was cut off is emptied, and its mark taken away. By every start that
-/// mounts it, whether it will fill it or not: a container that wrote its data beside the mark lost it to the next start that
-/// did fill, which took it for half of a copy. That was an older agent, and its mark is another (`TAG`): beside that one
-/// what is there may be a container's, so it is moved and not deleted. Answers where to, if anything was.
+/// Before a volume is mounted, by every start that mounts it, and at the end of a copy: one that is whole is moved in, one that is
+/// not is undone. A name that a container has used meanwhile stays the container's. `dress` gives the second directory the
+/// first one's owner, mode and attributes.
 ///
 /// # Errors
-/// The disk refuses; the mark then stays.
-pub fn settle(volume: &Path) -> io::Result<Option<PathBuf>> {
-    let mark = volume.join(COPYING);
-    if !mark.try_exists()? {
-        return Ok(None);
+/// The disk refuses; the next start goes on where this one ended.
+pub fn settle(volume: &Path, dress: impl Fn(&File, &File) -> io::Result<()>) -> io::Result<()> {
+    let filling = volume.join(FILLING);
+    if !filling.try_exists()? {
+        return Ok(());
     }
-    let data = volume.join(DATA);
-    let mut aside = None;
-    if fs::read(&mark)? == TAG {
-        for entry in fs::read_dir(&data)? {
+    let whole = filling.join(WHOLE);
+    if whole.try_exists()? {
+        let (staged, data) = (filling.join(STAGED), volume.join(DATA));
+        let target = File::open(&data)?;
+        dress(&File::open(&staged)?, &target)?;
+        for entry in fs::read_dir(&staged)? {
             let entry = entry?;
-            if entry.file_type()?.is_dir() {
-                fs::remove_dir_all(entry.path())?;
-            } else {
-                fs::remove_file(entry.path())?;
-            }
+            move_new(&entry.path(), &data.join(entry.file_name()))?;
         }
-    } else if fs::read_dir(&data)?.next().is_some() {
-        aside = Some(set_aside(volume, &data, &fs::metadata(&mark)?)?);
+        target.set_modified(fs::metadata(&whole)?.modified()?)?;
+        target.sync_all()?;
     }
-    // Empty on the disk before the mark goes: without the mark, what is in it is the containers'.
-    sync(&data)?;
-    fs::remove_file(&mark)?;
-    sync(volume)?;
-    Ok(aside)
+    unstage(volume)?;
+    sync(volume)
+}
+
+/// What an agent before this one left of a copy that was cut off, for a start that puts nothing into the volume: its mark goes
+/// and the files stay, for containers have worked with them.
+///
+/// # Errors
+/// The disk refuses.
+pub fn keep(volume: &Path) -> io::Result<()> {
+    match fs::remove_file(volume.join(COPYING)) {
+        Ok(()) => sync(volume),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// What a start that has files of the image for a volume does with them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum First {
+    /// It is empty: they are copied into it.
+    Copy,
+    /// It has files of its own.
+    Keep,
+    /// There are files beside an older agent's mark: half a copy or a container's data, which only the person can tell.
+    Ask,
+}
+
+/// # Errors
+/// The disk refuses.
+pub fn first(volume: &Path) -> io::Result<First> {
+    Ok(if is_empty(&volume.join(DATA))? {
+        First::Copy
+    } else if volume.join(COPYING).try_exists()? {
+        First::Ask
+    } else {
+        First::Keep
+    })
+}
+
+/// The refusal of a start on [`First::Ask`].
+#[must_use]
+pub fn undecided(name: &str) -> String {
+    format!(
+        "the volume {name} is not used: an older engine was cut off while it copied the image's files into it, and there are files \
+         in it, a part of that copy or what a container has written since. Nothing was changed. To keep them as they are, start \
+         a container once with nocopy (-v {name}:/path:nocopy); from then on it is a volume as any other. To begin again from \
+         the image, remove the volume (docker volume rm {name}), which deletes them"
+    )
 }
 
 #[cfg(test)]
@@ -184,7 +254,6 @@ mod tests {
     fn volumes_that_cannot_be_listed_are_an_error_and_not_none() {
         let top = tempfile::tempdir().unwrap();
         fs::create_dir_all(volume(&top).join(DATA)).unwrap();
-        fs::create_dir_all(top.path().join(ASIDE).join("old.1")).unwrap();
         fs::create_dir_all(top.path().join(".del.1").join(DATA)).unwrap();
         assert_eq!(names(top.path()).unwrap(), ["pgdata"]);
         assert!(names(&top.path().join("nowhere")).is_err());
@@ -200,75 +269,95 @@ mod tests {
         make_way(&volume).unwrap();
     }
 
-    #[test]
-    fn what_a_container_wrote_after_a_cut_off_filling_is_kept() {
-        let top = tempfile::tempdir().unwrap();
-        let volume = volume(&top);
+    fn ready(top: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+        let volume = volume(top);
         let data = volume.join(DATA);
-        fs::create_dir_all(data.join("half")).unwrap();
-        fs::write(data.join("half/copied"), "x").unwrap();
-        mark(&volume).unwrap();
-        // A start that does not fill it (`nocopy`, or an image with no such folder); its container writes.
-        assert_eq!(settle(&volume).unwrap(), None);
-        assert!(!top.path().join(ASIDE).exists());
-        assert!(
-            fs::read_dir(&data).unwrap().next().is_none(),
-            "half a copy is none"
-        );
+        fs::create_dir(&data).unwrap();
+        (volume, data)
+    }
+
+    fn as_it_is(_: &File, _: &File) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// One container has the volume mounted and writes; the copy of another's image fails or is cut off. The first one's files
+    /// were deleted at the next start.
+    #[test]
+    fn a_copy_that_was_not_finished_takes_nothing_with_it() {
+        let top = tempfile::tempdir().unwrap();
+        let (volume, data) = ready(&top);
+        assert_eq!(first(&volume).unwrap(), First::Copy);
+        fs::write(stage(&volume).unwrap().join("half"), "x").unwrap();
         fs::write(data.join("PG_VERSION"), "18").unwrap();
-        // The next one, that would.
-        settle(&volume).unwrap();
-        assert!(data.join("PG_VERSION").exists());
-        assert!(exists(&volume).unwrap());
+        settle(&volume, as_it_is).unwrap();
+        assert_eq!(names_in(&data), ["PG_VERSION"]);
+        assert_eq!(names_in(&volume), [DATA]);
+        assert_eq!(first(&volume).unwrap(), First::Keep);
+        // Undone at once is the same.
+        stage(&volume).unwrap();
+        unstage(&volume).unwrap();
+        unstage(&volume).unwrap();
+        assert_eq!(names_in(&volume), [DATA]);
+    }
+
+    /// Cut off between two of the moves: any next start goes on, and what a container has written is not replaced.
+    #[test]
+    fn a_copy_that_is_whole_is_finished_and_replaces_nothing() {
+        let top = tempfile::tempdir().unwrap();
+        let (volume, data) = ready(&top);
+        let staged = stage(&volume).unwrap();
+        for name in ["conf", "index", "log"] {
+            fs::create_dir(staged.join(name)).unwrap();
+            fs::write(staged.join(name).join("from"), "image").unwrap();
+        }
+        fs::write(staged.join("file"), "image").unwrap();
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        File::open(&staged).unwrap().set_modified(long_ago).unwrap();
+        staged_whole(&volume).unwrap();
+        fs::rename(staged.join("index"), data.join("index")).unwrap();
+        fs::write(data.join("file"), "container").unwrap();
+        fs::create_dir(data.join("log")).unwrap();
+        settle(&volume, as_it_is).unwrap();
+        assert_eq!(names_in(&data), ["conf", "file", "index", "log"]);
+        assert_eq!(fs::metadata(&data).unwrap().modified().unwrap(), long_ago);
+        assert_eq!(fs::read(data.join("file")).unwrap(), b"container");
+        assert_eq!(fs::read(data.join("conf/from")).unwrap(), b"image");
+        assert!(names_in(&data.join("log")).is_empty());
+        assert_eq!(names_in(&volume), [DATA]);
     }
 
     /// An older agent mounted the volume beside its mark for a container that fills nothing, and that one wrote its data.
     #[test]
-    fn what_is_beside_an_older_agents_mark_is_moved_and_not_deleted() {
+    fn what_is_beside_an_older_agents_mark_is_the_persons_to_decide() {
         let top = tempfile::tempdir().unwrap();
-        let volume = volume(&top);
-        let data = volume.join(DATA);
-        fs::create_dir_all(data.join("base")).unwrap();
-        fs::write(data.join("base/1"), "rows").unwrap();
+        let (volume, data) = ready(&top);
         fs::write(data.join("PG_VERSION"), "18").unwrap();
-        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(volume.join(COPYING), "").unwrap();
-        // Cut off after the first of the two: the next start goes on in the same place.
-        let marked = fs::metadata(volume.join(COPYING)).unwrap();
-        fs::rename(data.join("base"), top.path().join("base")).unwrap();
-        let first = set_aside(&volume, &data, &marked).unwrap();
-        fs::rename(top.path().join("base"), data.join("base")).unwrap();
-
-        let aside = settle(&volume).unwrap().unwrap();
-        assert_eq!(aside, first);
-        assert_eq!(aside.parent().unwrap(), top.path().join(ASIDE));
-        assert_eq!(fs::read(aside.join("base/1")).unwrap(), b"rows");
-        assert_eq!(fs::read(aside.join("PG_VERSION")).unwrap(), b"18");
-        assert_eq!(fs::metadata(&aside).unwrap().mode() & 0o777, 0o700);
-        assert!(fs::read_dir(&data).unwrap().next().is_none());
-        assert!(!volume.join(COPYING).exists());
-        assert!(crate::ids::check_volume_name(ASIDE).is_err());
-        assert!(!exists(&top.path().join(ASIDE)).unwrap());
+        // A start that would fill it is refused, as often as it is tried, with both ways out.
+        for _ in 0..2 {
+            settle(&volume, as_it_is).unwrap();
+            assert_eq!(first(&volume).unwrap(), First::Ask);
+            let why = undecided("pgdata");
+            assert!(why.contains("pgdata:/path:nocopy"), "{why}");
+            assert!(why.contains("docker volume rm pgdata"), "{why}");
+        }
+        assert_eq!(names_in(&volume), [COPYING, DATA]);
+        // One that does not works on, as it did, and then it is a volume as any other.
+        keep(&volume).unwrap();
+        assert_eq!(names_in(&data), ["PG_VERSION"]);
+        assert_eq!(first(&volume).unwrap(), First::Keep);
         // An empty volume with such a mark is just that.
+        fs::remove_file(data.join("PG_VERSION")).unwrap();
         fs::write(volume.join(COPYING), "").unwrap();
-        assert_eq!(settle(&volume).unwrap(), None);
-    }
-
-    /// Nothing is replaced in the set-aside directory; what cannot be moved stays, with the mark.
-    #[test]
-    fn what_was_set_aside_is_never_written_over() {
-        let top = tempfile::tempdir().unwrap();
-        let volume = volume(&top);
-        let data = volume.join(DATA);
-        fs::create_dir_all(&data).unwrap();
-        fs::write(data.join("f"), "first").unwrap();
-        fs::write(volume.join(COPYING), "").unwrap();
-        let marked = fs::metadata(volume.join(COPYING)).unwrap();
-        let aside = set_aside(&volume, &data, &marked).unwrap();
-        fs::write(data.join("f"), "second").unwrap();
-        assert!(settle(&volume).is_err());
-        assert_eq!(fs::read(aside.join("f")).unwrap(), b"first");
-        assert_eq!(fs::read(data.join("f")).unwrap(), b"second");
-        assert!(volume.join(COPYING).exists());
+        assert_eq!(first(&volume).unwrap(), First::Copy);
     }
 }

@@ -237,10 +237,10 @@ fn an_empty_volume_is_filled_from_the_image_exactly_and_only_once() {
         "0 1777\n0\n"
     );
 
-    // Cut off mid-copy (the marker is still there): the volume is emptied and filled again, not taken as whole.
+    // Cut off mid-copy: what was copied is undone, and the volume is filled again, not taken as whole.
     create(&mut agent, "cut-off");
-    std::fs::write(data.join("cut-off/_data/half-a-file"), "tr").unwrap();
-    doze_guest::voldir::mark(&data.join("cut-off")).unwrap();
+    let staged = doze_guest::voldir::stage(&data.join("cut-off")).unwrap();
+    std::fs::write(staged.join("half-a-file"), "tr").unwrap();
     assert_eq!(
         run(
             &mut agent,
@@ -251,8 +251,32 @@ fn an_empty_volume_is_filled_from_the_image_exactly_and_only_once() {
         .1,
         "1\nplain content\n"
     );
-    assert!(!data.join("cut-off/.copying").exists());
-    assert!(!data.join("_aside").exists());
+    assert!(!data.join("cut-off/.filling").exists());
+
+    // Files beside an older agent's marker: refused where it would be filled, and kept where it would not.
+    create(&mut agent, "older");
+    std::fs::write(data.join("older/_data/PG_VERSION"), "18").unwrap();
+    std::fs::write(data.join("older/.copying"), "").unwrap();
+    agent
+        .prepare_layers("c9", &[rootfs(), layer.clone()], false)
+        .unwrap();
+    let fill = with(vec![volume("older", "/content")], "true");
+    let why = agent.begin("c9", &fill).unwrap_err();
+    assert!(why.message.contains("older:/path:nocopy"), "{why:?}");
+    assert_eq!(why.exit_code, Some(125));
+    agent.release("c9");
+    let keep = Mount::Volume {
+        name: Some("older".into()),
+        target: "/content".into(),
+        read_only: false,
+        nocopy: true,
+        subpath: None,
+    };
+    assert_eq!(
+        run(&mut agent, "c9", vec![keep], "ls -A /content").1,
+        "PG_VERSION\n"
+    );
+    assert!(!data.join("older/.copying").exists());
 
     // An anonymous volume (the image's VOLUME, or -v /path) is filled the same way: to the agent it is a volume
     // with a name, the one the engine drew.
