@@ -120,10 +120,29 @@ fn bind_of(volume: &VolumeRecord, mount: &Mount) -> Option<Mount> {
     })
 }
 
+/// The folder that a mount of `volume` fills from the image if it is empty, and the image's path. None with `nocopy`, for a
+/// part of the volume, and for a folder that is only read.
+pub(super) fn to_fill<'a>(volume: &VolumeRecord, mount: &'a Mount) -> Option<(PathBuf, &'a str)> {
+    let Mount::Volume {
+        target,
+        nocopy: false,
+        subpath: None,
+        ..
+    } = mount
+    else {
+        return None;
+    };
+    let folder = folder(&volume.options).ok()?.filter(|_| !volume.in_guest)?;
+    (!folder.read_only).then(|| (resolved_ahead(&folder.device), target.as_str()))
+}
+
 impl<F: Fs> Engine<F> {
     /// The volumes `request` mounts that may be folders. The folders themselves are looked at without the engine's lock: one
     /// on a network disk that does not answer would hold every other request.
-    fn with_options(&self, request: &ContainerRequest) -> BTreeMap<String, VolumeRecord> {
+    pub(super) fn with_options(
+        &self,
+        request: &ContainerRequest,
+    ) -> BTreeMap<String, VolumeRecord> {
         let names = crate::engine::removing::named(request);
         let inner = self.lock();
         names

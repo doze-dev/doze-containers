@@ -454,6 +454,7 @@ impl<F: Fs> Engine<F> {
         self.stage("root prepared (layers mounted)");
         let request = self.as_binds(&record.request);
         self.guest_volumes(agent, &request)?;
+        self.fill_folders(agent, record)?;
         self.stage("volumes ready");
         let generation = self.lock().runtime.get(id).map_or(0, |r| r.generation) + 1;
         let ticket = Self::ticket_for(id, generation);

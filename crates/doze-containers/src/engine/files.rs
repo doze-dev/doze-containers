@@ -13,7 +13,7 @@ use crate::agent::Duplex;
 
 static TICKETS: AtomicU64 = AtomicU64::new(0);
 
-fn ticket(kind: &str) -> StreamTicket {
+pub(super) fn ticket(kind: &str) -> StreamTicket {
     StreamTicket(format!(
         "{kind}.{}.{}",
         std::process::id(),

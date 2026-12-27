@@ -288,3 +288,57 @@ fn a_volume_an_older_engine_never_made_is_not_made_against_its_options() {
     engine.start(&pg.id).unwrap();
     assert_eq!(format(&fs), "2\n");
 }
+
+/// As with Docker: an image's `/data` is in the empty folder when the container starts, and a folder with anything in it is
+/// left alone.
+#[test]
+fn an_empty_folder_is_filled_from_the_image() {
+    use doze_containers_proto::guest::ChangeKind;
+    let (fs, world, engine) = up();
+    world.state.lock().unwrap().writable = vec![
+        ("/data".into(), ChangeKind::Added, None),
+        (
+            "/data/index.html".into(),
+            ChangeKind::Added,
+            Some(b"hello".to_vec()),
+        ),
+    ];
+    let linked = Linked::new("fill");
+    let start = |name: &str, folder: &str, nocopy: bool| {
+        let _ = engine.volume_create(
+            Some(name.into()),
+            Default::default(),
+            options(&linked.at(folder)),
+        );
+        let mut spec = mounting(name);
+        spec.name = None;
+        let Mount::Volume { nocopy: said, .. } = &mut spec.request.mounts[0] else {
+            unreachable!()
+        };
+        *said = nocopy;
+        let id = engine.create(spec).unwrap().id;
+        engine.start(&id)
+    };
+    let index = |folder: &str| std::fs::read(linked.top.join(folder).join("index.html"));
+    start("bare", "v1", true).unwrap();
+    assert!(index("v1").is_err(), "nocopy");
+    start("web", "v1", false).unwrap();
+    assert_eq!(index("v1").unwrap(), b"hello");
+    std::fs::write(linked.top.join("v2/mine"), "mine").unwrap();
+    start("mine", "v2", false).unwrap();
+    assert!(index("v2").is_err());
+
+    // A copy that was cut off is not taken for the person's files, nor deleted.
+    let note = crate::testkit::config().state().join("filling.mine");
+    doze_fs::fs::write_durably(&fs, &note, linked.at("v1").as_bytes()).unwrap();
+    start("mine", "v2", false).unwrap();
+    doze_fs::fs::write_durably(&fs, &note, linked.at("v2").as_bytes()).unwrap();
+    let why = start("mine", "v2", false).unwrap_err();
+    assert!(why.message.contains("cut off"), "{why:?}");
+    assert!(linked.top.join("v2/mine").exists());
+    start("mine", "v2", true).unwrap();
+    std::fs::remove_file(linked.top.join("v2/mine")).unwrap();
+    start("mine", "v2", false).unwrap();
+    assert_eq!(index("v2").unwrap(), b"hello");
+    assert!(doze_fs::fs::read_file(&fs, &note).unwrap().is_none());
+}

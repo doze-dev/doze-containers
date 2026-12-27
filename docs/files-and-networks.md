@@ -25,6 +25,8 @@ volumes:
 ```
 
 It is then that folder in every way, speed included. Make the folder first; removing the volume leaves the files.
+As with Docker, an empty folder is filled at the first start with what the image has at that path, unless the mount says
+`nocopy`; on a Mac the files are then yours, with the image's modes. A folder with anything in it is left as it is.
 Other driver options, such as NFS, are refused. Older engines took such options and kept the data inside the
 engine all the same. A volume from then stays there: copy the data out, remove the volume and make it again to use the
 folder. The engine names each such volume when it starts.
