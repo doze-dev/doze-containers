@@ -12,7 +12,7 @@ use super::life::up;
 use crate::docker::pruned;
 use crate::testkit::IMAGE;
 
-fn ask(socket: &Path, method: &str, path: &str) -> String {
+pub(super) fn ask(socket: &Path, method: &str, path: &str) -> String {
     let mut s = UnixStream::connect(socket).unwrap();
     let request = format!(
         "{method} /v1.47{path} HTTP/1.1\r\nHost: docker\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"

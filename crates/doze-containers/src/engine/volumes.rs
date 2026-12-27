@@ -152,7 +152,7 @@ impl<F: Fs> Engine<F> {
     /// it. Making one that exists answers the one that exists, as Docker does.
     ///
     /// # Errors
-    /// `invalid` for a name Docker would refuse, in its words.
+    /// `invalid` for a name Docker would refuse, in its words, and for driver options the engine does not honour.
     pub fn volume_create(
         &self,
         name: Option<String>,
@@ -170,6 +170,7 @@ impl<F: Fs> Engine<F> {
             );
             return Err(fault(ErrorCode::Invalid, message));
         }
+        super::binds::check_options(&self.config, &options)?;
         let mut inner = self.none_removing(std::slice::from_ref(&name))?;
         if let Some(known) = inner.store.volumes.get(&name) {
             return Ok(known.clone());

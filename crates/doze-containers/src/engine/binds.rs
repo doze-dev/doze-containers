@@ -24,9 +24,11 @@ mod folder;
 mod replaced;
 mod rule;
 mod slow;
+mod volume;
 
 pub(crate) use replaced::Bound;
 pub(crate) use rule::asked_for;
+pub(crate) use volume::check_options;
 
 /// The device the helper shows bound directories through.
 pub(crate) const TAG: &str = "doze-binds";
@@ -423,13 +425,18 @@ impl<F: Fs> Engine<F> {
             .binds_sync
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        // The folders are looked at without the engine's lock.
+        let mounted: Vec<ContainerRequest> = {
+            let inner = self.lock();
+            let all = inner.store.containers.values();
+            all.map(|c| c.request.clone()).collect()
+        };
+        let mounted: Vec<ContainerRequest> = mounted.iter().map(|r| self.as_binds(r)).collect();
         let (unused, agent) = {
             let inner = self.lock();
-            let sources: Vec<String> = inner
-                .store
-                .containers
-                .values()
-                .flat_map(|c| c.request.mounts.iter())
+            let sources: Vec<String> = mounted
+                .iter()
+                .flat_map(|r| r.mounts.iter())
                 .filter_map(|m| match m {
                     Mount::Bind { source, .. } => Some(source.clone()),
                     _ => None,

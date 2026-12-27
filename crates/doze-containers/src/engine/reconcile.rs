@@ -232,7 +232,8 @@ impl<F: Fs> Engine<F> {
         Self::expect_output(&mut inner, &id);
         let _ = inner.vm.hold(now_ms());
         drop(inner);
-        self.note_bound(&id, &record.request);
+        let request = self.as_binds(&record.request);
+        self.note_bound(&id, &request);
         self.spawn_pump(agent, &id, &first.stdio, tty);
         let health = self.health_config(&record);
         let ready = self.ready_adopted(&**agent, &record, health.as_ref());
