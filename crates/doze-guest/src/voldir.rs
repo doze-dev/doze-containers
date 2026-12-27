@@ -124,7 +124,7 @@ fn set_aside(volume: &Path, data: &Path, marked: &fs::Metadata) -> io::Result<Pa
 
 /// Before a volume is mounted: one whose first filling was cut off is emptied, and its mark taken away. By every start that
 /// mounts it, whether it will fill it or not: a container that wrote its data beside the mark lost it to the next start that
-/// did fill, which took it for half of a copy. That was an older agent, and its mark is another ([`TAG`]): beside that one
+/// did fill, which took it for half of a copy. That was an older agent, and its mark is another (`TAG`): beside that one
 /// what is there may be a container's, so it is moved and not deleted. Answers where to, if anything was.
 ///
 /// # Errors
