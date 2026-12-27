@@ -248,9 +248,9 @@ fn a_start_checks_where_the_folder_is_now() {
         .unwrap();
     let mut spec = mounting("pgdata");
     let pg = engine.create(spec.clone()).unwrap();
-    linked.lead_to(std::path::Path::new("/private/etc"));
+    linked.lead_to(std::path::Path::new("/usr"));
     let why = engine.start(&pg.id).unwrap_err();
-    assert!(why.message.contains("/etc"), "{why:?}");
+    assert!(why.message.contains("/usr"), "{why:?}");
     linked.lead_to(&linked.top.join("v1"));
     engine.start(&pg.id).unwrap();
 
