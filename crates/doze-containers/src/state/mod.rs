@@ -223,6 +223,16 @@ impl<F: Fs> Store<F> {
         })
     }
 
+    /// Notes containers with files and no record: their things are kept, as those of a damaged record are.
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn records_lost(&mut self, ids: &[String]) -> io::Result<()> {
+        aside::note_lost(&self.fs, &self.root, ids)?;
+        self.aside = aside::known(&self.fs, &self.root)?;
+        Ok(())
+    }
+
     /// Writes the images.
     ///
     /// # Errors

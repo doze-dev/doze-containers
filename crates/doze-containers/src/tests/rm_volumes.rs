@@ -119,8 +119,6 @@ fn on_a_host_a_new_agent_releases_writable_layers_no_container_owns() {
     let data = std::env::temp_dir().join(format!("doze-strays-{}", std::process::id()));
     let layers = data.join("host").join("containers");
     let stray = "ab".repeat(32);
-    std::fs::create_dir_all(layers.join(&stray)).unwrap();
-    std::fs::create_dir_all(layers.join(".half-made")).unwrap();
     let mut config = config();
     config.data.clone_from(&data);
     config.hosted = true;
@@ -128,7 +126,9 @@ fn on_a_host_a_new_agent_releases_writable_layers_no_container_owns() {
     let engine = engine(&fs, &world, config);
     engine.pull(IMAGE, None, &mut |_| {}).unwrap();
     let known = engine.create(anonymous_volume(false, "known")).unwrap();
-    std::fs::create_dir_all(layers.join(&known.id)).unwrap();
+    for left in [stray.as_str(), ".half-made", &known.id] {
+        std::fs::create_dir_all(layers.join(left)).unwrap();
+    }
     engine.start(&known.id).unwrap();
     let released = world.state.lock().unwrap().released.clone();
     let _ = std::fs::remove_dir_all(&data);
@@ -409,5 +409,31 @@ fn a_create_waits_for_the_removal_of_a_volume_it_names() {
             .unwrap()
             .volumes
             .contains(&"pgdata".to_owned())
+    );
+}
+
+/// The records are gone (a state directory put aside, a disk not mounted) and the containers' folders are not: the first
+/// wake of the new agent took every one for a stray and removed it.
+#[test]
+fn on_a_host_with_no_records_at_all_no_writable_layer_is_released() {
+    let data = std::env::temp_dir().join(format!("doze-no-records-{}", std::process::id()));
+    let layers = data.join("host").join("containers");
+    std::fs::create_dir_all(layers.join("ab".repeat(32))).unwrap();
+    let mut config = config();
+    config.data.clone_from(&data);
+    config.hosted = true;
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    // What a stack does next: makes its containers again.
+    let made = engine.create(anonymous_volume(false, "again")).unwrap();
+    engine.start(&made.id).unwrap();
+    let released = world.state.lock().unwrap().released.clone();
+    let _ = std::fs::remove_dir_all(&data);
+    assert_eq!(released, vec![]);
+    let said = engine.lock().needs.clone();
+    assert!(
+        said.iter().any(|n| n.subject == "ab".repeat(32)),
+        "{said:?}"
     );
 }

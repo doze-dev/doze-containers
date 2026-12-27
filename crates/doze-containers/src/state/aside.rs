@@ -6,7 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use doze_fs::fs::{Fs, create_dirs_durably};
+use doze_fs::fs::{Fs, create_dirs_durably, write_durably};
 use serde::de::DeserializeOwned;
 
 use super::load;
@@ -14,12 +14,12 @@ use super::load;
 /// Where the records set aside are, in the state directory.
 const DIR: &str = "damaged";
 
-/// A container whose record did not read. Its writable layer, its log and its volumes are kept.
+/// A container whose record did not read, or is gone while its files are there. Its writable layer, its log and its volumes are kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Aside {
     /// The container's id.
     pub id: String,
-    /// The record, as it was found.
+    /// The record, as it was found: empty for one that is gone.
     pub path: PathBuf,
 }
 
@@ -53,6 +53,16 @@ pub(super) fn set_aside<F: Fs>(fs: &F, root: &Path, id: &str) -> io::Result<()> 
     fs.rename(&from.join(&name), &to.join(&name))?;
     fs.sync_dir(&to)?;
     fs.sync_dir(&from)
+}
+
+/// Notes containers whose files are there and whose records are not, as [`known`] reads them: an empty file each.
+pub(super) fn note_lost<F: Fs>(fs: &F, root: &Path, ids: &[String]) -> io::Result<()> {
+    let dir = root.join(DIR);
+    create_dirs_durably(fs, &dir)?;
+    for id in ids {
+        write_durably(fs, &dir.join(format!("{id}.json")), b"")?;
+    }
+    Ok(())
 }
 
 /// Reads a document of everything of its kind; `without` says what a start without it does.

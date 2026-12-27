@@ -261,6 +261,7 @@ impl<F: Fs> Engine<F> {
         settle(&mut store, blobs, &config.layers(), Collect::Nothing)?;
         volumes::default_networks(&mut store)?;
         volumes::own_all(&mut store)?;
+        reconcile::keep_what_lost_its_record(&config, &mut store)?;
         // On a Linux host the default bridge is moved off Docker's name and range, once.
         if config.hosted
             && hosted::localize_default_bridge(&mut store.net.state, &crate::host::routes())

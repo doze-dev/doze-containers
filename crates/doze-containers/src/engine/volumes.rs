@@ -322,7 +322,7 @@ impl<F: Fs> Engine<F> {
             return Err(fault(
                 ErrorCode::Conflict,
                 format!(
-                    "no volume was removed: the record of the container {} is damaged, so which volumes it uses is not \
+                    "no volume was removed: the record of the container {} is damaged or gone, so which volumes it uses is not \
                      known. Remove volumes by name, or delete {} once you no longer need that container's data",
                     aside.id,
                     aside.path.display()

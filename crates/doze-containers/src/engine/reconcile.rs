@@ -1,5 +1,6 @@
 //! An engine that was away, or a VM that is new: the stored state and what the agent holds are made to agree.
 
+use std::io;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -10,7 +11,8 @@ use doze_fs::fs::Fs;
 use super::vm::LOST;
 use super::{Engine, fault};
 use crate::agent::Agent;
-use crate::state::{ContainerRecord, Phase};
+use crate::config::Config;
+use crate::state::{ContainerRecord, Phase, Store};
 use crate::util::now_ms;
 
 /// A run this daemon took over: what watches it begins with it (`Engine::watch_taken`).
@@ -132,16 +134,10 @@ impl<F: Fs> Engine<F> {
     /// with the answer), and what a container killed half made leaves. Once per new agent; the agent removes the
     /// directory as it does for any container it does not hold.
     fn release_strays(&self, agent: &Arc<dyn Agent>) {
-        let Ok(entries) = std::fs::read_dir(self.config.data.join("host").join("containers"))
-        else {
-            return;
-        };
         let strays: Vec<String> = {
             let inner = self.lock();
-            entries
-                .flatten()
-                .filter_map(|entry| entry.file_name().into_string().ok())
-                .filter(|name| name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()))
+            with_files(&self.config)
+                .into_iter()
                 .filter(|name| !inner.store.containers.contains_key(name))
                 .filter(|name| inner.store.aside.iter().all(|a| a.id != *name))
                 .collect()
@@ -263,4 +259,36 @@ impl<F: Fs> Engine<F> {
         });
         true
     }
+}
+
+/// The containers with a writable layer on this machine (a Linux host's), by id.
+fn with_files(config: &Config) -> Vec<String> {
+    let entries = std::fs::read_dir(config.data.join("host").join("containers"));
+    entries
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()))
+        .collect()
+}
+
+/// At the open, on a Linux host: files of containers, and not one record. The records are lost (a state directory put
+/// aside, a disk that was not mounted), and to the next agent every folder would be a stray to remove. They are noted, so
+/// that they are kept from now on, whatever is created since.
+///
+/// # Errors
+/// The disk refuses.
+pub(super) fn keep_what_lost_its_record<F: Fs>(
+    config: &Config,
+    store: &mut Store<F>,
+) -> io::Result<()> {
+    if !config.hosted || !store.containers.is_empty() || !store.aside.is_empty() {
+        return Ok(());
+    }
+    let lost = with_files(config);
+    if lost.is_empty() {
+        return Ok(());
+    }
+    store.records_lost(&lost)
 }
