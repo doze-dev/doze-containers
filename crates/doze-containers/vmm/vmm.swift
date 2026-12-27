@@ -662,6 +662,9 @@ serveHostDNS(vm)
 serveHostLoopback(vm)
 // The guest's word before a trim (imageflush.swift).
 imageFlush?.serve(vm)
+if !BeforeSleep(flush: { done in imageFlush?.start(then: done) ?? done() }).listen() {
+    log("macOS does not tell this process of its sleep: what is written right before it may not survive an empty battery")
+}
 vm.start { result in
     switch result {
     case .failure(let error): fail("start failed: \(error)", 1)

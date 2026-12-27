@@ -108,7 +108,7 @@ data, in its own cache. A full flush each time (`F_FULLFSYNC`) would put it on t
 So what was saved survives the crash of a container, of the virtual machine, of the daemon and of doze. It may not
 survive a power cut or a crash of macOS: the helper makes a full flush 500 ms after a write
 (`vmm/imageflush.swift`), so about the last half second of saves can be lost. A full flush is also made before the helper
-ends, and before freed blocks are given back to the Mac.
+ends, before the Mac sleeps, and before freed blocks are given back to the Mac.
 
 A drive may write what is in its cache in another order. In that half second a power cut can therefore do worse than lose
 saves, though this is unlikely: a file, or a database's own files, may be left half-written, and a program that relies on

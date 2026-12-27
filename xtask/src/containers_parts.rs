@@ -64,7 +64,7 @@ const HELPER_TARGET: &str = "arm64-apple-macosx26.0";
 
 /// `doze-vmm`: `vmm/vmm.swift` (the program) with `vmm/dns.swift`, `vmm/dnsquestion.swift`, `vmm/hostloop.swift`,
 /// `vmm/hostloopudp.swift`, `vmm/hostlooprequest.swift`, `vmm/socketends.swift`, `vmm/lastflush.swift`,
-/// `vmm/flushclock.swift`, `vmm/imageflush.swift` and the C header `vmm/dns.h`, by
+/// `vmm/flushclock.swift`, `vmm/imageflush.swift`, `vmm/macsleep.swift` and the C header `vmm/dns.h`, by
 /// `swiftc -O`, signed with `vmm/ent.plist` (the virtualization entitlement, and only it). Swift runs
 /// top-level code only from a file called `main.swift`, so `vmm.swift` is compiled under that name.
 pub(crate) fn helper(out: &Path) -> Result<(), String> {
@@ -84,6 +84,7 @@ pub(crate) fn helper(out: &Path) -> Result<(), String> {
         .arg(vmm.join("lastflush.swift"))
         .arg(vmm.join("flushclock.swift"))
         .arg(vmm.join("imageflush.swift"))
+        .arg(vmm.join("macsleep.swift"))
         .arg(vmm.join("hostloop.swift"))
         .arg(vmm.join("hostloopudp.swift"))
         .arg(vmm.join("hostlooprequest.swift"))

@@ -241,15 +241,39 @@ check(broken.calls.map(\.what) == [F_BARRIERFSYNC] && broken.said == String(cStr
     );
 }
 
-/// The setting reaches both: the disk's own flush and the flushes beside it.
+/// The Mac is held until the flush has ended, and only then; a question whether it may sleep is answered at once.
+#[cfg(target_os = "macos")]
 #[test]
-fn the_helper_gives_the_setting_to_the_disk_and_to_its_clocks() {
+fn the_mac_sleeps_once_the_disk_is_flushed() {
+    let main = r#"
+import Foundation
+var done: [() -> Void] = []
+var allowed: [Int] = []
+let before = BeforeSleep(flush: { done.append($0) })
+if !before.listen() { exit(1) }
+before.hear(BeforeSleep.maySleep, 1) { allowed.append($0) }
+if allowed != [1] || !done.isEmpty { exit(2) }
+before.hear(BeforeSleep.willSleep, 2) { allowed.append($0) }
+if allowed != [1] || done.count != 1 { exit(3) }
+done[0]()
+if allowed != [1, 2] { exit(4) }
+// It is awake again, which nobody waits for.
+before.hear(0xE000_0300, 3) { allowed.append($0) }
+if allowed != [1, 2] || done.count != 1 { exit(5) }
+"#;
+    helpers_own(&["macsleep.swift"], main);
+}
+
+/// The setting reaches both, the disk's own flush and the flushes beside it, and the Mac's sleep reaches the latter.
+#[test]
+fn the_helper_wires_its_flushes() {
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vmm/vmm.swift");
     let helper = std::fs::read_to_string(source).unwrap();
     for wired in [
         "let guestFlushes = guestFlush(options[\"--flush\"])",
         "synchronizationMode: guestFlushes)",
         "ImageFlush(image: data, guest: guestFlushes)",
+        "if !BeforeSleep(flush: { done in imageFlush?.start(then: done) ?? done() }).listen() {",
     ] {
         assert_eq!(helper.matches(wired).count(), 1, "{wired}");
     }

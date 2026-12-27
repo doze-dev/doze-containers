@@ -10,7 +10,7 @@
 //   - 500 ms after a write, F_FULLFSYNC: it is on the medium. Not with `--flush full`, where the guest's own flush is one.
 //
 // Woken by the image's write events only: nothing runs while the disk is idle. One F_FULLFSYNC more is made before a trim
-// (port 10245) and before this process ends.
+// (port 10245), before the Mac sleeps (`macsleep.swift`) and before this process ends.
 
 import Foundation
 import Virtualization
@@ -111,7 +111,12 @@ final class ImageFlush: NSObject, VZVirtioSocketListenerDelegate {
     }
 
     /// One now, not waited for: `isRunning` says when it has ended.
-    func start() { begin { error in if error != 0 { self.say(error) } } }
+    func start(then: @escaping () -> Void = {}) {
+        begin { error in
+            if error != 0 { self.say(error) }
+            then()
+        }
+    }
 
     /// Now, and waited for: whether it worked.
     private func now() -> Bool {
