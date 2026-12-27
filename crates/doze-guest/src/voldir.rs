@@ -37,6 +37,24 @@ pub fn exists(volume: &Path) -> io::Result<bool> {
     }
 }
 
+/// The names of the volumes in `store`, sorted; one that cannot be looked at is there.
+///
+/// # Errors
+/// The disk refuses: a list with some missing would be read as those having gone.
+pub fn names(store: &Path) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(store)? {
+        let Ok(name) = entry?.file_name().into_string() else {
+            continue;
+        };
+        if !name.starts_with('.') && exists(&store.join(&name)).unwrap_or(true) {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 /// Before a volume is made: the name must be free. A directory of the name with nothing in it but the agent's marks is
 /// cleared away; one that holds anything else is somebody's files, and stays.
 ///
@@ -160,6 +178,16 @@ mod tests {
         assert!(exists(&volume).is_err());
         assert!(make_way(&volume).is_err());
         assert!(volume.join("PG_VERSION").exists(), "nothing is cleared");
+    }
+
+    #[test]
+    fn volumes_that_cannot_be_listed_are_an_error_and_not_none() {
+        let top = tempfile::tempdir().unwrap();
+        fs::create_dir_all(volume(&top).join(DATA)).unwrap();
+        fs::create_dir_all(top.path().join(ASIDE).join("old.1")).unwrap();
+        fs::create_dir_all(top.path().join(".del.1").join(DATA)).unwrap();
+        assert_eq!(names(top.path()).unwrap(), ["pgdata"]);
+        assert!(names(&top.path().join("nowhere")).is_err());
     }
 
     #[test]

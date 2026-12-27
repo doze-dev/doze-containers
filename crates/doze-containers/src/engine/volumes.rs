@@ -363,8 +363,7 @@ impl<F: Fs> Engine<F> {
                 .volumes
                 .get(name)
                 .map_or((false, false), |v| (v.in_guest, v.anonymous));
-            if known {
-                self.volume_is_there(agent, name)?;
+            if known && self.volume_is_there(agent, name)? {
                 continue;
             }
             match agent.call(Op::VolumeCreate {

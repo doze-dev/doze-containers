@@ -54,29 +54,40 @@ impl<F: Fs> Engine<F> {
         Err(why)
     }
 
-    /// Before a start: the volume `name`, which the guest was told to make once, is there. The guest is asked for its
-    /// volumes once a boot; one that cannot say is taken at the record's word.
+    /// Before a start: whether the volume `name`, which the guest was told to make once, is there. The guest is asked for
+    /// its volumes once a boot, and again before one is said to have gone: what it answered before may be older than the
+    /// volume. `false` for one of the engine's own (the builder's cache), which is made again.
     ///
     /// # Errors
-    /// `host` for a volume that has gone, by name and with what to do.
-    pub(super) fn volume_is_there(&self, agent: &Arc<dyn Agent>, name: &str) -> Result<(), Fault> {
+    /// `host` for a volume that has gone, by name and with what to do; the guest's own, when it cannot say.
+    pub(super) fn volume_is_there(
+        &self,
+        agent: &Arc<dyn Agent>,
+        name: &str,
+    ) -> Result<bool, Fault> {
         let known = self.lock().guest_volumes.clone();
-        let there = match known {
-            Some(names) => names,
-            None => {
-                let Ok(Answer::Volumes { volumes, .. }) =
-                    agent.call(Op::VolumeList { sizes: false })
-                else {
-                    return Ok(());
-                };
-                let names: Arc<BTreeSet<String>> =
-                    Arc::new(volumes.into_iter().map(|v| v.name).collect());
-                self.lock().guest_volumes = Some(Arc::clone(&names));
-                names
+        if known.is_some_and(|names| names.contains(name)) {
+            return Ok(true);
+        }
+        let volumes = match agent.call(Op::VolumeList { sizes: false })? {
+            Answer::Volumes { volumes, .. } => volumes,
+            other => {
+                return Err(fault(
+                    ErrorCode::Protocol,
+                    format!("`volume.list` answered {other:?}"),
+                ));
             }
         };
-        if there.contains(name) {
-            return Ok(());
+        let names: BTreeSet<String> = volumes.into_iter().map(|v| v.name).collect();
+        let there = names.contains(name);
+        let own = {
+            let mut inner = self.lock();
+            inner.guest_volumes = Some(Arc::new(names));
+            let record = inner.store.volumes.get(name);
+            record.is_some_and(|v| is_managed(&v.labels))
+        };
+        if there || own {
+            return Ok(there);
         }
         let mut why = fault(
             ErrorCode::Host,

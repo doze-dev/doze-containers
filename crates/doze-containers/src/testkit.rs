@@ -129,6 +129,8 @@ pub struct State {
     pub started: Vec<String>,
     /// Every request the agent got, by name.
     pub calls: Vec<String>,
+    /// The requests of this name the agent answers with an error.
+    pub failing: Option<&'static str>,
     /// Run once, in the middle of the agent's next request of this name (before it answers): what happens to the
     /// engine while a request is in flight, without a clock.
     pub at_call: Option<(&'static str, Then)>,

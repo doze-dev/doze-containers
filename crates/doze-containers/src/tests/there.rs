@@ -78,3 +78,48 @@ fn a_volume_that_has_gone_from_the_disk_is_said_and_not_made_again() {
     engine.volume_remove("pgdata").unwrap();
     engine.start(&postgres(&engine)).unwrap();
 }
+
+/// The guest's list was asked for before another start made the volume, and kept after it: the volume was said to have
+/// gone, with the advice to remove it.
+#[test]
+fn a_list_older_than_the_volume_does_not_make_it_gone() {
+    let (_fs, world, engine) = up();
+    let id = postgres(&engine);
+    engine.start(&id).unwrap();
+    engine.stop(&id, None).unwrap();
+    engine.lock().guest_volumes = Some(Arc::default());
+    engine.start(&id).unwrap();
+    engine.stop(&id, None).unwrap();
+
+    // A guest that cannot say is not a guest without it, and there is no word of removing anything.
+    engine.lock().guest_volumes = None;
+    world.state.lock().unwrap().failing = Some("volume-list");
+    let why = engine.start(&id).unwrap_err();
+    assert!(why.message.contains("made to fail"), "{why:?}");
+    assert!(why.hint.is_none());
+    world.state.lock().unwrap().failing = None;
+    engine.start(&id).unwrap();
+}
+
+/// After a lost disk was replaced each build failed on the builder's cache, which no command removes.
+#[test]
+fn a_volume_of_the_engines_own_is_made_again() {
+    let (_fs, world, engine) = up();
+    let id = postgres(&engine);
+    engine.start(&id).unwrap();
+    engine.stop_engine().unwrap();
+    engine
+        .lock()
+        .store
+        .volumes
+        .get_mut("pgdata")
+        .unwrap()
+        .labels = [(
+        doze_containers_proto::labels::MANAGED.to_owned(),
+        "builder".to_owned(),
+    )]
+    .into();
+    world.state.lock().unwrap().volumes.clear();
+    engine.start(&id).unwrap();
+    assert_eq!(world.state.lock().unwrap().volumes, ["pgdata"]);
+}

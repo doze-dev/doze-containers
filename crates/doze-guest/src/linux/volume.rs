@@ -266,15 +266,9 @@ impl Volumes {
         remove_tree(&self.root, name).map_err(|e| disk(format!("removing the volume {name}"), e))
     }
 
-    /// The names of the volumes there are, sorted; one that cannot be looked at is there.
-    pub(crate) fn names(&self) -> Vec<String> {
-        let entries = fs::read_dir(&self.root).into_iter().flatten().flatten();
-        let mut names: Vec<String> = entries
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| !name.starts_with('.') && self.exists(name).unwrap_or(true))
-            .collect();
-        names.sort();
-        names
+    /// The names of the volumes there are, sorted ([`voldir::names`]).
+    pub(crate) fn names(&self) -> Result<Vec<String>, Fault> {
+        voldir::names(&self.root).map_err(|e| disk("listing the volumes", e))
     }
 
     /// The disk space of a volume's files: the sum of their allocated blocks, found by walking them, which is
@@ -303,7 +297,7 @@ impl Volumes {
 
     /// Every volume (with its size if asked), and the disk's size and free space.
     pub(crate) fn list(&self, sizes: bool) -> Result<(Vec<VolumeListing>, u64, u64), Fault> {
-        let volumes = self.names().into_iter().map(|name| {
+        let volumes = self.names()?.into_iter().map(|name| {
             let (bytes, complete) = if sizes { self.size(&name) } else { (0, true) };
             VolumeListing {
                 anonymous: self.is_anonymous(&name),

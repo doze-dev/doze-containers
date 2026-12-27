@@ -194,6 +194,9 @@ impl Agent for FakeAgent {
                 ));
             }
         }
+        if state.failing == Some(name.as_str()) {
+            return Err(Fault::new(ErrorCode::Host, "made to fail"));
+        }
         if name == "start" {
             state.last_start = serde_json::to_value(&op).ok();
         }
