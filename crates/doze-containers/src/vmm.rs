@@ -138,7 +138,25 @@ pub struct Helper {
     next: Arc<(AtomicU32, AtomicU32)>,
     /// The size the VM that is up (or the last one) was started with; zeros until it is known.
     started: Arc<(AtomicU32, AtomicU32)>,
+    waits: Waits,
 }
+
+/// How long the helper is waited for, beside the time a stop gives the guest.
+#[derive(Debug, Clone, Copy)]
+struct Waits {
+    /// After the guest's time is up: the helper then stops the VM hard, which takes it a moment.
+    margin: Duration,
+    /// After a SIGTERM: the helper gives the guest 10 s for one.
+    after_term: Duration,
+    /// For the answer that takes away the deadline of a VM that is taken over.
+    claim: Duration,
+}
+
+const WAITS: Waits = Waits {
+    margin: Duration::from_secs(5),
+    after_term: Duration::from_secs(10),
+    claim: Duration::from_secs(10),
+};
 
 /// Where the size a VM was started with is noted, in the run directory: gone with the VM at a restart of the
 /// machine, and read by a daemon that takes a running VM over.
@@ -172,6 +190,7 @@ impl Helper {
                 AtomicU32::new(config.cpus),
             )),
             started: Arc::new((AtomicU32::new(0), AtomicU32::new(0))),
+            waits: WAITS,
         }
     }
 
@@ -227,6 +246,60 @@ impl Helper {
                 Err(_) => true,
             },
             Err(_) => false,
+        }
+    }
+
+    /// Sends the helper a signal: its pid is in the lock file.
+    fn signal(&self, signal: &str) {
+        let pid = std::fs::read_to_string(self.path("vmm.lock")).unwrap_or_default();
+        let _ = Command::new("/bin/kill")
+            .arg(signal)
+            .arg(pid.trim())
+            .status();
+    }
+
+    /// Whether the helper is gone before `limit` is over. While it says that the guest still writes to the disk, the limit
+    /// waits: what is being written are containers' files, and the helper itself stops a guest that no longer gets on
+    /// with it (`vmm.swift`, `waitForFlush`). A helper from before that never says so.
+    fn ends_within(&self, limit: Duration) -> bool {
+        let mut until = Instant::now() + limit;
+        while self.alive() {
+            if Instant::now() > until {
+                if !self.flushing() {
+                    return !self.alive();
+                }
+                until = Instant::now() + Duration::from_millis(500);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+
+    fn flushing(&self) -> bool {
+        let status = self.admin(&serde_json::json!({"op": "status"}));
+        status.is_ok_and(|s| s.get("flushing").and_then(serde_json::Value::as_bool) == Some(true))
+    }
+
+    /// Takes away the deadline of the VM that is up: `false` if it is stopping already, or gone. One whose helper does not
+    /// answer keeps its deadline and would stop under the containers started in it, so it is asked again for a while and
+    /// then not used.
+    fn claim(&self) -> Result<bool, Fault> {
+        let until = Instant::now() + self.waits.claim;
+        loop {
+            match self.admin(&serde_json::json!({"op": "deadline", "at_ms": null})) {
+                Ok(answer) => {
+                    let stopping = answer.get("stopping").and_then(serde_json::Value::as_bool);
+                    return Ok(stopping != Some(true));
+                }
+                Err(_) if !self.alive() => return Ok(false),
+                Err(why) if Instant::now() > until => {
+                    return Err(wake(format!(
+                        "the VM that is running does not answer ({why}), so the deadline it was left with could not be \
+                         taken away. Stop the engine and start it again"
+                    )));
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
         }
     }
 
@@ -385,21 +458,11 @@ impl Vmm for Helper {
             // Taken over: the deadline a daemon before this one left is taken away before anything else. If it
             // fired already the guest is shutting down; that VM is let end and a new one started, rather than
             // connecting to one that is going (runs failed with "unexpected EOF" as it powered off).
-            let claimed = self.admin(&serde_json::json!({"op": "deadline", "at_ms": null}));
-            let stopping = claimed
-                .as_ref()
-                .ok()
-                .and_then(|a| a.get("stopping"))
-                .and_then(serde_json::Value::as_bool);
-            if stopping != Some(true) {
+            if self.claim()? {
                 return Ok(true);
             }
-            let until = std::time::Instant::now() + Duration::from_secs(20);
-            while self.alive() {
-                if std::time::Instant::now() > until {
-                    return Err(wake("the VM that was stopping did not end within 20 s"));
-                }
-                std::thread::sleep(Duration::from_millis(50));
+            if !self.ends_within(Duration::from_secs(20)) {
+                return Err(wake("the VM that was stopping did not end within 20 s"));
             }
         }
         self.spawn().map(|()| false)
@@ -452,27 +515,26 @@ impl Vmm for Helper {
         }
         let grace_ms = u64::try_from(grace.as_millis()).unwrap_or(3000);
         let asked = self.admin(&serde_json::json!({"op": "stop", "grace_ms": grace_ms}));
-        let until = Instant::now() + grace + Duration::from_secs(5);
-        while self.alive() {
-            if Instant::now() > until || asked.is_err() {
-                // The helper does not answer or does not go: its pid is in the lock file.
-                let pid = std::fs::read_to_string(self.path("vmm.lock")).unwrap_or_default();
-                let _ = Command::new("/bin/kill")
-                    .arg("-KILL")
-                    .arg(pid.trim())
-                    .status();
-                std::thread::sleep(Duration::from_millis(200));
-                if self.alive() {
-                    return Err(Fault::new(
-                        ErrorCode::Host,
-                        "the VM helper could not be stopped",
-                    ));
-                }
-                break;
+        let ended = match asked {
+            Ok(_) => self.ends_within(grace + self.waits.margin),
+            // It was not asked, and containers may be running: a SIGTERM asks for the same, by another way.
+            Err(why) => {
+                eprintln!("the VM helper could not be asked to stop ({why}): sending it a SIGTERM");
+                self.signal("-TERM");
+                self.ends_within(grace.max(self.waits.after_term) + self.waits.margin)
             }
-            std::thread::sleep(Duration::from_millis(5));
+        };
+        if ended {
+            return Ok(());
         }
-        Ok(())
+        self.signal("-KILL");
+        if self.ends_within(Duration::from_millis(200)) {
+            return Ok(());
+        }
+        Err(Fault::new(
+            ErrorCode::Host,
+            "the VM helper could not be stopped",
+        ))
     }
 
     fn set_deadline(&self, at_ms: Option<u64>) {
@@ -504,6 +566,126 @@ impl Vmm for Helper {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// A helper as this process sees one: the lock is held while a child process lives (its pid is in it), and the admin
+    /// socket gives `answer`s, `None` for no socket at all. How the child ended.
+    fn stand_in(
+        name: &str,
+        script: &str,
+        answer: Option<fn(&str, Instant) -> &'static str>,
+    ) -> (Helper, std::thread::JoinHandle<std::process::ExitStatus>) {
+        let top = std::env::temp_dir().join(format!("dzv-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(&top).unwrap();
+        let mut helper = Helper::new(&Config::new(&top.join("data"), &top, &top));
+        helper.waits = Waits {
+            margin: Duration::from_millis(300),
+            after_term: Duration::from_millis(300),
+            claim: Duration::from_millis(900),
+        };
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", script])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Its traps are set once it has said so.
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut String::new())
+            .unwrap();
+        let mut lock = File::create(top.join("vmm.lock")).unwrap();
+        lock.lock().unwrap();
+        writeln!(lock, "{}", child.id()).unwrap();
+        if let Some(answer) = answer {
+            let admin = std::os::unix::net::UnixListener::bind(top.join("vmm.sock")).unwrap();
+            let from = Instant::now();
+            std::thread::spawn(move || {
+                for client in admin.incoming() {
+                    let mut client = client.unwrap();
+                    let mut line = String::new();
+                    BufReader::new(client.try_clone().unwrap())
+                        .read_line(&mut line)
+                        .unwrap();
+                    let _ = client.write_all(answer(&line, from).as_bytes());
+                }
+            });
+        }
+        let ended = std::thread::spawn(move || {
+            let status = child.wait().unwrap();
+            drop(lock);
+            status
+        });
+        (helper, ended)
+    }
+
+    const PATIENT: &str = "trap 'exit 0' TERM; echo up; while :; do sleep 0.02; done";
+
+    /// The guest was still writing its files to the disk when the time for a stop was up, and the helper was killed.
+    #[test]
+    fn a_helper_whose_guest_still_flushes_is_waited_for() {
+        fn busy(line: &str, _: Instant) -> &'static str {
+            if line.contains("status") {
+                "{\"ok\":true,\"state\":\"stopping\",\"flushing\":true}\n"
+            } else {
+                "{\"ok\":true}\n"
+            }
+        }
+        let (helper, ended) = stand_in("flush", "echo up; sleep 2", Some(busy));
+        helper.stop(Duration::from_millis(50)).unwrap();
+        let status = ended.join().unwrap();
+        assert!(status.success(), "ended by itself: {status}");
+    }
+
+    /// One that does not flush gets the time it always had.
+    #[test]
+    fn a_helper_that_neither_ends_nor_flushes_is_killed() {
+        let (helper, ended) = stand_in(
+            "hung",
+            "echo up; exec sleep 30",
+            Some(|_, _| "{\"ok\":true}\n"),
+        );
+        let from = Instant::now();
+        helper.stop(Duration::from_millis(50)).unwrap();
+        assert!(!ended.join().unwrap().success());
+        assert!(from.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A stop request that did not get through (a full descriptor table, a socket somebody removed) was followed by
+    /// SIGKILL at once, with containers running.
+    #[test]
+    fn a_stop_that_cannot_be_asked_is_a_sigterm_first() {
+        let (helper, ended) = stand_in("deaf", PATIENT, None);
+        helper.stop(Duration::from_millis(50)).unwrap();
+        let status = ended.join().unwrap();
+        assert!(status.success(), "ended by its own handler: {status}");
+        let deaf = "trap '' TERM; echo up; while :; do sleep 0.02; done";
+        let (helper, ended) = stand_in("deafer", deaf, None);
+        helper.stop(Duration::from_millis(50)).unwrap();
+        assert!(!ended.join().unwrap().success(), "and SIGKILL after");
+    }
+
+    /// The deadline the daemon before left was not taken away, and the VM was used all the same: it stopped under the
+    /// containers that had just started.
+    #[test]
+    fn a_vm_whose_deadline_stays_is_not_taken_over() {
+        let (helper, ended) = stand_in("late", PATIENT, None);
+        let why = helper.ensure().unwrap_err();
+        assert!(why.message.contains("deadline"), "{why:?}");
+        helper.stop(Duration::ZERO).unwrap();
+        ended.join().unwrap();
+        // One that answers a moment later is.
+        fn soon(_: &str, from: Instant) -> &'static str {
+            if from.elapsed() < Duration::from_millis(200) {
+                ""
+            } else {
+                "{\"ok\":true,\"stopping\":false}\n"
+            }
+        }
+        let (helper, ended) = stand_in("soon", PATIENT, Some(soon));
+        assert_eq!(helper.ensure(), Ok(true));
+        let pid = std::fs::read_to_string(helper.path("vmm.lock")).unwrap();
+        Command::new("/bin/kill").arg(pid.trim()).status().unwrap();
+        ended.join().unwrap();
+    }
 
     /// Only a name that is not there makes a new disk. Anything else in its place may be the disk with the data: a link to
     /// a volume that is not mounted was replaced by an empty disk.

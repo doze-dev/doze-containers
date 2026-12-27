@@ -20,7 +20,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -55,6 +55,27 @@ pub struct HostAgent {
     config: Config,
     /// How this kernel mounts layer files (`file` or `loop`), as the daemon's probe found; passed to the agent.
     layer_mounts: Option<String>,
+}
+
+/// The processes in the cgroup at `top` and in every one below it.
+fn processes(top: &Path) -> Vec<String> {
+    let mut found: Vec<String> = std::fs::read_to_string(top.join("cgroup.procs"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    for entry in std::fs::read_dir(top).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            found.extend(processes(&entry.path()));
+        }
+    }
+    found
+}
+
+fn terminate(pids: &[String]) {
+    if !pids.is_empty() {
+        let _ = Command::new("kill").arg("-TERM").args(pids).status();
+    }
 }
 
 impl HostAgent {
@@ -279,9 +300,17 @@ impl Vmm for HostAgent {
             return Ok(());
         }
         let asked = self.ask_shutdown();
+        if let Err(why) = &asked {
+            // It was not asked, and containers may be running: they are asked themselves, before the kill.
+            eprintln!(
+                "the agent could not be asked to stop ({why}): sending its containers a SIGTERM"
+            );
+            terminate(&processes(Path::new(CGROUP)));
+        }
         let until = Instant::now() + grace + Duration::from_secs(5);
         while self.alive() {
-            if Instant::now() > until || asked.is_err() {
+            let nobody = asked.is_err() && processes(Path::new(CGROUP)).is_empty();
+            if Instant::now() > until || nobody {
                 // It does not answer or does not go: killed, and every container with it (its cgroup).
                 if let Some(pid) = self.pid() {
                     let _ = Command::new("kill")
@@ -311,5 +340,39 @@ impl Vmm for HostAgent {
         if at_ms.is_some() {
             let _ = self.stop(Duration::from_secs(3));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// An agent that could not be asked to stop was killed at once, and its containers with it. They are asked first:
+    /// every process of the engine's cgroup, however deep.
+    #[test]
+    fn containers_of_an_agent_that_does_not_answer_get_a_sigterm() {
+        let top = std::env::temp_dir().join(format!("doze-cgroup-{}", std::process::id()));
+        let deep = top.join("c1").join("child");
+        std::fs::create_dir_all(&deep).unwrap();
+        let mut child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "trap 'exit 0' TERM; echo up; while :; do sleep 0.02; done",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut said)
+            .unwrap();
+        std::fs::write(top.join("cgroup.procs"), "").unwrap();
+        std::fs::write(deep.join("cgroup.procs"), format!("{}\n", child.id())).unwrap();
+        let found = processes(&top);
+        assert_eq!(found, [child.id().to_string()]);
+        terminate(&found);
+        assert!(child.wait().unwrap().success());
+        std::fs::remove_dir_all(&top).unwrap();
     }
 }
