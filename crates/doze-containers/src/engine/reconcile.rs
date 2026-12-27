@@ -134,8 +134,9 @@ impl<F: Fs> Engine<F> {
     /// A container the agent holds and this engine has no record of.
     fn end_unknown(&self, agent: &Arc<dyn Agent>, listing: &Listing) {
         let container = listing.container.clone();
-        // One whose record is set aside: asked to end by its own stop signal, which only the agent still knows, and never
-        // killed by the engine. Its files stay. What has not ended when the VM stops gets the agent's time for that.
+        // One whose record is set aside: asked to end by its own stop signal, which only the agent still knows. The
+        // agent kills it once it has had its own time to stop, the engine does not. Its files stay, and until it has ended
+        // nothing starts on its data (`aside.rs`).
         if self.set_aside(&container) {
             if listing.state == ContainerState::Paused {
                 let _ = agent.call(Op::Thaw {

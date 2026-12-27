@@ -36,6 +36,9 @@ doze-fs = { workspace = true }
 # The data disk is formatted by our own formatter the first time: no mke2fs anywhere.
 doze-ext4 = { path = "../doze-ext4" }
 doze-session = { path = "../doze-session" }
+# The agent's own numbers and pure parts, of which there is one copy, in its crate: what asks a container to stop by its own
+# signal (`agent::OWN_STOP`), and the probe that finds a container's web port for its name (`webprobe`, macOS only).
+doze-guest = { path = "../doze-guest" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -69,14 +72,9 @@ doze-os = { workspace = true }
 # `.doze` names for containers (engine/names.rs): macOS only, as names for containers are, and
 # because it brings doze-os (and with it tokio) into the tree.
 doze-names = { workspace = true }
-# The probe that finds a container's web port for its name (`doze_guest::webprobe`, pure): the agent lists the ports,
-# the engine sends the probe; the one copy of it is in the agent's crate, beside its fuzz target.
-doze-guest = { path = "../doze-guest" }
 
 [dev-dependencies]
 doze-fs = { workspace = true, features = ["sim"] }
-# The agent's own stream-session relay, for the fake agent's framed streams (its pure half builds on macOS).
-doze-guest = { path = "../doze-guest" }
 proptest = "1"
 # The registry with its test guard on: what the engine's logins, pulls and pushes are checked against.
 doze-oci-registry = { workspace = true, features = ["test-auth"] }

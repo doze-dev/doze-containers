@@ -175,6 +175,18 @@ fn create_container<F: Fs>(engine: &Arc<Engine<F>>, create: Create) -> Result<An
     Ok(Answer::Container(Box::new(engine.view(&made))))
 }
 
+/// `container.start`: one asleep is woken.
+fn start_container<F: Fs>(engine: &Arc<Engine<F>>, container: &str) -> Result<Answer, Fault> {
+    let id = engine.resolve(container)?;
+    let started = if engine.inspect(&id)?.asleep {
+        engine.rouse(&id, crate::engine::Trigger::Start)?;
+        engine.inspect(&id)?
+    } else {
+        engine.start(&id)?
+    };
+    Ok(Answer::Container(Box::new(engine.view(&started))))
+}
+
 fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
     refuse_managed(engine, &op)?;
     refuse_stacked(engine, &op)?;
@@ -188,16 +200,7 @@ fn unary<F: Fs>(engine: &Arc<Engine<F>>, op: Op) -> Result<Answer, Fault> {
         }
         Op::ContainerCreate(create) => create_container(engine, *create)?,
         Op::ImageRemove { image } => engine.remove_image(&image, false).map(|_| done())?,
-        Op::ContainerStart { container } => {
-            let id = engine.resolve(&container)?;
-            if engine.inspect(&id)?.asleep {
-                engine.rouse(&id, crate::engine::Trigger::Start)?;
-                return Ok(Answer::Container(Box::new(
-                    engine.view(&engine.inspect(&id)?),
-                )));
-            }
-            Answer::Container(Box::new(engine.view(&engine.start(&id)?)))
-        }
+        Op::ContainerStart { container } => start_container(engine, &container)?,
         Op::ContainerStop {
             container,
             grace_secs,

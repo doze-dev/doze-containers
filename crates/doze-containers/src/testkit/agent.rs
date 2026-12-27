@@ -371,7 +371,7 @@ impl Agent for FakeAgent {
                     .iter()
                     .map(|name| VolumeListing {
                         name: name.clone(),
-                        used_by: Vec::new(),
+                        used_by: state.mounted.get(name).cloned().into_iter().collect(),
                         bytes: state.volume_bytes.get(name).copied().filter(|_| sizes),
                         complete: true,
                         anonymous: false,

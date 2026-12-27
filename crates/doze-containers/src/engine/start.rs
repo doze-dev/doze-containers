@@ -275,6 +275,7 @@ impl<F: Fs> Engine<F> {
         plan: RunPlan,
     ) -> Result<(StreamTicket, u32, bool), Fault> {
         let request = self.binds_to_start(&record.request)?;
+        self.none_set_aside_writes(agent, &request)?;
         self.share_binds(agent, &request)?;
         self.note_bound(&record.id, &request);
         self.has_left(record)?;

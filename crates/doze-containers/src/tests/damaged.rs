@@ -204,3 +204,39 @@ fn a_record_that_is_gone_from_the_folder_holds_nothing_any_more() {
     next.reclaim_disk(false, false).unwrap();
     assert!(layers() < held);
 }
+
+/// A person makes the container again at once, as the notice says, while the old one is still ending.
+#[test]
+fn nothing_starts_on_the_data_of_one_set_aside_that_still_runs() {
+    let (fs, world, first) = up();
+    let old = first.create(named("pg")).unwrap().id;
+    first.start(&old).unwrap();
+    drop(first);
+    for ending in ["json", "run"] {
+        write(&fs, &format!("containers/{old}.{ending}"), b"{");
+    }
+    {
+        let mut state = world.state.lock().unwrap();
+        state.deaf.push(old.clone());
+        state.mounted.insert("pg-data".into(), old.clone());
+        state.volumes.push("pg-data".into());
+    }
+    let next = engine(&fs, &world, config());
+    next.resume();
+    let again = next.create(named("pg")).unwrap().id;
+    let why = next.start(&again).unwrap_err();
+    assert!(
+        why.message.contains(&old[..12]) && why.message.contains("still runs"),
+        "{why:?}"
+    );
+    let other = next.create(named("other")).unwrap().id;
+    next.start(&other).unwrap();
+    // It ends while the start waits.
+    let ending = Arc::clone(&world);
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        ending.exit(&old, 0);
+    });
+    next.start(&again).unwrap();
+    ends.join().unwrap();
+}
