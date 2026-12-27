@@ -110,7 +110,8 @@ if endless.goesOn(after: FlushWait.longestMs) { exit(4) }
 /// What a guest's flush is on the Mac is one word in the helper, and nothing but a power cut shows a wrong one.
 #[test]
 fn a_guests_flush_reaches_the_medium_unless_it_is_measured_without() {
-    let helper = include_str!("../../vmm/vmm.swift");
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vmm/vmm.swift");
+    let helper = std::fs::read_to_string(source).unwrap();
     let chosen = "getenv(\"DOZE_VMM_PLAIN_FSYNC\") == nil ? .full : .fsync";
     assert!(helper.contains(chosen));
     assert_eq!(helper.matches("synchronizationMode:").count(), 1);
