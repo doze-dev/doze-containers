@@ -240,7 +240,7 @@ fn an_empty_volume_is_filled_from_the_image_exactly_and_only_once() {
     // Cut off mid-copy (the marker is still there): the volume is emptied and filled again, not taken as whole.
     create(&mut agent, "cut-off");
     std::fs::write(data.join("cut-off/_data/half-a-file"), "tr").unwrap();
-    std::fs::write(data.join("cut-off/.copying"), "").unwrap();
+    doze_guest::voldir::mark(&data.join("cut-off")).unwrap();
     assert_eq!(
         run(
             &mut agent,
@@ -252,6 +252,7 @@ fn an_empty_volume_is_filled_from_the_image_exactly_and_only_once() {
         "1\nplain content\n"
     );
     assert!(!data.join("cut-off/.copying").exists());
+    assert!(!data.join("_aside").exists());
 
     // An anonymous volume (the image's VOLUME, or -v /path) is filled the same way: to the agent it is a volume
     // with a name, the one the engine drew.

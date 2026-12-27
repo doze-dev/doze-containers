@@ -4,6 +4,7 @@
 //! <data>/volumes/<name>/_data        what a container sees
 //! <data>/volumes/<name>/.copying     there while the image's content is being copied in; see below
 //! <data>/volumes/<name>/.anonymous   there if the engine made the volume without a name of the user's
+//! <data>/volumes/_aside/<name>.<n>   files found beside an older agent's `.copying`: a container's, perhaps
 //! <data>/volumes/.new.<name>         a volume being made
 //! <data>/volumes/.del.<n>            a volume being removed
 //! ```
@@ -18,7 +19,8 @@
 //! - **copy-up**: the marker `.copying` is made and flushed before the first file is copied and removed after
 //!   the last one has been flushed. A volume found with the marker was cut off mid-copy: the next
 //!   start that mounts it empties it, since it was empty when the copy began, takes the marker away and fills it again if it
-//!   is to be filled. An empty directory in the image needs neither: only
+//!   is to be filled. An older agent let a container write beside the marker, so with a marker of its kind what is
+//!   there is moved to `_aside` instead, which nothing here deletes (`voldir.rs`). An empty directory in the image needs neither: only
 //!   the owner, mode and times of `_data` are copied and flushed, and a cut before that leaves an empty volume,
 //!   filled again at the next start. "Flushed" is the whole data disk in a VM; on a Linux host, whose file system
 //!   is everybody's, the copied files and directories one by one.
@@ -38,7 +40,7 @@ use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use rustix::io::Errno;
 
 use crate::linux::copytree::copy_tree;
-use crate::linux::host;
+use crate::linux::{host, log};
 use crate::voldir::{self, ANONYMOUS, COPYING, DATA};
 
 /// The most files a size measurement looks at in one volume before it stops and says so.
@@ -233,8 +235,18 @@ impl Volumes {
     pub(crate) fn ensure(&self, name: &str) -> Result<(), Fault> {
         match self.create(name, (0, 0), 0o755, false) {
             Err(fault) if fault.code != ErrorCode::Unchanged => Err(fault),
-            Err(_) => voldir::settle(&self.root.join(name))
-                .map_err(|e| disk(format!("emptying the half-filled volume {name}"), e)),
+            Err(_) => {
+                let aside = voldir::settle(&self.root.join(name))
+                    .map_err(|e| disk(format!("emptying the half-filled volume {name}"), e))?;
+                if let Some(aside) = aside {
+                    log(&format!(
+                        "the volume {name} had files beside the mark of a first copy that was cut off, and they may be a \
+                         container's: they are kept in {}, and the volume starts empty",
+                        aside.display()
+                    ));
+                }
+                Ok(())
+            }
             Ok(()) => Ok(()),
         }
     }
@@ -365,10 +377,7 @@ impl Volumes {
             .map_err(failed)?;
             return sync(&data).map_err(failed);
         }
-        File::create(&marker)
-            .and_then(|file| file.sync_all())
-            .map_err(failed)?;
-        sync(&self.root.join(name)).map_err(failed)?;
+        voldir::mark(&self.root.join(name)).map_err(failed)?;
         let target: OwnedFd = File::open(&data).map_err(failed)?.into();
         without_the_reserve(|| {
             copy_tree(&source, &target)?;
