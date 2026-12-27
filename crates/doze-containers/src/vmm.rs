@@ -159,17 +159,25 @@ struct Waits {
     after_term: Duration,
     /// For the answer that takes away the deadline of a VM that is taken over.
     claim: Duration,
+    /// For one look at whether the guest still flushes, asked again when it fails.
+    looks: Duration,
 }
 
 const WAITS: Waits = Waits {
     margin: Duration::from_secs(5),
     after_term: Duration::from_secs(10),
     claim: Duration::from_secs(10),
+    looks: Duration::from_secs(5),
 };
 
 /// Where the size a VM was started with is noted, in the run directory: gone with the VM at a restart of the
 /// machine, and read by a daemon that takes a running VM over.
 const SIZE_FILE: &str = "vm-size.json";
+
+/// Whether the helper's `answer` has `what` as true.
+fn said(answer: &serde_json::Value, what: &str) -> bool {
+    answer.get(what).and_then(serde_json::Value::as_bool) == Some(true)
+}
 
 fn wake(what: impl std::fmt::Display) -> Fault {
     Fault::new(ErrorCode::WakeFailed, what.to_string())
@@ -293,9 +301,19 @@ impl Helper {
         true
     }
 
+    /// Whether the helper says so. One look that fails says nothing about the guest's files: only a helper that does not
+    /// answer for a while is taken not to flush.
     fn flushing(&self) -> bool {
-        let status = self.admin(&serde_json::json!({"op": "status"}));
-        status.is_ok_and(|s| s.get("flushing").and_then(serde_json::Value::as_bool) == Some(true))
+        let until = Instant::now() + self.waits.looks;
+        loop {
+            match self.admin(&serde_json::json!({"op": "status"})) {
+                Ok(status) => {
+                    return said(&status, "flushing");
+                }
+                Err(_) if !self.alive() || Instant::now() > until => return false,
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
     }
 
     /// Takes away the deadline of the VM that is up: `false` if it is stopping already, or gone. One whose helper does not
@@ -305,18 +323,16 @@ impl Helper {
         let until = Instant::now() + self.waits.claim;
         loop {
             match self.admin(&serde_json::json!({"op": "deadline", "at_ms": null})) {
-                Ok(answer) => {
-                    let stopping = answer.get("stopping").and_then(serde_json::Value::as_bool);
-                    return Ok(stopping != Some(true));
-                }
-                Err(_) if !self.alive() => return Ok(false),
-                Err(why) if Instant::now() > until => {
+                Ok(answer) if said(&answer, "ok") => return Ok(!said(&answer, "stopping")),
+                _ if !self.alive() => return Ok(false),
+                why if Instant::now() > until => {
+                    let why = why.map_or_else(|e| e.to_string(), |answer| answer.to_string());
                     return Err(wake(format!(
                         "the VM that is running does not answer ({why}), so the deadline it was left with could not be \
                          taken away. Stop the engine and start it again"
                     )));
                 }
-                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                _ => std::thread::sleep(Duration::from_millis(100)),
             }
         }
     }

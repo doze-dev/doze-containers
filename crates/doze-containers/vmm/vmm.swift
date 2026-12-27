@@ -455,7 +455,13 @@ var flushing = false
 func waitForFlush(_ wait: FlushWait) {
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
         var wait = wait
-        if wait.goesOn(after: 250) { return waitForFlush(wait) }
+        switch wait.look(after: 250, flushing: imageFlush?.isRunning == true) {
+        case .goOn: return waitForFlush(wait)
+        case .flush:
+            imageFlush?.start()
+            return waitForFlush(wait)
+        case .over: break
+        }
         stopHard("the guest did not power off, and wrote nothing to its disk for \(wait.quiet) ms")
     }
 }
@@ -469,7 +475,8 @@ var deadlineGeneration = 0
 /// Sets or takes away the deadline, on the main queue, and answers once that is done: whether the VM is stopping
 /// already (a deadline that fired before this call). A daemon that takes a warm VM over calls this with `nil`
 /// before anything else; "stopping" tells it to wait for this process to end and start a VM of its own.
-func setDeadline(_ at: UInt64?) -> Bool {
+/// `nil` if it was not done in 5 s: a daemon that believed it had been would lose the VM under its containers.
+func setDeadline(_ at: UInt64?) -> Bool? {
     let done = DispatchSemaphore(value: 0)
     var wasStopping = false
     DispatchQueue.main.async {
@@ -484,7 +491,7 @@ func setDeadline(_ at: UInt64?) -> Bool {
             if generation == deadlineGeneration { log("the warm window ended with nobody watching"); stop(graceMs: 3000) }
         }
     }
-    _ = done.wait(timeout: .now() + 5)
+    if done.wait(timeout: .now() + 5) == .timedOut { return nil }
     return wasStopping
 }
 
@@ -608,7 +615,9 @@ func admin(_ line: Data) -> [String: Any] {
         guard let flushes = imageFlush else { return ["ok": false] }
         return ["ok": true, "why": flushes.waitForFailure()]
     case "deadline":
-        let wasStopping = setDeadline((request["at_ms"] as? NSNumber)?.uint64Value)
+        guard let wasStopping = setDeadline((request["at_ms"] as? NSNumber)?.uint64Value) else {
+            return ["ok": false, "error": "the main queue did not get to it"]
+        }
         return ["ok": true, "stopping": wasStopping]
     default:
         return ["ok": false, "error": "unknown op \(op)"]

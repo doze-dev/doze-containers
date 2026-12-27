@@ -32,6 +32,8 @@ final class ImageFlush: NSObject, VZVirtioSocketListenerDelegate {
     private let state = NSCondition()
     private var failure: String?
     private var lastUntil: Date?
+    /// Full flushes asked for and not ended.
+    private var underway = 0
 
     init?(image path: String, guestFlushIsFull: Bool) {
         image = open(path, O_RDONLY | O_CLOEXEC)
@@ -54,10 +56,7 @@ final class ImageFlush: NSObject, VZVirtioSocketListenerDelegate {
         }
         if !guestFlushIsFull {
             told.append(FlushClock(withinMs: 500, after: after, flush: { done in
-                self.full.async {
-                    let error = self.fullFlush()
-                    self.clocks.async { done(error) }
-                }
+                self.begin { error in self.clocks.async { done(error) } }
             }, failed: say))
         }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: image, eventMask: [.write, .extend], queue: clocks)
@@ -77,6 +76,31 @@ final class ImageFlush: NSObject, VZVirtioSocketListenerDelegate {
         state.unlock()
         if new { log("a full flush of the data disk's image failed: \(why). The latest writes may not survive a power cut") }
     }
+
+    private func begin(_ done: @escaping (Int32) -> Void) {
+        count(1)
+        full.async {
+            let error = self.fullFlush()
+            self.count(-1)
+            done(error)
+        }
+    }
+
+    private func count(_ change: Int) {
+        state.lock()
+        underway += change
+        state.unlock()
+    }
+
+    /// Whether a full flush of this process's own runs.
+    var isRunning: Bool {
+        state.lock()
+        defer { state.unlock() }
+        return underway > 0
+    }
+
+    /// One now, not waited for: `isRunning` says when it has ended.
+    func start() { begin { error in if error != 0 { self.say(error) } } }
 
     /// Now, and waited for: whether it worked.
     private func now() -> Bool {

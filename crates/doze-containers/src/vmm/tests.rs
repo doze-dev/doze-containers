@@ -18,6 +18,7 @@ fn stand_in(
         margin: Duration::from_millis(300),
         after_term: Duration::from_millis(300),
         claim: Duration::from_millis(900),
+        looks: Duration::from_millis(400),
     };
     let mut child = Command::new("/bin/sh")
         .args(["-c", script])
@@ -58,8 +59,11 @@ const PATIENT: &str = "trap 'exit 0' TERM; echo up; while :; do sleep 0.02; done
 /// The guest was still writing its files to the disk when the time for a stop was up, and the helper was killed.
 #[test]
 fn a_helper_whose_guest_still_flushes_is_waited_for() {
-    fn busy(line: &str, _: Instant) -> &'static str {
-        if line.contains("status") {
+    // Its admin channel is broken for a moment, just when the time is up: one look that failed was a kill.
+    fn busy(line: &str, from: Instant) -> &'static str {
+        if line.contains("status") && from.elapsed() < Duration::from_millis(600) {
+            ""
+        } else if line.contains("status") {
             "{\"ok\":true,\"state\":\"stopping\",\"flushing\":true}\n"
         } else {
             "{\"ok\":true}\n"
@@ -97,7 +101,7 @@ fn helpers_own(file: &str, main: &str) {
     assert!(ran.success(), "{ran}");
 }
 
-/// The helper's own half: the wait goes on while the disk's image is written to, and ends 5 s after the last write.
+/// The helper's own half: the wait goes on while the disk's image is written to or flushed, and ends 5 s after that.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_helper_waits_while_the_disk_is_written_to() {
@@ -107,12 +111,22 @@ let image = CommandLine.arguments[1]
 func write() { usleep(2000); try! Data([1]).write(to: URL(fileURLWithPath: image)) }
 write()
 var wait = FlushWait(image: image)
-for _ in 0..<200 { write(); guard wait.goesOn(after: 250) else { exit(1) } }
-for _ in 0..<19 { guard wait.goesOn(after: 250) else { exit(2) } }
-if wait.goesOn(after: 250) { exit(3) }
+func look(_ flushing: Bool = false) -> FlushWait.Look { wait.look(after: 250, flushing: flushing) }
+for _ in 0..<200 { write(); guard look() == .goOn else { exit(1) } }
+// Then nothing for 5 s, in which a flush of the helper's own does not count: that is the drive's time.
+for _ in 0..<100 { guard look(true) == .goOn else { exit(2) } }
+for _ in 0..<19 { guard look() == .goOn else { exit(3) } }
+// One flush is made before the guest is given up, however long it takes.
+if look() != .flush { exit(4) }
+for _ in 0..<100 { guard look(true) == .goOn else { exit(5) } }
+// It wrote on: everything from the start.
+write()
+for _ in 0..<20 { guard look() == .goOn else { exit(6) } }
+if look() != .flush { exit(7) }
+if look() != .over { exit(8) }
 var endless = FlushWait(image: image)
 write()
-if endless.goesOn(after: FlushWait.longestMs) { exit(4) }
+if endless.look(after: FlushWait.longestMs, flushing: true) != .over { exit(9) }
 "#;
     helpers_own("lastflush.swift", main);
 }
@@ -255,14 +269,19 @@ fn a_vm_whose_deadline_stays_is_not_taken_over() {
     ended.join().unwrap();
     // One that answers a moment later is.
     fn soon(_: &str, from: Instant) -> &'static str {
-        if from.elapsed() < Duration::from_millis(200) {
+        if from.elapsed() < Duration::from_millis(100) {
             ""
+        } else if from.elapsed() < Duration::from_millis(300) {
+            // Its main queue did not get to it: the deadline is still set.
+            "{\"ok\":false}\n"
         } else {
             "{\"ok\":true,\"stopping\":false}\n"
         }
     }
     let (helper, ended) = stand_in("soon", PATIENT, Some(soon));
+    let asked = Instant::now();
     assert_eq!(helper.ensure(), Ok(true));
+    assert!(asked.elapsed() > Duration::from_millis(250));
     let pid = std::fs::read_to_string(helper.path("vmm.lock")).unwrap();
     Command::new("/bin/kill").arg(pid.trim()).status().unwrap();
     ended.join().unwrap();
