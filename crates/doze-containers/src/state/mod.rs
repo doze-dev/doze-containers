@@ -272,16 +272,24 @@ impl<F: Fs> Store<F> {
     /// The disk refuses.
     pub fn save_net(&self, durable: bool) -> io::Result<()> {
         let bytes = serde_json::to_vec(&self.net).map_err(io::Error::other)?;
+        self.write_beside(&self.root.join("net.run"), "run.part", &bytes)?;
         if durable {
             write_durably(&self.fs, &self.root.join("net.json"), &bytes)?;
             self.fs.remove_file(&self.root.join("net.run"))?;
-            return Ok(());
         }
-        let tmp = self.root.join("net.run.part");
+        Ok(())
+    }
+
+    /// Writes the unflushed document that is read before its flushed one, at `path`. A flushed write goes through here
+    /// too, first: the removal of the unflushed one is not flushed, so a power cut can bring its name back, and what
+    /// comes back must not be older than what was flushed. The flush of the folder that ends `write_durably` settles
+    /// which file has the name; its contents are the same, or do not read whole.
+    fn write_beside(&self, path: &Path, staged: &str, bytes: &[u8]) -> io::Result<()> {
+        let tmp = path.with_extension(staged);
         let (file, _) = self.fs.open_or_create(&tmp)?;
         file.set_len(0)?;
-        file.write_all_at(&bytes, 0)?;
-        self.fs.rename(&tmp, &self.root.join("net.run"))
+        file.write_all_at(bytes, 0)?;
+        self.fs.rename(&tmp, path)
     }
 
     /// Writes the list of leftovers.
@@ -316,6 +324,9 @@ impl<F: Fs> Store<F> {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         if durable || (!known && !auto_remove) {
+            if known {
+                self.write_beside(&soft, "run.tmp", &bytes)?;
+            }
             write_durably(&self.fs, &path, &bytes)?;
             self.fs.remove_file(&soft)?;
             self.soft_only.remove(&id);
@@ -324,11 +335,7 @@ impl<F: Fs> Store<F> {
         if !known {
             self.soft_only.insert(id);
         }
-        let tmp = path.with_extension("run.tmp");
-        let (file, _) = self.fs.open_or_create(&tmp)?;
-        file.set_len(0)?;
-        file.write_all_at(&bytes, 0)?;
-        self.fs.rename(&tmp, &soft)
+        self.write_beside(&soft, "run.tmp", &bytes)
     }
 
     /// Forgets a container, durably (one written only unflushed, without a flush).
