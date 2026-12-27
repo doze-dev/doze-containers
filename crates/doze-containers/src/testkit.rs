@@ -53,6 +53,8 @@ struct Held {
 #[derive(Default)]
 pub struct State {
     pub vm_up: bool,
+    /// The data disk's file has gone; the next boot makes one, with nothing on it.
+    pub disk_missing: bool,
     pub boots: u32,
     pub stops: u32,
     pub deadline: Option<u64>,
@@ -438,11 +440,19 @@ impl Vmm for FakeVmm {
         let existed = state.vm_up;
         if !existed {
             state.boots += 1;
+            if std::mem::take(&mut state.disk_missing) {
+                state.volumes.clear();
+            }
             state.size = state.size_next;
             state.shares.reset();
             state.vm_up = true;
         }
         Ok(existed)
+    }
+    fn missing_disk(&self) -> Result<Option<std::path::PathBuf>, Fault> {
+        let state = self.0.state.lock().unwrap();
+        let missing = state.disk_missing && !state.vm_up;
+        Ok(missing.then(|| "/data/vm/data.img".into()))
     }
     fn running(&self) -> bool {
         self.0.state.lock().unwrap().vm_up

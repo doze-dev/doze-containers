@@ -88,6 +88,14 @@ pub trait Vmm: Send + Sync {
     /// # Errors
     /// `wake-failed`, with why.
     fn ensure(&self) -> Result<bool, Fault>;
+    /// The data disk's file when there is none (it was never made, or it has gone) and no VM runs from it; `None`: it is
+    /// there, or this machine's guest has no such file.
+    ///
+    /// # Errors
+    /// `wake-failed` when the disk cannot be looked at: that is not "there is none".
+    fn missing_disk(&self) -> Result<Option<PathBuf>, Fault> {
+        Ok(None)
+    }
     /// Whether a VM is running right now, without starting one.
     fn running(&self) -> bool;
     /// Connects to the agent of the running VM.
@@ -138,6 +146,19 @@ const SIZE_FILE: &str = "vm-size.json";
 
 fn wake(what: impl std::fmt::Display) -> Fault {
     Fault::new(ErrorCode::WakeFailed, what.to_string())
+}
+
+/// `disk`, if nothing at all has that name. A link that leads nowhere is there, and is not replaced; a name that cannot be
+/// looked at (no permission, a failing disk) may be a disk full of data.
+fn missing(disk: PathBuf) -> Result<Option<PathBuf>, Fault> {
+    match std::fs::symlink_metadata(&disk) {
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Some(disk)),
+        Err(e) => Err(wake(format!(
+            "the engine's disk cannot be read: {}: {e}",
+            disk.display()
+        ))),
+    }
 }
 
 impl Helper {
@@ -220,13 +241,13 @@ impl Helper {
 
     /// The data disk: made the first time, a sparse file formatted as ext4 by `doze-ext4` (64 GiB, a 64 MiB
     /// journal, the real time, a random UUID). Nothing is run and nothing is copied. It is formatted under another
-    /// name and renamed, so a crash in the middle leaves no half disk under the real one.
+    /// name and renamed, so a crash in the middle leaves no half disk under the real one. Whether one that is not there
+    /// may be made is the engine's to say, before (`engine/there.rs`).
     fn ensure_data_disk(&self) -> Result<PathBuf, Fault> {
         use doze_fs::fs::{Fs, FsFile, RealFs};
-        let disk = self.config.data_disk();
-        if disk.exists() {
-            return Ok(disk);
-        }
+        let Some(disk) = missing(self.config.data_disk())? else {
+            return Ok(self.config.data_disk());
+        };
         let parent = disk.parent().unwrap_or(&self.config.data);
         std::fs::create_dir_all(parent).map_err(wake)?;
         let staged = disk.with_extension("img.tmp");
@@ -384,6 +405,13 @@ impl Vmm for Helper {
         self.spawn().map(|()| false)
     }
 
+    fn missing_disk(&self) -> Result<Option<PathBuf>, Fault> {
+        if self.alive() {
+            return Ok(None);
+        }
+        missing(self.config.data_disk())
+    }
+
     fn running(&self) -> bool {
         self.alive()
     }
@@ -469,5 +497,36 @@ impl Vmm for Helper {
 
     fn balloon(&self, target_mb: Option<u32>) {
         let _ = self.admin(&serde_json::json!({"op": "balloon", "target_mb": target_mb.unwrap_or_else(|| self.size().map_or(self.config.memory_mb, |s| s.memory_mb))}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// Only a name that is not there makes a new disk. Anything else in its place may be the disk with the data: a link to
+    /// a volume that is not mounted was replaced by an empty disk.
+    #[test]
+    fn a_disk_is_made_only_where_nothing_is() {
+        let top = std::env::temp_dir().join(format!("doze-disk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(top.join("data/vm")).unwrap();
+        let config = Config::new(&top.join("data"), &top.join("run"), &top);
+        let disk = config.data_disk();
+        let helper = Helper::new(&config);
+        std::os::unix::fs::symlink("/nowhere/data.img", &disk).unwrap();
+        assert_eq!(helper.missing_disk(), Ok(None));
+        assert_eq!(helper.ensure_data_disk(), Ok(disk.clone()));
+        assert!(std::fs::symlink_metadata(&disk).unwrap().is_symlink());
+        std::fs::remove_dir_all(top.join("data/vm")).unwrap();
+        std::fs::write(top.join("data/vm"), "in the way").unwrap();
+        assert!(helper.missing_disk().is_err(), "a look that fails");
+        std::fs::remove_file(top.join("data/vm")).unwrap();
+        assert_eq!(helper.missing_disk(), Ok(Some(disk.clone())));
+        helper.ensure_data_disk().unwrap();
+        let made = std::fs::metadata(&disk).unwrap().len();
+        std::fs::remove_dir_all(&top).unwrap();
+        assert!(made > 0);
     }
 }

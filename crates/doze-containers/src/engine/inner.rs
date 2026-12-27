@@ -177,6 +177,8 @@ pub(crate) struct Inner<F: Fs> {
     pub tickets: HashMap<String, Ticket>,
     /// Containers the agent holds a prepared root for.
     pub held: HashSet<String>,
+    /// The volumes the guest of this boot said it has; none, it was not asked (`there.rs`).
+    pub guest_volumes: Option<Arc<std::collections::BTreeSet<String>>>,
     /// Volumes being removed (`removing.rs`).
     pub removing: std::collections::BTreeSet<String>,
     /// Everyone listening to events, each under the number its subscription got.
@@ -314,6 +316,7 @@ impl<F: Fs> Inner<F> {
             tickets: HashMap::new(),
             held: HashSet::new(),
             removing: std::collections::BTreeSet::new(),
+            guest_volumes: None,
             subscribers: Vec::new(),
             subscribed: 0,
             configs: HashMap::new(),

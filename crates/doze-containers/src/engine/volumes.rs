@@ -248,7 +248,8 @@ impl<F: Fs> Engine<F> {
             }
             (record, marked)
         };
-        if record.in_guest {
+        // A disk that has gone has nothing of it: how a person starts afresh after losing one.
+        if record.in_guest && self.vmm.missing_disk()?.is_none() {
             // Held for the request: a volume no container mounts keeps no VM up by itself.
             self.because(format!("volume rm {name}"));
             let hold = self.hold_vm()?;
@@ -261,6 +262,7 @@ impl<F: Fs> Engine<F> {
             }
         }
         let mut inner = self.lock();
+        Self::guest_has(&mut inner, name, false);
         inner.store.volumes.remove(name);
         inner.store.save_volumes().map_err(host)?;
         inner.store.volume_gone(name);
@@ -344,6 +346,7 @@ impl<F: Fs> Engine<F> {
                 .get(name)
                 .map_or((false, false), |v| (v.in_guest, v.anonymous));
             if known {
+                self.volume_is_there(agent, name)?;
                 continue;
             }
             match agent.call(Op::VolumeCreate {
@@ -358,6 +361,7 @@ impl<F: Fs> Engine<F> {
                 Err(f) => return Err(f),
             }
             let mut inner = self.lock();
+            Self::guest_has(&mut inner, name, true);
             remember(&mut inner, name, anonymous).map_err(host)?;
             let ephemeral = inner.store.volumes.get_mut(name).is_some_and(|volume| {
                 volume.in_guest = true;

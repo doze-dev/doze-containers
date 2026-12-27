@@ -214,6 +214,8 @@ impl<F: Fs> Engine<F> {
             .stages
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = vec![("begin", self.clock.now())];
+        self.disk_is_there()?;
+        self.lock().guest_volumes = None;
         let existed = self.vmm.ensure()?;
         self.stage("helper started, sockets bound");
         self.at_step("agent");
