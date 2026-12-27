@@ -153,8 +153,9 @@ it.
   engine says which container it is, and no clean-up takes a volume while the record is there. The same holds when
   the whole state directory is lost: containers that still run are asked to end, each by its own stop signal, and noted in
   `state/damaged` instead of being taken for removed ones. `docker rm` with its id frees such a
-  container's own files and leaves its volumes. If the list of volumes or
-  images is damaged the daemon does not start, and its message says what to do.
+  container's own files and leaves its volumes. Nothing starts on the data of one that still runs. If the list of
+  volumes or images is damaged, or every one of several containers' records, the daemon does not start, and its message
+  says what to do. Nor does it when a record is whole and was written by a newer engine.
 - **A volume's first copy from its image was cut off.** The copy is deleted and made again. An older agent could let a
   container write to such a volume; what is found there is then moved to `volumes/_aside` on the data disk, and the
   agent's log (`console.log` in the engine's `run` folder on a Mac) says so. No command lists or frees it.

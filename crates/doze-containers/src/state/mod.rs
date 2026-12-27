@@ -25,6 +25,7 @@
 //! which the reconcile at start corrects.
 
 mod aside;
+mod containers;
 mod events;
 pub mod images;
 mod records;
@@ -136,58 +137,6 @@ pub fn write_soft<F: Fs>(fs: &F, path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs.rename(&part, path)
 }
 
-/// The records in `containers/` by id, and which of them were never written durably. One that does not read is set aside.
-fn load_containers<F: Fs>(
-    fs: &F,
-    root: &Path,
-) -> io::Result<(BTreeMap<String, ContainerRecord>, BTreeSet<String>)> {
-    let containers_dir = root.join("containers");
-    let mut containers = BTreeMap::new();
-    let names: Vec<String> = fs
-        .list_dir(&containers_dir)?
-        .into_iter()
-        .map(|e| e.name)
-        .collect();
-    let mut soft_only = BTreeSet::new();
-    for name in &names {
-        let path = containers_dir.join(name);
-        let Some(id) = name.strip_suffix(".json") else {
-            // A `--rm` container's only record: kept if it survived whole, else it is gone (never half-made).
-            let alone = name
-                .strip_suffix(".run")
-                .filter(|id| !names.contains(&format!("{id}.json")));
-            let whole = alone.and_then(|id| {
-                read_file(fs, &path)
-                    .ok()
-                    .flatten()
-                    .and_then(|bytes| serde_json::from_slice::<ContainerRecord>(&bytes).ok())
-                    .filter(|r| r.id == id && r.auto_remove)
-            });
-            if let Some(record) = whole {
-                soft_only.insert(record.id.clone());
-                containers.insert(record.id.clone(), record);
-            } else if !name.ends_with(".run") || alone.is_some() {
-                fs.remove_file(&path)?;
-            }
-            continue;
-        };
-        let bytes = read_file(fs, &path)?;
-        let record: Option<ContainerRecord> =
-            bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        // What was written since the last flush, if it survived whole: it was never flushed, so after a
-        // power cut it may be missing, short or zeros, and then the flushed record is the truth.
-        let later = read_file(fs, &containers_dir.join(format!("{id}.run")))?
-            .and_then(|bytes| serde_json::from_slice::<ContainerRecord>(&bytes).ok())
-            .filter(|later| later.id == id);
-        if let Some(record) = later.or(record) {
-            containers.insert(record.id.clone(), record);
-        } else {
-            aside::set_aside(fs, root, id)?;
-        }
-    }
-    Ok((containers, soft_only))
-}
-
 impl<F: Fs> Store<F> {
     /// Opens the state under `root`, making it if need be and clearing what a crash left half-written.
     ///
@@ -203,7 +152,7 @@ impl<F: Fs> Store<F> {
                 fs.remove_file(&root.join(&entry.name))?;
             }
         }
-        let (containers, soft_only) = load_containers(&fs, root)?;
+        let (containers, soft_only) = containers::load(&fs, root)?;
         // The last container removed leaves none either, but in a directory where images were: nothing is lost then.
         let bare = new || read_file(&fs, &root.join("images.json"))?.is_none();
         let no_records = (containers.is_empty() && bare) || aside::is_doubted(&fs, root)?;

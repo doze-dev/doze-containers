@@ -240,3 +240,64 @@ fn nothing_starts_on_the_data_of_one_set_aside_that_still_runs() {
     next.start(&again).unwrap();
     ends.join().unwrap();
 }
+
+fn refusal(fs: &SimFs) -> String {
+    let vmm = Arc::new(FakeVmm(Arc::new(World::default())));
+    let opened = Engine::open(config(), fs.clone(), vmm, Box::new(Registry::new("no")));
+    opened.err().unwrap().to_string()
+}
+
+/// A newer engine's record read as damaged here, was moved aside, and that engine then found no container.
+#[test]
+fn a_whole_record_this_engine_does_not_understand_stops_the_start_and_stays() {
+    let (fs, _world, first) = up();
+    let newer = first.create(named("newer")).unwrap().id;
+    let bad = first.create(named("bad")).unwrap().id;
+    drop(first);
+    let at = |id: &str| format!("containers/{id}.json");
+    write(
+        &fs,
+        &at(&newer),
+        b"{\"id\":\"x\",\"phase\":{\"of\":\"tomorrow\"}}",
+    );
+    write(&fs, &at(&bad), b"{");
+    for file in [at(&newer), format!("containers/{newer}.run")] {
+        write(
+            &fs,
+            &file,
+            b"{\"id\":\"x\",\"phase\":{\"of\":\"tomorrow\"}}",
+        );
+        let why = refusal(&fs);
+        assert!(why.contains(&newer) && why.contains("newer"), "{why}");
+    }
+    let state = config().state();
+    assert_eq!(
+        read_file(&fs, &state.join(at(&bad))).unwrap().unwrap(),
+        b"{"
+    );
+    assert!(read_file(&fs, &state.join(at(&newer))).unwrap().is_some());
+}
+
+/// Every record at once is a fault of the disk or the folder. The way out that the message gives works.
+#[test]
+fn when_all_of_several_records_are_damaged_nothing_starts() {
+    let (fs, world, first) = up();
+    let ids = ["a", "b"].map(|name| first.create(named(&format!("db-{name}"))).unwrap().id);
+    drop(first);
+    let state = config().state();
+    for id in &ids {
+        write(&fs, &format!("containers/{id}.json"), b"\0\0\0");
+        let _ = fs.remove_file(&state.join(format!("containers/{id}.run")));
+    }
+    let why = refusal(&fs);
+    assert!(why.contains("all 2") && why.contains("damaged"), "{why}");
+    doze_fs::fs::create_dirs_durably(&fs, &state.join("damaged")).unwrap();
+    for id in &ids {
+        let from = state.join(format!("containers/{id}.json"));
+        assert!(read_file(&fs, &from).unwrap().is_some());
+        fs.rename(&from, &state.join(format!("damaged/{id}.json")))
+            .unwrap();
+    }
+    let next = engine(&fs, &world, config());
+    assert_eq!(next.lock().needs.len(), 2);
+}

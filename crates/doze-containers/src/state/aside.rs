@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use super::load;
 
 /// Where the records set aside are, in the state directory.
-const DIR: &str = "damaged";
+pub(super) const DIR: &str = "damaged";
 
 /// The file that says the containers' records may be lost ([`super::Store::doubt_records`]).
 pub(super) const DOUBT: &str = "no-records";
