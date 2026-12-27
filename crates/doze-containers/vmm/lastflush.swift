@@ -8,6 +8,8 @@ struct FlushWait {
 
     /// No write for this long, and the guest is taken to hang.
     static let quietMs = 5000
+    /// What the guest gets once this process's own flush has ended: its flush ends no later, and it then has to go on.
+    static let afterFlushMs = 1000
     /// The end of the wait whatever the guest does. All that a guest can hold in memory is written in much less.
     static let longestMs = 600_000
 
@@ -31,7 +33,7 @@ struct FlushWait {
     ///
     /// No write is no proof that the guest hangs: while a drive puts on its medium what it was given, which takes a slow
     /// one long, the guest waits for its flush and the image does not change. So before the guest is given up
-    /// this process makes a full flush too (`flush`), which ends after the guest's, and the guest has that time to go on.
+    /// this process makes a full flush too (`flush`), which ends after the guest's, and the guest has a second more to go on.
     mutating func look(after ms: Int, flushing: Bool) -> Look {
         let now = FlushWait.writtenAt(image)
         let wrote = now.tv_sec != last.tv_sec || now.tv_nsec != last.tv_nsec
@@ -45,7 +47,7 @@ struct FlushWait {
             quiet += ms
         }
         if flushing || quiet < FlushWait.quietMs { return .goOn }
-        if asked { return .over }
+        if asked { return quiet < FlushWait.quietMs + FlushWait.afterFlushMs ? .goOn : .over }
         asked = true
         return .flush
     }

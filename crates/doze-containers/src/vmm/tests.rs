@@ -123,6 +123,9 @@ for _ in 0..<100 { guard look(true) == .goOn else { exit(5) } }
 write()
 for _ in 0..<20 { guard look() == .goOn else { exit(6) } }
 if look() != .flush { exit(7) }
+for _ in 0..<100 { guard look(true) == .goOn else { exit(10) } }
+// The guest had the drive to itself only now: it gets a second to write on, and is given up if it does not.
+for _ in 0..<3 { guard look() == .goOn else { exit(11) } }
 if look() != .over { exit(8) }
 var endless = FlushWait(image: image)
 write()
