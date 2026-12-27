@@ -476,3 +476,51 @@ fn on_a_host_the_last_container_removed_is_not_one_with_a_lost_record() {
         let _ = std::fs::remove_dir_all(&data);
     }
 }
+
+/// While the guest deletes a removed container's volume, at the removal and at the next wake, a container that names it
+/// waits: it would start on a volume that goes from under it.
+#[test]
+fn a_volume_is_marked_while_the_guest_releases_it() {
+    for asleep in [false, true] {
+        let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+        let engine = engine(&fs, &world, config());
+        engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+        let old = engine.create(anonymous_volume(false, "old")).unwrap();
+        let volume = old.anonymous_volumes[0].clone();
+        engine.start(&old.id).unwrap();
+        world.exit(&old.id, 0);
+        eventually("exited", || {
+            engine.inspect(&old.id).unwrap().phase == Phase::Exited
+        });
+        let (tell, told) = std::sync::mpsc::channel();
+        let (seen, name) = (Arc::clone(&engine), volume.clone());
+        let look = move || {
+            let _ = tell.send(seen.lock().removing.contains(&name));
+        };
+        if asleep {
+            engine.stop_engine().unwrap();
+        }
+        world.state.lock().unwrap().at_call = Some(("release", Box::new(look)));
+        engine.remove(&old.id, false, true).unwrap();
+        engine.wake().unwrap();
+        let marked = told.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(marked, Ok(true), "asleep: {asleep}");
+        eventually("and not for longer", || engine.lock().removing.is_empty());
+    }
+}
+
+/// A clean-up goes on past a volume that came into use since it was listed.
+#[test]
+fn a_clean_up_passes_over_a_volume_that_came_into_use() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let used = engine.create(anonymous_volume(false, "db")).unwrap();
+    let used = used.anonymous_volumes[0].clone();
+    engine
+        .volume_create(Some("free".into()), Default::default(), Default::default())
+        .unwrap();
+    let listed = vec![used.clone(), "gone".into(), "free".into()];
+    assert_eq!(engine.remove_unused(listed).unwrap(), ["free"]);
+    assert!(engine.volumes().iter().any(|(v, _)| v.name == used));
+}
