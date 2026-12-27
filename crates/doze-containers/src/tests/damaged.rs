@@ -241,6 +241,45 @@ fn nothing_starts_on_the_data_of_one_set_aside_that_still_runs() {
     ends.join().unwrap();
 }
 
+/// The same with a folder of the host's: that very one, one above it and one in it. On a Mac the guest says which it has; on
+/// a Linux host nobody knows, so there a start with any folder waits.
+#[test]
+fn nothing_starts_on_the_folder_of_one_set_aside_that_still_runs() {
+    use super::binds::{Dirs, bound};
+    for hosted in [false, true] {
+        let mut settings = config();
+        settings.hosted = hosted;
+        settings.data = settings.data.join(format!("folders-{hosted}"));
+        let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+        let first = engine(&fs, &world, settings.clone());
+        first.pull(IMAGE, None, &mut |_| {}).unwrap();
+        let dirs = Dirs::new(&format!("aside-{hosted}"));
+        let folder = dirs.dir("shop/pgdata");
+        let within = dirs.dir("shop/pgdata/base");
+        let (above, beside) = (dirs.dir("shop"), dirs.dir("other"));
+        let old = bound(&first, "pg", std::slice::from_ref(&folder));
+        first.start(&old).unwrap();
+        drop(first);
+        for ending in ["json", "run"] {
+            let record = settings.state().join(format!("containers/{old}.{ending}"));
+            let (file, _) = fs.open_or_create(&record).unwrap();
+            file.set_len(0).unwrap();
+        }
+        world.state.lock().unwrap().deaf.push(old.clone());
+        let next = engine(&fs, &world, settings);
+        next.resume();
+        for (name, source) in [("same", folder), ("above", above), ("within", within)] {
+            let id = bound(&next, name, &[source]);
+            let why = next.start(&id).map(|_| name).unwrap_err();
+            assert!(why.message.contains("still runs"), "{name}: {why:?}");
+        }
+        let id = bound(&next, "beside", &[beside]);
+        assert_eq!(next.start(&id).is_err(), hosted);
+        let id = bound(&next, "none", &[]);
+        next.start(&id).unwrap();
+    }
+}
+
 fn refusal(fs: &SimFs) -> String {
     let vmm = Arc::new(FakeVmm(Arc::new(World::default())));
     let opened = Engine::open(config(), fs.clone(), vmm, Box::new(Registry::new("no")));

@@ -78,7 +78,14 @@ fn shares_data<'a>(
                 "`share-list` answered something else",
             ));
         };
-        let ours = |shared: &str| sources.iter().any(|s| s.starts_with(shared));
+        // One above the other's folder has its files too. Which folder under a share the other one has, the guest does not say:
+        // for one that has a folder beside this one, both under a shared one, this start waits without need.
+        let ours = |shared: &str| {
+            let shared = Path::new(shared);
+            sources
+                .iter()
+                .any(|s| s.starts_with(shared) || shared.starts_with(s))
+        };
         let ours = shares.into_iter().filter(|s| ours(&s.spec.host_path));
         holds.extend(ours.flat_map(|s| s.used_by));
     }
