@@ -267,8 +267,8 @@ if allowed != [1, 2] || done.count != 1 { exit(5) }
 /// The setting reaches both, the disk's own flush and the flushes beside it, and the Mac's sleep reaches the latter.
 #[test]
 fn the_helper_wires_its_flushes() {
-    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vmm/vmm.swift");
-    let helper = std::fs::read_to_string(source).unwrap();
+    let own = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vmm");
+    let helper = std::fs::read_to_string(own.join("vmm.swift")).unwrap();
     for wired in [
         "let guestFlushes = guestFlush(options[\"--flush\"])",
         "synchronizationMode: guestFlushes)",
@@ -277,6 +277,11 @@ fn the_helper_wires_its_flushes() {
     ] {
         assert_eq!(helper.matches(wired).count(), 1, "{wired}");
     }
+    // The guest asks for its flush before a trim there.
+    let flushes = std::fs::read_to_string(own.join("imageflush.swift")).unwrap();
+    let port = doze_guest::trims::FLUSH_PORT;
+    assert!(flushes.contains(&format!("let imageFlushPort: UInt32 = {port}\n")));
+    assert!(helper.contains("\nimageFlush?.serve(vm)\n"));
 }
 
 /// Nothing but a power cut shows an end of the helper that forgets the last flush.

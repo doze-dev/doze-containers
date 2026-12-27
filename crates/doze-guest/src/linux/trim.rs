@@ -25,14 +25,12 @@ use doze_containers_proto::{ErrorCode, Fault};
 use crate::linux::conn::Conn;
 use crate::linux::{host, log};
 use crate::sys;
-use crate::trims::{Next, Trims};
+use crate::trims::{FLUSH_PORT, Next, Trims, on_the_medium, trim};
 
-/// The helper's vsock port for that flush. It answers one byte once it is done: 0 if it worked.
-const FLUSH_PORT: u32 = 10_245;
 /// How long the answer is waited for. A flush takes about 4 ms, and longer behind a large write.
 const FLUSH_WAIT: Duration = Duration::from_secs(30);
 
-fn on_the_medium() -> io::Result<()> {
+fn flush_the_macs_drive() -> io::Result<()> {
     let socket = rustix::net::socket_with(
         rustix::net::AddressFamily::VSOCK,
         rustix::net::SocketType::STREAM,
@@ -42,12 +40,7 @@ fn on_the_medium() -> io::Result<()> {
     sys::vsock_connect_host(socket.as_fd(), FLUSH_PORT)?;
     let conn = Conn::from_fd(socket);
     conn.read_within(Some(FLUSH_WAIT));
-    let mut answer = [1u8];
-    if conn.read(&mut answer)? == 1 && answer == [0] {
-        Ok(())
-    } else {
-        Err(io::Error::other("the Mac's drive did not take it"))
-    }
+    on_the_medium(|answer| conn.read(answer))
 }
 
 /// One trim at a time: the thread's and the engine's ask do not overlap.
@@ -61,10 +54,15 @@ static THREAD: OnceLock<Arc<(Mutex<Trims>, Condvar)>> = OnceLock::new();
 pub(crate) fn now(data: &Path) -> Result<u64, Fault> {
     let _one = TRIMMING.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = File::open(data).map_err(|e| host(format!("opening {}", data.display()), e))?;
-    rustix::fs::syncfs(dir.as_fd()).map_err(|e| host("committing the data disk", e))?;
-    if !crate::linux::on_host() {
-        on_the_medium().map_err(|e| host("flushing the data disk before a trim", e))?;
-    }
+    let commit =
+        || rustix::fs::syncfs(dir.as_fd()).map_err(|e| host("committing the data disk", e));
+    let medium =
+        || flush_the_macs_drive().map_err(|e| host("flushing the data disk before a trim", e));
+    let in_a_vm = !crate::linux::on_host();
+    trim(commit, in_a_vm.then_some(medium), || give_back(&dir))
+}
+
+fn give_back(dir: &File) -> Result<u64, Fault> {
     sys::fitrim(dir.as_fd()).map_err(|e| match e.raw_os_error() {
         // EOPNOTSUPP, or ENOTTY from a file system with no FITRIM at all (the overlayfs a test container's data
         // directory is on, in CI): either way this disk takes no trims.

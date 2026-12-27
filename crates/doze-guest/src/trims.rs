@@ -15,12 +15,47 @@
 //! that wrote nothing cost no trim. A trim with little freed costs ~1.5 ms, a GiB freed ~12-24 ms on an M5
 //! (`spikes/e0-containers/gaps/trimcost2.sh`).
 
+use std::io;
 use std::time::{Duration, Instant};
 
 /// How long nothing more is kicked before the trim.
 pub const QUIET: Duration = Duration::from_secs(2);
 /// How often the agent looks for what running processes freed.
 pub const EVERY: Duration = Duration::from_secs(600);
+
+/// The helper's vsock port for the flush before a trim (`vmm/imageflush.swift`). It answers one byte once it is done: 0 if it
+/// worked.
+pub const FLUSH_PORT: u32 = 10_245;
+
+/// One trim, in the only order that is safe: what freed the blocks is committed, then it is on the medium of the Mac's
+/// drive (`medium`; none on a Linux host), and only then are they given back.
+///
+/// # Errors
+/// The first step that fails; none after it is made.
+pub fn trim<E>(
+    commit: impl FnOnce() -> Result<(), E>,
+    medium: Option<impl FnOnce() -> Result<(), E>>,
+    give_back: impl FnOnce() -> Result<u64, E>,
+) -> Result<u64, E> {
+    commit()?;
+    if let Some(medium) = medium {
+        medium()?;
+    }
+    give_back()
+}
+
+/// The helper's answer, by a `read` of it: only the byte 0 is a yes. An end without one is no answer.
+///
+/// # Errors
+/// The read's, or that the answer is no.
+pub fn on_the_medium(read: impl FnOnce(&mut [u8]) -> io::Result<usize>) -> io::Result<()> {
+    let mut answer = [1u8];
+    if read(&mut answer)? == 1 && answer == [0] {
+        Ok(())
+    } else {
+        Err(io::Error::other("the Mac's drive did not take it"))
+    }
+}
 
 /// What the trimming thread does next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,5 +269,47 @@ mod tests {
             Next::Wait(Duration::from_millis(1950))
         );
         assert_eq!(trims.look(at(t0, 3950), Some(1)), Next::Trim);
+    }
+
+    /// A block given back is gone at once. Without the flush before it, a power cut would bring its file back, empty.
+    #[test]
+    fn nothing_is_given_back_before_it_is_on_the_medium() {
+        let run = |fails: &str, vm: bool| {
+            let made = std::cell::RefCell::new(Vec::new());
+            let step = |name: &'static str| {
+                made.borrow_mut().push(name);
+                if name == fails { Err(name) } else { Ok(()) }
+            };
+            let end = trim(
+                || step("commit"),
+                vm.then_some(|| step("medium")),
+                || step("trim").map(|()| 7),
+            );
+            (end, made.into_inner())
+        };
+        assert_eq!(run("", true), (Ok(7), vec!["commit", "medium", "trim"]));
+        assert_eq!(run("", false), (Ok(7), vec!["commit", "trim"]));
+        assert_eq!(
+            run("medium", true),
+            (Err("medium"), vec!["commit", "medium"])
+        );
+        assert_eq!(run("commit", true), (Err("commit"), vec!["commit"]));
+    }
+
+    #[test]
+    fn only_a_nought_says_that_the_drive_has_it() {
+        let answers = |with: Option<u8>| {
+            on_the_medium(|buffer| {
+                if let Some(byte) = with {
+                    buffer[0] = byte;
+                }
+                Ok(usize::from(with.is_some()))
+            })
+        };
+        assert!(answers(Some(0)).is_ok());
+        assert!(answers(Some(1)).is_err());
+        // The helper ended, or closed without a word.
+        assert!(answers(None).is_err());
+        assert!(on_the_medium(|_| Err(io::ErrorKind::WouldBlock.into())).is_err());
     }
 }
