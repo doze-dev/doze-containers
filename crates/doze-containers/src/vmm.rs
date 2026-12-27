@@ -671,6 +671,16 @@ if endless.goesOn(after: FlushWait.longestMs) { exit(4) }
         assert!(ran.success(), "{ran}");
     }
 
+    /// What a guest's flush is on the Mac is one word in the helper, and nothing but a power cut shows a wrong one.
+    #[test]
+    fn a_guests_flush_reaches_the_medium_unless_it_is_measured_without() {
+        let helper = include_str!("../vmm/vmm.swift");
+        let chosen = "getenv(\"DOZE_VMM_PLAIN_FSYNC\") == nil ? .full : .fsync";
+        assert!(helper.contains(chosen));
+        assert_eq!(helper.matches("synchronizationMode:").count(), 1);
+        assert!(helper.contains("synchronizationMode: sync)"));
+    }
+
     /// One that does not flush gets the time it always had.
     #[test]
     fn a_helper_that_neither_ends_nor_flushes_is_killed() {

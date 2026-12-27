@@ -145,7 +145,7 @@ it.
   and compares that with its records.
 - **The power.** Each container has two files: `<id>.json`, flushed to the disk, with what it is; and `<id>.run`, not
   flushed, with what it is doing. Losing the second costs nothing that matters. Files are written beside their final
-  place and renamed. The data disk has a journal.
+  place and renamed. The data disk has a journal, and a flush in the guest is a full flush on the Mac.
 - **An older engine meets newer data.** `data/FORMAT` holds a number, and a daemon refuses data with a higher one than
   it knows.
 - **A record is damaged.** One container's is moved to `state/damaged`, and everything else starts. Its files stay, the

@@ -100,6 +100,12 @@ program has a socket for that port.
 On macOS a full flush takes about 4 ms and every program waits for it. What a container *is* gets one. What it is *doing*
 does not: after a power cut nothing is running anyway.
 
+The same holds inside the virtual machine. When a program in a container asks for its data to be on the disk (a database
+at each commit), the helper asks macOS for a full flush of the disk's image (`F_FULLFSYNC`). macOS's plain `fsync` is
+quicker and stops at the drive's own cache, which a power cut empties. The guest's file system and its trims rest on the
+same promise: a block is given back to the Mac only once the change that freed it is on the medium.
+`DOZE_VMM_PLAIN_FSYNC=1` in the daemon's environment goes back to the plain one, for measuring only.
+
 ## BuildKit runs as it is
 
 `docker build` depends on BuildKit's own protocol and language, which change often. Passing the calls to its own image

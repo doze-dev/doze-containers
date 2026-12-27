@@ -168,9 +168,13 @@ if VZLinuxRosettaDirectoryShare.availability == .installed, let rosetta = try? V
 }
 cfg.directorySharingDevices = devices
 do {
-    // The data disk: its writes are on the host's disk when the guest is told so (fsync); the host's cache may
-    // hold the rest. `.fsync` makes a guest's fsync an fsync of the image: without it a database's commit is not safe.
-    let attachment = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: data), readOnly: false, cachingMode: .cached, synchronizationMode: .fsync)
+    // The data disk: the Mac's cache may hold what the guest wrote, until the guest asks for a flush (a container's
+    // fsync). With `.full` that is an F_FULLFSYNC of the image: the Mac's drive has it on its medium before the guest
+    // goes on. `.fsync` is macOS's fsync, which hands the data to the drive and no more: what is in the drive's own
+    // cache is lost with the power, a database's commits among it, and the drive may write in another order, so that the
+    // guest's journal is not safe either. DOZE_VMM_PLAIN_FSYNC=1 chooses it, to measure what `.full` costs.
+    let sync: VZDiskImageSynchronizationMode = getenv("DOZE_VMM_PLAIN_FSYNC") == nil ? .full : .fsync
+    let attachment = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: data), readOnly: false, cachingMode: .cached, synchronizationMode: sync)
     let disk = VZVirtioBlockDeviceConfiguration(attachment: attachment)
     disk.blockDeviceIdentifier = "doze-data"
     cfg.storageDevices = [disk]
@@ -178,10 +182,10 @@ do {
 } catch { fail("configuration refused: \(error)", 1) }
 
 // The data disk's writes sit in the Mac's cache until something writes them out. When the guest then asks for a
-// flush (an fsync in a container), the framework's fsync of the image waits for all of them: after a 1 GiB write
+// flush (an fsync in a container), the framework's flush of the image waits for all of them: after a 1 GiB write
 // that was 150-200 ms of an otherwise idle disk, most of the time a large fsync took. So while the guest writes,
 // this starts the write-out early: at most every 20 ms after a write, `F_FLUSH_DATA` (the start of a write-out, not
-// a wait for it, and not a promise of anything: the guest's own flush is still the framework's fsync). Woken by the
+// a wait for it, and not a promise of anything: the guest's own flush is still the framework's F_FULLFSYNC). Woken by the
 // file's write events only: nothing runs while the disk is idle. DOZE_VMM_NO_EARLY_FLUSH=1 turns it off (to measure
 // without it).
 let earlyFlushQueue = DispatchQueue(label: "data-disk-early-flush", qos: .utility)
