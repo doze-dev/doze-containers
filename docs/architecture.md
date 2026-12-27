@@ -131,6 +131,10 @@ Three things sleep, each for its own reason. What decides is pure code without a
 Everything that needs the virtual machine takes a hold on it, and only `Engine::settle_vm` may stop it, under the same
 lock that a start takes. So a start that arrives while the machine goes to sleep waits for the stop to end, then boots.
 
+The last thing the guest does before it powers off is to put on the disk what containers wrote and never flushed. The
+helper gives it as long as it goes on writing (`vmm/lastflush.swift`), and stops it hard only 5 seconds after the last
+write.
+
 On this path nothing is tried again behind your back. If a step fails, that request fails with the reason, and the next
 request starts afresh. The one exception is a program that has started and does not listen yet: its connection waits for
 it.

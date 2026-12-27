@@ -260,7 +260,7 @@ impl Helper {
 
     /// Whether the helper is gone before `limit` is over. While it says that the guest still writes to the disk, the limit
     /// waits: what is being written are containers' files, and the helper itself stops a guest that no longer gets on
-    /// with it (`vmm.swift`, `waitForFlush`). A helper from before that never says so.
+    /// with it (`vmm/lastflush.swift`). A helper from before that never says so.
     fn ends_within(&self, limit: Duration) -> bool {
         let mut until = Instant::now() + limit;
         while self.alive() {
@@ -633,6 +633,42 @@ mod tests {
         helper.stop(Duration::from_millis(50)).unwrap();
         let status = ended.join().unwrap();
         assert!(status.success(), "ended by itself: {status}");
+    }
+
+    /// The helper's own half: the wait goes on while the disk's image is written to, and ends 5 s after the last write.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_helper_waits_while_the_disk_is_written_to() {
+        let top = std::env::temp_dir().join(format!("dzv-lastflush-{}", std::process::id()));
+        std::fs::create_dir_all(&top).unwrap();
+        let main = r#"
+import Foundation
+let image = CommandLine.arguments[1]
+func write() { usleep(2000); try! Data([1]).write(to: URL(fileURLWithPath: image)) }
+write()
+var wait = FlushWait(image: image)
+for _ in 0..<200 { write(); guard wait.goesOn(after: 250) else { exit(1) } }
+for _ in 0..<19 { guard wait.goesOn(after: 250) else { exit(2) } }
+if wait.goesOn(after: 250) { exit(3) }
+var endless = FlushWait(image: image)
+write()
+if endless.goesOn(after: FlushWait.longestMs) { exit(4) }
+"#;
+        std::fs::write(top.join("main.swift"), main).unwrap();
+        let built = Command::new("xcrun")
+            .args(["swiftc", "-swift-version", "5", "-o"])
+            .arg(top.join("run"))
+            .arg(top.join("main.swift"))
+            .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vmm/lastflush.swift"))
+            .status()
+            .unwrap();
+        assert!(built.success());
+        let ran = Command::new(top.join("run"))
+            .arg(top.join("image"))
+            .status()
+            .unwrap();
+        std::fs::remove_dir_all(&top).unwrap();
+        assert!(ran.success(), "{ran}");
     }
 
     /// One that does not flush gets the time it always had.

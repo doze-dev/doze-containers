@@ -430,8 +430,11 @@ do {
 // ---- stopping ----------------------------------------------------------------------------------------------
 
 /// Asks the agent to shut down over a control connection of this process's own, once the daemon's is ended (it closed
-/// it, or is gone, or is ended here with this process: the agent would not hear this one before), and stops the VM hard if the guest has not powered off after the grace. Containers that still run are
-/// asked to end by their own stop signals first, for 8 s at the most (`SHUTDOWN_SECS` of the guest protocol).
+/// it, or is gone, or is ended here with this process: the agent would not hear this one before), and stops the VM hard if
+/// the guest has not powered off after the grace. Containers that still run are asked to end by their own stop signals
+/// first, for 8 s at the most (`SHUTDOWN_SECS` of the guest protocol). The last thing the guest does is to put on the disk
+/// what containers wrote and nobody flushed. That takes as long as there is much of it, so it has a wait of its own
+/// (`waitForFlush`): the grace is for the rest.
 func stop(graceMs: Int) {
     DispatchQueue.main.async {
         if stopping { return }
@@ -439,8 +442,10 @@ func stop(graceMs: Int) {
         state = "stopping"
         // Every copy of the descriptor ends with it, the daemon's too.
         if let daemons = daemonsControl, daemons.fileDescriptor >= 0 { endBothWays(daemons.fileDescriptor) }
+        var asked = false
         dial(10240, until: Date().addingTimeInterval(Double(graceMs) / 1000)) { connection in
             guard let connection = connection else { return }
+            asked = true
             let fd = connection.fileDescriptor
             let text = "{\"proto\":2,\"peer\":\"vmm\"}\n{\"id\":1,\"op\":\"shutdown\"}\n"
             _ = text.withCString { write(fd, $0, strlen($0)) }
@@ -448,11 +453,29 @@ func stop(graceMs: Int) {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(graceMs)) { connection.close() }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(graceMs)) {
-            log("the guest did not power off in \(graceMs) ms; stopping it")
-            vm.stop { _ in cleanup(); exit(0) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { cleanup(); exit(0) }
+            // A guest that was never asked is not on its way out: what it writes is no last flush.
+            if !asked { return stopHard("the guest could not be asked to power off in \(graceMs) ms") }
+            flushing = true
+            waitForFlush(FlushWait(image: data))
         }
     }
+}
+/// Whether the guest is past its grace and still writes to the data disk (admin op `status`): the daemon then waits too.
+var flushing = false
+/// Looks every 250 ms whether the guest gets on with it (`lastflush.swift`). Its power-off ends this process, and with it
+/// the wait.
+func waitForFlush(_ wait: FlushWait) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
+        var wait = wait
+        if wait.goesOn(after: 250) { return waitForFlush(wait) }
+        stopHard("the guest did not power off, and wrote nothing to its disk for \(wait.quiet) ms")
+    }
+}
+func stopHard(_ why: String) {
+    log(why + "; stopping it")
+    flushing = false
+    vm.stop { _ in cleanup(); exit(0) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { cleanup(); exit(0) }
 }
 var deadlineGeneration = 0
 /// Sets or takes away the deadline, on the main queue, and answers once that is done: whether the VM is stopping
@@ -536,6 +559,7 @@ func admin(_ line: Data) -> [String: Any] {
         return ["ok": true, "state": state, "pid": Int(getpid()), "vm_pid": child.map { Int($0) } ?? 0,
                 "footprint_bytes": footprintOf(getpid()) + guest.footprint, "started_ms": startedMs,
                 "vm_footprint_bytes": guest.footprint, "vm_resident_bytes": guest.resident, "pressure": memoryPressure(),
+                "flushing": flushing,
                 "deadline_ms": deadlineMs.map { $0 as Any } ?? NSNull()]
     case "stop":
         stop(graceMs: (request["grace_ms"] as? Int) ?? 3000)
