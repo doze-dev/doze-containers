@@ -18,6 +18,7 @@
 //! data disk): not for a new file an older engine ignores.
 
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use doze_fs::fs::{Fs, RealFs, create_dirs_durably, read_file, write_durably};
 
@@ -27,6 +28,9 @@ pub const DATA_FORMAT: u32 = 2;
 const FIRST: u32 = 1;
 /// The file it is written in, in DATA.
 pub const FILE: &str = "FORMAT";
+
+/// One raise at a time: two would write the same second file, and one's rename would take it from under the other.
+static RAISING: Mutex<()> = Mutex::new(());
 
 /// What [`check`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,9 +49,14 @@ pub enum Found {
 pub fn check(data: &Path) -> Result<Found, String> {
     let path = data.join(FILE);
     match std::fs::read_to_string(&path) {
-        // What a power cut left of a file that was not flushed. Only engines of format 1 wrote it so.
+        // What a power cut left of a file that was not flushed. It says nothing, so the higher one is taken: the start puts
+        // it back to 1 once it has seen that nothing needs it (`fit`).
         Ok(text) if text.trim_matches('\0').is_empty() => {
-            write(&RealFs, data, FIRST).map(|()| Found::Written)
+            eprintln!(
+                "{} was empty, as a power cut leaves a file: its number is found anew from what the data holds",
+                path.display()
+            );
+            write(&RealFs, data, DATA_FORMAT).map(|()| Found::Written)
         }
         Ok(text) => match parse(&text) {
             Some(n) if (FIRST..=DATA_FORMAT).contains(&n) => Ok(Found::Same),
@@ -89,6 +98,7 @@ fn parse(text: &str) -> Option<u32> {
 /// # Errors
 /// The disk refuses.
 pub fn fit<F: Fs>(fs: &F, data: &Path, held: bool) -> Result<(), String> {
+    // Not under the lock, which `raise` takes: nothing else runs yet.
     if held {
         return raise(fs, data);
     }
@@ -110,6 +120,7 @@ fn read<F: Fs>(fs: &F, data: &Path) -> Result<Option<u32>, String> {
 /// # Errors
 /// The disk refuses.
 pub fn raise<F: Fs>(fs: &F, data: &Path) -> Result<(), String> {
+    let _one = RAISING.lock().unwrap_or_else(PoisonError::into_inner);
     if read(fs, data)?.is_some_and(|n| n >= DATA_FORMAT) {
         return Ok(());
     }
@@ -168,7 +179,28 @@ mod tests {
         }
     }
 
-    /// Engines before wrote it with no flush: an empty file, or zeros, kept the engine from its data at every start.
+    /// Starts and creates raise it from threads of their own, and each writes the file by the same second name.
+    #[test]
+    fn raised_by_many_at_once_it_is_raised() {
+        let d = dir("many");
+        for _ in 0..50 {
+            write(&RealFs, &d, FIRST).unwrap();
+            let gate = std::sync::Barrier::new(3);
+            std::thread::scope(|scope| {
+                for _ in 0..3 {
+                    scope.spawn(|| {
+                        gate.wait();
+                        raise(&RealFs, &d).unwrap();
+                    });
+                }
+            });
+            assert_eq!(read(&RealFs, &d), Ok(Some(2)));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Engines before wrote it with no flush: an empty file, or zeros, kept the engine from its data at every start. What it
+    /// said is not known, so it is 2 until the start has looked at what there is ([`fit`]).
     #[test]
     fn a_format_file_a_power_cut_emptied_is_written_again() {
         for left in ["", "\0\0"] {
@@ -176,6 +208,8 @@ mod tests {
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(d.join(FILE), left).unwrap();
             assert_eq!(check(&d), Ok(Found::Written));
+            assert_eq!(std::fs::read_to_string(d.join(FILE)).unwrap(), "2\n");
+            fit(&RealFs, &d, false).unwrap();
             assert_eq!(std::fs::read_to_string(d.join(FILE)).unwrap(), "1\n");
             let _ = std::fs::remove_dir_all(&d);
         }
