@@ -20,7 +20,6 @@ use crate::agent::Agent;
 use crate::config::Config;
 use crate::state::Phase;
 
-mod fill;
 mod folder;
 mod replaced;
 mod rule;
