@@ -117,8 +117,7 @@ impl<F: Fs> Engine<F> {
                 .iter()
                 .filter(|_| store.no_records)
                 .map(|l| l.container.clone())
-                .filter(|id| is_id(id) && !store.containers.contains_key(id))
-                .filter(|id| store.aside.iter().all(|a| a.id != *id))
+                .filter(|id| is_id(id) && store.lost(id))
                 .collect();
             if !lost.is_empty() {
                 store.records_lost(&lost).map_err(host)?;
@@ -337,7 +336,7 @@ pub(super) fn keep_what_lost_its_record<F: Fs>(
         return Ok(());
     }
     let mut lost = with_files(config);
-    lost.retain(|id| !store.containers.contains_key(id) && store.aside.iter().all(|a| a.id != *id));
+    lost.retain(|id| store.lost(id));
     if lost.is_empty() {
         return Ok(());
     }

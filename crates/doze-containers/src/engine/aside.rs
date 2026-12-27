@@ -9,7 +9,7 @@ use doze_fs::fs::Fs;
 use super::needs::RECORD_DAMAGED;
 use super::{Engine, fault, host};
 use crate::agent::Agent;
-use crate::state::Garbage;
+use crate::state::{Aside, Garbage};
 
 /// The shortest beginning of an id that names one: what Docker shows of it.
 const SHORT: usize = 12;
@@ -24,6 +24,19 @@ fn runs(agent: &Arc<dyn Agent>, id: &str) -> Result<bool, Fault> {
 }
 
 impl<F: Fs> Engine<F> {
+    /// The containers set aside, looked at now: the notice of one that a person dealt with is taken back.
+    pub(super) fn aside_now(&self) -> Result<Vec<Aside>, Fault> {
+        let mut inner = self.lock();
+        let aside = inner.store.look_aside().map_err(host)?.to_vec();
+        let said = inner.needs.iter().filter(|n| n.kind == RECORD_DAMAGED);
+        let mut over: Vec<String> = said.map(|n| n.subject.clone()).collect();
+        over.retain(|id| aside.iter().all(|a| a.id != *id));
+        for id in over {
+            self.need_over(&mut inner, RECORD_DAMAGED, &id);
+        }
+        Ok(aside)
+    }
+
     /// The id of the container set aside that `name` names, if one is.
     fn aside_named(&self, name: &str) -> Option<String> {
         let inner = self.lock();

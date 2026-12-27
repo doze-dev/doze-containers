@@ -437,3 +437,42 @@ fn on_a_host_with_no_records_at_all_no_writable_layer_is_released() {
         "{said:?}"
     );
 }
+
+/// The last container removed, and the daemon started again before the agent had taken its folder away: it was said to be
+/// damaged, and nothing unused could be removed any more.
+#[test]
+fn on_a_host_the_last_container_removed_is_not_one_with_a_lost_record() {
+    for noted in [true, false] {
+        let data = std::env::temp_dir().join(format!("doze-last-{noted}-{}", std::process::id()));
+        let mut config = config();
+        config.data.clone_from(&data);
+        config.hosted = true;
+        let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+        let first = engine(&fs, &world, config.clone());
+        first.pull(IMAGE, None, &mut |_| {}).unwrap();
+        let id = first.create(anonymous_volume(false, "last")).unwrap().id;
+        first.start(&id).unwrap();
+        first.stop_engine().unwrap();
+        first.remove(&id, false, false).unwrap();
+        if !noted {
+            // The agent was killed while it released it.
+            first.lock().store.garbage.clear();
+            first.lock().store.save_garbage().unwrap();
+        }
+        drop(first);
+        std::fs::create_dir_all(data.join("host/containers").join(&id)).unwrap();
+        world.state.lock().unwrap().released.clear();
+        let next = engine(&fs, &world, config);
+        assert!(next.lock().needs.is_empty(), "{noted}");
+        next.volume_create(Some("data".into()), Default::default(), Default::default())
+            .unwrap();
+        let pruned = next.volume_prune(true, &|_| true).unwrap();
+        assert!(pruned.contains(&"data".to_owned()), "{pruned:?}");
+        next.wake().unwrap();
+        crate::testkit::eventually("its files go", || {
+            let released = &world.state.lock().unwrap().released;
+            released.iter().any(|(c, _)| *c == id)
+        });
+        let _ = std::fs::remove_dir_all(&data);
+    }
+}

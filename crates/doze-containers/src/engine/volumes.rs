@@ -316,12 +316,8 @@ impl<F: Fs> Engine<F> {
         self: &Arc<Self>,
         mut names: Vec<String>,
     ) -> Result<Vec<String>, Fault> {
-        if let Some(aside) = self
-            .lock()
-            .store
-            .aside
-            .first()
-            .filter(|_| !names.is_empty())
+        if !names.is_empty()
+            && let Some(aside) = self.aside_now()?.first()
         {
             return Err(fault(
                 ErrorCode::Conflict,

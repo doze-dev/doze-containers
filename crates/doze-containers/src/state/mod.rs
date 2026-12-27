@@ -195,6 +195,8 @@ impl<F: Fs> Store<F> {
     /// The disk refuses, or a document is not what this engine wrote.
     pub fn open(fs: F, root: &Path) -> io::Result<Self> {
         let containers_dir = root.join("containers");
+        let new =
+            matches!(fs.list_dir(&containers_dir), Err(e) if e.kind() == io::ErrorKind::NotFound);
         create_dirs_durably(&fs, &containers_dir)?;
         for entry in fs.list_dir(root)? {
             if entry.name.ends_with(".tmp") {
@@ -202,7 +204,9 @@ impl<F: Fs> Store<F> {
             }
         }
         let (containers, soft_only) = load_containers(&fs, root)?;
-        let no_records = containers.is_empty() || aside::is_doubted(&fs, root)?;
+        // The last container removed leaves none either, but in a directory where images were: nothing is lost then.
+        let bare = new || read_file(&fs, &root.join("images.json"))?.is_none();
+        let no_records = (containers.is_empty() && bare) || aside::is_doubted(&fs, root)?;
         Ok(Self {
             no_records,
             images: aside::whole(
@@ -247,6 +251,24 @@ impl<F: Fs> Store<F> {
         aside::note_lost(&self.fs, &self.root, ids)?;
         self.aside = aside::known(&self.fs, &self.root)?;
         Ok(())
+    }
+
+    /// Whether files of a container that has no record are to be kept: not those of one that was removed, whose release is
+    /// noted, nor those kept already.
+    #[must_use]
+    pub fn lost(&self, id: &str) -> bool {
+        !self.containers.contains_key(id)
+            && self.garbage.iter().all(|g| g.id != id)
+            && self.aside.iter().all(|a| a.id != id)
+    }
+
+    /// Looks again at what is set aside: a person may have put a record back, or thrown one away.
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn look_aside(&mut self) -> io::Result<&[Aside]> {
+        self.aside = aside::known(&self.fs, &self.root)?;
+        Ok(&self.aside)
     }
 
     /// A container set aside is removed: what is left of its record goes.

@@ -192,7 +192,7 @@ pub fn settle<F: Fs>(
         return Ok(done);
     }
     // Not while a container's record is set aside: which layers it is made of is not known.
-    let known = state.aside.is_empty();
+    let known = state.look_aside()?.is_empty();
     // A layer file stays while an image names it, or a container record does (the guest may have it mounted).
     let used: BTreeSet<String> = state
         .images

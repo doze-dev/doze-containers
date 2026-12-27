@@ -179,3 +179,28 @@ fn a_container_set_aside_is_removed_by_its_id() {
             .is_empty()
     );
 }
+
+/// What is kept for a record set aside is kept while the record is there: put back or thrown away, the engine sees it
+/// without a new start.
+#[test]
+fn a_record_that_is_gone_from_the_folder_holds_nothing_any_more() {
+    let (fs, world, first) = up();
+    let bad = first.create(named("bad")).unwrap().id;
+    drop(first);
+    write(&fs, &format!("containers/{bad}.json"), b"{");
+    let next = engine(&fs, &world, config());
+    next.resume();
+    let unused = || next.remove_unused(vec!["bad-data".into()]);
+    assert!(unused().is_err());
+    // Nor does a layer go that it may be made of.
+    next.remove_image(IMAGE, true).unwrap();
+    let layers = || fs.list_dir(&config().layers()).unwrap().len();
+    let held = layers();
+    assert!(held > 0);
+    let kept = config().state().join("damaged").join(format!("{bad}.json"));
+    fs.remove_file(&kept).unwrap();
+    assert_eq!(unused().unwrap(), ["bad-data"]);
+    assert!(next.lock().needs.iter().all(|n| n.subject != bad));
+    next.reclaim_disk(false, false).unwrap();
+    assert!(layers() < held);
+}
