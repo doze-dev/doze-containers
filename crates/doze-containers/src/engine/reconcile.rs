@@ -63,26 +63,7 @@ impl<F: Fs> Engine<F> {
                 .containers
                 .contains_key(&listing.container)
             {
-                let container = listing.container.clone();
-                // One whose record is set aside: ended as a stop does, and its files stay.
-                if self.set_aside(&container) {
-                    let _ = agent.call(Op::Signal {
-                        container,
-                        signal: 15,
-                        all: false,
-                    });
-                    continue;
-                }
-                // A container this engine does not know: removed while nobody was connected.
-                let _ = agent.call(Op::Signal {
-                    container: container.clone(),
-                    signal: 9,
-                    all: true,
-                });
-                let _ = agent.call(Op::Release {
-                    container,
-                    volumes: Vec::new(),
-                });
+                self.end_unknown(agent, &listing.container);
                 continue;
             }
             self.lock().held.insert(listing.container.clone());
@@ -120,6 +101,30 @@ impl<F: Fs> Engine<F> {
             }
         }
         Ok(taken)
+    }
+
+    /// A container the agent holds and this engine has no record of.
+    fn end_unknown(&self, agent: &Arc<dyn Agent>, container: &str) {
+        let container = container.to_owned();
+        // One whose record is set aside: ended as a stop does, and its files stay.
+        if self.set_aside(&container) {
+            let _ = agent.call(Op::Signal {
+                container,
+                signal: 15,
+                all: false,
+            });
+            return;
+        }
+        // Removed while nobody was connected.
+        let _ = agent.call(Op::Signal {
+            container: container.clone(),
+            signal: 9,
+            all: true,
+        });
+        let _ = agent.call(Op::Release {
+            container,
+            volumes: Vec::new(),
+        });
     }
 
     /// Whether this container's record did not read, and was set aside.
