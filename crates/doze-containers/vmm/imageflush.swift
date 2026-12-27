@@ -20,8 +20,13 @@ import Virtualization
 /// power cut would bring the file back without its contents.
 let imageFlushPort: UInt32 = 10245
 
+/// What a flush of the guest's does, by the engine's `--flush`.
+func guestFlush(_ setting: String?) -> VZDiskImageSynchronizationMode { setting == "full" ? .full : .fsync }
+
 final class ImageFlush: NSObject, VZVirtioSocketListenerDelegate {
     private let image: Int32
+    /// Asks macOS for a flush by its `fcntl` command, and gives the error or 0.
+    private let ask: (Int32, Int32) -> Int32
     /// The two clocks run here.
     private let clocks = DispatchQueue(label: "data-disk-clocks", qos: .utility)
     private let early = DispatchQueue(label: "data-disk-early-flush", qos: .utility)
@@ -35,8 +40,10 @@ final class ImageFlush: NSObject, VZVirtioSocketListenerDelegate {
     /// Full flushes asked for and not ended.
     private var underway = 0
 
-    init?(image path: String, guestFlushIsFull: Bool) {
+    init?(image path: String, guest: VZDiskImageSynchronizationMode,
+          ask: @escaping (Int32, Int32) -> Int32 = { fcntl($0, $1) == 0 ? 0 : errno }) {
         image = open(path, O_RDONLY | O_CLOEXEC)
+        self.ask = ask
         if image < 0 { return nil }
         super.init()
         var told: [FlushClock] = []
@@ -47,14 +54,18 @@ final class ImageFlush: NSObject, VZVirtioSocketListenerDelegate {
         if how != "none" {
             told.append(FlushClock(withinMs: 20, after: after, flush: { done in
                 self.early.async {
-                    // A volume without barriers gets the start of a write-out. This one promises nothing, so its
-                    // failure is not said: the full flush that follows meets the same error.
-                    if how != "barrier" || fcntl(self.image, F_BARRIERFSYNC) != 0 { _ = fcntl(self.image, F_FLUSH_DATA) }
-                    self.clocks.async { done(0) }
+                    var error = how == "barrier" ? ask(self.image, F_BARRIERFSYNC) : ENOTSUP
+                    // A volume without barriers gets the start of a write-out, which promises nothing. Any other error is
+                    // the drive's: macOS may give it only once, so the full flush that follows may not meet it.
+                    if [ENOTSUP, ENOTTY, EINVAL].contains(error) {
+                        _ = ask(self.image, F_FLUSH_DATA)
+                        error = 0
+                    }
+                    self.clocks.async { done(error) }
                 }
-            }, failed: { _ in }))
+            }, failed: say))
         }
-        if !guestFlushIsFull {
+        if guest != .full {
             told.append(FlushClock(withinMs: 500, after: after, flush: { done in
                 self.begin { error in self.clocks.async { done(error) } }
             }, failed: say))
@@ -65,7 +76,7 @@ final class ImageFlush: NSObject, VZVirtioSocketListenerDelegate {
         self.source = source
     }
 
-    private func fullFlush() -> Int32 { fcntl(image, F_FULLFSYNC) == 0 ? 0 : errno }
+    private func fullFlush() -> Int32 { ask(image, F_FULLFSYNC) }
 
     private func say(_ error: Int32) {
         let why = String(cString: strerror(error))
@@ -74,7 +85,7 @@ final class ImageFlush: NSObject, VZVirtioSocketListenerDelegate {
         failure = why
         state.broadcast()
         state.unlock()
-        if new { log("a full flush of the data disk's image failed: \(why). The latest writes may not survive a power cut") }
+        if new { log("a flush of the data disk's image failed: \(why). The latest writes may not survive a power cut") }
     }
 
     private func begin(_ done: @escaping (Int32) -> Void) {

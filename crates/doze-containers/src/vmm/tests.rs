@@ -75,21 +75,18 @@ fn a_helper_whose_guest_still_flushes_is_waited_for() {
     assert!(status.success(), "ended by itself: {status}");
 }
 
-/// Builds `main` with a file of the helper's and runs it with a path of its own. Its exit code says which check failed.
+/// Builds `main` with files of the helper's and runs it with a path of its own. Its exit code says which check failed.
 #[cfg(target_os = "macos")]
-fn helpers_own(file: &str, main: &str) {
-    let top = std::env::temp_dir().join(format!("dzv-{file}-{}", std::process::id()));
+fn helpers_own(files: &[&str], main: &str) {
+    let top = std::env::temp_dir().join(format!("dzv-{}-{}", files[0], std::process::id()));
+    let own = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vmm");
     std::fs::create_dir_all(&top).unwrap();
     std::fs::write(top.join("main.swift"), main).unwrap();
     let built = Command::new("xcrun")
         .args(["swiftc", "-swift-version", "5", "-o"])
         .arg(top.join("run"))
         .arg(top.join("main.swift"))
-        .arg(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("vmm")
-                .join(file),
-        )
+        .args(files.iter().map(|f| own.join(f)))
         .status()
         .unwrap();
     assert!(built.success());
@@ -131,7 +128,7 @@ var endless = FlushWait(image: image)
 write()
 if endless.look(after: FlushWait.longestMs, flushing: true) != .over { exit(9) }
 "#;
-    helpers_own("lastflush.swift", main);
+    helpers_own(&["lastflush.swift"], main);
 }
 
 /// A clock and a flush of the test's own: when each full flush begins, that no two run at once, that nothing happens while
@@ -187,7 +184,75 @@ let fd = open(image, O_RDONLY | O_CLOEXEC)
 check(fcntl(fd, F_FULLFSYNC) == 0, 9)
 check(fcntl(fd, F_BARRIERFSYNC) == 0, 10)
 "#;
-    helpers_own("flushclock.swift", main);
+    helpers_own(&["flushclock.swift"], main);
+}
+
+/// Which flushes a write to the image brings, and when, with macOS's answer the test's own.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_write_to_the_image_brings_the_flushes_the_setting_asks_for() {
+    let main = r#"
+import Foundation
+import Virtualization
+func log(_ text: String) {}
+let path = CommandLine.arguments[1]
+/// What was asked for in the 1.2 s after a write, with the milliseconds, and what was said to have failed.
+func asked(_ setting: String?, barrier: Int32 = 0) -> (calls: [(what: Int32, ms: Int)], said: String?) {
+    try! Data([1]).write(to: URL(fileURLWithPath: path))
+    let lock = NSLock()
+    var calls: [(what: Int32, ms: Int)] = []
+    var said: String?
+    var from = Date()
+    let flushes = ImageFlush(image: path, guest: guestFlush(setting), ask: { _, what in
+        lock.lock()
+        calls.append((what, Int(Date().timeIntervalSince(from) * 1000)))
+        lock.unlock()
+        return what == F_BARRIERFSYNC ? barrier : 0
+    })!
+    Thread.detachNewThread { let why = flushes.waitForFailure(); lock.lock(); said = why; lock.unlock() }
+    usleep(50_000)
+    from = Date()
+    let file = FileHandle(forWritingAtPath: path)!
+    file.write(Data([2]))
+    usleep(1_200_000)
+    lock.lock()
+    defer { lock.unlock() }
+    return (calls, said)
+}
+func check(_ ok: Bool, _ code: Int32, _ got: Any) { if !ok { print(code, got); exit(code) } }
+check(guestFlush(nil) == .fsync && guestFlush("full") == .full, 1, "")
+let plain = asked(nil)
+check(plain.calls.map(\.what) == [F_BARRIERFSYNC, F_FULLFSYNC] && plain.said == nil, 2, plain)
+check(plain.calls[0].ms >= 19 && plain.calls[0].ms < 400 && plain.calls[1].ms >= 499, 3, plain)
+let full = asked("full")
+check(full.calls.map(\.what) == [F_BARRIERFSYNC], 4, full)
+// A volume that knows no barrier gets the start of a write-out.
+for unknown in [ENOTSUP, ENOTTY, EINVAL] {
+    let got = asked("full", barrier: unknown)
+    check(got.calls.map(\.what) == [F_BARRIERFSYNC, F_FLUSH_DATA] && got.said == nil, 5, got)
+}
+// Any other error is one of the drive's, which macOS may tell only once: with --flush full nothing else would say it.
+let broken = asked("full", barrier: EIO)
+check(broken.calls.map(\.what) == [F_BARRIERFSYNC] && broken.said == String(cString: strerror(EIO)), 6, broken)
+"#;
+    helpers_own(
+        &["imageflush.swift", "flushclock.swift", "socketends.swift"],
+        main,
+    );
+}
+
+/// The setting reaches both: the disk's own flush and the flushes beside it.
+#[test]
+fn the_helper_gives_the_setting_to_the_disk_and_to_its_clocks() {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vmm/vmm.swift");
+    let helper = std::fs::read_to_string(source).unwrap();
+    for wired in [
+        "let guestFlushes = guestFlush(options[\"--flush\"])",
+        "synchronizationMode: guestFlushes)",
+        "ImageFlush(image: data, guest: guestFlushes)",
+    ] {
+        assert_eq!(helper.matches(wired).count(), 1, "{wired}");
+    }
 }
 
 /// Nothing but a power cut shows an end of the helper that forgets the last flush.

@@ -106,7 +106,7 @@ owner = true
 _ = "\(getpid())\n".withCString { pwrite(lock, $0, strlen($0), 0) }
 
 /// `--flush full`: every flush of the guest is an F_FULLFSYNC (the engine's setting `full_flush`).
-let fullFlushes = options["--flush"] == "full"
+let guestFlushes = guestFlush(options["--flush"])
 let cfg = VZVirtualMachineConfiguration()
 cfg.platform = VZGenericPlatformConfiguration()
 cfg.cpuCount = max(1, min(Int(options["--cpus"] ?? "") ?? 2, VZVirtualMachineConfiguration.maximumAllowedCPUCount))
@@ -181,15 +181,14 @@ do {
     // The data disk: the Mac's cache may hold what the guest wrote, until the guest asks for a flush (a container's
     // fsync). `.fsync` is macOS's fsync of the image; `.full` is an F_FULLFSYNC, which waits for the drive's medium and
     // makes a database's commit about twenty times slower. What covers a power cut without it: `imageflush.swift`.
-    let sync: VZDiskImageSynchronizationMode = fullFlushes ? .full : .fsync
-    let attachment = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: data), readOnly: false, cachingMode: .cached, synchronizationMode: sync)
+    let attachment = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: data), readOnly: false, cachingMode: .cached, synchronizationMode: guestFlushes)
     let disk = VZVirtioBlockDeviceConfiguration(attachment: attachment)
     disk.blockDeviceIdentifier = "doze-data"
     cfg.storageDevices = [disk]
     try cfg.validate()
 } catch { fail("configuration refused: \(error)", 1) }
 
-imageFlush = ImageFlush(image: data, guestFlushIsFull: fullFlushes)
+imageFlush = ImageFlush(image: data, guest: guestFlushes)
 if imageFlush == nil { fail("the data disk cannot be opened: \(String(cString: strerror(errno)))", 1) }
 
 final class Watch: NSObject, VZVirtualMachineDelegate {
