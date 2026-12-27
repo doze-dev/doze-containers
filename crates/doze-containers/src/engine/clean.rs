@@ -69,11 +69,10 @@ impl<F: Fs> Engine<F> {
             priced
         };
         let volumes = if volumes {
-            let unused = super::stock::unused_volumes(&self.lock());
+            let mut unused = super::stock::unused_volumes(&self.lock());
             if !dry_run {
-                for volume in &unused {
-                    self.volume_remove(&volume.name)?;
-                }
+                let gone = self.remove_unused(unused.iter().map(|v| v.name.clone()).collect())?;
+                unused.retain(|v| gone.contains(&v.name));
             }
             unused
         } else {

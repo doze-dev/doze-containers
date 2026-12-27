@@ -54,6 +54,7 @@ mod ready;
 mod reclaim;
 mod reconcile;
 mod remove;
+pub(crate) mod removing;
 mod rmi;
 mod rouse;
 pub(crate) use rouse::Came;
