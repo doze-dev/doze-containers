@@ -129,3 +129,108 @@ fn a_volume_already_on_the_engines_disk_stays_there() {
         "{start}"
     );
 }
+
+/// A folder of the test's own, reached through a link that can be pointed elsewhere.
+struct Linked {
+    top: std::path::PathBuf,
+}
+
+impl Linked {
+    fn new(name: &str) -> Self {
+        let top = std::env::temp_dir().join(format!("doze-linked-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(&top).unwrap();
+        let linked = Self {
+            top: std::fs::canonicalize(top).unwrap(),
+        };
+        for dir in ["v1", "v2"] {
+            std::fs::create_dir(linked.top.join(dir)).unwrap();
+        }
+        linked.lead_to(&linked.top.join("v1"));
+        linked
+    }
+
+    fn lead_to(&self, to: &std::path::Path) {
+        let _ = std::fs::remove_file(self.top.join("current"));
+        std::os::unix::fs::symlink(to, self.top.join("current")).unwrap();
+    }
+
+    fn at(&self, name: &str) -> String {
+        self.top.join(name).display().to_string()
+    }
+}
+
+impl Drop for Linked {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.top);
+    }
+}
+
+/// The link was read again when another container was removed, and the running database's folder was then nobody's.
+#[test]
+fn a_running_container_keeps_its_folder_when_the_link_to_it_moves() {
+    let (_fs, _world, engine) = up();
+    let linked = Linked::new("moves");
+    let device = options(&linked.at("current"));
+    engine
+        .volume_create(Some("pgdata".into()), Default::default(), device)
+        .unwrap();
+    let pg = engine.create(mounting("pgdata")).unwrap();
+    engine.start(&pg.id).unwrap();
+    let other = |name: &str| {
+        let spec = CreateSpec {
+            name: Some(name.into()),
+            image: IMAGE.into(),
+            ..CreateSpec::default()
+        };
+        let id = engine.create(spec).unwrap().id;
+        engine.remove(&id, false, false).unwrap();
+    };
+    let shared = || engine.lock().shares.contains_key(&linked.at("v1"));
+    linked.lead_to(&linked.top.join("v2"));
+    other("one");
+    assert!(shared(), "while it runs");
+    // The same if this engine does not know what the run began with: the guest does.
+    engine.lock().runtime.get_mut(&pg.id).unwrap().binds.clear();
+    other("two");
+    assert!(shared(), "the guest's word");
+    // Stopped, it has what its next start would bind.
+    linked.lead_to(&linked.top.join("v1"));
+    engine.stop(&pg.id, None).unwrap();
+    other("three");
+    assert!(shared(), "it may run again");
+    linked.lead_to(&linked.top.join("v2"));
+    other("four");
+    assert!(!shared());
+}
+
+/// What the link leads to now is held to the rule at each start, and so is where a subpath leads.
+#[test]
+fn a_start_checks_where_the_folder_is_now() {
+    let (_fs, _world, engine) = up();
+    let linked = Linked::new("rule");
+    engine
+        .volume_create(
+            Some("pgdata".into()),
+            Default::default(),
+            options(&linked.at("current")),
+        )
+        .unwrap();
+    let mut spec = mounting("pgdata");
+    let pg = engine.create(spec.clone()).unwrap();
+    linked.lead_to(std::path::Path::new("/private/etc"));
+    let why = engine.start(&pg.id).unwrap_err();
+    assert!(why.message.contains("/etc"), "{why:?}");
+    linked.lead_to(&linked.top.join("v1"));
+    engine.start(&pg.id).unwrap();
+
+    std::os::unix::fs::symlink(linked.top.join("v2"), linked.top.join("v1/out")).unwrap();
+    let Mount::Volume { subpath, .. } = &mut spec.request.mounts[0] else {
+        unreachable!()
+    };
+    *subpath = Some("out".into());
+    spec.name = Some("below".into());
+    let below = engine.create(spec).unwrap();
+    let why = engine.start(&below.id).unwrap_err();
+    assert!(why.message.contains("leads out of it"), "{why:?}");
+}
