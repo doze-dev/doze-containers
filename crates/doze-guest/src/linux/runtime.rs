@@ -389,6 +389,11 @@ impl Runtime for LinuxRuntime {
                 pause();
             }
         };
+        // Where the Mac is shutting down this VM may be killed in the middle of the wait (macOS gives the helper about 3 s),
+        // so what containers have written so far goes to the disk meanwhile, and not only at the end.
+        if !patience.is_zero() && !crate::linux::on_host() {
+            std::thread::spawn(rustix::fs::sync);
+        }
         wait(patience);
         if let Ok(entries) = fs::read_dir(&self.layout.cgroups) {
             for entry in entries.flatten().filter(|e| e.path().is_dir()) {
