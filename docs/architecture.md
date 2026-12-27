@@ -148,7 +148,7 @@ it.
   place and renamed. The data disk has a journal. What containers saved in about the last half second can be lost
   ([decisions](decisions.md#a-flush-is-a-real-flush-except-where-losing-it-is-harmless)).
 - **An older engine meets newer data.** `data/FORMAT` holds a number, and a daemon refuses data with a higher one than
-  it knows.
+  it knows. It is 1, and 2 once there has been a volume that is a folder of yours, which 0.1.11 would not use.
 - **A record is damaged.** One container's is moved to `state/damaged`, and everything else starts. Its files stay, the
   engine says which container it is, and no clean-up takes a volume while the record is there. The same holds when
   the whole state directory is lost: containers that still run are asked to end, each by its own stop signal, and noted in

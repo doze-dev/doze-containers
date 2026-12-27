@@ -88,6 +88,14 @@ pub(crate) fn check_options(
     }
 }
 
+/// Where the person was told that the data of `volume` is, if an engine before this one put it on its own disk all the same.
+pub(crate) fn said_elsewhere(volume: &VolumeRecord) -> Option<&str> {
+    let options = &volume.options;
+    let device = options.get("device").filter(|d| !d.is_empty())?;
+    let kept = options.get("type").is_none_or(|t| t != "tmpfs");
+    (volume.in_guest && kept).then_some(device)
+}
+
 /// The bind a mount of `volume` is, if it is a folder's.
 fn bind_of(volume: &VolumeRecord, mount: &Mount) -> Option<Mount> {
     let Mount::Volume {
@@ -140,22 +148,40 @@ impl<F: Fs> Engine<F> {
         request
     }
 
+    /// Before a volume that is a folder is kept, or used: from then on an engine that would not use the folder does not
+    /// open this data (`dataformat.rs`).
+    ///
+    /// # Errors
+    /// `host`: the disk refuses.
+    pub(crate) fn folders_are_used(&self) -> Result<(), Fault> {
+        crate::dataformat::raise(&self.fs, &self.config.data).map_err(|e| fault(ErrorCode::Host, e))
+    }
+
     /// [`Engine::as_binds`] for a start: each folder is held to the rule as it is now (a link may lead somewhere else
     /// since), and a subpath may not lead out of it.
     ///
     /// # Errors
-    /// `invalid`, naming the folder and the rule.
+    /// `invalid`, naming the folder and the rule; or the option, of a volume that an engine before this one took and never
+    /// made: to make it now would be to put its data where nobody looks for it.
     pub(crate) fn binds_to_start(
         &self,
         request: &ContainerRequest,
     ) -> Result<ContainerRequest, Fault> {
         let volumes = self.with_options(request);
+        for (name, volume) in volumes.iter().filter(|(_, v)| !v.in_guest) {
+            if let Err(mut why) = folder(&volume.options) {
+                why.message = format!("the volume {name}: {}", why.message);
+                return Err(why);
+            }
+        }
         let bound = self.as_binds(request);
+        let mut folders = false;
         for (was, is) in request.mounts.iter().zip(&bound.mounts) {
             let (Mount::Volume { name: Some(n), .. }, Mount::Bind { source, .. }) = (was, is)
             else {
                 continue;
             };
+            folders = true;
             rule::check(&self.config, source, Path::new(source))?;
             let top = volumes
                 .get(n)
@@ -166,6 +192,9 @@ impl<F: Fs> Engine<F> {
                     format!("the subpath of the volume {n} leads out of it, to {source}"),
                 ));
             }
+        }
+        if folders {
+            self.folders_are_used()?;
         }
         Ok(bound)
     }

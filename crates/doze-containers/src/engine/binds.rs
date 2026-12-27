@@ -28,7 +28,7 @@ mod volume;
 
 pub(crate) use replaced::Bound;
 pub(crate) use rule::asked_for;
-pub(crate) use volume::check_options;
+pub(crate) use volume::{check_options, said_elsewhere};
 
 /// The device the helper shows bound directories through.
 pub(crate) const TAG: &str = "doze-binds";

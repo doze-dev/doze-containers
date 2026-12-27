@@ -14,6 +14,13 @@ fn options(device: &str) -> std::collections::BTreeMap<String, String> {
         .into()
 }
 
+/// What the data's `FORMAT` says; nothing is what the daemon writes a 1 for.
+fn format(fs: &doze_fs::sim::SimFs) -> String {
+    let file = crate::testkit::config().data.join("FORMAT");
+    let bytes = doze_fs::fs::read_file(fs, &file).unwrap();
+    String::from_utf8(bytes.unwrap_or_default()).unwrap()
+}
+
 fn mounting(volume: &str) -> CreateSpec {
     CreateSpec {
         name: Some("pg".into()),
@@ -36,7 +43,11 @@ fn mounting(volume: &str) -> CreateSpec {
 /// `docker compose down -v` deleted what the person had been told was in it.
 #[test]
 fn a_volume_that_is_a_folder_binds_it_and_removing_it_leaves_the_files() {
-    let (_fs, world, engine) = up();
+    let (fs, world, engine) = up();
+    engine
+        .volume_create(Some("plain".into()), Default::default(), Default::default())
+        .unwrap();
+    assert_eq!(format(&fs), "");
     let top = std::env::temp_dir().join(format!("doze-folder-volume-{}", std::process::id()));
     std::fs::create_dir_all(&top).unwrap();
     std::fs::write(top.join("base"), "1").unwrap();
@@ -48,6 +59,8 @@ fn a_volume_that_is_a_folder_binds_it_and_removing_it_leaves_the_files() {
             options(&top.display().to_string()),
         )
         .unwrap();
+    // An engine that would not use the folder does not open this data any more.
+    assert_eq!(format(&fs), "2\n");
     let pg = engine.create(mounting("pgdata")).unwrap();
     engine.start(&pg.id).unwrap();
     {
@@ -109,7 +122,7 @@ fn options_that_are_not_honoured_are_refused() {
 /// One that an engine before took the options of, and made on its own disk: its data is there, and stays in use.
 #[test]
 fn a_volume_already_on_the_engines_disk_stays_there() {
-    let (_fs, world, engine) = up();
+    let (fs, world, engine) = up();
     let pg = engine.create(mounting("pgdata")).unwrap();
     engine.start(&pg.id).unwrap();
     engine.stop(&pg.id, None).unwrap();
@@ -121,13 +134,30 @@ fn a_volume_already_on_the_engines_disk_stays_there() {
         .get_mut("pgdata")
         .unwrap()
         .options = options(&device);
+    engine.lock().store.save_volumes().unwrap();
+    drop(engine);
+    // It is said at the start, with both places, until the volume is removed.
+    let engine = crate::testkit::engine(&fs, &world, crate::testkit::config());
+    let said = |engine: &std::sync::Arc<crate::engine::Engine<_>>| {
+        let mut needs = engine.needs();
+        needs.retain(|n| n.kind == crate::engine::needs::VOLUME_ELSEWHERE);
+        needs
+    };
+    let need = said(&engine).pop().unwrap();
+    assert!(need.subject == "pgdata" && need.fault.message.contains(&device));
+    engine.resume();
     engine.start(&pg.id).unwrap();
+    assert_eq!(format(&fs), "", "an engine before this one still opens it");
     let state = world.state.lock().unwrap();
     let start = state.last_start.as_ref().unwrap()["plan"]["mounts"].to_string();
     assert!(
         start.contains("pgdata") && !start.contains(&device),
         "{start}"
     );
+    drop(state);
+    engine.remove(&pg.id, true, false).unwrap();
+    engine.volume_remove("pgdata").unwrap();
+    assert!(said(&engine).is_empty());
 }
 
 /// A folder of the test's own, reached through a link that can be pointed elsewhere.
@@ -233,4 +263,28 @@ fn a_start_checks_where_the_folder_is_now() {
     let below = engine.create(spec).unwrap();
     let why = engine.start(&below.id).unwrap_err();
     assert!(why.message.contains("leads out of it"), "{why:?}");
+}
+
+/// An older engine took the options of an `nfs` volume; one that was never started has no data yet, and gets none in a place
+/// where nobody looks for it. A folder's is the folder from now on.
+#[test]
+fn a_volume_an_older_engine_never_made_is_not_made_against_its_options() {
+    let (fs, world, engine) = up();
+    let pg = engine.create(mounting("pgdata")).unwrap();
+    let set = |options: std::collections::BTreeMap<String, String>| {
+        let mut inner = engine.lock();
+        inner.store.volumes.get_mut("pgdata").unwrap().options = options;
+    };
+    let mut nfs = options(":/export");
+    nfs.insert("type".into(), "nfs".into());
+    set(nfs);
+    let why = engine.start(&pg.id).unwrap_err();
+    assert!(
+        why.message.contains("pgdata") && why.message.contains("type=nfs"),
+        "{why:?}"
+    );
+    assert!(world.state.lock().unwrap().volumes.is_empty());
+    set(options(&std::env::temp_dir().display().to_string()));
+    engine.start(&pg.id).unwrap();
+    assert_eq!(format(&fs), "2\n");
 }

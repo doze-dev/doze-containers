@@ -27,7 +27,10 @@ volumes:
 It is then that folder in every way, speed included. Make the folder first; removing the volume leaves the files.
 Other driver options, such as NFS, are refused. Older engines took such options and kept the data inside the
 engine all the same. A volume from then stays there: copy the data out, remove the volume and make it again to use the
-folder.
+folder. The engine names each such volume when it starts.
+
+An engine of version 0.1.11 or older would not use the folder. So once you have made such a volume, going back to one with
+`dzc install --previous` does not start it: it says that the data is a newer engine's.
 
 If the engine's disk or a volume on it has gone missing, nothing is started on an empty one in its place: the message
 names the file or the volume and says what to do.

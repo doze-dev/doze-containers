@@ -171,6 +171,9 @@ impl<F: Fs> Engine<F> {
             return Err(fault(ErrorCode::Invalid, message));
         }
         super::binds::check_options(&self.config, &options)?;
+        if !options.is_empty() {
+            self.folders_are_used()?;
+        }
         let mut inner = self.none_removing(std::slice::from_ref(&name))?;
         if let Some(known) = inner.store.volumes.get(&name) {
             return Ok(known.clone());
@@ -267,6 +270,7 @@ impl<F: Fs> Engine<F> {
         inner.store.volumes.remove(name);
         inner.store.save_volumes().map_err(host)?;
         inner.store.volume_gone(name);
+        self.need_over(&mut inner, super::needs::VOLUME_ELSEWHERE, name);
         let docker = DockerEvent {
             kind: "volume".into(),
             action: "destroy".into(),

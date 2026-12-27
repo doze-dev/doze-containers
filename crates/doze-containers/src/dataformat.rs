@@ -4,24 +4,33 @@
 //! the launchd job at the engine before. If the newer engine had changed how it keeps its data, the older one would
 //! read it wrongly and could damage it without a word. So each engine writes the format it keeps, and refuses at
 //! start, in words, a format above its own. An engine that finds an older format either moves it to its own (a
-//! migration, written here when a format changes) or refuses it too; today there is one format, 1.
+//! migration, written here when a format changes) or refuses it too.
+//!
+//! | format | |
+//! |---|---|
+//! | 1 | what a data directory begins with |
+//! | 2 | there has been a volume that is a folder of the person's ([`raise`]). An engine of format 1 takes such a volume's options and does not use them: it would start its containers on an empty volume on its own disk |
+//!
+//! This engine reads both, and data without such a volume stays in 1, open to the engine before.
 //!
 //! The number moves only when a file the engine keeps changes meaning (the store's layout, the state's records, the
 //! data disk): not for a new file an older engine ignores.
 
 use std::path::Path;
 
-use doze_fs::fs::{Fs, RealFs, create_dirs_durably, write_durably};
+use doze_fs::fs::{Fs, RealFs, create_dirs_durably, read_file, write_durably};
 
-/// The format this engine keeps and reads.
-pub const DATA_FORMAT: u32 = 1;
+/// The highest format this engine reads.
+pub const DATA_FORMAT: u32 = 2;
+/// What a new data directory is in, and one from before the file existed.
+const FIRST: u32 = 1;
 /// The file it is written in, in DATA.
 pub const FILE: &str = "FORMAT";
 
 /// What [`check`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {
-    /// The file says this engine's format.
+    /// The file says a format this engine reads.
     Same,
     /// No file: a new data directory, or one from before the file existed (format 1). It was written.
     Written,
@@ -37,10 +46,10 @@ pub fn check(data: &Path) -> Result<Found, String> {
     match std::fs::read_to_string(&path) {
         // What a power cut left of a file that was not flushed. Only engines of format 1 wrote it so.
         Ok(text) if text.trim_matches('\0').is_empty() => {
-            write(&RealFs, data).map(|()| Found::Written)
+            write(&RealFs, data, FIRST).map(|()| Found::Written)
         }
         Ok(text) => match parse(&text) {
-            Some(n) if n == DATA_FORMAT => Ok(Found::Same),
+            Some(n) if (FIRST..=DATA_FORMAT).contains(&n) => Ok(Found::Same),
             Some(n) if n > DATA_FORMAT => Err(format!(
                 "the data in {} was written by a newer engine (data format {n}; this engine, {}, reads format \
                  {DATA_FORMAT}): it is not opened, so nothing in it is changed. Start the newer engine again \
@@ -62,7 +71,7 @@ pub fn check(data: &Path) -> Result<Found, String> {
             )),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            write(&RealFs, data).map(|()| Found::Written)
+            write(&RealFs, data, FIRST).map(|()| Found::Written)
         }
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
@@ -73,11 +82,26 @@ fn parse(text: &str) -> Option<u32> {
     text.trim().parse().ok()
 }
 
+/// Moves DATA to format 2, if it is not in it yet: before the first thing is kept that an engine of format 1 would
+/// misread.
+///
+/// # Errors
+/// The disk refuses.
+pub fn raise<F: Fs>(fs: &F, data: &Path) -> Result<(), String> {
+    let path = data.join(FILE);
+    let now = read_file(fs, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let now = now.and_then(|bytes| parse(&String::from_utf8_lossy(&bytes)));
+    if now.is_some_and(|n| n >= DATA_FORMAT) {
+        return Ok(());
+    }
+    write(fs, data, DATA_FORMAT)
+}
+
 /// Flushed, with its folder: a file that names no format after a power cut would keep the engine from its data.
-fn write<F: Fs>(fs: &F, data: &Path) -> Result<(), String> {
+fn write<F: Fs>(fs: &F, data: &Path, format: u32) -> Result<(), String> {
     create_dirs_durably(fs, data).map_err(|e| format!("{}: {e}", data.display()))?;
     let path = data.join(FILE);
-    write_durably(fs, &path, format!("{DATA_FORMAT}\n").as_bytes())
+    write_durably(fs, &path, format!("{format}\n").as_bytes())
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -114,7 +138,7 @@ mod tests {
             (DataCut::Zero, NameCut::Volatile),
         ] {
             let fs = SimFs::new();
-            write(&fs, Path::new("/data")).unwrap();
+            write(&fs, Path::new("/data"), FIRST).unwrap();
             let after = fs.power_cut(Cut {
                 data,
                 names,
@@ -142,14 +166,20 @@ mod tests {
     fn a_newer_engines_data_is_refused_in_words_and_left_as_it_was() {
         let d = dir("newer");
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join(FILE), "2\n").unwrap();
+        std::fs::write(d.join(FILE), "3\n").unwrap();
         let refused = check(&d).unwrap_err();
         assert!(
-            refused.contains("written by a newer engine (data format 2"),
+            refused.contains("written by a newer engine (data format 3"),
             "{refused}"
         );
         assert!(refused.contains("nothing in it is changed"), "{refused}");
+        assert_eq!(std::fs::read_to_string(d.join(FILE)).unwrap(), "3\n");
+        // One that was raised is this engine's own, and stays so.
+        std::fs::write(d.join(FILE), "1\n").unwrap();
+        raise(&RealFs, &d).unwrap();
+        raise(&RealFs, &d).unwrap();
         assert_eq!(std::fs::read_to_string(d.join(FILE)).unwrap(), "2\n");
+        assert_eq!(check(&d), Ok(Found::Same));
         std::fs::write(d.join(FILE), "0").unwrap();
         assert!(check(&d).unwrap_err().contains("cannot move"));
         std::fs::write(d.join(FILE), "garbage").unwrap();

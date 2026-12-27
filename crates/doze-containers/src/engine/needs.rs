@@ -5,6 +5,7 @@
 //! |---|---|---|---|
 //! | `container-keeps-exiting` | the container's id | 3 failed exits within 60 s ([`doze_containers_policy::Exits`]) | it exits with 0, is stopped by the user, goes 60 s without failing, or is removed |
 //! | `record-damaged` | the container's id | the engine started and the container's record did not read, or is gone while its files are there | the engine starts with the file no longer there |
+//! | `volume-elsewhere` | the volume's name | the engine started, and the volume's data is on its own disk although its options name a folder or a server | the volume is removed |
 //! | `port-taken` | the container's id | a start could not bind a published port another program holds | a start binds its ports, or it is removed |
 //! | `pull-failed` | the reference | a pull failed at the registry or on the disk | a pull of the same reference works |
 //! | `wake-failed` | empty (the engine) | a wake of the VM failed | a wake works |
@@ -25,6 +26,7 @@ use doze_containers_proto::control::NeedsYouView;
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
+use super::binds::said_elsewhere;
 use super::{Engine, Inner, fault};
 use crate::state::{ContainerRecord, DockerEvent, What};
 use crate::util::now_ms;
@@ -44,6 +46,8 @@ pub const KEEPS_EXITING: &str = "container-keeps-exiting";
 pub const PORT_TAKEN: &str = "port-taken";
 /// A container's record did not read, or is gone.
 pub const RECORD_DAMAGED: &str = "record-damaged";
+/// A volume's data is not where its options say.
+pub const VOLUME_ELSEWHERE: &str = "volume-elsewhere";
 /// A pull failed.
 pub const PULL_FAILED: &str = "pull-failed";
 /// The VM could not be woken.
@@ -183,6 +187,34 @@ impl<F: Fs> Engine<F> {
                 why,
                 BTreeMap::new(),
             );
+        }
+    }
+
+    /// At the start: says which volumes an engine before this one made on its own disk, against their options. To use the
+    /// folder now would hide what is there.
+    pub(crate) fn say_elsewhere(&self) {
+        let mut inner = self.lock();
+        let volumes: Vec<(String, String)> = inner
+            .store
+            .volumes
+            .values()
+            .filter_map(|v| Some((v.name.clone(), said_elsewhere(v)?.to_owned())))
+            .collect();
+        for (name, device) in volumes {
+            let mut why = fault(
+                ErrorCode::Host,
+                format!(
+                    "the data of the volume {name} is on the engine's own disk, and not in {device}, which its options name: an \
+                     older engine took the options and did not use them"
+                ),
+            );
+            why.hint = Some(format!(
+                "it stays in use there. Do not remove the volume (docker compose down -v does) before you have copied what it \
+                 holds, for instance with docker cp. Then remove it and make it again to have it in {device}"
+            ));
+            eprintln!("volumes: {}", why.message);
+            let details = details([("device", device)]);
+            self.need(&mut inner, (VOLUME_ELSEWHERE, &name), why, details);
         }
     }
 
