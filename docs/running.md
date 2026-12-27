@@ -136,6 +136,8 @@ dzc install
 ```
 
 It moves to the newer engine when no container runs, and keeps the one before. `dzc install --previous` goes back to it.
+Going back to 0.1.11 is refused while there is a [volume that is a folder of yours](files-and-networks.md) or a container
+whose record is damaged; [how it works](architecture.md) says what to do.
 On Linux, install the newer package. An engine with containers in it goes on with the old programs until it is idle.
 
 ## Removing it

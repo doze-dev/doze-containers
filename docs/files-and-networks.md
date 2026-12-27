@@ -32,7 +32,8 @@ engine all the same. A volume from then stays there: copy the data out, remove t
 folder. The engine names each such volume when it starts.
 
 An engine of version 0.1.11 or older would not use the folder. So once you have made such a volume, going back to one with
-`dzc install --previous` does not start it: it says that the data is a newer engine's.
+`dzc install --previous` does not start it: it says that the data is a newer engine's. To go back, remove such volumes (your
+folders stay), start the newer engine once more, and then go back.
 
 If the engine's disk or a volume on it has gone missing, nothing is started on an empty one in its place: the message
 names the file or the volume and says what to do.

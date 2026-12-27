@@ -9,9 +9,10 @@
 //! | format | |
 //! |---|---|
 //! | 1 | what a data directory begins with |
-//! | 2 | there has been a volume that is a folder of the person's ([`raise`]). An engine of format 1 takes such a volume's options and does not use them: it would start its containers on an empty volume on its own disk |
+//! | 2 | it holds something that an engine of format 1 would misread ([`raise`]): a volume that is a folder of the person's, whose options it takes and does not use, so that it would start containers on an empty volume on its own disk; or a container set aside (`state/aside.rs`), whose files it would delete as those of a removed one |
 //!
-//! This engine reads both, and data without such a volume stays in 1, open to the engine before.
+//! This engine reads both. Data with neither is in 1, open to the engine before: at a start with neither left, it goes
+//! back to 1 ([`fit`]). Only the daemon reads the number; the agent and the VM helper, of whatever version, do not.
 //!
 //! The number moves only when a file the engine keeps changes meaning (the store's layout, the state's records, the
 //! data disk): not for a new file an older engine ignores.
@@ -82,16 +83,34 @@ fn parse(text: &str) -> Option<u32> {
     text.trim().parse().ok()
 }
 
+/// At the start, before anything is served: DATA's format for what it holds now, `held` being whether that is something an
+/// engine of format 1 would misread. It goes back to 1 only here, where nothing can be making such a thing meanwhile.
+///
+/// # Errors
+/// The disk refuses.
+pub fn fit<F: Fs>(fs: &F, data: &Path, held: bool) -> Result<(), String> {
+    if held {
+        return raise(fs, data);
+    }
+    match read(fs, data)? {
+        Some(DATA_FORMAT) => write(fs, data, FIRST),
+        _ => Ok(()),
+    }
+}
+
+fn read<F: Fs>(fs: &F, data: &Path) -> Result<Option<u32>, String> {
+    let path = data.join(FILE);
+    let bytes = read_file(fs, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(bytes.and_then(|bytes| parse(&String::from_utf8_lossy(&bytes))))
+}
+
 /// Moves DATA to format 2, if it is not in it yet: before the first thing is kept that an engine of format 1 would
 /// misread.
 ///
 /// # Errors
 /// The disk refuses.
 pub fn raise<F: Fs>(fs: &F, data: &Path) -> Result<(), String> {
-    let path = data.join(FILE);
-    let now = read_file(fs, &path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let now = now.and_then(|bytes| parse(&String::from_utf8_lossy(&bytes)));
-    if now.is_some_and(|n| n >= DATA_FORMAT) {
+    if read(fs, data)?.is_some_and(|n| n >= DATA_FORMAT) {
         return Ok(());
     }
     write(fs, data, DATA_FORMAT)

@@ -22,7 +22,15 @@ pub(super) fn is_doubted<F: Fs>(fs: &F, root: &Path) -> io::Result<bool> {
 }
 
 pub(super) fn doubt<F: Fs>(fs: &F, root: &Path) -> io::Result<()> {
+    keep_from_older(fs, root)?;
     write_durably(fs, &root.join(DOUBT), b"")
+}
+
+/// Before anything is kept that an engine before this one would take for a removed container's: that engine does not open the
+/// data any more (`dataformat.rs`). `root` is DATA's `state`.
+fn keep_from_older<F: Fs>(fs: &F, root: &Path) -> io::Result<()> {
+    let data = root.parent().unwrap_or(root);
+    crate::dataformat::raise(fs, data).map_err(io::Error::other)
 }
 
 /// A container whose record did not read, or is gone while its files are there. Its writable layer, its log and its volumes are kept.
@@ -53,6 +61,7 @@ pub(super) fn known<F: Fs>(fs: &F, root: &Path) -> io::Result<Vec<Aside>> {
 
 /// Moves the record `<id>.json` of `containers`, and the unflushed one beside it, out of the way.
 pub(super) fn set_aside<F: Fs>(fs: &F, root: &Path, id: &str) -> io::Result<()> {
+    keep_from_older(fs, root)?;
     let (from, to) = (root.join("containers"), root.join(DIR));
     create_dirs_durably(fs, &to)?;
     let soft = format!("{id}.run");
@@ -76,6 +85,7 @@ pub(super) fn over<F: Fs>(fs: &F, root: &Path, id: &str) -> io::Result<()> {
 
 /// Notes containers whose files are there and whose records are not, as [`known`] reads them: an empty file each.
 pub(super) fn note_lost<F: Fs>(fs: &F, root: &Path, ids: &[String]) -> io::Result<()> {
+    keep_from_older(fs, root)?;
     let dir = root.join(DIR);
     create_dirs_durably(fs, &dir)?;
     for id in ids {

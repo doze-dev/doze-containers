@@ -301,3 +301,69 @@ fn when_all_of_several_records_are_damaged_nothing_starts() {
     let next = engine(&fs, &world, config());
     assert_eq!(next.lock().needs.len(), 2);
 }
+
+/// What `DATA/FORMAT` says.
+fn format(fs: &SimFs) -> String {
+    let bytes = read_file(fs, &config().data.join("FORMAT")).unwrap();
+    String::from_utf8(bytes.unwrap_or_default()).unwrap()
+}
+
+/// An engine of format 1 knows nothing of what is set aside, and deletes the files kept for it: it must not open the data,
+/// from before the record is moved until the container is gone for good.
+#[test]
+fn data_with_a_container_set_aside_is_not_for_an_engine_before() {
+    let (fs, world, first) = up();
+    let bad = first.create(named("bad")).unwrap().id;
+    first.create(named("good")).unwrap();
+    drop(first);
+    doze_fs::fs::write_durably(&fs, &config().data.join("FORMAT"), b"1\n").unwrap();
+    drop(engine(&fs, &world, config()));
+    assert_eq!(format(&fs), "1\n", "nothing is set aside");
+    write(&fs, &format!("containers/{bad}.json"), b"{");
+    let next = engine(&fs, &world, config());
+    assert_eq!(format(&fs), "2\n");
+    next.remove(&bad, false, false).unwrap();
+    drop(next);
+    drop(engine(&fs, &world, config()));
+    assert_eq!(format(&fs), "1\n", "the start after it is gone");
+    // One that a person moved there, as the refusal of a wholly damaged folder says.
+    let kept = config().state().join("damaged").join(format!("{bad}.json"));
+    doze_fs::fs::write_durably(&fs, &kept, b"{").unwrap();
+    let next = engine(&fs, &world, config());
+    assert_eq!(format(&fs), "2\n");
+    // A volume that is a folder keeps it so by itself.
+    let folder = [("type", "none"), ("o", "bind"), ("device", "/private/tmp")];
+    let folder = folder.map(|(k, v)| (k.to_owned(), v.to_owned())).into();
+    next.volume_create(Some("folder".into()), Default::default(), folder)
+        .unwrap();
+    fs.remove_file(&kept).unwrap();
+    drop(next);
+    let next = engine(&fs, &world, config());
+    assert_eq!(format(&fs), "2\n");
+    next.volume_remove("folder").unwrap();
+    drop(next);
+    drop(engine(&fs, &world, config()));
+    assert_eq!(format(&fs), "1\n");
+}
+
+/// The engine dies at any moment of setting one aside.
+#[test]
+fn the_format_is_raised_before_a_record_is_moved() {
+    let mut moved = 0;
+    for after in 0..30 {
+        let (fs, _world, first) = up();
+        let bad = first.create(named("bad")).unwrap().id;
+        first.create(named("good")).unwrap();
+        drop(first);
+        write(&fs, &format!("containers/{bad}.json"), b"{");
+        fs.halt_after(after);
+        let _ = Store::open(fs.clone(), &config().state());
+        let fs = fs.process_restart();
+        let kept = config().state().join("damaged").join(format!("{bad}.json"));
+        if read_file(&fs, &kept).unwrap().is_some() {
+            moved += 1;
+            assert_eq!(format(&fs), "2\n", "killed after {after} operations");
+        }
+    }
+    assert!(moved > 0);
+}

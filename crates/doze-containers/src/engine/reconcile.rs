@@ -323,16 +323,30 @@ fn is_id(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// At the open: whether the containers' records were lost, and the data's format for what is kept because of it.
+///
+/// # Errors
+/// The disk refuses.
+pub(super) fn look_for_lost_records<F: Fs>(
+    config: &Config,
+    store: &mut Store<F>,
+    guest_runs: bool,
+) -> io::Result<()> {
+    keep_what_lost_its_record(config, store)?;
+    if store.no_records && guest_runs {
+        store.doubt_records()?;
+    }
+    crate::dataformat::fit(store.fs(), &config.data, store.not_for_older()?)
+        .map_err(io::Error::other)
+}
+
 /// At the open, on a Linux host: files of containers, and not one record. The records are lost (a state directory put
 /// aside, a disk that was not mounted), and to the next agent every folder would be a stray to remove. They are noted, so
 /// that they are kept from now on, whatever is created since.
 ///
 /// # Errors
 /// The disk refuses.
-pub(super) fn keep_what_lost_its_record<F: Fs>(
-    config: &Config,
-    store: &mut Store<F>,
-) -> io::Result<()> {
+fn keep_what_lost_its_record<F: Fs>(config: &Config, store: &mut Store<F>) -> io::Result<()> {
     if !config.hosted || !store.no_records {
         return Ok(());
     }

@@ -211,6 +211,17 @@ impl<F: Fs> Store<F> {
             && self.aside.iter().all(|a| a.id != id)
     }
 
+    /// Whether there is something that an engine of data format 1 would misread (`dataformat.rs`).
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn not_for_older(&self) -> io::Result<bool> {
+        let folder = |v: &VolumeRecord| !v.in_guest && !v.options.is_empty();
+        Ok(!self.aside.is_empty()
+            || self.volumes.values().any(folder)
+            || aside::is_doubted(&self.fs, &self.root)?)
+    }
+
     /// Looks again at what is set aside: a person may have put a record back, or thrown one away.
     ///
     /// # Errors
