@@ -255,6 +255,9 @@ fn remember_volumes<F: Fs>(inner: &mut Inner<F>, record: &ContainerRecord) -> Re
             super::volumes::remember(inner, name, false).map_err(host)?;
         }
     }
+    if super::volumes::own(&mut inner.store, record) {
+        inner.store.save_volumes().map_err(host)?;
+    }
     Ok(())
 }
 

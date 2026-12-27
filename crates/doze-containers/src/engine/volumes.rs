@@ -13,7 +13,7 @@ use doze_runspec::{ContainerRequest, Mount};
 
 use super::{Engine, Inner, fault, host};
 use crate::agent::Agent;
-use crate::state::{DockerEvent, NetworkRecord, Store, VolumeRecord, What};
+use crate::state::{ContainerRecord, DockerEvent, NetworkRecord, Store, VolumeRecord, What};
 use crate::util::{now_ms, random_hex};
 
 /// The three networks every Docker engine has. They exist here in name.
@@ -56,6 +56,65 @@ pub(crate) fn remember<F: Fs>(inner: &mut Inner<F>, name: &str, anonymous: bool)
     inner.store.save_volumes()
 }
 
+/// The label on an anonymous volume of a doze stack's container that says where the container mounts it: with the stack's
+/// and the block's, what the stack finds its data by once the container is gone.
+pub(crate) const PATH: &str = "dev.doze.path";
+
+/// The labels the anonymous volume `name` of a container with this request has: whose it is, when a doze stack made the
+/// container ([`stacks_own`]), so that no clean-up takes it; none for any other container, as under Docker.
+fn owner<'a>(
+    request: &'a ContainerRequest,
+    name: &str,
+) -> impl Iterator<Item = (&'static str, &'a str)> {
+    let labelled = [labels::STACK, labels::BLOCK]
+        .into_iter()
+        .filter_map(|key| Some((key, request.labels.get(key)?.as_str())));
+    let at = request.mounts.iter().find_map(|m| match m {
+        Mount::Volume {
+            name: Some(n),
+            target,
+            ..
+        } if n == name => Some((PATH, target.as_str())),
+        _ => None,
+    });
+    let owned = stacks_own(&request.labels);
+    labelled.chain(at).filter(move |_| owned)
+}
+
+/// Gives the anonymous volumes of `record` their owner's labels, where they have none. Whether a volume changed that is
+/// kept on disk.
+pub(crate) fn own<F: Fs>(store: &mut Store<F>, record: &ContainerRecord) -> bool {
+    let mut changed = false;
+    for name in &record.anonymous_volumes {
+        let Some(volume) = store.volumes.get_mut(name) else {
+            continue;
+        };
+        for (key, value) in owner(&record.request, name) {
+            if !volume.labels.contains_key(key) {
+                volume.labels.insert(key.to_owned(), value.to_owned());
+                changed |= !volume.ephemeral;
+            }
+        }
+    }
+    changed
+}
+
+/// At the start: the volumes made before they were given labels get them, while their containers are there to say whose
+/// they are.
+pub(crate) fn own_all<F: Fs>(store: &mut Store<F>) -> io::Result<()> {
+    let records: Vec<ContainerRecord> = store
+        .containers
+        .values()
+        .filter(|c| stacks_own(&c.request.labels) && !c.anonymous_volumes.is_empty())
+        .cloned()
+        .collect();
+    let changed = records.iter().filter(|r| own(store, r)).count();
+    if changed > 0 {
+        store.save_volumes()?;
+    }
+    Ok(())
+}
+
 /// An anonymous volume of a `--rm` container: it goes with its container, so it is kept in memory only
 /// ([`VolumeRecord::ephemeral`]).
 pub(crate) fn remember_brief<F: Fs>(inner: &mut Inner<F>, name: &str) {
@@ -81,6 +140,7 @@ fn valid(name: &str) -> bool {
 
 pub(super) use super::removing::users;
 
+use doze_containers_proto::labels;
 /// Whether a doze stack owns this container or volume ([`doze_containers_proto::labels::stacks_own`]). No clean-up
 /// removes one (Docker's `container prune`, `volume prune`, `disk.reclaim`): the stack makes it once and keeps its
 /// data in it, stopped or asleep (an app may remove a stack's stopped containers as leftovers).
