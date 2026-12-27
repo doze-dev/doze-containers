@@ -11,6 +11,8 @@
 
 use std::path::Path;
 
+use doze_fs::fs::{Fs, RealFs, create_dirs_durably, write_durably};
+
 /// The format this engine keeps and reads.
 pub const DATA_FORMAT: u32 = 1;
 /// The file it is written in, in DATA.
@@ -33,6 +35,10 @@ pub enum Found {
 pub fn check(data: &Path) -> Result<Found, String> {
     let path = data.join(FILE);
     match std::fs::read_to_string(&path) {
+        // What a power cut left of a file that was not flushed. Only engines of format 1 wrote it so.
+        Ok(text) if text.trim_matches('\0').is_empty() => {
+            write(&RealFs, data).map(|()| Found::Written)
+        }
         Ok(text) => match parse(&text) {
             Some(n) if n == DATA_FORMAT => Ok(Found::Same),
             Some(n) if n > DATA_FORMAT => Err(format!(
@@ -55,7 +61,9 @@ pub fn check(data: &Path) -> Result<Found, String> {
                 text.trim()
             )),
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => write(data).map(|()| Found::Written),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            write(&RealFs, data).map(|()| Found::Written)
+        }
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
@@ -65,11 +73,11 @@ fn parse(text: &str) -> Option<u32> {
     text.trim().parse().ok()
 }
 
-fn write(data: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(data).map_err(|e| format!("{}: {e}", data.display()))?;
-    let (tmp, path) = (data.join(".FORMAT.new"), data.join(FILE));
-    std::fs::write(&tmp, format!("{DATA_FORMAT}\n"))
-        .and_then(|()| std::fs::rename(&tmp, &path))
+/// Flushed, with its folder: a file that names no format after a power cut would keep the engine from its data.
+fn write<F: Fs>(fs: &F, data: &Path) -> Result<(), String> {
+    create_dirs_durably(fs, data).map_err(|e| format!("{}: {e}", data.display()))?;
+    let path = data.join(FILE);
+    write_durably(fs, &path, format!("{DATA_FORMAT}\n").as_bytes())
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -96,6 +104,38 @@ mod tests {
         assert_eq!(check(&old), Ok(Found::Written));
         assert!(old.join("store").is_dir());
         let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&old));
+    }
+
+    #[test]
+    fn the_format_survives_a_power_cut_once_it_is_written() {
+        use doze_fs::sim::{Cut, DataCut, NameCut, SimFs};
+        for (data, names) in [
+            (DataCut::Drop, NameCut::Durable),
+            (DataCut::Zero, NameCut::Volatile),
+        ] {
+            let fs = SimFs::new();
+            write(&fs, Path::new("/data")).unwrap();
+            let after = fs.power_cut(Cut {
+                data,
+                names,
+                seed: 1,
+            });
+            let kept = doze_fs::fs::read_file(&after, Path::new("/data/FORMAT")).unwrap();
+            assert_eq!(kept.as_deref(), Some(&b"1\n"[..]), "{data:?}");
+        }
+    }
+
+    /// Engines before wrote it with no flush: an empty file, or zeros, kept the engine from its data at every start.
+    #[test]
+    fn a_format_file_a_power_cut_emptied_is_written_again() {
+        for left in ["", "\0\0"] {
+            let d = dir("torn");
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(FILE), left).unwrap();
+            assert_eq!(check(&d), Ok(Found::Written));
+            assert_eq!(std::fs::read_to_string(d.join(FILE)).unwrap(), "1\n");
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     #[test]
