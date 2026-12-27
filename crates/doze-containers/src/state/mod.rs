@@ -6,6 +6,7 @@
 //! <state>/containers/<id>.run    the same container as last written, not flushed (its moves between running and exited);
 //!                                 for a `--rm` container, the only record: a power cut may lose it, and only it
 //! <state>/damaged/               records of containers that did not read, set aside with what is known of them kept
+//! <state>/no-records             there while a guest that ran at the open of a state with no container's record is not asked
 //! <state>/volumes.json           what the agent does not keep about volumes: labels, options, who made them
 //! <state>/networks.json          networks, in name
 //! <state>/garbage.json           containers removed while the VM slept: writable layers to release at the next wake
@@ -53,6 +54,9 @@ pub struct Store<F: Fs> {
     pub containers: BTreeMap<String, ContainerRecord>,
     /// Containers whose record did not read. What they use is not known, so nothing is thrown away as unused.
     pub aside: Vec<Aside>,
+    /// There was no container's record at the open: either there are no containers, or their records are lost. True until
+    /// a guest that runs has been asked what it holds ([`Store::records_settled`]).
+    pub no_records: bool,
     /// Volumes by name.
     pub volumes: BTreeMap<String, VolumeRecord>,
     /// Networks by name.
@@ -198,7 +202,9 @@ impl<F: Fs> Store<F> {
             }
         }
         let (containers, soft_only) = load_containers(&fs, root)?;
+        let no_records = containers.is_empty() || aside::is_doubted(&fs, root)?;
         Ok(Self {
+            no_records,
             images: aside::whole(
                 &fs,
                 &root.join("images.json"),
@@ -240,6 +246,26 @@ impl<F: Fs> Store<F> {
     pub fn records_lost(&mut self, ids: &[String]) -> io::Result<()> {
         aside::note_lost(&self.fs, &self.root, ids)?;
         self.aside = aside::known(&self.fs, &self.root)?;
+        Ok(())
+    }
+
+    /// A guest runs, and there is no record of any container: kept in a file until that guest has been asked, whatever
+    /// is created meanwhile and however often the engine starts.
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn doubt_records(&self) -> io::Result<()> {
+        aside::doubt(&self.fs, &self.root)
+    }
+
+    /// What the guest held without a record is noted: from here on, what has no record was removed.
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn records_settled(&mut self) -> io::Result<()> {
+        if std::mem::take(&mut self.no_records) {
+            self.fs.remove_file(&self.root.join(aside::DOUBT))?;
+        }
         Ok(())
     }
 

@@ -46,6 +46,11 @@ struct Process {
     ended: bool,
 }
 
+/// As the number of a `signal` to a container's first process: the signal it is stopped by, from its `start`. For an
+/// engine that has lost the container's record. No kernel has a signal of this number, so an agent that does not know
+/// it answers with an error, and the engine sends SIGTERM.
+pub const OWN_STOP: i32 = 1000;
+
 /// The protocol's state and rules over a [`Runtime`].
 #[derive(Debug)]
 pub struct Agent<R> {
@@ -262,6 +267,11 @@ impl<R: Runtime> Agent<R> {
         let pid = self.running(container)?.0;
         if !all && !self.tracks(pid) {
             return Err(not_running(container));
+        }
+        if signal == OWN_STOP && !all {
+            let first = self.processes.iter().find(|p| p.pid == pid);
+            let own = first.and_then(|p| p.stop).unwrap_or_default().signal;
+            return self.runtime.signal(pid, own).map(|()| DONE);
         }
         if signal < 0 {
             let look = signal.checked_neg();

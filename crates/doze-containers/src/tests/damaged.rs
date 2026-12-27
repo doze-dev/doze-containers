@@ -100,3 +100,34 @@ fn a_damaged_list_refuses_and_says_what_to_do() {
         assert_eq!(left.as_deref(), Some(&b"\0\0"[..]), "left as it was");
     }
 }
+
+/// The state directory went while the VM ran: to the next daemon every container in it was one that had been removed, and
+/// it killed them and had their files released.
+#[test]
+fn containers_that_run_and_have_no_record_at_all_are_asked_to_end_and_their_files_stay() {
+    use doze_guest::agent::OWN_STOP;
+    let (_fs, world, first) = up();
+    let id = first.create(named("pg")).unwrap().id;
+    first.start(&id).unwrap();
+    drop(first);
+    world.state.lock().unwrap().signals.clear();
+    let fresh = SimFs::new();
+    // The first daemon does not come to ask the guest; a container is made meanwhile, so the next one has a record.
+    let second = engine(&fresh, &world, config());
+    second.pull(IMAGE, None, &mut |_| {}).unwrap();
+    second.create(named("new")).unwrap();
+    drop(second);
+    for start in ["first", "next"] {
+        let next = engine(&fresh, &world, config());
+        next.resume();
+        let state = world.state.lock().unwrap();
+        assert!(state.released.is_empty(), "{start}: {:?}", state.released);
+        assert!(state.signals.contains(&(id.clone(), OWN_STOP)));
+        assert!(!state.signals.contains(&(id.clone(), 9)), "{start}");
+        drop(state);
+        let kept = config().state().join("damaged").join(format!("{id}.json"));
+        assert!(read_file(&fresh, &kept).unwrap().is_some(), "{start}");
+        let needs = next.lock().needs.clone();
+        assert!(needs.iter().any(|n| n.subject == id), "{start}: {needs:?}");
+    }
+}

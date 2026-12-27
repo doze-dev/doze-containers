@@ -262,6 +262,9 @@ impl<F: Fs> Engine<F> {
         volumes::default_networks(&mut store)?;
         volumes::own_all(&mut store)?;
         reconcile::keep_what_lost_its_record(&config, &mut store)?;
+        if store.no_records && vmm.running() {
+            store.doubt_records()?;
+        }
         // On a Linux host the default bridge is moved off Docker's name and range, once.
         if config.hosted
             && hosted::localize_default_bridge(&mut store.net.state, &crate::host::routes())

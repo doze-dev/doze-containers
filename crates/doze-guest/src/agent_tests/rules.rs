@@ -548,3 +548,23 @@ fn a_number_used_again_ends_only_the_process_that_has_ended() {
     assert!(agent.exited(&unread, status).is_some());
     assert!(agent.exited(&ticket("next"), status).is_some());
 }
+
+/// What an engine without the container's record asks for: the signal of its own `start`, and not the engine's guess.
+#[test]
+fn a_container_is_asked_to_stop_by_the_signal_of_its_start() {
+    let mut agent = Agent::new(Fake::default());
+    ask(&mut agent, prepare("pg")).unwrap();
+    let mut op = start("pg", "t1");
+    if let Op::Start { stop_signal, .. } = &mut op {
+        *stop_signal = 2;
+    }
+    let pid = started(ask(&mut agent, op));
+    let own = Op::Signal {
+        container: "pg".into(),
+        signal: crate::agent::OWN_STOP,
+        all: false,
+    };
+    assert_eq!(ask(&mut agent, own), Ok(Answer::Done {}));
+    let last = agent.runtime().calls.last().unwrap();
+    assert_eq!(*last, format!("signal {pid} 2"));
+}

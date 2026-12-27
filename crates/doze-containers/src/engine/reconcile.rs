@@ -9,11 +9,12 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
 use super::vm::LOST;
-use super::{Engine, fault};
+use super::{Engine, fault, host};
 use crate::agent::Agent;
 use crate::config::Config;
 use crate::state::{ContainerRecord, Phase, Store};
 use crate::util::now_ms;
+use doze_guest::agent::OWN_STOP;
 
 /// A run this daemon took over: what watches it begins with it (`Engine::watch_taken`).
 pub(super) struct Taken {
@@ -55,6 +56,7 @@ impl<F: Fs> Engine<F> {
                 ));
             }
         };
+        self.note_without_record(&listed)?;
         let (mut running, mut taken) = (Vec::new(), Vec::new());
         for listing in &listed {
             if !self
@@ -63,7 +65,7 @@ impl<F: Fs> Engine<F> {
                 .containers
                 .contains_key(&listing.container)
             {
-                self.end_unknown(agent, &listing.container);
+                self.end_unknown(agent, listing);
                 continue;
             }
             self.lock().held.insert(listing.container.clone());
@@ -103,16 +105,55 @@ impl<F: Fs> Engine<F> {
         Ok(taken)
     }
 
+    /// The first look at what a guest holds after an open with no container's record at all. A container removed while
+    /// nobody was connected has no record either, but it is one, and the engine that removed it knew of others or of
+    /// none; this engine cannot tell. So all that the guest holds is noted as lost, and kept: a layer too many is said
+    /// and can be removed, one too few cannot be brought back.
+    fn note_without_record(&self, listed: &[Listing]) -> Result<(), Fault> {
+        let noted = {
+            let mut inner = self.lock();
+            let store = &mut inner.store;
+            let lost: Vec<String> = listed
+                .iter()
+                .filter(|_| store.no_records)
+                .map(|l| l.container.clone())
+                .filter(|id| is_id(id) && !store.containers.contains_key(id))
+                .filter(|id| store.aside.iter().all(|a| a.id != *id))
+                .collect();
+            if !lost.is_empty() {
+                store.records_lost(&lost).map_err(host)?;
+            }
+            store.records_settled().map_err(host)?;
+            !lost.is_empty()
+        };
+        if noted {
+            self.say_damaged();
+        }
+        Ok(())
+    }
+
     /// A container the agent holds and this engine has no record of.
-    fn end_unknown(&self, agent: &Arc<dyn Agent>, container: &str) {
-        let container = container.to_owned();
-        // One whose record is set aside: ended as a stop does, and its files stay.
+    fn end_unknown(&self, agent: &Arc<dyn Agent>, listing: &Listing) {
+        let container = listing.container.clone();
+        // One whose record is set aside: asked to end by its own stop signal, which only the agent still knows, and never
+        // killed by the engine. Its files stay. What has not ended when the VM stops gets the agent's time for that.
         if self.set_aside(&container) {
-            let _ = agent.call(Op::Signal {
-                container,
-                signal: 15,
-                all: false,
-            });
+            if listing.state == ContainerState::Paused {
+                let _ = agent.call(Op::Thaw {
+                    container: container.clone(),
+                });
+            }
+            let ask = |signal| {
+                agent.call(Op::Signal {
+                    container: container.clone(),
+                    signal,
+                    all: false,
+                })
+            };
+            // An agent from before that has its kernel refuse the number.
+            if ask(OWN_STOP).is_err() {
+                let _ = ask(15);
+            }
             return;
         }
         // Removed while nobody was connected.
@@ -274,8 +315,12 @@ fn with_files(config: &Config) -> Vec<String> {
         .flatten()
         .flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()))
+        .filter(|name| is_id(name))
         .collect()
+}
+
+fn is_id(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// At the open, on a Linux host: files of containers, and not one record. The records are lost (a state directory put
@@ -288,10 +333,11 @@ pub(super) fn keep_what_lost_its_record<F: Fs>(
     config: &Config,
     store: &mut Store<F>,
 ) -> io::Result<()> {
-    if !config.hosted || !store.containers.is_empty() || !store.aside.is_empty() {
+    if !config.hosted || !store.no_records {
         return Ok(());
     }
-    let lost = with_files(config);
+    let mut lost = with_files(config);
+    lost.retain(|id| !store.containers.contains_key(id) && store.aside.iter().all(|a| a.id != *id));
     if lost.is_empty() {
         return Ok(());
     }

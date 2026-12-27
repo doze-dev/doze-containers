@@ -6,13 +6,24 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use doze_fs::fs::{Fs, create_dirs_durably, write_durably};
+use doze_fs::fs::{Fs, create_dirs_durably, read_file, write_durably};
 use serde::de::DeserializeOwned;
 
 use super::load;
 
 /// Where the records set aside are, in the state directory.
 const DIR: &str = "damaged";
+
+/// The file that says the containers' records may be lost ([`super::Store::doubt_records`]).
+pub(super) const DOUBT: &str = "no-records";
+
+pub(super) fn is_doubted<F: Fs>(fs: &F, root: &Path) -> io::Result<bool> {
+    read_file(fs, &root.join(DOUBT)).map(|it| it.is_some())
+}
+
+pub(super) fn doubt<F: Fs>(fs: &F, root: &Path) -> io::Result<()> {
+    write_durably(fs, &root.join(DOUBT), b"")
+}
 
 /// A container whose record did not read, or is gone while its files are there. Its writable layer, its log and its volumes are kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
