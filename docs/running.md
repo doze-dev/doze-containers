@@ -140,16 +140,24 @@ brew uninstall doze-containers
 ```
 
 Your images, volumes and containers stay on the disk. `dzc uninstall --delete-data` deletes them too, after you type a
-word to confirm. On Linux, remove the package. `apt purge` also deletes the data; `dnf` never does, so delete
-`/var/lib/doze-containers` and the group `doze-containers` by hand if you want them gone.
+word to confirm. On Linux, remove the package. `apt purge` also deletes the data, unless a disk is mounted in it: then it
+keeps the data, says so and names the commands to delete it. `dnf` never deletes it. To do it by hand, look first with
+`findmnt -R /var/lib/doze-containers` that no disk is mounted there, because `rm` would empty that disk too. Then delete
+the folder and the group `doze-containers`.
 
 ## What it does not do
 
 - Swarm, plugins and `docker search` are refused with a message that says so.
 - Networks are Docker's `bridge`, `host`, `none` and `container:<name>`. There is no `macvlan` or `overlay`.
-- A container gets no device and no graphics card of your computer. Do not go by `--gpus all`: it is accepted and does
-  nothing.
+- A container gets no device and no graphics card of your computer. `--device` is refused. `--gpus all`, and a Compose
+  file that reserves a graphics card, are accepted and do nothing; `docker run` prints a warning that says so.
+- A container does not share your computer's processes, host name or cgroups, or another container's: `--pid host`,
+  `--uts host` and `--cgroupns host` are refused.
+- `--ipc host` gives a container a `/dev/shm` of its own with half the memory containers have (`--shm-size` sets
+  another size), which is what a browser or PyTorch asks it for. Nothing is shared with your computer, and `docker run`
+  prints a warning that says so. `--ipc container:NAME` is refused.
 - `seccomp=unconfined` works; a seccomp profile of your own is refused.
 - There is no version for Windows or for Macs with Intel processors.
 
-[Docker's API, call by call](port/containers/COMPATIBILITY.md) has the full list.
+[Docker's API, call by call](port/containers/COMPATIBILITY.md) has the full list, with
+[each option of `docker run`](port/containers/COMPATIBILITY.md#container-options).

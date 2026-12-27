@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use doze_runspec::net::{MAX_TCP, Rcode, build_response};
+use doze_runspec::net::{MAX_TCP, Query, Rcode, build_response};
 use rustix::event::{PollFd, PollFlags, poll};
 
-use super::{Shared, UPSTREAM_WAIT, random_u16};
+use super::{Shared, UPSTREAM_WAIT, Way, declined, inside, random_u16};
 
 /// The most TCP clients served at once, per container.
 const MAX_TCP_CLIENTS: usize = 16;
@@ -31,27 +31,46 @@ fn write_message(stream: &mut TcpStream, packet: &[u8]) -> io::Result<()> {
     stream.write_all(&framed)
 }
 
-/// Asks the resolvers over TCP, each for 4 s, under a random id; `None` when none answered.
-fn ask_tcp(packet: &[u8], resolvers: &[IpAddr]) -> Option<Vec<u8>> {
+/// Asks the resolvers over TCP, each for 4 s, under a random id. One that refuses or fails is passed over, and its
+/// reply is the answer when none after it has a better one; `None` when none answered.
+fn ask_tcp(packet: &[u8], query: &Query, resolvers: &[IpAddr], shared: &Shared) -> Option<Vec<u8>> {
+    let mut last = None;
     for resolver in resolvers {
+        let way = shared.way(*resolver);
+        if let Way::Mac(host) = way {
+            match host.ask_wait(query, UPSTREAM_WAIT, shared.router) {
+                Some(reply) if declined(&reply) => last = Some(reply),
+                Some(reply) => return Some(reply),
+                None => {}
+            }
+            continue;
+        }
         let sent_id = random_u16().to_be_bytes();
         let mut ours = packet.to_vec();
         ours.get_mut(..2)?.copy_from_slice(&sent_id);
-        let asked = super::super::marked::tcp(SocketAddr::new(*resolver, 53), UPSTREAM_WAIT)
-            .and_then(|mut stream| {
-                stream.set_read_timeout(Some(UPSTREAM_WAIT))?;
-                stream.set_write_timeout(Some(UPSTREAM_WAIT))?;
-                write_message(&mut stream, &ours)?;
-                read_message(&mut stream)
-            });
+        let to = SocketAddr::new(*resolver, 53);
+        let connect = || super::super::marked::tcp(to, UPSTREAM_WAIT);
+        let asked = match way {
+            Way::Inside(netns) => inside(netns, connect),
+            _ => connect(),
+        }
+        .and_then(|mut stream| {
+            stream.set_read_timeout(Some(UPSTREAM_WAIT))?;
+            stream.set_write_timeout(Some(UPSTREAM_WAIT))?;
+            write_message(&mut stream, &ours)?;
+            read_message(&mut stream)
+        });
         if let Ok(mut reply) = asked
             && reply.get(..2) == Some(&sent_id[..])
         {
             reply.get_mut(..2)?.copy_from_slice(packet.get(..2)?);
-            return Some(reply);
+            if !declined(&reply) {
+                return Some(reply);
+            }
+            last = Some(reply);
         }
     }
-    None
+    last
 }
 
 fn tcp_client(mut stream: TcpStream, shared: &Shared) {
@@ -70,7 +89,7 @@ fn tcp_client(mut stream: TcpStream, shared: &Shared) {
                     .filter(|h| h.available());
                 let asked = match host {
                     Some(host) => host.ask_wait(&query, UPSTREAM_WAIT, shared.router),
-                    None => ask_tcp(&packet, &shared.upstream(&view)),
+                    None => ask_tcp(&packet, &query, &shared.upstream(&view), shared),
                 };
                 asked.unwrap_or_else(|| build_response(&query, Rcode::ServFail, &[], MAX_TCP))
             }

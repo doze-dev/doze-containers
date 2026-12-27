@@ -52,9 +52,7 @@ fn run(agent: &mut Agent<Fake>, container: &str, volumes: &[&str]) -> u32 {
 
 fn end(agent: &mut Agent<Fake>, pid: u32) {
     agent.runtime().running.remove(&pid);
-    agent
-        .exited(pid, crate::runtime::ExitStatus::Code(0))
-        .unwrap();
+    super::gone(agent, pid, crate::runtime::ExitStatus::Code(0)).unwrap();
 }
 
 fn release(

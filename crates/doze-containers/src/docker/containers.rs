@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::containerfilter::ContainerFilter;
 use super::create::{labels, spec};
-use super::{Exchange, api_error, inspect, not_yet};
+use super::{Exchange, api_error, dockers_words, hostoptions, inspect, not_yet, othervolumes};
 use crate::state::ContainerRecord;
 
 fn listed<F: Fs>(
@@ -108,9 +108,14 @@ fn create<F: Fs>(
             body.config.image, wanted.os, wanted.arch, image.platform.os, image.platform.arch
         )));
     }
-    let spec = spec(name, &body, raw)?;
-    let record = x.engine.create(spec).map_err(api_error)?;
-    let warnings = x.engine.bind_warnings(&record.request);
+    let mut spec = spec(name, &body, raw)?;
+    let memory = super::system::machine(x.engine).1;
+    hostoptions::shared_memory(&body.host_config, memory, &mut spec.request.resources);
+    othervolumes::take(x.engine, &body.host_config, &mut spec.request)?;
+    othervolumes::label(x.engine, &body.host_config)?;
+    let record = x.engine.create(spec).map_err(dockers_words)?;
+    let mut warnings = hostoptions::warnings(&body);
+    warnings.extend(x.engine.bind_warnings(&record.request));
     x.json(201, &json!({ "Id": record.id, "Warnings": warnings }))
 }
 
@@ -215,7 +220,7 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
                 )
                 .map_err(api_error)?;
         }
-        Route::ContainerRename { id, name } => engine.rename(&id, &name).map_err(api_error)?,
+        Route::ContainerRename { id, name } => engine.rename(&id, &name).map_err(dockers_words)?,
         Route::ContainerPause { id } => engine.pause(&id, true).map_err(api_error)?,
         Route::ContainerUnpause { id } => engine.pause(&id, false).map_err(api_error)?,
         other => return Err(absent(&other)),

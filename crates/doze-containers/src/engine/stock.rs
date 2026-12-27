@@ -175,7 +175,7 @@ pub(crate) fn disk<F: Fs>(inner: &Inner<F>, logs_bytes: u64) -> DiskView {
         images_bytes,
         containers_bytes: inner.containers_bytes,
         volumes_bytes: inner.volumes_bytes,
-        build_cache_bytes: 0,
+        build_cache_bytes: inner.build_cache_bytes,
         logs_bytes,
         // What removing every unused image would give back: the layers no used image shares, each counted once.
         reclaimable_bytes: dry_run(inner).images.iter().map(|i| i.bytes).sum(),

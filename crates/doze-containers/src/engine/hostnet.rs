@@ -33,9 +33,35 @@ impl<F: Fs> Engine<F> {
     }
 }
 
+/// The name an `--add-host NAME:host-gateway` gives the host, if that is what `extra` is.
+fn gateway_name(extra: &str) -> Option<String> {
+    let (name, address) = doze_runspec::parse_extra_host(extra).ok()?;
+    (address == doze_runspec::HOST_GATEWAY).then_some(name)
+}
+
+/// `request` for a plan made before the container has a network: each `NAME:host-gateway` is `gateway` or, while
+/// that is not known (the VM's router, in the VM), left out. The network's plan writes the hosts file with them, and
+/// [`with_net`] adds them for `--network host`.
+pub(crate) fn without_gateway(
+    request: &ContainerRequest,
+    gateway: Option<IpAddr>,
+) -> ContainerRequest {
+    let mut request = request.clone();
+    request.extra_hosts = request
+        .extra_hosts
+        .into_iter()
+        .filter_map(|extra| match (gateway_name(&extra), gateway) {
+            (None, _) => Some(extra),
+            (Some(name), Some(gateway)) => Some(format!("{name}:{gateway}")),
+            (Some(_), None) => None,
+        })
+        .collect();
+    request
+}
+
 /// `plan` with `net`, and for a `--network host` container in the VM (`router` known) the router as its resolver
 /// (unless it named its own with `--dns`; its search domains and options are kept) and the Mac's names in its
-/// hosts file (unless it named them itself with `--add-host`).
+/// hosts file (unless it named them itself with `--add-host`), with those it gave the Mac (`NAME:host-gateway`).
 #[must_use]
 pub(crate) fn with_net(
     plan: RunPlan,
@@ -58,17 +84,18 @@ pub(crate) fn with_net(
             .collect();
         plan.files.resolv_conf = format!("nameserver {router}\n{kept}");
     }
-    for name in HOST_NAMES {
-        let named = request
-            .extra_hosts
-            .iter()
-            .any(|h| h.starts_with(&format!("{name}:")) || h.starts_with(&format!("{name}=")));
-        if !named {
-            if !plan.files.hosts.is_empty() && !plan.files.hosts.ends_with('\n') {
-                plan.files.hosts.push('\n');
-            }
-            plan.files.hosts.push_str(&format!("{router}\t{name}\n"));
+    let named = |name: &str| {
+        let own =
+            |h: &String| h.starts_with(&format!("{name}:")) || h.starts_with(&format!("{name}="));
+        request.extra_hosts.iter().any(own)
+    };
+    let own = HOST_NAMES.into_iter().filter(|name| !named(name));
+    let given = request.extra_hosts.iter().filter_map(|h| gateway_name(h));
+    for name in own.map(str::to_owned).chain(given) {
+        if !plan.files.hosts.is_empty() && !plan.files.hosts.ends_with('\n') {
+            plan.files.hosts.push('\n');
         }
+        plan.files.hosts.push_str(&format!("{router}\t{name}\n"));
     }
     plan
 }
@@ -115,6 +142,21 @@ mod tests {
             made.files.hosts,
             "127.0.0.1\tlocalhost\n192.168.64.1\thost.docker.internal\n192.168.64.1\tgateway.docker.internal\n192.168.64.1\thost.containers.internal\n"
         );
+    }
+
+    #[test]
+    fn a_name_given_to_the_host_is_the_router_on_the_host_network_too() {
+        let request = ContainerRequest {
+            extra_hosts: vec!["mac:host-gateway".into(), "db=10.0.0.3".into()],
+            ..ContainerRequest::default()
+        };
+        assert_eq!(without_gateway(&request, None).extra_hosts, ["db=10.0.0.3"]);
+        assert_eq!(
+            without_gateway(&request, Some(ROUTER)).extra_hosts,
+            ["mac:192.168.64.1", "db=10.0.0.3"]
+        );
+        let made = with_net(plan(), host(), Some(ROUTER), &request);
+        assert!(made.files.hosts.ends_with("192.168.64.1\tmac\n"));
     }
 
     #[test]

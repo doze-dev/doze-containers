@@ -14,6 +14,23 @@ Whoever can open the engine's socket can start a container with any folder the e
 Nothing listens on the network for the engine itself. Only the ports you publish do, and `-p 8088:80` publishes to your
 whole network. Write `127.0.0.1:8088:80` to keep one to yourself.
 
+## Who can read what is in your containers
+
+Only you. The images, the volumes, what a container was started with and what it printed are in `~/.doze/containers`, in
+folders that no other account of the computer can open. The files in them have ordinary modes: the folder is what keeps
+others out. Volumes are not encrypted beyond what your disk is.
+
+- An engine that finds these folders open closes them when it starts, without stopping anything. Older engines left them
+  open to read on a Mac.
+- The engine never follows a link to do this, and leaves a folder alone that belongs to somebody else or has files in it
+  that are not its own. Its log then says which folder stays open. If you moved the data to another disk and put a link
+  in its place, close that folder yourself: `chmod 700`.
+- Access that you gave another account by an access control list (`chmod +a` on a Mac) stays.
+- On Linux the data is root's, in `/var/lib/doze-containers`. The group `doze-containers` gets the socket and not the
+  files.
+
+An administrator of the computer can read everything, as always.
+
 ## What holds a container
 
 A container has its own processes, files, network and host name, a limit on its system calls (Docker's default seccomp
@@ -48,7 +65,7 @@ These take the walls away, as they do elsewhere:
 does not write it to disk. A proxy's password is kept in the settings file, which only you can read, and is shown as
 `***`.
 
-Environment variables of a container, passwords among them, are kept with the container on disk, and
+Environment variables of a container, passwords among them, are kept on disk in the folders above, not encrypted, and
 `docker inspect` prints them.
 
 ## Checking a download

@@ -313,6 +313,7 @@ func sendDescriptor(_ socket: Int32, _ fd: Int32?, _ number: UInt64) -> Bool {
                 let n = sendmsg(socket, &message, 0)
                 if n == raw.count { return true }
                 if n < 0 && errno == EINTR { continue }
+                log("a vsock connection could not be handed over: sent \(n), \(String(cString: strerror(errno)))")
                 return false
             }
         }

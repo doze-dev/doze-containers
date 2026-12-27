@@ -308,7 +308,17 @@ impl<F: Fs> Engine<F> {
     pub(crate) fn measure_volumes(&self, agent: &dyn crate::agent::Agent) {
         if let Ok(Answer::Volumes { volumes, .. }) = agent.call(Op::VolumeList { sizes: true }) {
             let mut inner = self.lock();
-            inner.volumes_bytes = volumes.iter().filter_map(|v| v.bytes).sum();
+            let of_engine = |name: &String| {
+                let volume = inner.store.volumes.get(name);
+                volume.is_some_and(|v| crate::build::kit::is_managed(&v.labels))
+            };
+            let bytes_of = |engines: bool| -> u64 {
+                let those = volumes.iter().filter(|v| of_engine(&v.name) == engines);
+                those.filter_map(|v| v.bytes).sum()
+            };
+            let (theirs, engines) = (bytes_of(false), bytes_of(true));
+            inner.volumes_bytes = theirs;
+            inner.build_cache_bytes = engines;
             inner.volume_sizes = volumes
                 .iter()
                 .filter_map(|v| Some((v.name.clone(), v.bytes?)))

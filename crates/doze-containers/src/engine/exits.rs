@@ -11,8 +11,11 @@ use super::Engine;
 use crate::state::Phase;
 use crate::util::now_ms;
 
-/// How long an exit waits for the process's last output to reach the log.
+/// How long an exit waits for the process's last output to reach the log. It is in the connection to the agent when the
+/// exit is told, and nobody who does not read holds it back: only its disk, or a connection whose end was lost, does.
 const LAST_OUTPUT: Duration = Duration::from_secs(10);
+/// The same for a container that was stopped or put to sleep, or whose VM has gone: somebody waits for that.
+const STOPPED_OUTPUT: Duration = Duration::from_secs(2);
 
 /// Whether the run an exit is of is still the container's, once its last output has been waited for. Meanwhile the VM may
 /// have gone away, which ended the run, and the container may have been started since: that run is not this exit's to end.
@@ -38,8 +41,8 @@ impl<F: Fs> Engine<F> {
         let Some(waits) = self.current_process(id, ticket, code, oom) else {
             return;
         };
-        if let (Some((hub, run)), Some(_)) = (waits, ticket) {
-            hub.wait_run(run, LAST_OUTPUT);
+        if let Some((hub, run)) = waits {
+            self.last_output(id, &hub, run, ticket.is_none());
         }
         let mut inner = self.lock();
         let Some(mut record) = inner.store.containers.get(id).cloned() else {
@@ -110,6 +113,24 @@ impl<F: Fs> Engine<F> {
         if !slept {
             self.after_exit(&record, decision, generation, restarts);
         }
+    }
+
+    /// Waits for a process's last output to reach the log and those attached to it. After this its run is over on the hub
+    /// and in the log, whatever becomes of its stream: the next one has both for itself.
+    fn last_output(&self, id: &str, hub: &super::Hub, run: u64, gone: bool) {
+        hub.ended(run);
+        let asked = gone
+            || self
+                .inspect(id)
+                .is_ok_and(|record| record.user_stopped || record.asleep);
+        let patience = if asked { STOPPED_OUTPUT } else { LAST_OUTPUT };
+        if hub.wait_run(run, patience) {
+            return;
+        }
+        if let Ok(log) = self.logs.of(id) {
+            super::written(log.finish(run), "a container's log");
+        }
+        hub.end_of(run);
     }
 
     /// What an exit asks for once it is recorded and told: the removal of a `--rm` container, or the restart its

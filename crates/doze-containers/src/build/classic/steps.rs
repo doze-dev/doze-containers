@@ -343,6 +343,7 @@ impl<F: Fs> Builder<'_, F> {
                     mtime: super::now_secs(),
                     size: 0,
                     layer: 0,
+                    xattrs: Vec::new(),
                     data: None,
                 },
             );

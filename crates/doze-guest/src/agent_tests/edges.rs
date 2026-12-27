@@ -13,17 +13,17 @@ fn an_exit_carries_the_oom_flag_and_an_orphan_is_nothing() {
     let mut agent = Agent::new(Fake::default());
     ask(&mut agent, prepare("c")).unwrap();
     let pid = started(ask(&mut agent, start("c", "t")));
-    assert_eq!(agent.exited(4242, ExitStatus::Code(0)), None);
+    assert_eq!(gone(&mut agent, 4242, ExitStatus::Code(0)), None);
     agent.runtime().oom.insert("c".into());
     agent.runtime().running.clear();
     let Some(Frame::Event(Event::Exited { exit_code, oom, .. })) =
-        agent.exited(pid, ExitStatus::Signal(9))
+        gone(&mut agent, pid, ExitStatus::Signal(9))
     else {
         panic!()
     };
     assert_eq!((exit_code, oom), (137, true));
     assert_eq!(
-        agent.exited(pid, ExitStatus::Code(0)),
+        gone(&mut agent, pid, ExitStatus::Code(0)),
         None,
         "an exit is reported once"
     );
@@ -190,7 +190,7 @@ fn list_says_what_is_held_for_an_engine_that_was_away() {
     agent.runtime().oom.insert("job".into());
     agent.runtime().running.remove(&job);
     let Some(Frame::Event(Event::Exited { dropped_bytes, .. })) =
-        agent.exited(job, ExitStatus::Signal(9))
+        gone(&mut agent, job, ExitStatus::Signal(9))
     else {
         panic!()
     };
@@ -234,8 +234,8 @@ fn list_says_what_is_held_for_an_engine_that_was_away() {
     // A restart forgets the old exit only when the new one comes; a release forgets it for good.
     agent.runtime().frozen.clear();
     agent.runtime().running.clear();
-    agent.exited(side, ExitStatus::Code(0));
-    agent.exited(web, ExitStatus::Code(3));
+    gone(&mut agent, side, ExitStatus::Code(0));
+    gone(&mut agent, web, ExitStatus::Code(3));
     ask(
         &mut agent,
         Op::Release {
@@ -305,18 +305,18 @@ fn a_process_that_ends_at_once_is_reported_once_whatever_comes_between() {
         if let Some(op) = step {
             let _ = ask(&mut agent, op);
         }
-        let frame = agent.exited(pid, ExitStatus::Code(0));
+        let frame = gone(&mut agent, pid, ExitStatus::Code(0));
         assert!(
             matches!(&frame, Some(Frame::Event(Event::Exited { stdio, exit_code: 0, .. })) if stdio.0 == "t1"),
             "point {n}: {frame:?}"
         );
         assert_eq!(agent.phase("c"), Some(Phase::Exited), "point {n}");
         assert!(
-            agent.exited(pid, ExitStatus::Code(0)).is_none(),
+            gone(&mut agent, pid, ExitStatus::Code(0)).is_none(),
             "point {n}: reported twice"
         );
     }
     // An end the agent does not know (a child that failed before it was registered, an orphan) is no event.
     let mut agent = Agent::new(Fake::default());
-    assert!(agent.exited(4242, ExitStatus::Code(0)).is_none());
+    assert!(gone(&mut agent, 4242, ExitStatus::Code(0)).is_none());
 }

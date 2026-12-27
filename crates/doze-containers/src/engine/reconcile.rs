@@ -229,6 +229,7 @@ impl<F: Fs> Engine<F> {
         runtime.pid = first.pid;
         runtime.started = Some(Instant::now());
         let generation = runtime.generation;
+        Self::expect_output(&mut inner, &id);
         let _ = inner.vm.hold(now_ms());
         drop(inner);
         self.note_bound(&id, &record.request);

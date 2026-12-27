@@ -176,6 +176,7 @@ fn build(
     id: &str,
     layers: &[LayerSource],
     read_only: bool,
+    fresh: bool,
 ) -> Result<Stack, Fault> {
     let dir = |path: &Path| {
         fs::create_dir_all(path).map_err(|e| host(format!("making {}", shown(path)), e))
@@ -210,6 +211,11 @@ fn build(
     };
     dir(&writable.join("upper"))?;
     dir(&writable.join("work"))?;
+    // A writable layer kept from before is the container's: what it removed stays removed.
+    if fresh || !on_disk {
+        crate::linux::rootmark::make(&lowers, &writable.join("upper"))
+            .map_err(|e| host("making /.dockerenv", e))?;
+    }
     overlay(&lowers, &writable, &root).map_err(|e| {
         host(
             format!("stacking {} layers with overlayfs", lowers.len()),
@@ -238,7 +244,7 @@ pub(crate) fn prepare(
         take_down(layout, id)?;
     }
     let fresh = layout.persistent(id).is_some_and(|dir| !dir.exists());
-    build(layout, id, layers, read_only).inspect_err(|_| {
+    build(layout, id, layers, read_only, fresh).inspect_err(|_| {
         let _ = take_down(layout, id);
         if fresh {
             let _ = forget(layout, id);

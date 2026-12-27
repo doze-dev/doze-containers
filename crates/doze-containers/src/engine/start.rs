@@ -15,6 +15,9 @@ use crate::util::now_ms;
 
 /// How long the last run gets to let go of its network and ports: a few requests to the agent.
 const LEAVES: Duration = Duration::from_secs(10);
+/// How long a start waits for the last processes of the run before to end, and how often it asks. They were killed.
+const LAST_ENDS: Duration = Duration::from_secs(5);
+const ENDING_LOOK: Duration = Duration::from_millis(20);
 
 /// A start whose process runs, and whose record says so.
 struct Begun {
@@ -242,16 +245,19 @@ impl<F: Fs> Engine<F> {
         ports
     }
 
-    /// Waits until the container's last run has let go of its network and its ports (`exits.rs`): it does so by the
-    /// container's id, after its exit is on the record, and would take this start's.
+    /// Waits until the container's last run is over: its process has gone (one put to sleep may take long to die), and it
+    /// has let go of its network and its ports (`exits.rs`). It does so by the container's id, after its exit is on the
+    /// record, and would take this start's.
     fn has_left(&self, record: &ContainerRecord) -> Result<(), Fault> {
-        let left =
-            |inner: &super::Inner<F>, r: &ContainerRecord| !inner.ports_closing.contains(&r.id);
+        let left = |inner: &super::Inner<F>, r: &ContainerRecord| {
+            let runtime = inner.runtime.get(&r.id);
+            runtime.is_none_or(|r| r.ticket.is_none()) && !inner.ports_closing.contains(&r.id)
+        };
         match self.wait_until(&record.id, LEAVES, left) {
             Some((_, false)) => Err(fault(
                 ErrorCode::Internal,
                 format!(
-                    "the last run of {} has not let go of its network",
+                    "the last run of {} has not ended and let go of its network",
                     record.name
                 ),
             )),
@@ -383,6 +389,7 @@ impl<F: Fs> Engine<F> {
             .store
             .put_container(record.clone(), false)
             .map_err(host)?;
+        Self::expect_output(&mut inner, id);
         self.emit_container(&mut inner, &record, "start");
         Ok((record, generation))
     }
@@ -456,7 +463,7 @@ impl<F: Fs> Engine<F> {
             stop_secs: stop.grace_secs,
             stdio: ticket.clone(),
         };
-        match agent.call(op)? {
+        match Self::ask_to_start(agent, op)? {
             Answer::Started { pid } => {
                 self.stage("process started");
                 self.log_stages();
@@ -466,6 +473,25 @@ impl<F: Fs> Engine<F> {
                 ErrorCode::Protocol,
                 format!("`start` answered {other:?}"),
             )),
+        }
+    }
+
+    /// Asks the agent for a start, again while something of the last run is still ending: the kernel ends what a
+    /// container's first process leaves behind a moment after it, and a start may come in between.
+    fn ask_to_start(agent: &Arc<dyn Agent>, op: Op) -> Result<Answer, Fault> {
+        let until = Instant::now() + LAST_ENDS;
+        loop {
+            match agent.call(op.clone()) {
+                // One with an exit code is about what the start asks for.
+                Err(why)
+                    if why.code == ErrorCode::Conflict
+                        && why.exit_code.is_none()
+                        && Instant::now() < until =>
+                {
+                    std::thread::sleep(ENDING_LOOK);
+                }
+                answer => return answer,
+            }
         }
     }
 
@@ -481,6 +507,13 @@ impl<F: Fs> Engine<F> {
         self.say_in_log(id, &said);
     }
 
+    /// The process that the record names from here on will have its output carried ([`Engine::spawn_pump`]). In the same
+    /// hold of the lock: its exit may come at once, and has to find the number of its own run.
+    pub(super) fn expect_output(inner: &mut super::Inner<F>, id: &str) {
+        let run = inner.hubs.entry(id.to_owned()).or_default().expect();
+        inner.runtime.entry(id.to_owned()).or_default().run = run;
+    }
+
     /// One thread per running process carries its stream: output to the log and the attached, input back.
     pub(crate) fn spawn_pump(
         self: &Arc<Self>,
@@ -490,19 +523,16 @@ impl<F: Fs> Engine<F> {
         tty: bool,
     ) {
         let hub = self.hub(id);
-        let run = hub.expect();
-        if let Some(runtime) = self.lock().runtime.get_mut(id) {
-            runtime.run = run;
-        }
+        let run = self.lock().runtime.get(id).map_or(0, |r| r.run);
         let (Ok(log), Ok(stream)) = (self.logs.of(id), agent.open_stream(ticket)) else {
-            hub.end();
+            hub.end_of(run);
             return;
         };
         let _ = std::thread::Builder::new()
             .name("pump".into())
             .stack_size(256 * 1024)
             .spawn(move || {
-                let _ = hub::pump(stream, tty, &log, &hub);
+                let _ = hub::pump(stream, tty, &log, &hub, run);
             });
     }
 }

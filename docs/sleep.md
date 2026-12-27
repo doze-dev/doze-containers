@@ -90,8 +90,8 @@ its published ports listens. Some programs listen too early, and for them you ca
 | `http:8080/healthz` | this page answers with a 2xx or 3xx status (`http:/healthz` for its own port) |
 | `log:ready to accept connections` | it prints a line with this text |
 
-Connections are held for two minutes at most. `dev.doze.ready-within=10m` changes that, up to an hour. Write the unit: a
-bare number is milliseconds there. A container that is late is not stopped. Its log says what was missing, and it works
+Connections are held for two minutes at most. `dev.doze.ready-within=600s` changes that, up to an hour. Write the unit,
+`s` or `ms`: a bare number is milliseconds there, and `docker run` warns when it looks like seconds. A container that is late is not stopped. Its log says what was missing, and it works
 once it is ready.
 
 ## Asleep and stopped

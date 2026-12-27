@@ -8,76 +8,136 @@
 //! The connection is kept until both directions have ended; then it goes back to the dial port's pool for the
 //! next session (connection or stream). One cut short (a client gone, a read that failed) is closed, and only
 //! then is the helper told it may close its own object of it.
+//!
+//! The frames are `doze-session`'s, and so is the window: the agent sends no more of a stream than this side has said it
+//! took. Without it a client that did not read (`docker run app | less`) stopped every connection of the VM.
 
-use std::io::{self, BufReader, IoSlice, Read, Write};
+use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use doze_containers_proto::frames::{MAX_FRAME, header};
+use doze_session::{FIRST, WINDOW, Windows};
 
 use crate::agent::Duplex;
 use crate::handover::Handed;
 
-/// The most sent in one frame: what a client writes at once is cut into frames of at most this.
-const MOST: usize = 256 * 1024;
+/// How long the end of a session that ended whole may take on the connection (a word each way) before it is closed
+/// instead of used again.
+const LAST_WORDS: Duration = Duration::from_secs(1);
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-struct Reading {
-    from: BufReader<UnixStream>,
-    /// Bytes of the current frame still to come.
-    left: usize,
-}
+/// How long a stream may get before it is given the whole window.
+const SHORT: usize = FIRST as usize / 4;
 
 struct Inner {
-    socket: UnixStream,
-    reading: Mutex<Reading>,
-    /// Held while a frame is written; whether the end frame has been.
-    sent_end: Mutex<bool>,
-    /// The agent's end frame has been read.
-    far_ended: AtomicBool,
-    /// The session was cut short: the connection is not used again.
-    broken: AtomicBool,
+    /// Shared with the thread that reads ahead, which ends with the agent's end or when this cuts the session.
+    frames: Arc<doze_session::Framed<Arc<UnixStream>>>,
+    /// Bytes read so far, until the window is widened.
+    taken: AtomicUsize,
+    /// Whether the reader starts that thread itself, before it waits for something else ([`Framed::read_ahead`]).
+    by_reader: bool,
+    ahead: AtomicBool,
     /// Where the connection goes when this is done with: back to the pool, or closed.
     session: Mutex<Option<Handed>>,
 }
 
 impl Inner {
-    /// Sends the end frame, once.
-    fn end(&self) {
-        let mut sent = lock(&self.sent_end);
-        if !*sent {
-            *sent = true;
-            if (&self.socket).write_all(&header(0)).is_err() {
-                self.broken.store(true, Ordering::Relaxed);
-            }
+    /// The agent's bytes, and a word to it about the room this makes. That word may have to wait: another thread is writing,
+    /// or the socket is full; and what both wait for may be a read of this very connection. So before this waits, somebody
+    /// else reads.
+    fn read(&self, out: &mut [u8]) -> io::Result<usize> {
+        let n = self.frames.read_untold(out)?;
+        self.took(n);
+        if self.by_reader
+            && !self.ahead.load(Ordering::Relaxed)
+            && !self.frames.tell_at_once(|socket| takes_a_word(socket))
+            && !self.read_ahead()
+        {
+            self.frames.cut();
+            return Err(io::Error::other("no thread to read a session ahead"));
+        }
+        self.frames.tell();
+        Ok(n)
+    }
+
+    /// A stream longer than a few lines is read ahead from here on, by a thread of its own: the framework's socket holds
+    /// 8 KiB, and while it is full the whole VM waits (`doze_session`). The agent sends no more than the window, so that is
+    /// the most held here for a client that does not read.
+    fn took(&self, n: usize) {
+        let before = self.taken.fetch_add(n, Ordering::Relaxed);
+        if before > SHORT || before + n <= SHORT {
+            return;
+        }
+        // Without a thread the stream goes on in the small window: slower, and as safe.
+        if self.by_reader || self.read_ahead() {
+            self.frames.widen(WINDOW);
         }
     }
+
+    /// Whether the stream is read ahead from here on, by a thread of its own.
+    fn read_ahead(&self) -> bool {
+        if self.ahead.swap(true, Ordering::Relaxed) {
+            return true;
+        }
+        let frames = Arc::clone(&self.frames);
+        std::thread::Builder::new()
+            .name("read-ahead".into())
+            .stack_size(128 * 1024)
+            .spawn(move || frames.read_ahead())
+            .is_ok()
+    }
+
+    /// Whether the session ended whole and its connection is clean. A peer that reads or says nothing more must not hold
+    /// this: each word waits at most [`LAST_WORDS`].
+    fn whole(&self) -> bool {
+        let (frames, socket) = (&self.frames, self.frames.wire());
+        let clean = || frames.finish().is_some_and(|rest| rest.is_empty());
+        if !frames.broken() && frames.settled() {
+            return clean();
+        }
+        if frames.broken() || socket.set_write_timeout(Some(LAST_WORDS)).is_err() {
+            return false;
+        }
+        if !frames.far_ended() {
+            frames.close_write();
+            return false;
+        }
+        socket.set_read_timeout(Some(LAST_WORDS)).is_ok()
+            && clean()
+            && socket.set_read_timeout(None).is_ok()
+            && socket.set_write_timeout(None).is_ok()
+    }
+}
+
+/// Whether a write of a few bytes would not wait now.
+fn takes_a_word(socket: &UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut asked = [PollFd::new(socket, PollFlags::OUT)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    poll(&mut asked, Some(&now)).is_ok_and(|n| n > 0)
 }
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        if !self.broken.load(Ordering::Relaxed) {
-            // A peer that reads nothing more must not hold this: the end frame waits at most a second.
-            let _ = self.socket.set_write_timeout(Some(Duration::from_secs(1)));
-            self.end();
+        let whole = self.whole();
+        if !whole {
+            self.frames.cut();
         }
-        let whole = *lock(&self.sent_end)
-            && self.far_ended.load(Ordering::Relaxed)
-            && !self.broken.load(Ordering::Relaxed);
-        if let Some(session) = lock(&self.session).take() {
-            if whole && self.socket.set_write_timeout(None).is_ok() {
-                session.give_back();
-            } else {
-                // Closed here, and the helper told (`Handed`'s drop).
-                drop(session);
-            }
+        let session = self
+            .session
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(session) = session.take()
+            && whole
+        {
+            session.give_back();
         }
+        // Otherwise closed here, and the helper told (`Handed`'s drop).
     }
 }
 
@@ -90,117 +150,101 @@ pub struct Framed {
 impl std::fmt::Debug for Framed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Framed")
-            .field("far_ended", &self.inner.far_ended.load(Ordering::Relaxed))
+            .field("far_ended", &self.inner.frames.far_ended())
             .finish_non_exhaustive()
     }
 }
 
 impl Framed {
-    /// A session on `session`'s connection, its opening line already written.
+    /// A session on `session`'s connection, its opening line already written; `windows` is what the line asked for.
+    #[must_use]
+    pub fn new(session: Handed, windows: Option<Windows>) -> Self {
+        Self::over(session.shared(), Some(session), windows)
+    }
+
+    /// A published port's session, its line written with `sent` bytes of the client's as the first frame. The agent's answer
+    /// must be read first ([`Framed::answer`]). Its reader calls [`Framed::read_ahead`] before it waits for anything but this, if
+    /// [`Framed::must_be_read`].
+    #[must_use]
+    pub fn port(session: Handed, windows: Option<Windows>, sent: usize) -> Self {
+        let socket = session.shared();
+        let frames = doze_session::Framed::new(socket, &[], windows.map(Windows::at_the_engine));
+        Self::of(
+            frames.having_sent(sent).awaiting_answer(),
+            Some(session),
+            true,
+        )
+    }
+
+    /// Whether the agent may have sent more than the connection holds unread.
+    #[must_use]
+    pub fn must_be_read(&self) -> bool {
+        self.inner.taken.load(Ordering::Relaxed) > SHORT
+    }
+
+    /// The reader is about to wait for something else: the stream is read ahead from here on. `false` if it cannot be, and
+    /// the session must then be cut rather than left unread.
+    #[must_use]
+    pub fn read_ahead(&self) -> bool {
+        self.inner.read_ahead()
+    }
+
+    /// The agent's answer, as [`doze_session::Framed::answer`].
     ///
     /// # Errors
-    /// The socket cannot be duplicated.
-    pub fn new(session: Handed) -> io::Result<Self> {
-        let socket = session.stream().try_clone()?;
-        Self::over(socket, Some(session))
+    /// The connection failed or ended first.
+    pub fn answer(&self, ok: u8) -> io::Result<Option<Vec<u8>>> {
+        self.inner.frames.answer(ok)
+    }
+
+    /// As [`doze_session::Framed::room`].
+    #[must_use]
+    pub fn room(&self, look: Duration, still: &dyn Fn() -> bool) -> Option<usize> {
+        self.inner.frames.room(look, still)
+    }
+
+    /// Cuts the session short: whoever reads or writes it is woken, and the connection is closed.
+    pub fn cut(&self) {
+        self.inner.frames.cut();
+    }
+
+    fn of(
+        frames: doze_session::Framed<Arc<UnixStream>>,
+        session: Option<Handed>,
+        by_reader: bool,
+    ) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                frames: Arc::new(frames),
+                taken: AtomicUsize::new(0),
+                by_reader,
+                ahead: AtomicBool::new(false),
+                session: Mutex::new(session),
+            }),
+        }
     }
 
     /// A session on a plain socket (tests, and the fake agent): nothing to give back.
-    ///
-    /// # Errors
-    /// The socket cannot be duplicated.
-    pub fn over(socket: UnixStream, session: Option<Handed>) -> io::Result<Self> {
-        let reading = Reading {
-            from: BufReader::with_capacity(64 * 1024, socket.try_clone()?),
-            left: 0,
-        };
-        Ok(Self {
-            inner: Arc::new(Inner {
-                socket,
-                reading: Mutex::new(reading),
-                sent_end: Mutex::new(false),
-                far_ended: AtomicBool::new(false),
-                broken: AtomicBool::new(false),
-                session: Mutex::new(session),
-            }),
-        })
-    }
-
-    fn broke(&self, e: io::Error) -> io::Error {
-        self.inner.broken.store(true, Ordering::Relaxed);
-        e
+    #[must_use]
+    pub fn over(
+        socket: Arc<UnixStream>,
+        session: Option<Handed>,
+        windows: Option<Windows>,
+    ) -> Self {
+        let room = windows.map(Windows::at_the_engine);
+        Self::of(doze_session::Framed::new(socket, &[], room), session, false)
     }
 }
 
 impl Read for Framed {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        if out.is_empty() {
-            return Ok(0);
-        }
-        let mut reading = lock(&self.inner.reading);
-        loop {
-            if self.inner.far_ended.load(Ordering::Relaxed) {
-                return Ok(0);
-            }
-            if reading.left > 0 {
-                let want = reading.left.min(out.len());
-                let Some(into) = out.get_mut(..want) else {
-                    return Ok(0);
-                };
-                let n = reading.from.read(into).map_err(|e| self.broke(e))?;
-                if n == 0 {
-                    return Err(self.broke(io::ErrorKind::UnexpectedEof.into()));
-                }
-                reading.left -= n;
-                return Ok(n);
-            }
-            let mut head = [0u8; 4];
-            reading
-                .from
-                .read_exact(&mut head)
-                .map_err(|e| self.broke(e))?;
-            let len = u32::from_be_bytes(head);
-            if len == 0 {
-                self.inner.far_ended.store(true, Ordering::Relaxed);
-                return Ok(0);
-            }
-            if usize::try_from(len).map_or(true, |len| len > MAX_FRAME) {
-                return Err(self.broke(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("a frame of {len} bytes from the agent"),
-                )));
-            }
-            reading.left = usize::try_from(len).unwrap_or(0);
-        }
+        self.inner.read(out)
     }
 }
 
 impl Write for Framed {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let Some(payload) = bytes.get(..bytes.len().min(MOST)) else {
-            return Ok(0);
-        };
-        if payload.is_empty() {
-            return Ok(0);
-        }
-        let head = header(u32::try_from(payload.len()).unwrap_or(0));
-        let sent = lock(&self.inner.sent_end);
-        if *sent {
-            return Err(io::ErrorKind::BrokenPipe.into());
-        }
-        // The header and the payload in one call, with no copy of the payload.
-        let mut parts = [IoSlice::new(&head), IoSlice::new(payload)];
-        let mut left = &mut parts[..];
-        while !left.is_empty() {
-            match (&self.inner.socket).write_vectored(left) {
-                Ok(0) => return Err(self.broke(io::ErrorKind::WriteZero.into())),
-                Ok(n) => IoSlice::advance_slices(&mut left, n),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(self.broke(e)),
-            }
-        }
-        drop(sent);
-        Ok(payload.len())
+        self.inner.frames.write_all(bytes).map(|()| bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -217,17 +261,16 @@ impl Duplex for Framed {
 
     /// The end frame: the process reads the end of its input.
     fn close_write(&self) {
-        self.inner.end();
+        self.inner.frames.close_write();
     }
 
     /// After the agent's end: the end frame, and the connection is used again. Before it: the session cut short,
     /// the connection shut both ways (a thread blocked reading or writing it wakes) and not used again.
     fn close(&self) {
-        if self.inner.far_ended.load(Ordering::Relaxed) {
-            self.inner.end();
+        if self.inner.frames.far_ended() {
+            self.inner.frames.close_write();
         } else {
-            self.inner.broken.store(true, Ordering::Relaxed);
-            let _ = self.inner.socket.shutdown(Shutdown::Both);
+            self.inner.frames.cut();
         }
     }
 

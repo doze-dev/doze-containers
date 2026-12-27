@@ -33,3 +33,7 @@ pub use route::{
     Answer, ENDPOINTS, Endpoint, EndpointInfo, Method, Request, Route, RouteError, Upgrade,
 };
 pub use version::{ApiVersion, Supported};
+
+/// Every option of a container and what the engine makes of it, a row each (`spec/host-options.tsv`): what the engine's
+/// tests hold it to, and the coverage page is made from.
+pub const HOST_OPTIONS: &str = include_str!("../spec/host-options.tsv");

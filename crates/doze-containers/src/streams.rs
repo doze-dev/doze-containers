@@ -200,7 +200,7 @@ pub fn attach(
 ) {
     let output = options.output.then(|| hub.subscribe());
     if options.stdin {
-        let hub = Arc::clone(hub);
+        let (hub, run) = (Arc::clone(hub), hub.runs());
         let mut detach = Detach::new(options.detach_keys.clone());
         let _ = std::thread::Builder::new()
             .name("attach-in".into())
@@ -212,7 +212,9 @@ pub fn attach(
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
                             let (pass, detached) = detach.feed(chunk.get(..n).unwrap_or_default());
-                            hub.write_stdin(&pass);
+                            if !hub.write_stdin(run, &pass) {
+                                return;
+                            }
                             if detached {
                                 // The client leaves; the process and its input stay as they are.
                                 close();
@@ -221,7 +223,7 @@ pub fn attach(
                         }
                     }
                 }
-                hub.close_stdin();
+                hub.close_stdin(run);
             });
     }
     let Some(output) = output else {

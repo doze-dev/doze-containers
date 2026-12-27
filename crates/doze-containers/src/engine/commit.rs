@@ -5,7 +5,8 @@
 //! more. The container is paused while its files are read, unless asked not to be.
 
 use std::io::Read;
-use std::path::Path;
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use doze_containers_proto::guest::ChangeKind;
@@ -15,6 +16,7 @@ use doze_oci::Digest;
 use serde_json::{Value, json};
 
 use super::{Engine, fault, host};
+use crate::paxrecords::{Pairs, append_xattrs, records, xattrs};
 
 /// What `docker commit` asks.
 #[derive(Debug, Clone, Default)]
@@ -323,7 +325,8 @@ impl<F: Fs> Engine<F> {
     }
 }
 
-/// Copies the entries of an `archive-get` stream into `out`, under `parent`; with `only_itself`, the first entry.
+/// Copies the entries of an `archive-get` stream into `out`, under `parent`, with their extended attributes; with
+/// `only_itself`, the first entry.
 fn copy_entries(
     stream: impl Read,
     parent: &Path,
@@ -331,17 +334,46 @@ fn copy_entries(
     out: &mut tar::Builder<Vec<u8>>,
 ) -> Result<(), Fault> {
     let mut archive = tar::Archive::new(stream);
-    for entry in archive.entries().map_err(io)? {
+    // Raw: the extended headers come as entries of their own, whose records are read here (`paxrecords`).
+    let mut said = Said::default();
+    for entry in archive.entries().map_err(io)?.raw(true) {
         let mut entry = entry.map_err(io)?;
-        let path = parent.join(entry.path().map_err(io)?);
+        if entry.header().entry_type() == tar::EntryType::XHeader {
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).map_err(io)?;
+            said = Said(records(&bytes));
+            continue;
+        }
+        let said = std::mem::take(&mut said);
+        let path = match said.path(b"path") {
+            Some(path) => parent.join(path),
+            None => parent.join(entry.path().map_err(io)?),
+        };
         let mut header = entry.header().clone();
+        if let Some(uid) = said.number(b"uid") {
+            header.set_uid(uid);
+        }
+        if let Some(gid) = said.number(b"gid") {
+            header.set_gid(gid);
+        }
+        if said.number(b"size").is_some() {
+            let why = format!(
+                "{}: a file this large cannot be kept in an image",
+                path.display()
+            );
+            return Err(fault(ErrorCode::Unsupported, why));
+        }
+        append_xattrs(out, &xattrs(&said.0)).map_err(io)?;
         match header.entry_type() {
             tar::EntryType::Symlink | tar::EntryType::Link => {
-                let target = entry
-                    .link_name()
-                    .map_err(io)?
-                    .map(|t| t.into_owned())
-                    .unwrap_or_default();
+                let target = match said.path(b"linkpath") {
+                    Some(target) => target,
+                    None => entry
+                        .link_name()
+                        .map_err(io)?
+                        .map(|t| t.into_owned())
+                        .unwrap_or_default(),
+                };
                 // A hard link names a path in the same archive, which moved under `parent` with everything else.
                 let target = if header.entry_type() == tar::EntryType::Link {
                     parent.join(target)
@@ -359,4 +391,24 @@ fn copy_entries(
         }
     }
     Ok(())
+}
+
+/// What an extended header said of the entry after it.
+#[derive(Default)]
+struct Said(Pairs);
+
+impl Said {
+    fn of(&self, name: &[u8]) -> Option<&[u8]> {
+        let found = self.0.iter().rev().find(|(n, _)| n == name);
+        found.map(|(_, value)| value.as_slice())
+    }
+
+    fn path(&self, name: &[u8]) -> Option<PathBuf> {
+        let bytes = self.of(name)?;
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+    }
+
+    fn number(&self, name: &[u8]) -> Option<u64> {
+        std::str::from_utf8(self.of(name)?).ok()?.parse().ok()
+    }
 }

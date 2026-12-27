@@ -80,6 +80,11 @@ It starts with 2 GB of memory and 4 processors, and the agent adds more, in bloc
 The daemon does not talk to the agent through the helper. It asks the helper for vsock connections and gets each as a
 file descriptor. One of them carries requests to the agent. A pool of others is kept ready for ports and streams.
 
+On such a connection each side sends only as much as the other has said it has room for, at most 256 KB, and the daemon
+always reads that much, whether or not its own client does. Otherwise one client that stops reading would stop every
+connection of the virtual machine ([Workarounds](#workarounds)). The crate `doze-session` does this for both sides. An
+agent from before this, in a virtual machine that an older engine left running, is served without it.
+
 ## A container starts
 
 The agent stacks the image's layers and a writable directory with overlayfs, mounts volumes and folders, and starts the
@@ -89,6 +94,10 @@ out. It is tested against what Docker does.
 
 Output goes over a stream to the daemon, which keeps it on the Mac in two files of a limited size. When no daemon is
 connected, the agent keeps the last megabyte of each stream.
+
+A client that is attached and does not read holds the process back, as Docker's does. It does not hold back the
+process's end: the rest of the output is then queued for it (`engine/hub/client.rs`), and the log is complete. Each run of
+a container has a number, and nothing that comes late of one run reaches the log or the clients of the next.
 
 ## A connection comes in
 
@@ -191,6 +200,7 @@ measurement.
 | What | Why | Where |
 |---|---|---|
 | Streams over vsock end with an empty frame, not by closing one side | the framework loses a half-close about once in 2,000 to 4,000 connections | `framed.rs`; `doze-guest` `session.rs` |
+| A stream over vsock has a window, and whoever reads it for the daemon never waits for anything else, not even to write | the framework carries all of the virtual machine's vsock connections on one queue, and that queue waits while one socket on the Mac is full (it holds 8 KB) | `doze-session`, `framed.rs`; shown by `spikes/e0-containers/engine/unread-stream.ts` |
 | A daemon thread waits in `poll` before it reads a client's socket, for at most a second | macOS sometimes does not wake a blocked `read` for a half-close (79 of 696,000) | `docker/mod.rs`, shown by `spikes/e0-containers/eofwake` |
 | The helper keeps a vsock object for 100 ms after the daemon is done | closing it earlier breaks the connection, or macOS collects the descriptor on its way | `vmm.swift`, `handover.rs` |
 | The NAT road has a budget: 512 at once, then 32 a second | the Mac's packet filter holds about 10,000 connections for all programs | `engine/ports/budget.rs` |

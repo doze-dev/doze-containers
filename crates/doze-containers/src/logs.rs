@@ -53,6 +53,9 @@ struct Inner<F: Fs> {
     partial: [(Vec<u8>, u64); 2],
     /// A process is writing; when false a follower has nothing more to wait for.
     live: bool,
+    /// How many runs of the container are over: nothing more is taken from those (they are numbered from 0, as by
+    /// `engine::hub`, while the engine lives).
+    over: u64,
     /// How many times the followers were told to look ([`ContainerLog::nudge`]).
     nudges: u64,
 }
@@ -116,6 +119,7 @@ impl<F: Fs> ContainerLog<F> {
                 has_previous,
                 partial: [(Vec::new(), 0), (Vec::new(), 0)],
                 live: false,
+                over: 0,
                 nudges: 0,
             }),
             changed: Condvar::new(),
@@ -126,18 +130,34 @@ impl<F: Fs> ContainerLog<F> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A process starts writing: followers wait for it.
-    pub fn begin(&self) {
-        self.lock().live = true;
+    /// Whether a process is writing.
+    #[cfg(test)]
+    pub(crate) fn is_live(&self) -> bool {
+        self.lock().live
+    }
+
+    /// The process of run number `run` starts writing: followers wait for it. Nothing if that run is over
+    /// ([`ContainerLog::finish`]).
+    pub fn begin(&self, run: u64) {
+        let mut inner = self.lock();
+        if run < inner.over {
+            return;
+        }
+        inner.live = true;
+        drop(inner);
         self.changed.notify_all();
     }
 
-    /// Takes output from `stream` (1 stdout, 2 stderr), cutting it into records at line ends.
+    /// Takes output of run number `run` from `stream` (1 stdout, 2 stderr), cutting it into records at line ends. What
+    /// comes after the run was finished is not taken: it would stand among the next run's lines.
     ///
     /// # Errors
     /// The disk refuses.
-    pub fn write(&self, stream: u8, mut bytes: &[u8], at_nanos: u64) -> io::Result<()> {
+    pub fn write(&self, run: u64, stream: u8, mut bytes: &[u8], at_nanos: u64) -> io::Result<()> {
         let mut inner = self.lock();
+        if run < inner.over {
+            return Ok(());
+        }
         let slot = usize::from(stream == 2);
         while !bytes.is_empty() {
             let Some(place) = inner.partial.get_mut(slot) else {
@@ -198,12 +218,17 @@ impl<F: Fs> ContainerLog<F> {
         Ok(())
     }
 
-    /// The process has ended: what it left without a newline becomes records, and followers stop waiting.
+    /// Run number `run` is over: what its process left without a newline becomes records, and followers stop waiting.
+    /// Nothing if it was finished before: a later run may write by now.
     ///
     /// # Errors
     /// The disk refuses.
-    pub fn finish(&self) -> io::Result<()> {
+    pub fn finish(&self, run: u64) -> io::Result<()> {
         let mut inner = self.lock();
+        if run < inner.over {
+            return Ok(());
+        }
+        inner.over = run + 1;
         for (slot, stream) in [(0usize, 1u8), (1, 2)] {
             let held = inner
                 .partial

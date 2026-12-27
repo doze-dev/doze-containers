@@ -8,6 +8,7 @@ mod containers;
 mod create;
 mod files;
 pub(crate) mod gone;
+mod hostoptions;
 pub mod http;
 mod imagefilter;
 mod images;
@@ -15,6 +16,7 @@ pub(crate) use images::line as pull_line;
 pub(crate) mod inspect;
 mod login;
 mod networks;
+mod othervolumes;
 mod streams;
 mod system;
 mod volumes;
@@ -53,6 +55,15 @@ pub(crate) fn api_error(fault: Fault) -> ApiError {
             ApiError::Internal(message)
         }
     }
+}
+
+/// As [`api_error`], for a name that is taken: Docker's sentence says what to do itself, and programs read it, so the
+/// engine's hint is left out.
+pub(crate) fn dockers_words(mut fault: Fault) -> ApiError {
+    if fault.code == ErrorCode::Conflict {
+        fault.hint = None;
+    }
+    api_error(fault)
 }
 
 /// One request being answered.

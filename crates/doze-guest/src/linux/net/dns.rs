@@ -10,7 +10,9 @@
 //! What to answer is `doze_runspec::net::answer`; this is the loop around it.
 //!
 //! **Passing on.** A question the view does not answer goes to the view's upstream resolvers (or, when it
-//! names none, the resolvers DHCP gave the VM), each tried in order for 4 s, as Moby does. Each forward has a
+//! names none, the resolvers DHCP gave the VM), each tried in order for 4 s, as Moby does; one that refuses or fails
+//! is passed over for the next. A resolver on loopback is the container's own and is asked from its namespace; the
+//! router is the Mac, whose resolver answers with its own names (`.doze` among them). Each forward has a
 //! socket of its own in the AGENT's namespace, connected to the resolver (so the kernel takes replies from
 //! that address and port only), with a source port the kernel picks at random and a query id picked at
 //! random here; a reply is matched on that id and given back to the client under the client's own id. A
@@ -46,6 +48,8 @@ use crate::linux::uplink;
 
 pub(super) mod sockets;
 mod tcp;
+#[cfg(test)]
+mod upstream_tests;
 mod vm;
 
 use sockets::{Space, open_sockets};
@@ -75,9 +79,24 @@ struct Shared {
     /// In the VM, with the road to the Mac in place (`hostloop`): the router, which a `.doze` name the Mac answers
     /// with its loopback is answered with (`crate::zonedns`).
     router: Option<Ipv4Addr>,
+    /// The container's namespace, when the view names a resolver on loopback (`--dns 127.0.0.1`): that is the
+    /// container's own loopback, and is asked from there. Held only then.
+    netns: Option<OwnedFd>,
 }
 
 impl Shared {
+    /// Where `resolver` is asked from, and by whom.
+    fn way(&self, resolver: IpAddr) -> Way<'_> {
+        let mac = || hostdns::host().filter(|h| h.available());
+        if let Some(host) = self.router.filter(|r| resolver == *r).and_then(|_| mac()) {
+            return Way::Mac(host);
+        }
+        match &self.netns {
+            Some(netns) if resolver.is_loopback() => Way::Inside(netns.as_fd()),
+            _ => Way::Agent,
+        }
+    }
+
     fn view(&self) -> Arc<DnsView> {
         self.view
             .read()
@@ -127,6 +146,22 @@ impl Shared {
     }
 }
 
+/// How a resolver the view names is asked.
+enum Way<'a> {
+    /// The router is the Mac: its resolver answers, as for a container that names none.
+    Mac(&'static hostdns::HostDns),
+    /// From the container's namespace.
+    Inside(BorrowedFd<'a>),
+    /// From the agent's.
+    Agent,
+}
+
+/// Whether a reply is a refusal or a failure, on which the next resolver is asked, as Moby does.
+fn declined(reply: &[u8]) -> bool {
+    let code = reply.get(3).map(|b| b & 0x0f);
+    code == Some(Rcode::ServFail as u8) || code == Some(Rcode::Refused as u8)
+}
+
 /// A running server. Dropping it stops its threads and closes its sockets.
 pub(crate) struct Server {
     shared: Arc<Shared>,
@@ -166,6 +201,8 @@ impl Server {
         let (udp, tcp, host) = (opened.udp, opened.tcp, opened.host);
         let host_udp = opened.host_udp;
         let router = host.as_ref().map(|(_, mac)| *mac);
+        let own = space == Space::Container && view.upstream.iter().any(IpAddr::is_loopback);
+        let held = own.then(|| netns.try_clone_to_owned()).transpose()?;
         let (stop_read, stop_write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
         let shared = Arc::new(Shared {
             view: RwLock::new(Arc::new(view)),
@@ -173,6 +210,7 @@ impl Server {
             turn: AtomicUsize::new(usize::from(random_u16())),
             tcp_clients: AtomicUsize::new(0),
             router,
+            netns: held,
         });
         let (stop_tcp, stop_read_udp) = (stop_read.try_clone()?, stop_read.try_clone()?);
         let (for_udp, for_tcp) = (shared.clone(), shared.clone());
@@ -223,9 +261,16 @@ struct Forward {
 impl Forward {
     /// Sends the question to the next resolver, from a new socket and under a new id. `false` when there is
     /// no resolver left to ask.
-    fn send(&mut self) -> bool {
+    fn send(&mut self, shared: &Shared) -> bool {
         while !self.rest.is_empty() {
             let resolver = self.rest.remove(0);
+            let way = shared.way(resolver);
+            if let Way::Mac(host) = way {
+                if self.ask_mac(host, shared.router) {
+                    return true;
+                }
+                continue;
+            }
             let local: SocketAddr = if resolver.is_ipv4() {
                 (Ipv4Addr::UNSPECIFIED, 0).into()
             } else {
@@ -235,11 +280,17 @@ impl Forward {
             if let Some(id) = self.packet.get_mut(..2) {
                 id.copy_from_slice(&self.sent_id.to_be_bytes());
             }
-            let sent = super::marked::udp(local).and_then(|socket| {
+            let packet = &self.packet;
+            let ask = || {
+                let socket = super::marked::udp(local)?;
                 socket.connect((resolver, 53))?;
-                socket.send(&self.packet)?;
+                socket.send(packet)?;
                 Ok(socket)
-            });
+            };
+            let sent = match way {
+                Way::Inside(netns) => inside(netns, ask),
+                _ => ask(),
+            };
             if let Ok(socket) = sent {
                 self.socket = socket;
                 self.deadline = Instant::now() + UPSTREAM_WAIT;
@@ -247,6 +298,18 @@ impl Forward {
             }
         }
         false
+    }
+
+    /// Sends the question to the Mac (`hostdns`): its answer comes to a socket of the forward's own, on loopback.
+    fn ask_mac(&mut self, host: &'static hostdns::HostDns, router: Option<Ipv4Addr>) -> bool {
+        let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0));
+        let Ok((socket, at)) = local.and_then(|s| Ok((s.try_clone()?, s.local_addr()?))) else {
+            return false;
+        };
+        self.socket = socket;
+        self.sent_id = random_u16();
+        self.deadline = Instant::now() + UPSTREAM_WAIT;
+        host.ask(&self.query, self.sent_id, at, router)
     }
 }
 
@@ -311,23 +374,16 @@ impl Udp {
             forward.awaiting_lease = Some(Instant::now());
             forward.deadline = Instant::now() + LEASE_LOOK;
             self.in_flight.push(forward);
-        } else if room && forward.send() {
+        } else if room && forward.send(&self.shared) {
             self.in_flight.push(forward);
         } else {
             self.fail(&forward);
         }
     }
 
-    /// Sends a question to the Mac (`hostdns`): its answer comes to a socket of the forward's own, on loopback.
+    /// Has the Mac answer a question the view names no resolver for.
     fn ask_host(&mut self, host: &'static hostdns::HostDns, mut forward: Forward) {
-        let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0));
-        let Ok((socket, at)) = local.and_then(|s| Ok((s.try_clone()?, s.local_addr()?))) else {
-            return self.fail(&forward);
-        };
-        forward.socket = socket;
-        forward.sent_id = random_u16();
-        forward.deadline = Instant::now() + UPSTREAM_WAIT;
-        if host.ask(&forward.query, forward.sent_id, at, self.shared.router) {
+        if forward.ask_mac(host, self.shared.router) {
             self.in_flight.push(forward);
         } else {
             self.fail(&forward);
@@ -335,11 +391,12 @@ impl Udp {
     }
 
     /// A reply arrived for forward `at`: if it carries the id that was sent, it goes to the client under the
-    /// client's id. Anything else is not an answer to this question and is dropped. One longer than a UDP answer
+    /// client's id. Anything else is not an answer to this question and is dropped. A refusal or a failure is not
+    /// passed on while another resolver is left to ask. One longer than a UDP answer
     /// may be (the Mac's, read over TCP) is sent truncated, so that the client asks again over TCP.
     fn reply(&mut self, at: usize) {
         let mut buffer = vec![0u8; 65_536];
-        let Some(forward) = self.in_flight.get(at) else {
+        let Some(forward) = self.in_flight.get_mut(at) else {
             return;
         };
         let Ok(read) = forward.socket.recv(&mut buffer) else {
@@ -351,7 +408,7 @@ impl Udp {
         let matches = reply
             .get(..2)
             .is_some_and(|id| id == forward.sent_id.to_be_bytes());
-        if !matches {
+        if !matches || (declined(reply) && forward.send(&self.shared)) {
             return;
         }
         if let Some(id) = reply.get_mut(..2) {
@@ -386,7 +443,7 @@ impl Udp {
                 }
                 forward.awaiting_lease = None;
             }
-            if forward.deadline > now || forward.send() {
+            if forward.deadline > now || forward.send(&self.shared) {
                 at += 1;
             } else {
                 let failed = self.in_flight.swap_remove(at);

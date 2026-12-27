@@ -14,6 +14,7 @@ How the code is laid out, how to run what you build, and how it is tested. For w
 | `crates/doze-containers-policy` | when to sleep and wake: state machines without a clock or I/O |
 | `crates/doze-dockerapi` | Docker's API: routes and types, and Docker's specification to test them against. No server |
 | `crates/doze-ext4` | makes an empty ext4 disk |
+| `crates/doze-session` | one stream between the daemon and the agent: its frames, and how much each side may send. Used by both |
 | `crates/doze-h2` | the part of HTTP/2 that BuildKit's calls need |
 | `crates/doze-compose` | reads Compose files. Nothing in this repository uses it yet |
 | `crates/dzc` | the command: a few lines over doze's `doze-containers-cli` |
@@ -35,7 +36,7 @@ On a Mac the daemon needs its set: the kernel, the agent, the helper and itself,
 
 ```sh
 rustup target add aarch64-unknown-linux-musl     # once, for the agent
-cargo xtask containers-assets                    # prints the folder it made, in target/containers-assets
+cargo xtask containers-assets --only kernel,agent,helper,daemon    # prints the folder it made, in target/containers-assets
 cargo xtask dzc
 ```
 
@@ -80,7 +81,7 @@ and the agent (`src/testkit`), and against a simulated disk that loses power aft
 | The runtime, on a real kernel as root | `sh spikes/e0-containers/guest-boot/test-linux.sh [name]`, in a privileged container of any Docker engine. CI runs it |
 | The agent in a real virtual machine | `cargo run --release -p doze-guest --example vmtest -- <set>`. `examples/vmtest/main.rs` says how to prepare it |
 | A whole engine with real clients | the scripts in [`spikes/e0-containers`](../spikes/e0-containers/README.md) |
-| Parsers of bytes from outside | `cd crates/doze-h2/fuzz && cargo +nightly fuzz run fuzz_endpoint`, and the same in `doze-guest`. Those of the helper, in `crates/doze-containers/fuzz`, are Swift |
+| Parsers of bytes from outside | `cd crates/doze-h2/fuzz && cargo +nightly fuzz run fuzz_endpoint`, and the same in `doze-guest` and `doze-session`. Those of the helper, in `crates/doze-containers/fuzz`, are Swift |
 
 Neither CI nor `cargo xtask mac-check` starts a virtual machine. If you change `vmm/`, the kernel, the agent or anything
 about sleep, run your engine on a Mac and try it.
