@@ -108,7 +108,7 @@ fn the_agent_leaves_nothing_running_when_it_goes() {
 }
 
 /// The container's cgroup holds no process: empty, or removed (the agent's shutdown removes the cgroups it
-/// emptied, since 2 Dec).
+/// emptied).
 fn emptied(procs: &std::path::Path) {
     for _ in 0..300 {
         match std::fs::read_to_string(procs) {

@@ -175,7 +175,7 @@ fn a_signal_goes_to_the_one_process_its_ticket_names() {
     assert!(ask(&mut agent, signal_process("other", 9)).is_ok());
     // Once the process has ended, its ticket names nothing.
     agent.runtime().running.remove(&probe);
-    assert!(agent.exited(probe, ExitStatus::Signal(9)).is_some());
+    assert!(gone(&mut agent, probe, ExitStatus::Signal(9)).is_some());
     let gone = ask(&mut agent, signal_process("probe", 9)).unwrap_err();
     assert_eq!(
         (gone.code, gone.message.as_str()),
@@ -279,7 +279,7 @@ fn a_container_s_files_are_reached_whether_it_runs_or_not() {
     );
     ask(&mut agent, freeze("web", false)).unwrap();
     agent.runtime().running.remove(&pid);
-    agent.exited(pid, ExitStatus::Code(0)).unwrap();
+    gone(&mut agent, pid, ExitStatus::Code(0)).unwrap();
     // Exited: no process again.
     ask(&mut agent, stat("web", "/etc")).unwrap();
     ask(&mut agent, changes("web", Some("d1"))).unwrap();

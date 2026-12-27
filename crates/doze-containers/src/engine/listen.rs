@@ -1,7 +1,7 @@
 //! The Mac's side of published ports: a socket for each binding (TCP or UDP, IPv4 or IPv6), its thread, and taking
 //! them away. What a connection does once accepted is `ports.rs`; a datagram, `udp.rs`.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,6 +9,7 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_runspec::Protocol;
 use doze_runspec::net::Published;
+use doze_session::unix::end;
 
 use super::closing::{self, Closer, Open};
 use super::{Engine, fault};
@@ -177,9 +178,9 @@ impl<F: Fs> Engine<F> {
     /// `close_ports` returned: the serving thread had returned and its listener was closed,
     /// the copies too, SO_REUSEADDR is set, and no descriptor of the port was left in this process (a scan of
     /// `/dev/fd` at the failed bind), nor any socket of it in `lsof` 80 ms later; the port bound again 36 us to
-    /// 40 ms after the failure (notes/HISTORY.md, 3 Dec). With nothing to wait on, a `docker restart` that binds at once found
-    /// its own port "already in use". So an address this engine let go of in the last few seconds is tried again
-    /// for up to a second; one held by another process fails at once.
+    /// 40 ms after the failure. With nothing to wait on, a `docker restart` that binds at once found its own port
+    /// "already in use". So an address this engine let go of in the last few seconds is tried again for up to a
+    /// second; one held by another process fails at once.
     fn bind_serving(&self, address: SocketAddr, udp: bool) -> std::io::Result<Serving> {
         let once = || {
             if udp {
@@ -244,7 +245,7 @@ impl<F: Fs> Engine<F> {
                 open.accept(listener, |connection| {
                     let to = connection.local_addr().map(|a| a.ip());
                     if only.is_some_and(|ip| to.ok() != Some(ip)) {
-                        let _ = connection.shutdown(Shutdown::Both);
+                        end(&connection);
                         return;
                     }
                     engine.carry(id, port, host_port, connection);

@@ -296,7 +296,7 @@ fn a_process_that_ends_before_its_start_is_recorded_still_exits() {
 /// A process that ends as its start is answered, its exit racing the engine's recording of the start, 8 at a
 /// time: every one exits. (The check for "current" and the keeping of an early exit were two looks at the state;
 /// a start recorded between them made the exit look like a second report of an old one, and it was dropped: 1 to
-/// 13 in 10,000 `docker run --rm alpine echo hi` waited for ever, 1 Dec.)
+/// 13 in 10,000 `docker run --rm alpine echo hi` waited for ever.)
 #[test]
 fn a_process_whose_exit_races_the_recording_of_its_start_still_exits() {
     let (_fs, world, engine) = up();
@@ -323,7 +323,7 @@ fn a_process_whose_exit_races_the_recording_of_its_start_still_exits() {
 }
 
 /// The same with `--rm`: the early exit removes the container, which needs the container's lock that the start
-/// holds. Taken under the start, it deadlocked (`dzc-test run --rm`, 41 minutes, 30 Nov 14:21).
+/// holds. Taken under the start, it deadlocked (`dzc-test run --rm`, for 41 minutes).
 #[test]
 fn a_removed_on_exit_container_whose_process_ends_before_its_start_is_recorded_is_removed() {
     let (_fs, world, engine) = up();

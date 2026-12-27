@@ -17,6 +17,8 @@ use crate::state::ContainerRecord;
 const SIGKILL: i32 = 9;
 /// How long the end of a process that a signal did not find is waited for.
 const ENDED: Duration = Duration::from_secs(2);
+/// How long the end of a process that was killed is waited for.
+const DIES: Duration = Duration::from_secs(10);
 
 /// How many looks in a row must find that a signal would be thrown away.
 const LOOKS: u32 = 3;
@@ -69,6 +71,22 @@ pub(super) enum Ending {
     Sleep,
 }
 
+/// Why a process that was to end runs still.
+#[derive(Debug)]
+pub(super) enum NotEnded {
+    /// The agent could not kill it.
+    Refused(Fault),
+    /// It was killed, and its exit has not come in [`DIES`]: it may wait for a disk. It will come.
+    Dying(Fault),
+}
+
+impl From<NotEnded> for Fault {
+    fn from(why: NotEnded) -> Self {
+        let (NotEnded::Refused(why) | NotEnded::Dying(why)) = why;
+        why
+    }
+}
+
 impl<F: Fs> Engine<F> {
     /// The signal that asks this container to stop and the seconds it then gets: the request's, the image's,
     /// or SIGTERM and ten.
@@ -109,8 +127,11 @@ impl<F: Fs> Engine<F> {
     /// and whoever uses it meanwhile does not wait out its ten seconds. With any doubt it is given its time: a program
     /// that did hear it is writing down what it holds. A stop keeps Docker's rule, and always gives the time.
     ///
+    /// A process that ended by itself is ended here too: its container runs until its last output is delivered, and a
+    /// client may not read it. The signal finds nothing then; the kill lets the output go.
+    ///
     /// # Errors
-    /// The agent could not signal it, or it did not die of SIGKILL.
+    /// The agent could not kill it, or it did not die of SIGKILL.
     pub(super) fn end(
         &self,
         agent: &Arc<dyn Agent>,
@@ -118,23 +139,17 @@ impl<F: Fs> Engine<F> {
         grace_secs: Option<u32>,
         ending: Ending,
         down: impl Fn(&Inner<F>, &ContainerRecord) -> bool,
-    ) -> Result<(), Fault> {
+    ) -> Result<(), NotEnded> {
         let id = &record.id;
         let rule = self.stop_rule(record);
         let grace_secs = grace_secs.unwrap_or(rule.grace_secs);
+        let is_down = |within| !matches!(self.wait_until(id, within, &down), Some((_, false)));
         let signal = |signal: i32| {
-            let sent = agent.call(Op::Signal {
+            agent.call(Op::Signal {
                 container: id.clone(),
                 signal,
                 all: signal == SIGKILL,
-            });
-            if let Err(why) = sent {
-                // Its process may have ended just before: then its end is on its way, and is the one asked for.
-                return match self.wait_until(id, ENDED, &down) {
-                    Some((_, false)) => Err(why),
-                    _ => Ok(()),
-                };
-            }
+            })?;
             if ending == Ending::Stop {
                 self.emit_kill(record, signal);
             }
@@ -145,27 +160,34 @@ impl<F: Fs> Engine<F> {
             container: id.clone(),
         });
         let told = ending == Ending::Stop || hears(agent, id, rule.signal);
-        signal(rule.signal)?;
-        // Its handler may have come between the last look and the signal. Then it is there now.
-        let told = told || hears(agent, id, rule.signal);
-        let grace = if told {
-            Duration::from_secs(u64::from(grace_secs))
+        if signal(rule.signal).is_err() {
+            // Its process ended just before: its end is on its way, unless nobody reads its output.
+            if is_down(ENDED) {
+                return Ok(());
+            }
         } else {
-            Duration::ZERO
-        };
-        if !matches!(self.wait_until(id, grace, &down), Some((_, false))) {
+            // Its handler may have come between the last look and the signal. Then it is there now.
+            let told = told || hears(agent, id, rule.signal);
+            let grace = if told {
+                Duration::from_secs(u64::from(grace_secs))
+            } else {
+                Duration::ZERO
+            };
+            if is_down(grace) {
+                return Ok(());
+            }
+            if ending == Ending::Stop {
+                self.forced(id, grace_secs).map_err(NotEnded::Refused)?;
+            }
+        }
+        let killed = signal(SIGKILL);
+        if is_down(if killed.is_ok() { DIES } else { ENDED }) {
             return Ok(());
         }
-        if ending == Ending::Stop {
-            self.forced(id, grace_secs)?;
-        }
-        signal(SIGKILL)?;
-        if let Some((_, false)) = self.wait_until(id, Duration::from_secs(10), &down) {
-            return Err(fault(
-                ErrorCode::Internal,
-                format!("the container {} did not die of SIGKILL", record.name),
-            ));
-        }
-        Ok(())
+        killed.map_err(NotEnded::Refused)?;
+        Err(NotEnded::Dying(fault(
+            ErrorCode::Internal,
+            format!("the container {} did not die of SIGKILL", record.name),
+        )))
     }
 }

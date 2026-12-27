@@ -1,0 +1,21 @@
+[package]
+name = "doze-session"
+version = "0.0.0"
+description = "One byte stream between the engine and its guest agent, in frames on a vsock connection, each side sending only as much as the other has room for"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+doze-containers-proto = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+rustix = { version = "1.1.6", features = ["net", "event"] }
+
+[dev-dependencies]
+proptest = "1"
+serde_json = "1"

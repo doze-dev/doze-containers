@@ -68,7 +68,7 @@ the journal's superblock at the first transaction. The oracle checks that both k
 
 No `resize_inode` means no blocks are set aside for the descriptor table to grow into. The file system can still be
 grown online while its last descriptor block has free slots (64 groups, 8 GiB, per block), and the kernel's resize
-code can take a file system without `resize_inode` past that by converting it to `meta_bg`. Neither was tested: the plan is to make data disks large
+code can take a file system without `resize_inode` past that by converting it to `meta_bg`. Neither was tested. The engine's way is to make data disks large
 and sparse from the start, not to grow them.
 
 ### What the guest agent needs of it

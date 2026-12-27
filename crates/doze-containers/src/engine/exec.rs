@@ -15,6 +15,9 @@ use crate::util::{now_ms, random_hex};
 /// Linux's hang-up signal: what a terminal that closes sends its shell.
 const SIGHUP: i32 = 1;
 
+/// The exit code of an exec whose container was removed: as of a process that a kill ended.
+pub(super) const KILLED: i32 = 137;
+
 /// A client's input that says when it ends (its last read gives nothing, or fails): an exec's, so that the end
 /// of a terminal's client hangs up on the process ([`Engine::exec_hang_up`]). A detach (the detach keys) stops
 /// reading without an end, and hangs up on nothing.
@@ -299,24 +302,36 @@ impl<F: Fs> Engine<F> {
     /// The VM died: every exec that ran in it has ended, and lets go of its hold on the VM. Nothing reports their
     /// exits (the agent that would is gone), and before, each kept its hold for good: the next VM never slept.
     pub(crate) fn execs_lost(&self, inner: &mut super::Inner<F>) {
-        let lost: Vec<(StreamTicket, Option<String>)> = inner
+        self.execs_over(inner, super::vm::LOST, |_| true);
+    }
+
+    /// The execs that run in a container of `which` have ended with `code`, whatever the agent still says of them: each is
+    /// told, and lets go of its hold on the VM, once.
+    pub(super) fn execs_over(
+        &self,
+        inner: &mut super::Inner<F>,
+        code: i32,
+        which: impl Fn(&str) -> bool,
+    ) {
+        let over: Vec<(StreamTicket, Option<String>)> = inner
             .execs
             .values_mut()
+            .filter(|e| which(&e.container))
             .filter_map(|e| {
                 let used = e.in_use().then(|| e.container.clone());
                 std::mem::take(&mut e.running).then(|| {
-                    e.exit_code = Some(super::vm::LOST);
+                    e.exit_code = Some(code);
                     (e.ticket.clone(), used)
                 })
             })
             .collect();
-        for (stream, container) in lost {
+        for (stream, container) in over {
             if container.is_some() {
                 inner.vm.let_go(now_ms());
             }
             let ended = What::ExecExited {
                 stream,
-                exit_code: super::vm::LOST,
+                exit_code: code,
                 container,
             };
             self.emit(inner, ended, None);

@@ -183,7 +183,7 @@ fn a_start_needs_its_networks_and_holds_them_until_the_container_ends() {
         )
     );
     // The container's end is the end of its interfaces: the namespace went with the process.
-    agent.exited(pid, ExitStatus::Code(0));
+    gone(&mut agent, pid, ExitStatus::Code(0));
     assert!(endpoints(&mut agent, "front").is_empty());
     assert!(
         ask(

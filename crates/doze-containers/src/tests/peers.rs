@@ -262,7 +262,10 @@ fn a_neighbour_with_a_short_idle_time_stays_up_until_the_use_that_woke_it_is_ser
         Some((false, false)),
         "(asleep, frozen) as the app started"
     );
-    assert!(engine.lock().runtime.values().all(|r| r.wanted == 0));
+    // The last of the wake is done on a thread of its own, which lets the group go.
+    until("the group is let go", || {
+        engine.lock().runtime.values().all(|r| r.wanted == 0)
+    });
     // And held by nothing after it: with the app gone it sleeps.
     world.state.lock().unwrap().stubborn.clear();
     engine.stop(&app, Some(1)).unwrap();

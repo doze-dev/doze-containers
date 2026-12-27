@@ -290,7 +290,7 @@ fn on_a_host_a_bridge_a_killed_agent_left_is_made_again() {
 
 /// A volume filled from the image on a host flushes what it copied and nothing else. On a host the data directory
 /// is on the host's own file system, and a flush of all of it (`syncfs`, the whole data disk in a VM) also wrote
-/// back every other program's pending writes: before 3 Dec, 19-33 ms of a postgres start on Linux 6.8 (its
+/// back every other program's pending writes: without this, 19-33 ms of a postgres start on Linux 6.8 (its
 /// `VOLUME` is an empty directory), and as long as the host's writes take on a busy one. The agent runs under
 /// strace, which records every `syncfs` and `sync` it or its threads make.
 #[test]

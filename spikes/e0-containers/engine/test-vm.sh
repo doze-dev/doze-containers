@@ -2,14 +2,10 @@
 # test-vm.sh: everything of the engine that needs the real VM, in order. `cargo test -p doze-containers` needs
 # none of this (it runs against a fake agent and a fake VM, with no network).
 #
-#   ./build-kernel.sh            our kernel with the spike's options (or with only the chosen ones:
-#                                DOZE_ENGINE_CONFIG=$PWD/chosen.config DOZE_ENGINE_IMAGE=Image-engine ./build-kernel.sh)
-#   ./build-agent.sh             a patched copy of the agent (LAYERS.md says why)
-#   ./mkassets.sh                the helper, the kernel, the agent and an empty data disk, in out/assets
-#   cargo build --release -p doze-containers
+#   cargo xtask containers-assets && cargo build --release -p doze-containers
 #   ./test-vm.sh [battery|differential|replay|gates|all]
 #
-# The state is in ~/.doze-engine-dev/data (images are fetched once) and the sockets in /tmp/dze-$UID.
+# Where the state is: env.sh.
 set -u
 here=$(cd "$(dirname "$0")" && pwd); source "$here/env.sh"
 what=${1:-all}

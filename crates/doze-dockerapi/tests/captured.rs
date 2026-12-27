@@ -1,4 +1,4 @@
-//! Every request real clients sent in spike S2 (docker CLI, Compose, buildx, Testcontainers, against Moby 29.5.2),
+//! Every request real clients were recorded sending (docker CLI, Compose, buildx, Testcontainers, against Moby 29.5.2),
 //! replayed through the router and the body parsers. `tests/fixtures/s2-requests.jsonl` is the capture's method,
 //! target and JSON body, with the user's home directory renamed.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]

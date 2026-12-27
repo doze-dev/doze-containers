@@ -1,4 +1,4 @@
-# Built outputs: reproducible from vz/vzharness.swift, kernel/ and the notes in REPORT.md.
+# Built outputs: reproducible from the sources beside them.
 vz/vzharness
 vz/Image*
 vz/initramfs*

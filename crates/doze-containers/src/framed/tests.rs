@@ -8,8 +8,10 @@ use std::time::Duration;
 
 use doze_containers_proto::frames::{Deframer, push_frame};
 
-use super::Framed;
+use super::{Arc, Framed};
 use crate::agent::Duplex;
+
+const WINDOWS: Option<doze_session::Windows> = Some(doze_session::Windows::ASKED);
 
 /// A socket pair whose reads and writes give up after 10 s: a test fails, it does not hang.
 fn pair() -> (UnixStream, UnixStream) {
@@ -43,7 +45,7 @@ fn deframe(guest: &mut UnixStream) -> Vec<u8> {
 #[test]
 fn bytes_go_as_frames_and_each_end_is_its_empty_frame_with_the_connection_left_open() {
     let (ours, mut guest) = pair();
-    let mut stream = Framed::over(ours, None).unwrap();
+    let mut stream = Framed::over(Arc::new(ours), None, None);
     let mut down = Vec::new();
     push_frame(&mut down, b"hel");
     push_frame(&mut down, b"lo\n");
@@ -77,7 +79,7 @@ fn closed_before_the_agents_end_the_session_is_cut_and_a_blocked_reader_wakes() 
     guest
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    let stream = Framed::over(ours, None).unwrap();
+    let stream = Framed::over(Arc::new(ours), None, None);
     let mut reader = stream.split().unwrap();
     let blocked = std::thread::spawn(move || reader.read(&mut [0u8; 16]));
     std::thread::sleep(Duration::from_millis(50));
@@ -90,10 +92,31 @@ fn closed_before_the_agents_end_the_session_is_cut_and_a_blocked_reader_wakes() 
     assert!(rest.is_empty());
 }
 
+/// The connection is read with [`doze_session::unix::read`]: no read sleeps on it, so none can sleep through its end. Set not
+/// to block, a socket fails a plain read that finds nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_session_never_sleeps_in_a_read_of_its_connection() {
+    let (ours, mut guest) = pair();
+    ours.set_nonblocking(true).unwrap();
+    let mut stream = Framed::over(Arc::new(ours), None, None);
+    let agent = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        let mut down = Vec::new();
+        push_frame(&mut down, b"hi");
+        guest.write_all(&down).unwrap();
+        guest
+    });
+    let mut got = [0u8; 2];
+    stream.read_exact(&mut got).unwrap();
+    assert_eq!(&got, b"hi");
+    drop(agent.join().unwrap());
+}
+
 #[test]
 fn a_large_write_is_cut_into_frames_and_a_connection_cut_inside_a_frame_is_an_error() {
     let (ours, mut guest) = pair();
-    let mut stream = Framed::over(ours, None).unwrap();
+    let mut stream = Framed::over(Arc::new(ours), None, None);
     let big = vec![9u8; 600 * 1024];
     let writer = {
         let mut w = stream.split().unwrap();
@@ -115,7 +138,7 @@ fn a_large_write_is_cut_into_frames_and_a_connection_cut_inside_a_frame_is_an_er
 #[test]
 fn as_a_unix_socket_the_session_is_carried_both_ways() {
     let (ours, mut guest) = pair();
-    let stream = Framed::over(ours, None).unwrap();
+    let stream = Framed::over(Arc::new(ours), None, None);
     let mut socket = stream.unix().unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -140,7 +163,7 @@ fn guest(end: UnixStream, sessions: std::sync::mpsc::Sender<()>) {
     loop {
         while !held.contains(&b'\n') {
             let mut chunk = [0u8; 256];
-            match (&end).read(&mut chunk) {
+            match doze_session::unix::read(&end, &mut chunk) {
                 Ok(0) | Err(_) => return,
                 Ok(n) => held.extend_from_slice(&chunk[..n]),
             }
@@ -153,13 +176,10 @@ fn guest(end: UnixStream, sessions: std::sync::mpsc::Sender<()>) {
             handler
                 .write_all(b"{\"proto\":2,\"peer\":\"agent\"}\n")
                 .unwrap();
-            // The relay ends the input with a half-close of the pair. Not a blocking read to the end: macOS
-            // now and then leaves one asleep on such a half-close, and the session then never got its echo
-            // (about 1 session in 15,000 with three of these tests at once; `testkit::read_to_end`).
             let input = crate::testkit::read_to_end(&handler, "the handler's input and its end");
             handler.write_all(&input).unwrap();
         });
-        match doze_guest::session::relay(&end, &rest, &local) {
+        match doze_guest::session::relay(&end, &rest, WINDOWS, &local) {
             Some(after) => held = after,
             None => return,
         }
@@ -198,7 +218,7 @@ fn sessions_end_whole(name: &str, late: Duration, between: Duration) {
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         session.stream().write_all(b"{\"stream\":\"x\"}\n").unwrap();
-        let mut stream = Framed::new(session).unwrap();
+        let mut stream = Framed::new(session, WINDOWS);
         let mut greeting = [0u8; 27];
         stream.read_exact(&mut greeting).unwrap_or_else(|e| {
             panic!("session {n}: no greeting within 5 s ({e}): no guest serves its connection")
@@ -231,4 +251,79 @@ fn a_session_on_a_connection_made_after_the_last_was_given_back_is_served() {
     // Top-ups land 30, 60, .. ms after the first take; the sessions are 50 ms apart: each top-up lands after
     // a session gave its connection back, and the next session takes the newest.
     sessions_end_whole("late", Duration::from_millis(30), Duration::from_millis(50));
+}
+
+/// A process prints, never reads its input, and exits while its client still types and so waits for room: the client's
+/// write ends, the output is whole, and the connection carries the next session.
+#[test]
+fn an_exit_lets_go_of_a_writer_that_waits_for_room() {
+    let (ours, guest) = UnixStream::pair().unwrap();
+    let ours = Arc::new(ours);
+    for printed in [0, 900, 5_000, 300_000] {
+        let (local, process) = UnixStream::pair().unwrap();
+        let guest = guest.try_clone().unwrap();
+        let relay =
+            std::thread::spawn(move || doze_guest::session::relay(&guest, &[], WINDOWS, &local));
+        let mut stream = Framed::over(Arc::clone(&ours), None, WINDOWS);
+        let mut typing = stream.split().unwrap();
+        let typist = std::thread::spawn(move || while typing.write_all(&[1; 50_000]).is_ok() {});
+        let ended = std::thread::spawn(move || {
+            (&process).write_all(&vec![3; printed]).unwrap();
+            // Long enough for the typist to have used up its room.
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = process.shutdown(std::net::Shutdown::Both);
+        });
+        let closer = stream.split().unwrap();
+        let output = crate::testkit::within("the output and its end", move || {
+            let mut output = Vec::new();
+            stream.read_to_end(&mut output).map(|_| output.len())
+        });
+        assert_eq!(output.unwrap(), printed);
+        closer.close();
+        crate::testkit::joined(typist, "the typist");
+        drop(closer);
+        crate::testkit::joined(ended, "the process");
+        let rest = crate::testkit::joined(relay, "the agent's relay");
+        assert_eq!(rest, Some(Vec::new()), "whole after {printed} bytes");
+    }
+}
+
+/// A server ends its answer first and then reads nothing for a while: the session is not held for it longer than
+/// [`LAST_WORDS`](super::LAST_WORDS), and all of the upload and its end are still read from the closed connection. In a VM
+/// the same (500 uploads of 100 to 700 KB to a server that slept for 8 s, 2026-12-26: none lost a byte).
+#[test]
+fn a_server_that_ends_first_and_reads_late_gets_the_whole_upload_from_a_connection_closed_after_a_second()
+ {
+    let (ours, agent) = pair();
+    // Room for the upload with nobody reading, as the VM's connection and the agent have.
+    for end in [&ours, &agent] {
+        rustix::net::sockopt::set_socket_send_buffer_size(end, 1 << 19).unwrap();
+        rustix::net::sockopt::set_socket_recv_buffer_size(end, 1 << 19).unwrap();
+    }
+    let served =
+        doze_session::Framed::new(agent, &[], WINDOWS.map(doze_session::Windows::at_the_agent));
+    served.write_last(b"bye").unwrap();
+    let upload = vec![7u8; 200_000];
+    let mut stream = Framed::over(Arc::new(ours), None, WINDOWS);
+    stream.write_all(&upload).unwrap();
+    stream.close_write();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    assert_eq!(answer, b"bye");
+    let begun = std::time::Instant::now();
+    drop(stream);
+    let held = begun.elapsed();
+    assert!(
+        held >= super::LAST_WORDS && held < 5 * super::LAST_WORDS,
+        "{held:?}"
+    );
+    let (mut got, mut chunk) = (Vec::new(), vec![0u8; 65_536]);
+    loop {
+        match served.read(&mut chunk).unwrap() {
+            0 => break,
+            n => got.extend_from_slice(&chunk[..n]),
+        }
+    }
+    assert!(got == upload, "{} bytes came", got.len());
+    assert_eq!(served.finish(), None, "closed, not used again");
 }

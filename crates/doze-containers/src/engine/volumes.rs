@@ -97,7 +97,7 @@ pub(super) fn users<F: Fs>(inner: &Inner<F>, volume: &str) -> Vec<String> {
 
 /// Whether a doze stack owns this container or volume ([`doze_containers_proto::labels::stacks_own`]). No clean-up
 /// removes one (Docker's `container prune`, `volume prune`, `disk.reclaim`): the stack makes it once and keeps its
-/// data in it, stopped or asleep (2026-12-09, the owner's app removed a stack's stopped containers as leftovers).
+/// data in it, stopped or asleep (an app may remove a stack's stopped containers as leftovers).
 /// Removing one by name still works.
 pub(crate) use doze_containers_proto::labels::stacks_own;
 
@@ -308,7 +308,17 @@ impl<F: Fs> Engine<F> {
     pub(crate) fn measure_volumes(&self, agent: &dyn crate::agent::Agent) {
         if let Ok(Answer::Volumes { volumes, .. }) = agent.call(Op::VolumeList { sizes: true }) {
             let mut inner = self.lock();
-            inner.volumes_bytes = volumes.iter().filter_map(|v| v.bytes).sum();
+            let of_engine = |name: &String| {
+                let volume = inner.store.volumes.get(name);
+                volume.is_some_and(|v| crate::build::kit::is_managed(&v.labels))
+            };
+            let bytes_of = |engines: bool| -> u64 {
+                let those = volumes.iter().filter(|v| of_engine(&v.name) == engines);
+                those.filter_map(|v| v.bytes).sum()
+            };
+            let (theirs, engines) = (bytes_of(false), bytes_of(true));
+            inner.volumes_bytes = theirs;
+            inner.build_cache_bytes = engines;
             inner.volume_sizes = volumes
                 .iter()
                 .filter_map(|v| Some((v.name.clone(), v.bytes?)))

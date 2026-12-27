@@ -7,7 +7,7 @@
 //! ports. The engine proper will have its own client; this one is for tests.
 
 use std::collections::BTreeMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 use doze_containers_proto::guest::{Answer, Capabilities, Op, Request};
 use doze_containers_proto::wire::{self, Decoder};
 use doze_containers_proto::{ErrorCode, Fault, GUEST_PROTO, Hello, StreamTicket};
+
+use doze_session::unix::read;
 
 use crate::stdcopy::Channel;
 
@@ -139,21 +141,6 @@ fn gone(what: &str, why: impl std::fmt::Display) -> Fault {
     Fault::new(ErrorCode::Cancelled, format!("{what}: {why}"))
 }
 
-/// How long one of the client's own threads sleeps in a read before it looks again. macOS (seen on 27.0)
-/// sometimes does not wake a read asleep on a Unix socket when the other end shuts down its writing side
-/// straight after writing: the end of the stream is there for the next read, but the sleeper is not told. A
-/// read that gives up every so often and tries again cannot hang on that. (`spikes/e0-containers/guest-boot/
-/// eof-wakeup.c` shows the fault with nothing of ours; notes/HISTORY.md, "The stall".)
-pub(crate) const LOOK_AGAIN: Duration = Duration::from_millis(250);
-
-/// Whether a read failed only because its time was up or a signal came: the caller reads again.
-pub(crate) fn only_waiting(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
-    )
-}
-
 impl Client {
     /// Connects to an agent's control socket; `streams` is its stream socket, connected to at each attach.
     ///
@@ -169,15 +156,13 @@ impl Client {
     /// The connection cannot be duplicated for reading.
     pub fn over(control: UnixStream, streams: &Path) -> io::Result<Self> {
         let (sender, incoming) = channel();
-        let (mut reader, to) = (control.try_clone()?, sender.clone());
-        let _ = reader.set_read_timeout(Some(LOOK_AGAIN));
+        let (reader, to) = (control.try_clone()?, sender.clone());
         std::thread::spawn(move || {
             let mut buffer = vec![0u8; 64 * 1024];
             loop {
-                let chunk = match reader.read(&mut buffer) {
+                let chunk = match read(&reader, &mut buffer) {
                     Ok(0) => Err(io::ErrorKind::UnexpectedEof.into()),
-                    Ok(read) => Ok(buffer.get(..read).unwrap_or_default().to_vec()),
-                    Err(e) if only_waiting(&e) => continue,
+                    Ok(got) => Ok(buffer.get(..got).unwrap_or_default().to_vec()),
                     Err(e) => Err(e),
                 };
                 let last = chunk.is_err();

@@ -22,7 +22,7 @@ use doze_containers_proto::ErrorCode;
 
 use super::fault;
 
-/// What this machine's wakes cost, measured on it (UX section 8, point 5): kept in `calibration.json`.
+/// What this machine's wakes cost, measured on it: kept in `calibration.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Calibration {
     /// The last wakes, in milliseconds, oldest first; at most twenty.
@@ -190,6 +190,8 @@ pub(crate) struct Inner<F: Fs> {
     pub last_use_ms: u64,
     pub clock_set: Option<(Instant, std::time::SystemTime)>,
     pub volumes_bytes: u64,
+    /// What the engine's own volumes hold: the builder's cache, which no list of volumes shows.
+    pub build_cache_bytes: u64,
     pub containers_bytes: u64,
     /// The exit codes of containers removed a moment ago, for a `wait` that outlives its container.
     pub departed: HashMap<String, i32>,
@@ -317,6 +319,7 @@ impl<F: Fs> Inner<F> {
             clock_set: None,
             stops: 0,
             volumes_bytes: 0,
+            build_cache_bytes: 0,
             containers_bytes: 0,
             departed: HashMap::new(),
             volume_sizes: HashMap::new(),

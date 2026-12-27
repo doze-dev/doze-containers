@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use doze_containers_proto::control::{Answer, Frame, FrameBody, Greeting, Hello, Op, Request};
 use doze_containers_proto::{CONTROL_PROTO, ErrorCode, Fault, wire};
 use doze_fs::fs::Fs;
+use doze_session::unix::{Waited, end};
 
 use crate::engine::{Engine, Ticket};
 use crate::streams::{AttachOptions, LogOptions, attach, bridge, send_logs};
@@ -62,8 +63,8 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
     let Ok(read_half) = stream.try_clone() else {
         return;
     };
-    // Every read of the client waits in `poll` (`readable`): a half-close must not leave this thread asleep.
-    let read_half = crate::readable::Waited(read_half);
+    // (A client's half-close must not leave this thread asleep.)
+    let read_half = Waited(read_half);
     let mut reader = BufReader::new(std::io::Cursor::new(first).chain(read_half));
     let mut line = String::new();
     if reader.read_line(&mut line).unwrap_or(0) == 0 {
@@ -127,8 +128,8 @@ pub fn serve<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream, first: Vec<u8>)
 }
 
 /// The `stats` streams open on one connection. While any is, the connection does not keep the daemon (it gives back
-/// the hold `serve::connection` took for it), so a `doze top` left open lets the engine exit idle (cli/DESIGN.md
-/// section 7: a meter is not a use). Its other requests hold the daemon while they are in flight, as always.
+/// the hold `serve::connection` took for it), so a `doze top` left open lets the engine exit idle: a meter is not a
+/// use. Its other requests hold the daemon while they are in flight, as always.
 struct Meters<F: Fs> {
     engine: Arc<Engine<F>>,
     /// Streams open, and whether the connection has ended (its hold is then the reading thread's to give back).
@@ -294,7 +295,7 @@ fn closer(out: &Out) -> crate::streams::Closer {
         .try_clone();
     Box::new(move || {
         if let Ok(stream) = &closing {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+            end(stream);
         }
     })
 }
@@ -372,11 +373,7 @@ fn byte_stream<F: Fs>(
             }
         },
     }
-    let _ = out
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .shutdown(std::net::Shutdown::Both);
+    end(&*out.0.lock().unwrap_or_else(PoisonError::into_inner));
     engine.idle();
 }
 

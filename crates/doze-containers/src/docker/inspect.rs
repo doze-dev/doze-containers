@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use doze_fs::fs::Fs;
 use doze_oci::ImageConfig;
-use doze_runspec::{Host, Mount, NetworkMode, resolve};
+use doze_runspec::net::Published;
+use doze_runspec::{Host, Mount, NetworkMode, Protocol, resolve};
 use serde_json::{Value, json};
 
 use super::create::labels;
@@ -35,7 +36,7 @@ pub(crate) fn human(ms: u64) -> String {
 }
 
 /// `running`, `exited`, ... as Docker names a container's state. A sleeping one is `running`: to Docker's clients a sleeper
-/// runs, and any action of theirs wakes it (`docs/port/containers/UX.md`, row D11 of its decisions table).
+/// runs, and any action of theirs wakes it.
 pub(crate) fn state_word(record: &ContainerRecord) -> &'static str {
     match (record.phase, record.asleep) {
         (_, true) | (Phase::Running, _) => "running",
@@ -173,7 +174,7 @@ fn networks<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Value {
     Value::Object(out)
 }
 
-/// `NetworkSettings.Ports`: where on the Mac each port is published.
+/// `NetworkSettings.Ports`: where on the Mac each port is published; `null` for one that is only exposed.
 fn ports_json<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Value {
     let (_, published) = engine.net_of(&record.id);
     let mut out = serde_json::Map::new();
@@ -184,15 +185,50 @@ fn ports_json<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Value {
             list.push(entry);
         }
     }
+    for (port, protocol) in only_exposed(engine, record, &published) {
+        out.insert(format!("{port}/{}", protocol.as_str()), Value::Null);
+    }
     Value::Object(out)
+}
+
+/// The ports a container exposes and publishes nowhere. As Docker, only of one that runs, on a network of its own.
+fn only_exposed<F: Fs>(
+    engine: &Engine<F>,
+    record: &ContainerRecord,
+    published: &[Published],
+) -> Vec<(u16, Protocol)> {
+    let own_network = matches!(
+        record.request.network_mode,
+        NetworkMode::Bridge | NetworkMode::Named(_)
+    );
+    if !own_network || !matches!(state_word(record), "running" | "paused") {
+        return Vec::new();
+    }
+    [Protocol::Tcp, Protocol::Udp, Protocol::Sctp]
+        .into_iter()
+        .flat_map(|protocol| {
+            let ports = engine.exposed(&record.id, protocol);
+            ports.into_iter().map(move |port| (port, protocol))
+        })
+        .filter(|(port, protocol)| {
+            !published
+                .iter()
+                .any(|p| p.container_port == *port && p.protocol == *protocol)
+        })
+        .collect()
 }
 
 /// `Ports` of a `docker ps` row.
 fn port_rows<F: Fs>(engine: &Engine<F>, record: &ContainerRecord) -> Vec<Value> {
     let (_, published) = engine.net_of(&record.id);
+    let exposed = only_exposed(engine, record, &published);
+    let exposed = exposed
+        .iter()
+        .map(|(port, protocol)| json!({ "PrivatePort": port, "Type": protocol.as_str() }));
     published
         .iter()
         .map(|p| json!({ "IP": p.host_ip.to_string(), "PrivatePort": p.container_port, "PublicPort": p.host_port, "Type": p.protocol.as_str() }))
+        .chain(exposed)
         .collect()
 }
 
@@ -298,7 +334,10 @@ fn host_defaults(object: &mut serde_json::Map<String, Value>, record: &Container
         object.insert("IpcMode".into(), json!("private"));
     }
     if is(object, "ShmSize", json!(0)) {
-        object.insert("ShmSize".into(), json!(64 << 20));
+        object.insert(
+            "ShmSize".into(),
+            json!(record.request.resources.shm_size.unwrap_or(64 << 20)),
+        );
     }
     if is(object, "MemorySwappiness", json!(-1)) {
         object.insert("MemorySwappiness".into(), Value::Null);
@@ -384,7 +423,7 @@ fn config_json(
     config
 }
 
-/// The merged labels, with the one a sleeping container shows (`dev.doze.state=sleeping`; `UX.md`, row D11).
+/// The merged labels, with the one a sleeping container shows (`dev.doze.state=sleeping`).
 fn labels_over(
     record: &ContainerRecord,
     merged: &std::collections::BTreeMap<String, String>,

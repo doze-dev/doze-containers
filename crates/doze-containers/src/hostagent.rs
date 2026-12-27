@@ -17,6 +17,7 @@
 //! | balloon, bind devices, Rosetta | nothing: the host's memory, paths and binfmt are the containers' own |
 
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -119,6 +120,8 @@ impl HostAgent {
         let log = std::fs::File::options()
             .create(true)
             .append(true)
+            // The run directory is open to look into, for the socket in it.
+            .mode(0o600)
             .open(self.config.run.join("agent.log"))
             .map_err(wake)?;
         let mut command = Command::new(&binary);

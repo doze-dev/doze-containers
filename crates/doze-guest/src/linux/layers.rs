@@ -174,8 +174,8 @@ struct Held {
 }
 
 /// How long a layer mount no container uses is kept. Its page cache goes with the mount: kept, the next
-/// container of the same image starts from memory (postgres:16's `postgres --version`, 1 Dec: 42 ms with the
-/// mounts taken down after each run, against what Kiri's unpacked files give from the host's page cache). The
+/// container of the same image starts from memory (postgres:16's `postgres --version`: 42 ms with the
+/// mounts taken down after each run, against what unpacked files give from the host's page cache). The
 /// cache is the kernel's to reclaim under pressure meanwhile. A file the host removed or replaced (`docker rmi`,
 /// a rebuilt layer) is let go of at the next look, so its space is not held.
 const LINGER: Duration = Duration::from_secs(600);

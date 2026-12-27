@@ -20,8 +20,8 @@ use doze_containers_proto::{ErrorCode, Fault};
 use crate::config::Config;
 
 /// The folders of a Mac whose contents may be bound: as people write them, and as macOS resolves them. Docker
-/// Desktop's defaults without `/private` (which is also `/etc` and `/var`). OWNER TO CONFIRM (7 Dec): to change
-/// what may be shared, change this table.
+/// Desktop's defaults without `/private` (which is also `/etc` and `/var`). To change what may be shared, change this
+/// table.
 pub(crate) const MAC_ROOTS: &[(&str, &str)] = &[
     ("/Users", "/Users"),
     ("/Volumes", "/Volumes"),

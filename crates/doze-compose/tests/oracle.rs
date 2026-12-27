@@ -20,7 +20,7 @@ use serde_json::Value;
 const LEFT: &[(&str, &str)] = &[
     (
         "nv_unknown_key",
-        "an unknown key is a warning here, by the owner's decision of 2026-11-28",
+        "an unknown key is a warning here, on purpose",
     ),
     ("p209", "an unknown top-level key: the same decision"),
     (

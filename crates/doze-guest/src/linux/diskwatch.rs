@@ -1,5 +1,5 @@
 //! The `disk` event: the data disk became full, nearly full, or has room again; and the data disk grown while it
-//! is mounted when its device has room (decision 0021, [`crate::diskgrow`]).
+//! is mounted when its device has room ([`crate::diskgrow`]).
 //!
 //! One thread asks the file system how much is free (`statvfs`: counters, no disk access) and says so when the
 //! answer crosses a mark. The marks, their hysteresis and how long it sleeps between two looks are

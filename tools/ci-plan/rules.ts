@@ -5,7 +5,7 @@
 export const JOBS = ["check", "containers-kernel", "containers-guest-root", "weight-containers"] as const;
 export type Job = (typeof JOBS)[number];
 
-/** What only a Mac can check, by part. CI has no macOS job for any event (owner 2026-12-24: GitHub rarely has a Mac
+/** What only a Mac can check, by part. CI has no macOS job for any event (GitHub rarely has a Mac
  * runner free); these were two of its jobs. The same rules plan them, apart from the jobs, and `cargo xtask mac-check`
  * runs both (xtask/src/mac_check.rs, held to this list by its test). */
 export const MAC_CHECKS = ["macos-check", "macos-assets"] as const;
@@ -47,6 +47,7 @@ export const INERT: RegExp[] = [
   /^LICENSE$/,
   /^NOTICE$/,
   /^spikes\//, // the measurements behind the design (guest-boot is in SCOPED, above)
+  /^tools\/private\//, // a proof run by hand, with a set of the engine and docker
   /^packaging\//, // what a release runs (packages, tarball, smoke tests): engine-release.yml's dry run proves it, no job here
   /^crates\/doze-containers\/assets\/linux\//, // the Linux tarball's files: only `containers-assets --linux` reads them
   /^\.gitignore$/,

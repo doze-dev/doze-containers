@@ -295,6 +295,7 @@ impl Net {
         // A container on the default bridge asks the resolvers its `resolv.conf` names, as under Docker. In the VM
         // those are the Mac's NAT, which answers nothing for its first seconds: there it gets the DNS server too,
         // with no names of its own, and its questions to those resolvers come to it and go to the Mac (`hostdns`).
+        // One that names its own with `--dns` has a view in its plan and asks them itself.
         let bridge_only = plan.dns.is_none()
             && !plan.interfaces.is_empty()
             && hostdns::host().is_some_and(hostdns::HostDns::available);

@@ -4,7 +4,7 @@
 //! Signing is done here, before the set's manifest is written, and nowhere after: `cargo xtask app-bundle` and the
 //! CLI-only tarball carry the set's programs byte for byte. Signing changes a program's size, and the daemon refuses
 //! a set whose files are not the sizes its manifest says (`doze_containers::assets`), so a program signed after its
-//! manifest would be refused (docs/port/containers/PACKAGING.md, "Signing and the size check").
+//! manifest would be refused (docs/releasing.md).
 
 use std::path::Path;
 use std::process::Command;
@@ -63,9 +63,9 @@ fn macos_only(what: &str) -> Result<(), String> {
 const HELPER_TARGET: &str = "arm64-apple-macosx26.0";
 
 /// `doze-vmm`: `vmm/vmm.swift` (the program) with `vmm/dns.swift`, `vmm/dnsquestion.swift`, `vmm/hostloop.swift`,
-/// `vmm/hostloopudp.swift`, `vmm/hostlooprequest.swift` and the C header
-/// `vmm/dns.h`, by `swiftc -O`, signed with `vmm/ent.plist` (the virtualization entitlement, and only it). Swift
-/// runs top-level code only from a file called `main.swift`, so `vmm.swift` is compiled under that name.
+/// `vmm/hostloopudp.swift`, `vmm/hostlooprequest.swift`, `vmm/socketends.swift` and the C header `vmm/dns.h`, by
+/// `swiftc -O`, signed with `vmm/ent.plist` (the virtualization entitlement, and only it). Swift runs
+/// top-level code only from a file called `main.swift`, so `vmm.swift` is compiled under that name.
 pub(crate) fn helper(out: &Path) -> Result<(), String> {
     macos_only("the helper")?;
     let vmm = repo().join("crates/doze-containers/vmm");
@@ -79,6 +79,7 @@ pub(crate) fn helper(out: &Path) -> Result<(), String> {
         .arg(&main)
         .arg(vmm.join("dns.swift"))
         .arg(vmm.join("dnsquestion.swift"))
+        .arg(vmm.join("socketends.swift"))
         .arg(vmm.join("hostloop.swift"))
         .arg(vmm.join("hostloopudp.swift"))
         .arg(vmm.join("hostlooprequest.swift"))
@@ -104,7 +105,7 @@ pub(crate) fn daemon(out: &Path, jobs: &str) -> Result<(), String> {
     sign(out, DAEMON_ID, None)
 }
 
-/// The size lines of a set (`xtask/containers-asset-limits.txt`, reasons in docs/port/containers/WEIGHT.md): a file it built
+/// The size lines of a set (`xtask/containers-asset-limits.txt`, with their reasons): a file it built
 /// over its line fails the build. Files with no line are not judged.
 pub(crate) fn check_sizes(set: &Path) -> Result<(), String> {
     let path = repo().join("xtask/containers-asset-limits.txt");
@@ -126,7 +127,7 @@ pub(crate) fn check_sizes(set: &Path) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{} (a line moves only with a written reason in docs/port/containers/WEIGHT.md)",
+        "{} (xtask/containers-asset-limits.txt: a line moves only with its reason written beside it)",
         over.join("; ")
     ))
 }

@@ -1,5 +1,5 @@
 //! `.doze` names for containers where there are none (Linux: the registry is one person's, and the Linux engine is a
-//! system service; INTEGRATION-PLAN W10). The same calls as `names.rs`, each doing nothing, so the engine's code is one
+//! system service). The same calls as `names.rs`, each doing nothing, so the engine's code is one
 //! on both systems and doze-names (with doze-os and tokio behind it) is not in the Linux tree.
 
 use std::collections::BTreeMap;
@@ -71,7 +71,7 @@ impl<F: doze_fs::fs::Fs> super::Engine<F> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// No doze root to trust on Linux yet (stack containers bring it, with S1).
+    /// There is no doze root to trust on a Linux host.
     #[allow(clippy::unused_self)] // WHY: the same call as on macOS
     pub(crate) fn root_to_trust(&self, _labels: &BTreeMap<String, String>) -> Option<String> {
         None

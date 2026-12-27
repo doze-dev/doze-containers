@@ -48,7 +48,7 @@
    [
     62689,
     2.0,
-    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/srini/.local/share/con"
+    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/you/.local/share/con"
    ]
   ]
  },
@@ -411,7 +411,7 @@
    [
     69877,
     3.7,
-    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/srini/.local/share/con"
+    "/opt/homebrew/bin/krunkit --cpus 4 --memory 2048 --bootloader efi,variable-store=/Users/you/.local/share/con"
    ]
   ]
  },

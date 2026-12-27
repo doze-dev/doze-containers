@@ -250,7 +250,14 @@ impl Walk {
                 if mount_point(&here, &meta) {
                     continue;
                 }
-                self.set.record(&here, ChangeKind::Added);
+                // Written over one of them: Docker has the empty file in its init layer, so it was modified.
+                let over = !meta.is_dir() && INIT_LAYER.contains(&here.as_str());
+                let kind = if over {
+                    ChangeKind::Modified
+                } else {
+                    ChangeKind::Added
+                };
+                self.set.record(&here, kind);
                 if meta.is_dir() {
                     let dir = openat(upper, name.as_c_str(), DIR, Mode::empty())?;
                     self.directory(dir.as_fd(), &here, &Lower::default(), depth + 1)?;

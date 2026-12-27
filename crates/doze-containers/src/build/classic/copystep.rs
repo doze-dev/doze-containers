@@ -116,6 +116,7 @@ fn unpack(sources: Vec<Source>) -> Step<Vec<Source>> {
                         mtime: 0,
                         size: 0,
                         layer: 0,
+                        xattrs: Vec::new(),
                         data: None,
                     },
                 )];
@@ -336,6 +337,7 @@ mod tests {
             mtime: 0,
             size: text.len() as u64,
             layer: 0,
+            xattrs: Vec::new(),
             data: Some(Arc::new(text.as_bytes().to_vec())),
         };
         tree.nodes.insert(

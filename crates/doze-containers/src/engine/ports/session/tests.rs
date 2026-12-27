@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use doze_containers_proto::frames::{Deframer, push_frame};
 use doze_containers_proto::guest::{DIAL_CONNECTED, Frame, PortDial};
 use doze_containers_proto::wire;
+use doze_session::unix::Waited;
 
 /// A client connection as the daemon's listener has it, and the client's own end.
 fn client() -> (TcpStream, TcpStream) {
@@ -87,8 +88,9 @@ fn a_session_carries_both_ways_ends_with_the_end_frames_and_its_connection_carri
         opening(&session, 80, b"GET / HTTP/1.0\r\n");
         user.write_all(b"\r\n").unwrap();
         user.shutdown(Shutdown::Write).unwrap();
-        let carried =
-            std::thread::spawn(move || carry_session(&accepted, session, &[], (&|| {}, &|| {})));
+        let carried = std::thread::spawn(move || {
+            carry_session(&accepted, (session, None), 16, (&|| {}, &|| {}))
+        });
         // Whichever guest end it is (the first round's is used again after: it ended whole).
         let mut guest = with_line(&mut guests, &helper.guest);
         let (line, sent) = agent_session(&mut guest, &reply);
@@ -119,7 +121,7 @@ fn a_refused_session_is_the_agents_fault_and_its_connection_is_closed() {
     opening(&session, 81, b"");
     user.shutdown(Shutdown::Write).unwrap();
     let carried =
-        std::thread::spawn(move || carry_session(&accepted, session, &[], (&|| {}, &|| {})));
+        std::thread::spawn(move || carry_session(&accepted, (session, None), 0, (&|| {}, &|| {})));
     let refusal = wire::encode(&Frame::Err {
         id: 0,
         fault: doze_containers_proto::Fault::new(
@@ -139,6 +141,55 @@ fn a_refused_session_is_the_agents_fault_and_its_connection_is_closed() {
     assert!(got.is_empty());
     // Not given back: the helper hears that it is done with.
     assert!(helper.released.recv_timeout(Duration::from_secs(5)).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A client that reads nothing of an endless answer: the session's connection is read empty all the same (while it is full
+/// the framework stops the whole VM), and the program is held back. Then the client reads on, and leaves.
+#[test]
+#[allow(clippy::unwrap_used)] // WHY: a test
+fn a_client_that_does_not_read_leaves_the_connection_empty() {
+    let dir = std::env::temp_dir().join(format!("dzc-unread-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let helper = crate::handover::fake::helper(&dir, true);
+    let handover = crate::handover::Handover::open(&helper.path, 10_242).unwrap();
+    let windows = Some(doze_session::Windows::ASKED);
+    let (accepted, mut user) = client();
+    let session = handover.take(Duration::from_secs(5)).unwrap();
+    let look = session.stream().try_clone().unwrap();
+    opening(&session, 80, b"");
+    let carried = std::thread::spawn(move || {
+        carry_session(&accepted, (session, windows), 0, (&|| {}, &|| {}))
+    });
+    let mut guest = with_line(&mut Vec::new(), &helper.guest);
+    let mut byte = [0u8; 1];
+    while byte != *b"\n" {
+        guest.read_exact(&mut byte).unwrap();
+    }
+    guest.set_read_timeout(None).unwrap();
+    // The room the guest has for a session: what the window allows is written without waiting (macOS does not wake a
+    // writer that waits on a full socket when the other end is shut down).
+    rustix::net::sockopt::set_socket_recv_buffer_size(&look, 1 << 19).unwrap();
+    rustix::net::sockopt::set_socket_send_buffer_size(&guest, 1 << 19).unwrap();
+    let (mut program, theirs) = client();
+    let agent =
+        std::thread::spawn(move || doze_guest::portsession::carry(&guest, &theirs, &[], windows));
+    let loud = std::thread::spawn(move || {
+        let mut sent = 0;
+        while let Ok(n) = program.write(&[7; 50_000]) {
+            sent += n;
+        }
+        sent
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(rustix::io::ioctl_fionread(&look).unwrap(), 0);
+    assert!(!loud.is_finished(), "the program is held back");
+    user.read_exact(&mut vec![0u8; 5_000_000]).unwrap();
+    drop(user);
+    let _ = crate::testkit::joined(carried, "the carried session");
+    assert_eq!(crate::testkit::joined(agent, "the agent's side"), None);
+    assert!(crate::testkit::joined(loud, "the program") > 5_000_000);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -179,4 +230,43 @@ impl PeekReady for &UnixStream {
             .map(|(n, _)| n)
             .map_err(std::io::Error::from)
     }
+}
+
+/// A client uploads into a program that does not read, and is gone. Its connection's threads end, though nothing of ours
+/// reads the client while the upload is stuck.
+#[test]
+#[allow(clippy::unwrap_used)] // WHY: a test
+fn a_client_that_leaves_a_stuck_upload_is_noticed() {
+    let dir = std::env::temp_dir().join(format!("dzc-left-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let helper = crate::handover::fake::helper(&dir, true);
+    let handover = crate::handover::Handover::open(&helper.path, 10_242).unwrap();
+    let windows = Some(doze_session::Windows::ASKED);
+    let (accepted, user) = client();
+    let session = handover.take(Duration::from_secs(5)).unwrap();
+    opening(&session, 80, b"");
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = carry_session(&accepted, (session, windows), 0, (&|| {}, &|| {}));
+        let _ = tell.send(());
+    });
+    // The agent takes what the window allows off the connection, and says of none of it that the program took it.
+    let mut guest = Waited(with_line(&mut Vec::new(), &helper.guest));
+    guest.write_all(&[DIAL_CONNECTED]).unwrap();
+    guest.0.set_read_timeout(None).unwrap();
+    std::thread::spawn(move || while matches!(guest.read(&mut [0; 65_536]), Ok(n) if n > 0) {});
+    user.set_write_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    while (&user).write(&[7; 65_536]).is_ok() {}
+    assert!(
+        told.recv_timeout(Duration::from_millis(500)).is_err(),
+        "it waits"
+    );
+    socket2::SockRef::from(&user)
+        .set_linger(Some(Duration::ZERO))
+        .unwrap();
+    drop(user);
+    told.recv_timeout(Duration::from_secs(5)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }

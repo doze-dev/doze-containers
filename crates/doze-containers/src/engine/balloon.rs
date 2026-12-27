@@ -1,4 +1,4 @@
-//! The continuous balloon (Kiri's way, `Config::balloon_continuous`): while the VM is up, every
+//! The continuous balloon (`Config::balloon_continuous`): while the VM is up, every
 //! `balloon_tick_ms` the guest is let keep what its containers use plus [`HEADROOM_MB`] (never under [`FLOOR_MB`]);
 //! the balloon grows towards that a step of [`STEP_MB`] at a time (so the guest gives memory back gradually and
 //! nothing it is using is pulled from under it), and is let go at once, and kept let go for [`HOLD_OFF`], when the

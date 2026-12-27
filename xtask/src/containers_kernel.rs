@@ -32,7 +32,7 @@ const FRAGMENTS: [&str; 4] = [
 const PATCH: &str = "doze-fsnotify.patch";
 
 /// Appended to `arch/arm64/Kconfig` before the configuration is made: options upstream offers other architectures
-/// only (the memory `probe` file, decision 0020).
+/// only (the memory `probe` file).
 const KCONFIG: &str = "arm64.Kconfig";
 
 /// The kernel, from the cache when its inputs are the same: its `Image` and the key of its inputs.

@@ -1,4 +1,4 @@
-//! The `disk-full` and `disk-nearly-full` notices, from the agent's `disk` events (decision 0021).
+//! The `disk-full` and `disk-nearly-full` notices, from the agent's `disk` events.
 
 use doze_containers_proto::guest::Event;
 

@@ -20,12 +20,28 @@ fn done() -> Result<Answer, Fault> {
     Ok(Answer::Done {})
 }
 
+/// The refusal of a start or a release while an exec of the container is still ending, as often as the test asks for it.
+fn still_ending(state: &mut State, op: &Op) -> Result<(), Fault> {
+    let refusals = match op {
+        Op::Start { .. } => &mut state.refuses_start,
+        Op::Release { .. } => &mut state.refuses_release,
+        _ => return Ok(()),
+    };
+    if *refusals == 0 {
+        return Ok(());
+    }
+    *refusals -= 1;
+    let why = "still has processes ending";
+    Err(Fault::new(ErrorCode::Conflict, why))
+}
+
 impl FakeAgent {
     fn signal(state: &mut State, container: &str, signal: i32) {
         state.signals.push((container.to_owned(), signal));
         let mut ignoring = state.stubborn.iter().chain(&state.deaf);
         let ignores = signal != 9 && ignoring.any(|s| s == container);
-        if !ignores && matches!(signal, 9 | 15 | 2 | 3) {
+        let lasts = state.dying.iter().any(|s| s == container);
+        if !ignores && !lasts && matches!(signal, 9 | 15 | 2 | 3) {
             World::end(state, container, 128 + signal, false);
         }
     }
@@ -188,6 +204,7 @@ impl Agent for FakeAgent {
                 }
             }
         }
+        still_ending(&mut state, &op)?;
         match op {
             Op::Prepare { container, .. } => {
                 state
@@ -273,6 +290,11 @@ impl Agent for FakeAgent {
                         ErrorCode::Conflict,
                         format!("container {container} is not running"),
                     ));
+                }
+                let unread = state.unread.contains(&container);
+                if signal >= 0 && (state.refuses_signals || unread && signal != 9) {
+                    // As the real agent's kernel.
+                    return Err(Fault::new(ErrorCode::Host, "signal: No such process"));
                 }
                 if signal >= 0 {
                     Self::signal(&mut state, &container, signal);
@@ -472,25 +494,30 @@ impl Agent for FakeAgent {
     fn open_stream(&self, ticket: &StreamTicket) -> Result<Box<dyn Duplex>, Fault> {
         // A session whose agent's side the test speaks itself, in frames.
         if let Some(made) = self.0.state.lock().unwrap().waiting.remove(&ticket.0) {
-            return crate::framed::Framed::over(made, None)
-                .map(|session| Box::new(session) as Box<dyn Duplex>)
-                .map_err(|e| Fault::new(ErrorCode::Internal, e.to_string()));
+            return Ok(Box::new(crate::framed::Framed::over(
+                Arc::new(made),
+                None,
+                None,
+            )));
         }
         self.waited(ticket, &|| false)?;
         let raw = self.open_raw(ticket)?;
         if !self.0.state.lock().unwrap().framed {
-            return Ok(Box::new(raw));
+            return Ok(Box::new(doze_session::unix::Waited(raw)));
         }
+        const WINDOWS: Option<doze_session::Windows> = Some(doze_session::Windows::ASKED);
         let fail = |e: std::io::Error| Fault::new(ErrorCode::Internal, e.to_string());
         let (engine_end, wire) = UnixStream::pair().map_err(fail)?;
         let world = Arc::clone(&self.0);
         std::thread::spawn(move || {
-            let _ = doze_guest::session::relay(&wire, &[], &raw);
+            let _ = doze_guest::session::relay(&wire, &[], WINDOWS, &raw);
             world.state.lock().unwrap().wires.push(wire);
         });
-        Ok(Box::new(
-            crate::framed::Framed::over(engine_end, None).map_err(fail)?,
-        ))
+        Ok(Box::new(crate::framed::Framed::over(
+            Arc::new(engine_end),
+            None,
+            WINDOWS,
+        )))
     }
 
     fn open_held(
@@ -513,7 +540,7 @@ impl Agent for FakeAgent {
         port: u16,
         first: &[u8],
         wait_ms: u64,
-    ) -> Option<crate::handover::Handed> {
+    ) -> Option<crate::agent::PortSession> {
         self.session(container, port, first, wait_ms)
     }
 

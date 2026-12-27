@@ -1,10 +1,10 @@
 #!/bin/sh
 # smoke.sh TARBALL VERSION COMMIT: the macOS download, unpacked on this Mac and asked what it is. `just release-mac`
-# runs it on the owner's Mac before anything is uploaded; a failure here stops the release.
+# runs it on a maintainer's Mac before anything is uploaded; a failure here stops the release.
 #
 # NO VM IS BOOTED AND NO CONTAINER RUNS, and nothing outside its own temporary folders is touched: the daemon has a home
 # of its own, and dzc is told where that daemon is, so it sets no engine and no launchd job up. What this proves:
-# - the tarball has PACKAGING.md §11's layout and nothing else;
+# - the tarball has docs/releasing.md's layout and nothing else;
 # - its engine set is its manifest's (version, commit, clean, every size and sha256) and within its size lines
 #   (packaging/release/verify-set.sh), after a trip through tar;
 # - the three programs (doze-containerd, doze-vmm, bin/dzc) pass `codesign --verify --strict` with the hardened
@@ -16,7 +16,7 @@
 #   against that daemon gives the list, `status` and `status -o json` (reads, which never wake the VM), in its own
 #   name: no line names `doze containers`.
 # What it does not prove: that the VM boots from these files, a pull, a run, sleep and wake, the idle exit, `dzc top`.
-# Those are run on a real Mac (PACKAGING.md §6, "Stays manual").
+# Those are run on a real Mac (docs/releasing.md).
 set -eu
 [ $# -eq 3 ] || { echo "usage: $0 TARBALL VERSION COMMIT" >&2; exit 64; }
 tarball=$1 version=$2 commit=$3

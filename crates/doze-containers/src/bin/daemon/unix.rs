@@ -115,7 +115,9 @@ fn run(args: &[String]) -> Result<(), String> {
         Held::ByLaunchd => Some(doze_containers::launchd::listeners()?),
         Held::Inherited | Held::ByMe => None,
     };
-    std::fs::create_dir_all(&config.run).map_err(|e| format!("{}: {e}", config.run.display()))?;
+    // Before anything is written in them.
+    doze_containers::private::settle(&config, &said)
+        .map_err(|e| format!("the engine's folders cannot be made: {e}"))?;
     // One daemon per run directory: the lock goes with the process.
     let lock = std::fs::File::create(config.run.join(doze_containers_client::dirs::DAEMON_LOCK))
         .map_err(|e| e.to_string())?;
@@ -190,8 +192,8 @@ fn until_the_end(
 ) {
     loop {
         // Woken by a signal, by `engine.stop` with `exit`, or when the idle exit may be due (once per idle time
-        // while something is in use); with no idle exit only by the first two. It was a look every 100 ms: about
-        // ten wakeups a second of an idle daemon (decision record in STATUS.md, "The daemon at idle").
+        // while something is in use); with no idle exit only by the first two. No polling: a look every 100 ms cost an
+        // idle daemon about ten wakeups a second.
         let _ = bell.set_read_timeout(engine.idle_exit_in());
         let _ = std::io::Read::read(&mut &*bell, &mut [0u8; 64]);
         if asked_to_stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -256,16 +258,26 @@ fn doctor(args: &[String]) -> ExitCode {
     }
 }
 
+fn said(line: String) {
+    eprintln!("doze-containerd: {line}");
+}
+
 /// The daemon's standard error becomes its log (`--log`, or the home's), before anything is said.
 fn start_log(args: &[String]) {
     let Some(path) = args::log_file(args) else {
         return;
     };
+    // Said once the log is there to say it in.
+    let of_folder = std::cell::RefCell::new(Vec::new());
+    if args::log_is_the_homes(args) {
+        let keep = |line| of_folder.borrow_mut().push(line);
+        let _ = doze_containers::private::settle_log(&path, &keep);
+    }
     let started = args::log_bytes(args)
         .map_err(std::io::Error::other)
         .and_then(|bytes| doze_containers::daemonlog::start(&path, bytes));
     match started {
-        Ok(()) => {}
+        Ok(()) => of_folder.into_inner().into_iter().for_each(said),
         Err(e) => eprintln!(
             "doze-containerd: the log {} cannot be kept ({e}); this standard error is",
             path.display()

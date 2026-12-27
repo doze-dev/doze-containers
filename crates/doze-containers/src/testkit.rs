@@ -90,6 +90,8 @@ pub struct State {
     pub wires: Vec<UnixStream>,
     /// Tickets of processes that have ended: their stream, opened later, is at its end at once.
     ended: std::collections::HashSet<String>,
+    /// The extended attributes of a path of `writable`, as `archive-get` sends them.
+    pub xattrs: HashMap<String, Vec<(String, Vec<u8>)>>,
     /// The writable layer `changes` and `archive-get` answer from: a path, what happened to it, and a file's
     /// contents (`None` for a directory).
     pub writable: Vec<(
@@ -109,6 +111,13 @@ pub struct State {
     /// Containers whose first process has no handler for any signal but SIGKILL: the kernel throws the others away, and
     /// the agent says so when it is asked.
     pub deaf: Vec<String>,
+    /// Containers whose first process has ended by itself with output that nobody reads: there is no process for a signal,
+    /// and the exit is told once the kill lets the output go.
+    pub unread: Vec<String>,
+    /// Containers whose first process takes long to die once it is killed (it waits for a disk): [`World::exit`] ends it.
+    pub dying: Vec<String>,
+    /// Every signal is refused, the kill too.
+    pub refuses_signals: bool,
     /// What the agent's next looks at whether a signal would be heard come to, before it answers by `deaf`: `Some(false)`
     /// that it would not, `None` that the look could not tell.
     pub looks: std::collections::VecDeque<Option<bool>>,
@@ -138,6 +147,10 @@ pub struct State {
     /// Every `release`, in order, whether the agent held the container or not: the container and the volumes
     /// named.
     pub released: Vec<(String, Vec<String>)>,
+    /// How many of the next releases the agent refuses, because an exec of the container is still ending.
+    pub refuses_release: u32,
+    /// The same of the next starts.
+    pub refuses_start: u32,
     /// The ports every running container listens on, as an agent with the `listening` feature says (`None`: without it).
     pub listening: Option<Vec<u16>>,
     /// The ports every running container listens on its loopback alone, as an agent with the `listeners` feature
@@ -167,6 +180,8 @@ pub struct State {
     dials: HashMap<String, dials::Waits>,
     /// The agent's dial port, when it has one ([`World::give_dial_port`]).
     dial_port: Option<std::sync::Arc<crate::handover::Handover>>,
+    /// Whether the agent on it knows windows (`doze_session::FEATURE`).
+    windows: bool,
     /// How many dials wait in the agent for a port to listen, now and at most.
     pub dialling: usize,
     pub dialling_most: usize,
@@ -339,7 +354,13 @@ impl World {
             })?;
         let base = path.rsplit('/').next().unwrap_or_default().to_owned();
         let mut out = tar::Builder::new(Vec::new());
-        let mut add = |name: &str, contents: &Option<Vec<u8>>| {
+        let mut add = |name: &str, contents: &Option<Vec<u8>>, at: &str| {
+            let xattrs = state.xattrs.get(at).into_iter().flatten();
+            let records: Vec<(String, &[u8])> = xattrs
+                .map(|(k, v)| (format!("SCHILY.xattr.{k}"), v.as_slice()))
+                .collect();
+            out.append_pax_extensions(records.iter().map(|(k, v)| (k.as_str(), *v)))
+                .unwrap();
             let mut header = tar::Header::new_gnu();
             match contents {
                 Some(bytes) => {
@@ -357,11 +378,11 @@ impl World {
                 }
             }
         };
-        add(&base, contents);
+        add(&base, contents, path);
         if contents.is_none() {
             for (p, _, c) in &state.writable {
                 if let Some(rest) = p.strip_prefix(&format!("{path}/")) {
-                    add(&format!("{base}/{rest}"), c);
+                    add(&format!("{base}/{rest}"), c, p);
                 }
             }
         }
@@ -527,7 +548,7 @@ pub const PATIENCE: Duration = Duration::from_secs(30);
 /// Ends what a client sends to a server running in this process, so the server sees the request's end.
 ///
 /// A server that has read what it needs may answer and close before this runs; on macOS the shutdown then fails
-/// (ENOTCONN, "Socket is not connected": macos-check, 2026-12-17, a program that cannot run). There is nothing left to
+/// (ENOTCONN, "Socket is not connected": seen on macOS with a program that cannot run). There is nothing left to
 /// end, and the answer is read next, so that is not a failure. Any other error is.
 pub fn end_request(client: &UnixStream) {
     match client.shutdown(std::net::Shutdown::Write) {

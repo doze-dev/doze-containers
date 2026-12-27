@@ -133,7 +133,7 @@
     },
     "build-legacy": {
      "verdict": "FAIL",
-     "detail": " | docker build --label dev.doze.h2h=1 -t h2h-s2/legacy:1 /Users/srini/Co -> rc 1: Error response from daemon: Doze Containers does not run the legacy builder: build with buildx (`docker buildx create --name doze --driver docker-container --use`, then `docker buildx build`)"
+     "detail": " | docker build --label dev.doze.h2h=1 -t h2h-s2/legacy:1 /Users/you/Co -> rc 1: Error response from daemon: Doze Containers does not run the legacy builder: build with buildx (`docker buildx create --name doze --driver docker-container --use`, then `docker buildx build`)"
     },
     "build-buildkit-docker-driver": {
      "verdict": "pass",

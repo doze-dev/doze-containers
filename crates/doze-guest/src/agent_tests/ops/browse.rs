@@ -37,7 +37,7 @@ fn files_are_browsed_in_a_container_prepared_running_or_exited_and_never_in_one_
         Ok(Answer::Chunk(_))
     ));
     agent.runtime().running.remove(&pid);
-    agent.exited(pid, ExitStatus::Code(0)).unwrap();
+    gone(&mut agent, pid, ExitStatus::Code(0)).unwrap();
     ask(&mut agent, list("web", "/etc")).unwrap();
     assert_eq!(code(ask(&mut agent, list("web", ""))), ErrorCode::Invalid);
     assert_eq!(

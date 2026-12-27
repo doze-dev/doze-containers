@@ -4,8 +4,7 @@
 //! `POST /session`, both upgraded to cleartext HTTP/2). The engine serves neither itself: it runs an upstream
 //! `buildkitd` as a container of its own (the builder, [`builder`]), relays both to it through `doze-h2`
 //! ([`grpc`], [`session`]), rewrites the one request an upstream BuildKit cannot do (`Solve` with Moby's own
-//! exporter, [`solve`]) and records the result in the engine's store ([`import`]). The decision and what it
-//! costs: `docs/port/containers/decisions/0016-buildkit-relayed-to-a-managed-builder.md`.
+//! exporter, [`solve`]) and records the result in the engine's store ([`import`]).
 //!
 //! - **The builder** is pulled on the first build, pinned by digest ([`image`]), keeps its cache in a volume, and
 //!   is stopped (not idled) [`IDLE`] after the last build, so that nothing it holds keeps the VM up.
@@ -101,6 +100,8 @@ pub enum Phase {
     Starting,
     /// Its container, running.
     Running { id: String },
+    /// No build uses it, and its container is being removed; a build that comes now waits, and makes another.
+    Stopping,
 }
 
 /// What BuildKit's cache held when the engine last asked (just before each stop): `docker system df` says it
@@ -143,10 +144,15 @@ impl Kit {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Waits until the builder is not starting; returns the state then.
+    /// Waits until the builder is neither starting nor stopping; returns the state then.
     pub fn settled(&self) -> MutexGuard<'_, State> {
+        self.once_not(&[Phase::Starting, Phase::Stopping])
+    }
+
+    /// Waits until the builder is in none of `phases`; returns the state then.
+    pub fn once_not(&self, phases: &[Phase]) -> MutexGuard<'_, State> {
         let mut state = self.lock();
-        while state.phase == Phase::Starting {
+        while phases.contains(&state.phase) {
             state = self
                 .changed
                 .wait(state)

@@ -1,4 +1,4 @@
-//! What Doze asks of the engine (integration plan W2): `engine.stop` refusing while containers run, and with
+//! What Doze asks of the engine: `engine.stop` refusing while containers run, and with
 //! `exit`; the `stats` stream, which is not a use; the sleep fields `doze top` reads; `disk.reclaim`.
 
 use std::io::{BufRead, BufReader, Write};
@@ -267,7 +267,7 @@ fn no_clean_up_removes_a_stack_volume() {
     assert_eq!(engine.volumes().len(), 2);
 }
 
-/// Audit 2026-12-09 (cli-11, cli-12, tui-09): volumes were measured only for `docker system df`, so `dzc clean`
+/// Volumes were measured only for `docker system df`, so `dzc clean`
 /// asked to remove "1 volume, 0 B" that held 20 MB, and `volume.list` said every volume held 0 B. Asked while the
 /// VM is awake, they are measured (asking wakes nothing); asleep, the last sizes are said.
 #[test]

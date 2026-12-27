@@ -1,5 +1,5 @@
 //! Disk on demand: when the data disk's file system nears full and its device is larger, the agent grows the file
-//! system while it is mounted (decision 0021); when it nears full and cannot grow, the engine is told so before it is
+//! system while it is mounted; when it nears full and cannot grow, the engine is told so before it is
 //! full. Everything about how much and when is decided here, pure; `linux/diskwatch.rs` looks and acts, at the
 //! times [`crate::diskfull`] sets (no loop of its own).
 //!

@@ -158,8 +158,8 @@ impl<R: Runtime> Agent<R> {
             return Err(fault(ErrorCode::Internal, "top did not list processes"));
         };
         for process in &mut all {
-            let own = self.processes.get(&process.pid).filter(|p| p.first);
-            let exec = self.processes.get(&process.ppid).filter(|p| !p.first);
+            let own = self.process(process.pid).filter(|p| p.first);
+            let exec = self.process(process.ppid).filter(|p| !p.first);
             process.stdio = own
                 .or(exec)
                 .filter(|tracked| tracked.container == container)
@@ -171,16 +171,14 @@ impl<R: Runtime> Agent<R> {
     /// `signal-process`: the ticket names the process, whichever container it is in.
     fn signal_process(&mut self, stdio: &StreamTicket, signal: i32) -> Result<Answer, Fault> {
         check_ticket(&stdio.0)?;
-        let tracked = self
-            .processes
-            .iter()
-            .find(|(_, process)| process.ticket == *stdio);
-        let Some((pid, process)) = tracked else {
+        // One that was reaped has no number any more to send it to.
+        let mut running = self.processes.iter().filter(|p| !p.ended);
+        let Some(process) = running.find(|p| p.ticket == *stdio) else {
             return Err(fault(ErrorCode::NotFound, "no process has that stream"));
         };
         self.runtime.ops(OpsCall::SignalOne {
             container: &process.container,
-            pid: *pid,
+            pid: process.pid,
             first: process.first,
             signal,
         })

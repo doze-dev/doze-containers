@@ -348,7 +348,7 @@ impl Volumes {
             // the directory's owner, mode and times, so no marker and one flush of the directory itself. A cut
             // before that flush leaves the volume empty, and an empty volume is filled again at the next start.
             // With the marker and the whole file system's flush below, this was 19-33 ms of a postgres start on
-            // a Linux host (6.8, 3 Dec), and more with other programs' writes waiting there.
+            // a Linux host (6.8), and more with other programs' writes waiting there.
             let target: OwnedFd = File::open(&data).map_err(failed)?.into();
             without_the_reserve(|| {
                 copy_tree(&source, &target)?;

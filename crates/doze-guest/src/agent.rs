@@ -35,11 +35,15 @@ pub enum Phase {
 
 #[derive(Debug)]
 struct Process {
+    /// Its number, which is its own until it is reaped; its ticket is its own for as long as it is here.
+    pid: u32,
     container: String,
     ticket: StreamTicket,
     first: bool,
     /// How it is asked to end; what an exec's process gets is the container's end.
     stop: Option<StopRule>,
+    /// It has ended and is no more; its exit is told once its last output is delivered.
+    ended: bool,
 }
 
 /// The protocol's state and rules over a [`Runtime`].
@@ -47,7 +51,7 @@ struct Process {
 pub struct Agent<R> {
     runtime: R,
     containers: BTreeMap<String, Phase>,
-    processes: BTreeMap<u32, Process>,
+    processes: Vec<Process>,
     /// How each container's first process last ended: the exit code and the out-of-memory flag.
     last_exit: BTreeMap<String, (i32, bool)>,
     /// The named volumes each container mounts, from the plan of its latest start.
@@ -94,6 +98,13 @@ fn not_running(container: &str) -> Fault {
     )
 }
 
+fn still_ending(container: &str) -> Fault {
+    fault(
+        ErrorCode::Conflict,
+        format!("container {container} still has processes ending"),
+    )
+}
+
 const DONE: Answer = Answer::Done {};
 
 mod host;
@@ -109,7 +120,7 @@ impl<R: Runtime> Agent<R> {
         Self {
             runtime,
             containers: BTreeMap::new(),
-            processes: BTreeMap::new(),
+            processes: Vec::new(),
             last_exit: BTreeMap::new(),
             mounted: BTreeMap::new(),
             networks: BTreeMap::new(),
@@ -138,16 +149,24 @@ impl<R: Runtime> Agent<R> {
             .map(|(id, phase)| (id.as_str(), *phase))
     }
 
+    /// The process with this number that this agent started, if it runs. One that was reaped has none any more.
+    fn process(&self, pid: u32) -> Option<&Process> {
+        self.processes.iter().find(|p| p.pid == pid && !p.ended)
+    }
+
     /// Whether `pid` is a process this agent started and has not yet seen end.
     #[must_use]
     pub fn tracks(&self, pid: u32) -> bool {
-        self.processes.contains_key(&pid)
+        self.process(pid).is_some()
     }
 
-    /// The stream of a tracked process.
-    #[must_use]
-    pub fn ticket_of(&self, pid: u32) -> Option<&StreamTicket> {
-        self.processes.get(&pid).map(|p| &p.ticket)
+    /// `pid` was reaped: nothing of it runs, and its number may be another's soon. If this agent started it, gives its
+    /// ticket, for what is left to do: [`Agent::exited`], once its output is delivered.
+    pub fn reaped(&mut self, pid: u32) -> Option<StreamTicket> {
+        let mut running = self.processes.iter_mut().filter(|p| !p.ended);
+        let process = running.find(|p| p.pid == pid)?;
+        process.ended = true;
+        Some(process.ticket.clone())
     }
 
     /// Whether `shutdown` has been answered: the caller powers off.
@@ -212,7 +231,7 @@ impl<R: Runtime> Agent<R> {
             Op::Thaw { container } => self.freeze(&container, false),
             Op::Release { container, volumes } => self.release(&container, &volumes),
             Op::Resize { stdio, cols, rows } => {
-                if !self.processes.values().any(|p| p.ticket == stdio) {
+                if !self.processes.iter().any(|p| p.ticket == stdio) {
                     return Err(fault(ErrorCode::NotFound, "no process has that stream"));
                 }
                 self.runtime.resize(&stdio, cols, rows).map(|()| DONE)
@@ -241,6 +260,9 @@ impl<R: Runtime> Agent<R> {
     /// does not know of this has the kernel refuse such a number.
     fn signal(&mut self, container: &str, signal: i32, all: bool) -> Result<Answer, Fault> {
         let pid = self.running(container)?.0;
+        if !all && !self.tracks(pid) {
+            return Err(not_running(container));
+        }
         if signal < 0 {
             let look = signal.checked_neg();
             let unheard = look.and_then(|signal| self.runtime.unheard(pid, signal));
@@ -266,13 +288,13 @@ impl<R: Runtime> Agent<R> {
     /// longest of their times, and [`SHUTDOWN_SECS`] at the most.
     fn ask_to_end(&mut self) -> Duration {
         let mut longest = 0;
-        for (pid, process) in &self.processes {
-            if let Some(stop) = process.stop {
+        for process in &self.processes {
+            if let Some(stop) = process.stop.filter(|_| !process.ended) {
                 let phase = self.containers.get(&process.container);
                 if matches!(phase, Some(Phase::Running { frozen: true, .. })) {
                     let _ = self.runtime.freeze(&process.container, false);
                 }
-                let _ = self.runtime.signal(*pid, stop.signal);
+                let _ = self.runtime.signal(process.pid, stop.signal);
                 longest = longest.max(stop.grace_secs);
             }
         }
@@ -289,7 +311,7 @@ impl<R: Runtime> Agent<R> {
 
     fn free_ticket(&self, ticket: &StreamTicket) -> Result<(), Fault> {
         check_ticket(&ticket.0)?;
-        if self.processes.values().any(|p| p.ticket == *ticket) {
+        if self.processes.iter().any(|p| p.ticket == *ticket) {
             return Err(fault(ErrorCode::Invalid, "the stream ticket is in use"));
         }
         Ok(())
@@ -323,11 +345,13 @@ impl<R: Runtime> Agent<R> {
             }
             Some(Phase::Prepared | Phase::Exited) => {}
         }
-        if self.processes.values().any(|p| p.container == container) {
-            return Err(fault(
-                ErrorCode::Conflict,
-                format!("container {container} still has processes ending"),
-            ));
+        // An exec that has ended keeps no container down, however long its client takes to read what it printed.
+        if self
+            .processes
+            .iter()
+            .any(|p| p.container == container && !p.ended)
+        {
+            return Err(still_ending(container));
         }
         self.free_ticket(&stdio)?;
         let plan = Self::plan(plan, "start")?;
@@ -339,15 +363,14 @@ impl<R: Runtime> Agent<R> {
         self.mounted.insert(container.to_owned(), volumes);
         self.containers
             .insert(container.to_owned(), Phase::Running { pid, frozen: false });
-        self.processes.insert(
+        self.processes.push(Process {
             pid,
-            Process {
-                container: container.to_owned(),
-                ticket: stdio,
-                first: true,
-                stop: Some(stop),
-            },
-        );
+            container: container.to_owned(),
+            ticket: stdio,
+            first: true,
+            stop: Some(stop),
+            ended: false,
+        });
         Ok(Answer::Started { pid })
     }
 
@@ -358,6 +381,9 @@ impl<R: Runtime> Agent<R> {
         stdio: StreamTicket,
     ) -> Result<Answer, Fault> {
         let (init, frozen) = self.running(container)?;
+        if !self.tracks(init) {
+            return Err(not_running(container));
+        }
         if frozen {
             return Err(fault(
                 ErrorCode::Conflict,
@@ -367,15 +393,14 @@ impl<R: Runtime> Agent<R> {
         self.free_ticket(&stdio)?;
         let plan = Self::plan(plan, "exec")?;
         let pid = self.runtime.exec(container, init, &plan, &stdio)?;
-        self.processes.insert(
+        self.processes.push(Process {
             pid,
-            Process {
-                container: container.to_owned(),
-                ticket: stdio,
-                first: false,
-                stop: None,
-            },
-        );
+            container: container.to_owned(),
+            ticket: stdio,
+            first: false,
+            stop: None,
+            ended: false,
+        });
         Ok(Answer::Started { pid })
     }
 
@@ -418,11 +443,10 @@ impl<R: Runtime> Agent<R> {
             }
             Some(_) => {}
         }
-        if self.processes.values().any(|p| p.container == container) {
-            return Err(fault(
-                ErrorCode::Conflict,
-                format!("container {container} still has processes ending"),
-            ));
+        if self.processes.iter().any(|p| p.container == container) {
+            // What is left (an exec whose output nobody reads) is killed, so that it ends in a moment: the engine asks again.
+            let _ = self.runtime.signal_all(container, 9);
+            return Err(still_ending(container));
         }
         self.runtime.release(container)?;
         self.containers.remove(container);
@@ -448,10 +472,11 @@ impl<R: Runtime> Agent<R> {
         Ok(Answer::Stats(all))
     }
 
-    /// Records that a process ended. For one this agent started, gives the `exited` event to send; for any other
-    /// (an orphan that PID 1 reaped) gives nothing.
-    pub fn exited(&mut self, pid: u32, status: ExitStatus) -> Option<Frame> {
-        let process = self.processes.remove(&pid)?;
+    /// Records that a process ended, which [`Agent::reaped`] gave this ticket for, and gives the `exited` event to send.
+    /// Not by its number: its output may have waited long for a reader, and another process have that number now.
+    pub fn exited(&mut self, ticket: &StreamTicket, status: ExitStatus) -> Option<Frame> {
+        let at = self.processes.iter().position(|p| p.ticket == *ticket)?;
+        let process = self.processes.remove(at);
         let oom = process.first && self.runtime.oom(&process.container);
         let exit_code = status.exit_code();
         if process.first {
@@ -558,15 +583,11 @@ impl<R: Runtime> Agent<R> {
                 Phase::Exited => ContainerState::Exited,
             };
             let mut processes = Vec::new();
-            for (pid, process) in self
-                .processes
-                .iter()
-                .filter(|(_, p)| p.container == *container)
-            {
+            for process in self.processes.iter().filter(|p| p.container == *container) {
                 let (buffered_bytes, dropped_bytes) = self.runtime.stream(&process.ticket);
                 processes.push(ProcessListing {
                     stdio: process.ticket.clone(),
-                    pid: *pid,
+                    pid: process.pid,
                     first: process.first,
                     buffered_bytes,
                     dropped_bytes,

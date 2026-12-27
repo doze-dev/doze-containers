@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""memory/measure.py: where a warm VM's memory is, and what gives it back to macOS (memory/REPORT.md).
+"""memory/measure.py: where a warm VM's memory is, and what gives it back to macOS.
 Needs the kernel of memory/memory.config in out/assets/Image (the balloon driver) and the helper's `balloon` op."""
 import json, os, socket, subprocess, time
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""run.py: Doze Containers against Kiri, Colima and Podman on this Mac. See README.md.
+"""run.py: Doze Containers against Kiri, Colima and Podman on this Mac.
 
   python3 run.py [--product doze,kiri,colima,podman] [--section 1,...,9] [--dry-run] [--wait-idle] [--threshold 3.0]
                  [--out results/NAME] [--refresh-assets] [--report-only results/NAME]

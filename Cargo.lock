@@ -408,6 +408,7 @@ dependencies = [
  "doze-oci-registry",
  "doze-os",
  "doze-runspec",
+ "doze-session",
  "flate2",
  "notify",
  "proptest",
@@ -546,6 +547,7 @@ dependencies = [
  "doze-fs",
  "doze-oci",
  "doze-runspec",
+ "doze-session",
  "libc",
  "proptest",
  "rustix",
@@ -558,6 +560,7 @@ dependencies = [
 name = "doze-h2"
 version = "0.0.0"
 dependencies = [
+ "doze-session",
  "proptest",
 ]
 
@@ -616,6 +619,17 @@ dependencies = [
  "doze-oci",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "doze-session"
+version = "0.0.0"
+dependencies = [
+ "doze-containers-proto",
+ "proptest",
+ "rustix",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

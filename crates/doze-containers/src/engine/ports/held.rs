@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
+use doze_session::unix::end;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::engine::{Engine, fault};
@@ -342,7 +343,7 @@ fn has_left(held: &mut Held) -> bool {
 
 /// What is known of a client's sending side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Input {
+pub(super) enum Input {
     Open,
     /// It ended, with or without bytes still to be read here.
     Ended {
@@ -353,7 +354,7 @@ enum Input {
 }
 
 /// The state of a client's sending side, without taking anything of what it sent.
-fn input(client: &TcpStream) -> Input {
+pub(super) fn input(client: &TcpStream) -> Input {
     #[cfg(target_os = "linux")]
     let ended = PollFlags::RDHUP;
     // macOS says HUP of a connection whose other side has ended its writing, whatever is still to be read.
@@ -395,7 +396,7 @@ pub(super) fn close_cleanly(client: &TcpStream) {
             _ => break,
         }
     }
-    let _ = client.shutdown(Shutdown::Both);
+    end(client);
 }
 
 /// How long a client that was told the end is still listened to.

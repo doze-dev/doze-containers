@@ -1,4 +1,4 @@
-//! The track E1c additions as a client sees them over the control socket: a pull's steps on `events` for every
+//! What the engine tells, as a client sees it over the control socket: a pull's steps on `events` for every
 //! client, with the image named; a log read with each line's time; network bytes in a `stats` sample; and the
 //! client's name on a wake it asked for.
 
@@ -72,8 +72,9 @@ fn a_log_read_over_the_control_socket_carries_each_lines_time_when_asked() {
     let id = on(&engine, "web", NetworkMode::Bridge, "", Sleep::Never);
     // 2026-12-07T10:00:00.123456789Z, as the engine stamps a line.
     let log = engine.log(&id).unwrap();
-    log.write(1, b"hello\n", 1_796_637_600_123_456_789).unwrap();
-    log.finish().unwrap();
+    log.write(0, 1, b"hello\n", 1_796_637_600_123_456_789)
+        .unwrap();
+    log.finish(0).unwrap();
     let path = listening(&engine, "e1c-logs");
     let mut client = Client::connect_as(&path, "cli", "0").unwrap();
     let bare = read_logs(&mut client, &id, false);

@@ -294,3 +294,51 @@ fn in_the_vm_the_three_names_of_the_mac_are_the_router_unless_given() {
     on(&engine, "none", NetworkMode::None, "", Sleep::Default);
     assert!(!last_start().contains("docker.internal"));
 }
+
+/// With `--dns` on the default bridge the container asks the servers it named itself: the agent is given a DNS view, so
+/// it does not take the `resolv.conf`'s servers for the VM's own and answer in their place. The view names none of them:
+/// what reaches it was sent to the router, and is the Mac's to answer.
+#[test]
+fn in_the_vm_the_servers_a_container_names_are_its_own_to_ask() {
+    let (_, world, engine) = up();
+    let network = |request: ContainerRequest, name: &str| {
+        let spec = CreateSpec {
+            name: Some(name.into()),
+            image: IMAGE.into(),
+            request,
+            ..CreateSpec::default()
+        };
+        let id = engine.create(spec).unwrap().id;
+        engine.start(&id).unwrap();
+        let state = world.state.lock().unwrap();
+        state.last_start.as_ref().unwrap()["plan"]["net"].clone()
+    };
+    let dns = vec!["172.17.0.9".to_owned()];
+
+    let plain = network(ContainerRequest::default(), "plain");
+    assert!(plain["dns"].is_null(), "{plain}");
+
+    let bridge = ContainerRequest {
+        dns: dns.clone(),
+        ..ContainerRequest::default()
+    };
+    let named = network(bridge, "named");
+    assert_eq!(named["resolv_conf"], "nameserver 172.17.0.9\n");
+    assert_eq!(named["dns"]["upstream"], serde_json::json!([]), "{named}");
+    assert_eq!(named["dns"]["forward"], true);
+
+    // On a user network the container's server asks them for it.
+    engine
+        .network_create(NetworkRequest {
+            name: "own".into(),
+            ..NetworkRequest::default()
+        })
+        .unwrap();
+    let own = ContainerRequest {
+        dns: dns.clone(),
+        network_mode: NetworkMode::Named("own".into()),
+        ..ContainerRequest::default()
+    };
+    let own = network(own, "own-dns");
+    assert_eq!(own["dns"]["upstream"], serde_json::json!(dns), "{own}");
+}

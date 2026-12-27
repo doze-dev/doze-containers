@@ -42,7 +42,7 @@ fn started_exec() -> (Arc<World>, Arc<Engine<SimFs>>, String) {
 fn ask(engine: &Arc<Engine<SimFs>>, request: &str) -> Vec<u8> {
     let (ours, theirs) = UnixStream::pair().unwrap();
     // Before the request goes: macOS refuses socket options (EINVAL) once the server has closed its end, which it
-    // may do as soon as it has read the request (macos-check, 2026-12-08).
+    // may do as soon as it has read the request (seen on macOS).
     ours.set_read_timeout(Some(crate::testkit::PATIENCE))
         .unwrap();
     let serving = Arc::clone(engine);
@@ -117,7 +117,7 @@ fn a_program_that_cannot_run_is_told_on_the_stream_and_by_its_exit_code() {
     assert!(!view.running);
 }
 
-/// Audit 2026-12-09: a live view that died with its shell open left `sh` waiting for input, and the container,
+/// A live view that died with its shell open left `sh` waiting for input, and the container,
 /// held awake by a running exec, never slept again (10 minutes past a 15 s sleep label). The end of a terminal's
 /// client hangs up on its process, as a closed terminal does; an exec with no terminal is not signalled (its
 /// stdin ends instead), and a detach (no end of input) hangs up on nothing.

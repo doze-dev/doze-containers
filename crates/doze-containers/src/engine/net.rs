@@ -14,8 +14,8 @@ use doze_containers_proto::guest::{NetworkSpec, Op, UplinkInfo};
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 use doze_runspec::net::{
-    Cidr, ConnectRequest, EPHEMERAL, NetInputs, NetPlan, Network, dns_view, net_plan, policy,
-    publish,
+    Cidr, ConnectRequest, DnsView, EPHEMERAL, NetInputs, NetPlan, Network, dns_view, net_plan,
+    policy, publish,
 };
 use doze_runspec::{ContainerRequest, DnsOverrides, NetworkMode, PortMapping};
 
@@ -78,12 +78,30 @@ fn resolv_conf(uplink: &UplinkInfo) -> Vec<u8> {
 /// In the VM, a DNS server's questions for the engine host's resolvers go to the VM's own (an empty `upstream`), which
 /// the agent hands to the Mac's resolver (`doze-guest`'s `hostdns`): the VM's resolver, the Mac's NAT, answers
 /// nothing for its first seconds after a boot. Resolvers a container names itself (`--dns`) are asked as named.
-fn vm_resolvers(mut plan: NetPlan, hosted: bool, request: &ContainerRequest) -> NetPlan {
-    if !hosted
-        && request.dns.is_empty()
-        && let Some(view) = plan.dns.as_mut()
-    {
+///
+/// On the default bridge alone (no zone) a container asks the resolvers of its `resolv.conf` itself, as under Docker,
+/// and what still comes to its server is what it sent to the router: a question for the Mac.
+fn vm_upstream(view: &mut DnsView, request: &ContainerRequest) {
+    if request.dns.is_empty() || view.zones.is_empty() {
         view.upstream.clear();
+    }
+}
+
+/// [`vm_upstream`] for a plan. A container on the default bridge with `--dns` has a view of its own, with no names
+/// in it: with none the agent takes every resolver of the `resolv.conf` for the VM's own and has the Mac answer in
+/// its place, which is right only for the resolvers the engine wrote there.
+fn vm_resolvers(mut plan: NetPlan, hosted: bool, request: &ContainerRequest) -> NetPlan {
+    if hosted {
+        return plan;
+    }
+    if plan.dns.is_none() && !plan.interfaces.is_empty() && !request.dns.is_empty() {
+        plan.dns = Some(DnsView {
+            forward: true,
+            ..DnsView::default()
+        });
+    }
+    if let Some(view) = plan.dns.as_mut() {
+        vm_upstream(view, request);
     }
     plan
 }
@@ -232,10 +250,11 @@ impl<F: Fs> Engine<F> {
                     let request = &inner.store.containers.get(&id)?.request;
                     let servers: Vec<IpAddr> =
                         request.dns.iter().filter_map(|s| s.parse().ok()).collect();
-                    Some((
-                        id.clone(),
-                        dns_view(&inner.store.net.state, &id, &servers, &resolvers),
-                    ))
+                    let mut view = dns_view(&inner.store.net.state, &id, &servers, &resolvers);
+                    if !inner.hosted {
+                        vm_upstream(&mut view, request);
+                    }
+                    Some((id.clone(), view))
                 })
                 .collect()
         };

@@ -293,11 +293,8 @@ impl<F: Fs> Engine<F> {
         let mut inner = self.lock();
         let id = super::resolve(&inner, name)?;
         if let Some(other) = inner.store.containers.values().find(|c| c.name == new) {
-            let message = format!(
-                "Conflict. The container name \"/{new}\" is already in use by container \"{}\". You have to remove (or rename) that container to be able to reuse that name.",
-                other.id
-            );
-            return Err(fault(ErrorCode::Conflict, message));
+            let instead = format!("dzc rm {new}, or choose another name");
+            return Err(super::create::name_taken(new, &other.id, &instead));
         }
         let fine = new.len() > 1
             && new

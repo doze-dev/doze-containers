@@ -13,7 +13,8 @@
 
 Every path and method in it is one operation: 107. Each has a row in the router (`src/route/table.rs`), which
 `tests/spec.rs` checks, and that test keeps `answers.tsv` (what each row answers) in step with the table.
-`bun tools/compat/generate.ts` turns the specification, `answers.tsv` and
+`host-options.tsv` is what the engine does with each option of a container; `doze-containers`' tests hold it to that.
+`bun tools/compat/generate.ts` turns the specification, `answers.tsv`, `host-options.tsv` and
 `docs/port/containers/compatibility-notes.toml` into `docs/port/containers/COMPATIBILITY.md`, and refuses a file
 whose sha256 is not the one pinned in the notes.
 

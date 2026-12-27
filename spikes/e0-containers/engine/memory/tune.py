@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""memory/tune.py [SIZES_MB...]: the reclaim tuned from measurements (memory/REPORT.md, "Tuning").
+"""memory/tune.py [SIZES_MB...]: the reclaim tuned from measurements.
 For each guest size: a fresh VM's footprint; then, after a postgres with a 300,000-row table has run and been
 removed, each way of reclaiming in turn (the balloon to a floor and held for H seconds; compaction first; two
 inflates), with the footprint after, how long until the footprint stopped falling, and the CPU time the VM's

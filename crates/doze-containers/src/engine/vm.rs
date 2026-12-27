@@ -268,7 +268,7 @@ impl<F: Fs> Engine<F> {
     /// The guest has no clock of its own, and a suspended VM's clock stops: set after every wake of the VM, and
     /// again before a start when the Mac may have slept since ([`clock_stale`]). It used to be set again before
     /// every start once it was 10 s old: one agent round trip on the path of every start after an idle spell
-    /// (1.0 to 1.5 ms there, measured 1 Dec), for a Mac that had not slept.
+    /// (1.0 to 1.5 ms there, measured), for a Mac that had not slept.
     pub(crate) fn set_clock(&self, agent: &Arc<dyn Agent>) -> Result<(), Fault> {
         let unix_nanos = u64::try_from(now_nanos()).unwrap_or(u64::MAX);
         let (at, wall) = (Instant::now(), std::time::SystemTime::now());
@@ -304,15 +304,11 @@ impl<F: Fs> Engine<F> {
                     .stack_size(512 * 1024)
                     .spawn(move || engine.exited(&container, Some(&stdio), exit_code, oom));
             }
-            AgentEvent::Guest(Event::Pressure { level }) => {
+            // A moment, and no problem of the VM's: the kernel says it too when one container meets its own limit
+            // and the rest has room. Whoever is killed for want of memory is told which limit it was (`needs/oom.rs`).
+            AgentEvent::Guest(Event::Pressure { .. }) => {
                 self.end_reclaim();
                 self.balloon_pressure();
-                let mut inner = self.lock();
-                inner.problem = Some(fault(
-                    ErrorCode::Host,
-                    format!("the VM is short of memory ({level})"),
-                ));
-                self.emit(&mut inner, What::Engine, None);
             }
             AgentEvent::Guest(Event::SocketConnection { socket, stdio, .. })
                 if socket == crate::build::kit::REGISTRY_SOCKET =>
@@ -358,8 +354,10 @@ impl<F: Fs> Engine<F> {
             inner.vm.died();
             inner.vm_since_ms = Some(now_ms());
             self.execs_lost(&mut inner);
+            // One that was going to sleep has a process until it is seen to end, too.
+            let ran = |id: &String| inner.runtime.get(id).is_some_and(|r| r.ticket.is_some());
             let running = |c: &&crate::state::ContainerRecord| {
-                matches!(c.phase, Phase::Running | Phase::Paused) && !c.asleep
+                matches!(c.phase, Phase::Running | Phase::Paused) && (!c.asleep || ran(&c.id))
             };
             inner
                 .store

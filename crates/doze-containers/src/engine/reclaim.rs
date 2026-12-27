@@ -1,9 +1,9 @@
-//! Giving the host back the memory the guest has freed (`spikes/e0-containers/engine/memory/REPORT.md`).
+//! Giving the host back the memory the guest has freed.
 //!
 //! The guest frees pages and the host keeps them: nothing tells Virtualization.framework that a page is free
 //! again (its balloon does not offer free page reporting). The balloon does, but only in part: inflated, it takes
 //! free pages from the guest, and the framework frees those of them that macOS has **compressed or swapped out**;
-//! one still in RAM stays the VM's (measured 1 Dec: 800 MB ballooned and resident, footprint unchanged even with the
+//! one still in RAM stays the VM's (measured: 800 MB ballooned and resident, footprint unchanged even with the
 //! Mac at "warn" pressure; the same 800 MB once compressed, 896 -> 97 MB in a second). So a cycle is worth it only
 //! for the VM's footprint beyond its resident size, which the helper reports ([`VmStatus::returnable_mb`]), and a
 //! Mac with free memory gets nothing back from a warm VM: only its sleep returns that ([`Engine::sleep_if_heavy`],
@@ -39,7 +39,7 @@ use crate::vmm::VmStatus;
 pub(crate) const FLOOR_MB: u32 = 128;
 /// The longest the balloon is held. It is let go sooner, once the footprint has stopped falling for [`SETTLED`]:
 /// how fast the guest fills the balloon depends on the guest's size and on how busy the Mac is (measured: under a
-/// load average of 35, a hold of 1 or 3 s returned a fifth of what 6 s did; `memory/REPORT.md`, "Tuning").
+/// load average of 35, a hold of 1 or 3 s returned a fifth of what 6 s did).
 pub(crate) const HOLD: Duration = Duration::from_secs(12);
 /// The footprint has not fallen for this long: the balloon has what it will get.
 const SETTLED: Duration = Duration::from_millis(1500);
@@ -62,7 +62,7 @@ const SLACK_MB: u64 = 128;
 
 /// What a fresh VM holds of the Mac's memory, in MiB: about 50 MB per GB its kernel starts with (99, 198, 288 MB at 2,
 /// 4, 8 GB; most of it the kernel's `struct page` array, 16 MiB a GiB). Memory added later as containers need it is
-/// not counted (decision 0020). A reclaim cannot go below it.
+/// not counted. A reclaim cannot go below it.
 pub(crate) fn fresh_mb(config: &Config) -> u64 {
     u64::from(config.memory_mb.min(config.boot_memory_mb)) / 20
 }
@@ -291,8 +291,8 @@ impl<F: Fs> Engine<F> {
         }
     }
 
-    /// While the VM is up: one cheap request to the agent every `every_ms` (its `stats`), as Kiri's balloon thread
-    /// does every second. Measured against the start penalty after 10 to 20 s of idle (memory/REPORT.md). Ends by
+    /// While the VM is up: one cheap request to the agent every `every_ms` (its `stats`), because after 10 to
+    /// 20 s of idle the next start is slower. Ends by
     /// itself when the VM sleeps; the next wake starts it again.
     pub(crate) fn heartbeat(self: &Arc<Self>, every_ms: u64, inner: &mut super::Inner<F>) {
         if std::mem::replace(&mut inner.heartbeating, true) {

@@ -92,7 +92,7 @@ fn arch() -> (&'static str, &'static str) {
 }
 
 /// CPUs and memory the containers have: the VM's, or on a Linux host the host's.
-fn machine<F: Fs>(engine: &crate::engine::Engine<F>) -> (u64, u64) {
+pub(super) fn machine<F: Fs>(engine: &crate::engine::Engine<F>) -> (u64, u64) {
     if !engine.config.hosted {
         let size = engine.vm_size();
         return (u64::from(size.cpus), u64::from(size.memory_mb) << 20);
@@ -110,12 +110,17 @@ fn machine<F: Fs>(engine: &crate::engine::Engine<F>) -> (u64, u64) {
     (cpus, memory)
 }
 
+/// The product's name in `/version`. Clients that tell engines apart look for the word "docker" or "podman" in it (Floci's
+/// `ContainerEngineDetector` does, and treats an engine with neither as unknown). It says whose engine this is, and
+/// what it is compatible with.
+const PLATFORM: &str = "Doze Containers (Docker-compatible)";
+
 fn version<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
     let (api, min) = (VERSIONS.max.to_string(), VERSIONS.min.to_string());
     let kernel = kernel(x.engine.config.hosted);
     let (docker_arch, _) = arch();
     x.json(200, &json!({
-        "Platform": { "Name": "Doze Containers" },
+        "Platform": { "Name": PLATFORM },
         "Components": [{ "Name": "Engine", "Version": SERVER_VERSION, "Details": {
             "ApiVersion": api, "MinAPIVersion": min, "Arch": docker_arch, "Os": "linux", "KernelVersion": kernel,
             "GitCommit": "", "GoVersion": "none (Rust)", "BuildTime": "", "Experimental": "false" } }],
@@ -211,7 +216,9 @@ fn df<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         .map(|c| inspect::summary(x.engine, c))
         .collect();
     let sizes = x.engine.volume_sizes();
-    let all_volumes = x.engine.volumes();
+    // The builder's volume is counted as the build cache below.
+    let mut all_volumes = x.engine.volumes();
+    all_volumes.retain(|(v, _)| !crate::build::kit::is_managed(&v.labels));
     let volumes: Vec<_> = all_volumes
         .iter()
         .map(|(v, users)| {
@@ -238,7 +245,7 @@ fn df<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
         .filter(|(_, users)| users.is_empty())
         .filter_map(|(v, _)| sizes.get(&v.name))
         .sum();
-    let (build_cache, cache_bytes) = build_cache(x.engine);
+    let (build_cache, cache_bytes) = build_cache(x.engine, disk.build_cache_bytes);
     let usage = |active: usize, items: &[serde_json::Value], total: u64, reclaimable: u64| json!({ "ActiveCount": active, "TotalCount": items.len(), "TotalSize": total, "Reclaimable": reclaimable, "Items": items });
     x.json(200, &json!({
         "LayersSize": disk.images_bytes, "Images": images, "Containers": containers, "Volumes": volumes, "BuildCache": build_cache,
@@ -250,11 +257,18 @@ fn df<F: Fs>(x: &mut Exchange<'_, F>) -> Result<(), ApiError> {
 }
 
 /// BuildKit's cache as Docker's `BuildCache`: one entry, its size as last measured (just before the builder last
-/// stopped), and when that was. Nothing is woken to say it.
+/// stopped), and when that was. Until BuildKit has said it, what its volume holds (`on_disk`). Nothing is woken to
+/// say it.
 fn build_cache<F: Fs>(
     engine: &std::sync::Arc<crate::engine::Engine<F>>,
+    on_disk: u64,
 ) -> (Vec<serde_json::Value>, u64) {
-    let Some(figure) = engine.builder_cache().filter(|c| c.bytes > 0) else {
+    let of_volume = || crate::build::kit::CacheFigure {
+        bytes: on_disk,
+        at_ms: crate::util::now_ms(),
+    };
+    let figure = engine.builder_cache().unwrap_or_else(of_volume);
+    let Some(figure) = Some(figure).filter(|c| c.bytes > 0) else {
         return (Vec::new(), 0);
     };
     let at = crate::util::rfc3339_nanos(u128::from(figure.at_ms) * 1_000_000);

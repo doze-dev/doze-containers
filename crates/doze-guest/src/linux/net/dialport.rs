@@ -2,24 +2,21 @@
 //!
 //! A connection is a run of sessions. Each opens with one [`PortDial`] line naming a container and its port; the
 //! agent connects to the address the last `firewall` policy publishes for that pair (and to nothing the policy
-//! does not publish), writes [`DIAL_CONNECTED`], and copies both ways as frames (`frames`: the framework sometimes
-//! loses a guest's half-close), until each way's end frame. Then the next line. A refusal is one `err` frame,
+//! does not publish), and answers and copies both ways as frames ([`crate::portsession`]; frames, because the framework
+//! sometimes loses a guest's half-close), until each way's end frame. Then the next line. A refusal is one `err` frame,
 //! and the connection is closed. The engine opens these connections ahead of need and keeps them between
 //! sessions: one may wait here, unread, for as long as the engine holds it. A connection's thread is its own;
 //! the agent's lock is never taken. A session may instead be a process's stream (see `guest::PortDial`),
 //! opened by the stream's hello, carried by [`crate::session`].
 
-use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::os::fd::AsFd;
+use std::net::{SocketAddr, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::Duration;
 
-use doze_containers_proto::frames::{Deframer, push_frame};
-use doze_containers_proto::guest::{DIAL_CONNECTED, Frame, PortDial};
+use doze_containers_proto::guest::{Frame, PortDial};
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket, wire};
-use rustix::net::RecvFlags;
+use doze_session::Windows;
 
 use crate::link::{dial_opening, stream_session as stream_session_line};
 use crate::linux::conn::Conn;
@@ -31,8 +28,6 @@ use crate::session::Framed;
 const CONNECT: Duration = Duration::from_secs(5);
 /// The send and receive buffers of a stream session's socket pair.
 const PAIR_BUFFER: usize = 1 << 20;
-/// The most read at once each way, and so the longest frame sent (under `frames::MAX_FRAME`).
-const CHUNK: usize = 256 * 1024;
 
 /// The first line, and the bytes after it; `None` if the connection ended first. `held` is what was read past
 /// the previous session's end.
@@ -78,7 +73,7 @@ fn refuse(conn: &Conn, fault: Fault) {
 }
 
 /// Serves a stream straight on a session's frames, with the connection under them; whether it did.
-pub(crate) type Direct = dyn Fn(&StreamTicket, &Framed<'_, Conn>, &Conn) -> bool + Send + Sync;
+pub(crate) type Direct = dyn Fn(&StreamTicket, &Framed<&Conn>, &Conn) -> bool + Send + Sync;
 
 /// What serves a stream session's stream.
 pub(crate) struct Streams {
@@ -96,12 +91,12 @@ pub(crate) struct Streams {
 /// past the engine's end frame, if the session ended whole.
 fn stream_session(
     conn: &Conn,
-    rest: &[u8],
+    (rest, windows): (&[u8], Option<Windows>),
     ticket: Result<StreamTicket, Fault>,
     streams: &Arc<Streams>,
 ) -> Option<Vec<u8>> {
     if let Ok(ticket) = &ticket {
-        let framed = Framed::new(conn, rest);
+        let framed = Framed::new(conn, rest, windows.map(Windows::at_the_agent));
         if (streams.direct)(ticket, &framed, conn) {
             return framed.finish();
         }
@@ -118,7 +113,7 @@ fn stream_session(
         .name("session".into())
         .spawn(move || (streams.paired)(handler, ticket))
         .ok()?;
-    crate::session::relay(conn, rest, &local)
+    crate::session::relay(conn, rest, windows, &local)
 }
 
 /// One connection to the dial port, session after session, to its end.
@@ -128,8 +123,9 @@ pub(crate) fn serve(conn: Conn, dials: &Dials, streams: &Arc<Streams>) {
         let Some((line, rest)) = opening(&conn, held) else {
             return;
         };
+        let windows = doze_session::windows_of(&line);
         if let Some(ticket) = stream_session_line(&line) {
-            match stream_session(&conn, &rest, ticket, streams) {
+            match stream_session(&conn, (&rest, windows), ticket, streams) {
                 Some(after) => {
                     held = after;
                     continue;
@@ -164,7 +160,7 @@ pub(crate) fn serve(conn: Conn, dials: &Dials, streams: &Arc<Streams>) {
             Err(fault) => return refuse(&conn, fault),
         };
         let _ = stream.set_nodelay(true);
-        match carry(&conn, &stream, &rest) {
+        match crate::portsession::carry(&conn, &stream, &rest, windows) {
             Some(after) => held = after,
             None => {
                 conn.close();
@@ -172,89 +168,4 @@ pub(crate) fn serve(conn: Conn, dials: &Dials, streams: &Arc<Streams>) {
             }
         }
     }
-}
-
-/// Feeds the engine's frames to the container; at their end frame passes the half-close on and gives back what
-/// came after it (the next session's line). `None` if the connection ended or failed first.
-fn upward(conn: &Conn, container: &TcpStream, first: &[u8]) -> Option<Vec<u8>> {
-    let mut frames = Deframer::new();
-    let mut to_container = container;
-    let mut buffer = vec![0u8; CHUNK];
-    let mut data = first.to_vec();
-    loop {
-        let used = frames
-            .feed(&data, |payload| to_container.write_all(payload))
-            .ok()?
-            .ok()?;
-        if frames.ended() {
-            let _ = container.shutdown(Shutdown::Write);
-            return Some(data.split_off(used));
-        }
-        let read = conn.read(&mut buffer).ok()?;
-        if read == 0 {
-            return None;
-        }
-        data.clear();
-        data.extend_from_slice(buffer.get(..read).unwrap_or_default());
-    }
-}
-
-/// The container's bytes back as frames, after the answer byte, and their end as the empty frame. What is
-/// ready at once after a read goes in the same write (most replies are a frame and the end in one). Whether the
-/// end frame was written.
-fn downward(conn: &Conn, container: &TcpStream) -> bool {
-    let mut chunk = vec![0u8; CHUNK];
-    let mut out = Vec::with_capacity(CHUNK + 16);
-    out.push(DIAL_CONNECTED);
-    let mut from_container = container;
-    loop {
-        // A failed read ends the bytes as their end does.
-        let read = from_container.read(&mut chunk).unwrap_or(0);
-        push_frame(&mut out, chunk.get(..read).unwrap_or_default());
-        let mut ended = read == 0;
-        if !ended {
-            match rustix::net::recv(container.as_fd(), &mut chunk, RecvFlags::DONTWAIT) {
-                Ok((0, _)) => {
-                    push_frame(&mut out, &[]);
-                    ended = true;
-                }
-                Ok((more, _)) => push_frame(&mut out, chunk.get(..more).unwrap_or_default()),
-                Err(_) => {}
-            }
-        }
-        if conn.write_all(&out).is_err() {
-            return false;
-        }
-        if ended {
-            return true;
-        }
-        out.clear();
-    }
-}
-
-/// One session's bytes both ways. The two directions share the two descriptors. Gives what was read past the
-/// session's end if both ways ended with their end frame (the connection carries the next session); `None`
-/// if not (it is closed).
-fn carry(conn: &Conn, stream: &TcpStream, first: &[u8]) -> Option<Vec<u8>> {
-    let outcome = std::thread::scope(|scope| {
-        let up = std::thread::Builder::new()
-            .stack_size(128 * 1024)
-            .spawn_scoped(scope, || {
-                let after = upward(conn, stream, first);
-                if after.is_none() {
-                    // The engine is gone: the container's side ends too, which ends the other direction.
-                    let _ = stream.shutdown(Shutdown::Both);
-                }
-                after
-            })
-            .ok()?;
-        let whole = downward(conn, stream);
-        if !whole {
-            // The engine's side cannot be written: it ends, which ends the other direction.
-            conn.close();
-        }
-        up.join().ok().flatten().filter(|_| whole)
-    });
-    let _ = stream.shutdown(Shutdown::Both);
-    outcome
 }

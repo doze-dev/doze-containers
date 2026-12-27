@@ -11,7 +11,7 @@ pub struct Config {
     pub run: PathBuf,
     /// The VMM helper, the kernel, the agent's initramfs and the empty data disk to clone.
     pub assets: PathBuf,
-    /// The VM's memory ceiling in MiB: the most all containers together may use (decision 0020). The daemon sets it
+    /// The VM's memory ceiling in MiB: the most all containers together may use. The daemon sets it
     /// from the Mac's memory ([`crate::vmsize::ceiling_mb`]) unless told.
     pub memory_mb: u32,
     /// What of it the VM's kernel starts with, in MiB; the agent adds the rest as containers need it. All of it when
@@ -20,12 +20,12 @@ pub struct Config {
     /// The guest's CPUs: the daemon gives it four fifths of the Mac's cores ([`crate::vmsize::auto_cpus`]) unless told.
     pub cpus: u32,
     /// What of them the VM's kernel brings up; the agent puts the rest online while containers wait for a CPU and
-    /// takes them offline when nothing runs (decision 0020). All of them when this is not under `cpus`.
+    /// takes them offline when nothing runs. All of them when this is not under `cpus`.
     pub boot_cpus: u32,
     /// The most the VM's data disk may grow to, in bytes (`--disk-max-gib`); `None`, as far as the Mac's free space
-    /// allows (decision 0021). A disk already larger is not made smaller.
+    /// allows. A disk already larger is not made smaller.
     pub disk_max_bytes: Option<u64>,
-    /// How long an idle VM stays up, in milliseconds (PLAN 4.2: 30 minutes).
+    /// How long an idle VM stays up, in milliseconds (30 minutes by default).
     pub warm_ms: u64,
     /// How long the daemon stays with no client, no running container and no pull before it exits.
     pub idle_exit_ms: Option<u64>,
@@ -39,10 +39,10 @@ pub struct Config {
     /// How often one that was not ready in time is looked at again: its probe, and whether it is at work.
     pub late_look_ms: u64,
     /// How long a wake may take before a browser's request to a published port is answered with the waking page
-    /// (UX section 8: the "needs feedback" tier), in milliseconds.
+    /// (a wait this long needs a sign that something is happening), in milliseconds.
     pub waking_page_ms: u64,
-    /// How long the VM sits with nothing running before the memory its guest has freed is asked back (one
-    /// balloon cycle: `spikes/e0-containers/engine/memory/REPORT.md`); `None` never asks.
+    /// How long the VM sits with nothing running before the memory its guest has freed is asked back, by one
+    /// balloon cycle; `None` never asks.
     pub reclaim_idle_ms: Option<u64>,
     /// Whether published ports are carried over the VM's own address when it answers (the fast road), and not
     /// only through the agent's `dial`.
@@ -57,7 +57,7 @@ pub struct Config {
     pub push_chunk_bytes: Option<u64>,
     /// A request to the agent this often while the VM is up; `None`, none.
     pub heartbeat_ms: Option<u64>,
-    /// Kiri's balloon instead of the idle reclaim: the guest keeps what it uses plus headroom, shrunk gradually.
+    /// A balloon held all the time instead of the idle reclaim: the guest keeps what it uses plus headroom, shrunk gradually.
     pub balloon_continuous: bool,
     /// How often the continuous balloon looks.
     pub balloon_tick_ms: u64,
@@ -66,8 +66,8 @@ pub struct Config {
     pub reclaim_check_ms: u64,
     /// The VM is put to sleep once nothing has run in it for this long and it still holds this much more than a
     /// fresh VM would (`HEAVY_MB` in `engine/reclaim.rs`): the only way to give a Mac with
-    /// free memory back the pages a heavy workload touched. Default 60 s, as Kiri sleeps any idle VM (owner's
-    /// decision, 1 Dec: a light VM stays warm, a heavy one gives its memory back); `None` keeps the warm window as
+    /// free memory back the pages a heavy workload touched. Default 60 s: a light VM stays warm, a heavy one gives its
+    /// memory back. `None` keeps the warm window as
     /// it is. The next start after such a sleep is a cold one.
     pub sleep_heavy_ms: Option<u64>,
     /// A Linux host, with no VM: the agent runs on the host's kernel (`hostagent`), and the engine names host
@@ -99,7 +99,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// The VM's size as the engine chooses it for this machine (decision 0020), from `machine_memory_mb` and
+    /// The VM's size as the engine chooses it for this machine, from `machine_memory_mb` and
     /// `machine_cpus`: most of the memory as the ceiling, four fifths of the cores. What a flag or a kept setting
     /// says comes after and wins. Not for a Linux host, where there is no VM to size.
     pub fn size_to_machine(&mut self) {

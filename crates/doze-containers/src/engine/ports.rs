@@ -14,7 +14,7 @@
 //! a connection then wakes the VM and the container first, and is carried once they are up. Nothing on that path
 //! has a timeout followed by a retry: the wake either works or the connection is closed.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use doze_containers_proto::guest::Op;
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_fs::fs::Fs;
+use doze_session::unix::end;
 
 use super::{Engine, fault};
 use budget::{budget, nat_first};
@@ -30,7 +31,10 @@ use session::{carry_session, ready};
 
 mod budget;
 mod copy;
+mod early;
+mod gone;
 mod held;
+mod page;
 mod session;
 
 pub(crate) use held::Holds;
@@ -49,27 +53,6 @@ pub(super) fn accept_failed() {
     std::thread::sleep(std::time::Duration::from_millis(50));
 }
 
-/// What a browser is shown while a service wakes: it asks again by itself in a second.
-const WAKING_PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"1\"><title>Waking</title><style>body{font:16px system-ui;margin:20vh auto;max-width:28em;text-align:center;color:#444}</style></head><body><p>Doze is waking this service.</p><p>This page refreshes by itself.</p></body></html>";
-
-/// Whether the first bytes of a connection are plainly a browser asking for a page: a `GET` whose head is whole
-/// and says `Accept: text/html`.
-fn is_browser(first: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(first) else {
-        return false;
-    };
-    let Some((head, _)) = text.split_once("\r\n\r\n") else {
-        return false;
-    };
-    let mut lines = head.split("\r\n");
-    let get = lines
-        .next()
-        .is_some_and(|l| l.starts_with("GET ") && l.contains(" HTTP/1."));
-    get && lines.any(|l| {
-        l.split_once(':')
-            .is_some_and(|(n, v)| n.eq_ignore_ascii_case("accept") && v.contains("text/html"))
-    })
-}
 /// The most a copy reads at once: its buffer starts at 64 KiB and doubles each time a read fills it, so that a
 /// small connection holds little and a bulk one makes few system calls (1 GiB from the VM over NAT, median of
 /// 5 and 6: 256 KiB reads 6,885 MB/s, 1 MiB 8,217, 4 MiB 8,672).
@@ -127,6 +110,7 @@ impl<F: Fs> Engine<F> {
         host_port: u16,
         client: &Arc<TcpStream>,
     ) -> Result<(), Fault> {
+        let accepted = std::time::Instant::now();
         // One use, however often it asks below.
         let came = self.came();
         // One look, no copies: this runs for every connection, and most find the container awake.
@@ -163,6 +147,9 @@ impl<F: Fs> Engine<F> {
         let agent = self.agent()?;
         if place.is_none() && self.keeps_waiting(id, port) {
             place = Some(self.place(id, port, client)?);
+        }
+        if let Some(place) = &place {
+            self.page_while_starting((id, port), client, (&mut early, place), accepted)?;
         }
         let over = || place.as_ref().and_then(Place::over);
         // Its program may not listen on this port yet, whatever started it (a wake, the user, doze's daemon): the
@@ -202,7 +189,7 @@ impl<F: Fs> Engine<F> {
             // What the client has sent already goes with the session's line, in one write.
             early.extend_from_slice(&ready(client));
             if let Some(session) = agent.dial_port(id, port, &early, 0) {
-                return carry_session(client, session, &[], (&|| {}, &|| {}));
+                return carry_session(client, session, early.len(), (&|| {}, &|| {}));
             }
             // No dial-port connection in time (the helper is slow to make them): NAT whatever the budget.
             if via_vm
@@ -247,11 +234,10 @@ impl<F: Fs> Engine<F> {
                 sent();
             }
             if let Some(place) = &place {
-                let conn = session.shared();
-                let end = move || drop(conn.shutdown(Shutdown::Both));
-                place.ends_by(id, Box::new(end));
+                let conn = session.0.shared();
+                place.ends_by(id, Box::new(move || end(&*conn)));
             }
-            return carry_session(client, session, &[], (&through, &sent)).map_err(said);
+            return carry_session(client, session, early.len(), (&through, &sent)).map_err(said);
         }
         let ticket = StreamTicket(format!("d-{}-{}", std::process::id(), next_dial()));
         let dial = Op::Dial {
@@ -301,33 +287,10 @@ impl<F: Fs> Engine<F> {
                     .and_then(|()| engine.agent().map(|_| ()));
                 flag.store(true, Ordering::Relaxed);
             });
-        let began = std::time::Instant::now();
         let threshold = std::time::Duration::from_millis(self.config.waking_page_ms);
-        let mut early = Vec::new();
-        let mut chunk = [0u8; 4096];
-        let _ = client.set_read_timeout(Some(std::time::Duration::from_millis(10)));
-        let mut reader = client;
-        while !done.load(Ordering::Relaxed) && began.elapsed() < threshold {
-            match reader.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) if early.len() < 64 * 1024 => {
-                    early.extend_from_slice(chunk.get(..n).unwrap_or_default())
-                }
-                _ => {}
-            }
-        }
-        let _ = client.set_read_timeout(None);
-        if !done.load(Ordering::Relaxed) && is_browser(&early) {
-            let page = WAKING_PAGE;
-            let head = format!(
-                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nRetry-After: 1\r\nRefresh: 1\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
-                page.len()
-            );
-            let mut out = client;
-            let _ = out
-                .write_all(head.as_bytes())
-                .and_then(|()| out.write_all(page.as_bytes()));
-            return Err(fault(ErrorCode::Cancelled, "the waking page was served"));
+        let early = early::sent_meanwhile(client, &done, threshold);
+        if !done.load(Ordering::Relaxed) && page::is_browser(&early) {
+            return Err(page::serve(client, page::WAKING));
         }
         Ok(early)
     }
@@ -394,9 +357,14 @@ impl<F: Fs> Engine<F> {
     fn carry_tcp(client: &TcpStream, server: TcpStream, early: &[u8]) -> Result<(), Fault> {
         let io = |e: std::io::Error| fault(ErrorCode::Internal, e.to_string());
         let _ = server.set_nodelay(true);
-        let (mut up_to, up_from) = (
+        // A write that waits this long looks whether the client is still there. Once the answer has ended that can no
+        // longer be told, and the upload goes on for as long as the server takes it.
+        server.set_write_timeout(Some(gone::LOOK)).map_err(io)?;
+        let answered = Arc::new(AtomicBool::new(false));
+        let (mut up_to, up_from, over) = (
             server.try_clone().map_err(io)?,
             client.try_clone().map_err(io)?,
+            Arc::clone(&answered),
         );
         if !early.is_empty() {
             up_to.write_all(early).map_err(io)?;
@@ -405,11 +373,17 @@ impl<F: Fs> Engine<F> {
             .name("relay-up".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                carry_one_way(&up_from, &up_to);
-                drop(up_to.shutdown(Shutdown::Write));
+                let still = || over.load(Ordering::Relaxed) || !gone::gone(&up_from);
+                if carry_one_way(&up_from, &up_to, &still) {
+                    drop(up_to.shutdown(Shutdown::Write));
+                } else {
+                    // Both ways: what waits for the server's answer waits for nobody.
+                    end(&up_to);
+                }
             });
         let to_client = client.try_clone().map_err(io)?;
-        carry_one_way(&server, &to_client);
+        carry_one_way(&server, &to_client, &|| true);
+        answered.store(true, Ordering::Relaxed);
         drop(to_client.shutdown(Shutdown::Write));
         if let Ok(up) = up {
             let _ = up.join();
@@ -438,12 +412,12 @@ impl<F: Fs> Engine<F> {
             .name("relay-up".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                copy(from_client, to_guest, || closer.close_write());
+                copy(from_client, to_guest, &|| true);
+                closer.close_write();
             });
         let to_client = client.try_clone().map_err(io)?;
-        copy(stream, &to_client, || {
-            drop(to_client.shutdown(Shutdown::Write))
-        });
+        copy(stream, &to_client, &|| true);
+        drop(to_client.shutdown(Shutdown::Write));
         if let Ok(up) = up {
             let _ = up.join();
         }

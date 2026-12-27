@@ -3,7 +3,6 @@
 //! which is what lets launchd or systemd hold it while no daemon runs and hand it over as the daemon's standard
 //! input (`--inherit`), with the Docker socket a second name for it.
 
-use std::io::Read;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 
@@ -28,7 +27,7 @@ pub fn connection<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream) {
 /// [`connection`], with the thread made by `spawn` (the tests' seam for a thread that cannot be made).
 fn connection_on<F: Fs>(
     engine: &Arc<Engine<F>>,
-    mut stream: UnixStream,
+    stream: UnixStream,
     spawn: impl FnOnce(Work) -> std::io::Result<()>,
 ) {
     engine.busy();
@@ -36,9 +35,8 @@ fn connection_on<F: Fs>(
     let work: Work = Box::new(move || {
         served.wait_resumed(std::time::Duration::from_secs(30));
         let mut first = [0u8; 1];
-        // (A client that half-closes having sent nothing must not hold this thread and its hold: `readable`.)
-        crate::readable::before_read(&stream);
-        if matches!(stream.read(&mut first), Ok(1)) {
+        // (A client that half-closes having sent nothing must not hold this thread and its hold.)
+        if matches!(doze_session::unix::read(&stream, &mut first), Ok(1)) {
             if first == *b"{" {
                 crate::control::serve(&served, stream, first.to_vec());
             } else {
@@ -54,14 +52,23 @@ fn connection_on<F: Fs>(
     }
 }
 
-/// Accepts on `listener` until it fails (the daemon is exiting and has closed it).
+/// Accepts on `listener` for as long as it is one. A failure that passes (no descriptor or memory is left, or the client
+/// went) is tried again after a moment: the connection is still there to be accepted.
 pub fn accept<F: Fs>(engine: &Arc<Engine<F>>, listener: &UnixListener) {
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => connection(engine, stream),
-            Err(_) => break,
+            Err(e) if is_over(&e) => break,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
         }
     }
+}
+
+/// Whether an `accept` that failed so will always fail: the socket is closed, or does not listen.
+fn is_over(error: &std::io::Error) -> bool {
+    use rustix::io::Errno;
+    let over = [Errno::BADF, Errno::INVAL, Errno::NOTSOCK, Errno::OPNOTSUPP];
+    Errno::from_io_error(error).is_some_and(|errno| over.contains(&errno))
 }
 
 #[cfg(test)]
@@ -90,6 +97,17 @@ mod tests {
         // The connection was closed: the client reads its end.
         let mut rest = Vec::new();
         assert_eq!((&ours).read_to_end(&mut rest).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_daemon_out_of_descriptors_accepts_again_and_a_closed_socket_ends_it() {
+        use rustix::io::Errno;
+        for passes in [Errno::MFILE, Errno::NFILE, Errno::NOMEM, Errno::CONNABORTED] {
+            assert!(!super::is_over(&passes.into()), "{passes}");
+        }
+        for over in [Errno::BADF, Errno::INVAL] {
+            assert!(super::is_over(&over.into()), "{over}");
+        }
     }
 
     #[test]

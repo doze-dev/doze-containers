@@ -10,7 +10,7 @@ use std::time::Duration;
 use doze_containers_proto::guest::{Frame, Request};
 use doze_containers_proto::wire::{self, Decoder};
 use doze_containers_proto::{ErrorCode, Fault, GUEST_PROTO, Hello};
-use rustix::process::{WaitOptions, WaitStatus, wait};
+use rustix::process::{WaitId, WaitIdOptions, WaitOptions, WaitStatus, wait, waitid};
 use rustix::system::{RebootCommand, reboot};
 
 use crate::agent::Agent;
@@ -38,35 +38,40 @@ fn exit_status(status: WaitStatus) -> Option<ExitStatus> {
 /// is all there is to do. This is the only place that waits, so no exit status can be taken from under the agent.
 fn reaper(shared: &Shared, channel: &Arc<Channel>, wake: &Receiver<()>) {
     loop {
-        // `wait`, not `waitpid(None)`: the latter is "my process group", and every container is its own session.
-        let (pid, status) = match wait(WaitOptions::empty()) {
-            Ok(Some(ended)) => ended,
-            Ok(None) | Err(rustix::io::Errno::INTR) => continue,
+        // Only looked for here, and reaped below under the agent's lock: a process's number is free from then on, and a
+        // start in between could be given it before the agent knew that this one had ended.
+        match waitid(WaitId::All, WaitIdOptions::EXITED | WaitIdOptions::NOWAIT) {
+            Ok(_) => {}
+            Err(rustix::io::Errno::INTR) => continue,
             // No children at all: sleep until the agent starts one.
             Err(_) => match wake.recv() {
                 Ok(()) => continue,
                 Err(_) => return,
             },
+        }
+        let mut agent = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        // `wait`, not `waitpid(None)`: the latter is "my process group", and every container is its own session.
+        let Ok(Some((pid, status))) = wait(WaitOptions::NOHANG) else {
+            continue;
         };
         let Some(status) = exit_status(status) else {
             continue;
         };
         let pid = pid.as_raw_nonzero().get().unsigned_abs();
-        let mut agent = shared.lock().unwrap_or_else(PoisonError::into_inner);
-        if !agent.tracks(pid) {
+        let Some(ticket) = agent.reaped(pid) else {
             continue;
-        }
-        let pumps = agent.runtime().ended(pid);
+        };
+        let stream = agent.runtime().ended(pid);
         drop(agent);
         let (shared, channel) = (shared.clone(), channel.clone());
         std::thread::spawn(move || {
-            for pump in pumps {
-                let _ = pump.join();
+            if let Some(stream) = stream {
+                stream.deliver();
             }
             let frame = shared
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .exited(pid, status);
+                .exited(&ticket, status);
             if let Some(frame) = frame {
                 channel.event(&frame);
             }
@@ -222,13 +227,7 @@ pub(crate) fn serve(setup: Setup, channel: &Arc<Channel>) -> bool {
         }
         channel.close();
         // The engine is gone, and its stream connections with it: what its processes print now is kept.
-        let held: Vec<_> = attachable
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .cloned()
-            .collect();
-        for stream in held {
+        for stream in crate::linux::stream::held(&attachable) {
             stream.detach();
         }
         dialled.close_all();
@@ -297,9 +296,9 @@ pub(crate) fn pid1() -> ExitCode {
     let channel = Arc::new(Channel::default());
     // The VM is the guest whose memory the engine may grow; on a Linux host the engine sees memory itself.
     crate::linux::pressure::start(&channel);
-    // Memory the kernel was not started with, added as containers need it (decision 0020).
+    // Memory the kernel was not started with, added as containers need it.
     crate::linux::memwatch::start();
-    // The CPUs the kernel did not bring up, put online while containers wait for one (decision 0020).
+    // The CPUs the kernel did not bring up, put online while containers wait for one.
     crate::linux::cpuwatch::start();
     let layout = Layout {
         state: "/run/doze".into(),

@@ -309,8 +309,8 @@ impl<F: Fs> Store<F> {
         let auto_remove = record.auto_remove;
         let known = self.containers.insert(record.id.clone(), record).is_some();
         // A new record is flushed (an acknowledged create survives a power cut), except a `--rm` one: it is gone
-        // after it runs anyway, and a power cut may lose it. Its create waited 8 ms for the flush (two
-        // F_FULLFSYNC), and its removal 4 ms more (spikes/e0-containers/idle/README.md).
+        // after it runs anyway, and a power cut may lose it. Flushing it cost its create 8 ms (two
+        // F_FULLFSYNC) and its removal 4 ms more.
         let id = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -336,10 +336,11 @@ impl<F: Fs> Store<F> {
     /// # Errors
     /// The disk refuses.
     pub fn remove_container(&mut self, id: &str) -> io::Result<()> {
-        self.containers.remove(id);
         let path = self.container_path(id);
         self.fs.remove_file(&path.with_extension("run"))?;
         self.fs.remove_file(&path)?;
+        // Not before its file: the next open would bring back one that is gone here.
+        self.containers.remove(id);
         // One never written durably has nothing durable to take back: a power cut before its removal reaches the
         // disk only brings back a `--rm` container the next open may find (and then removes as it ended).
         if self.soft_only.remove(id) {

@@ -142,7 +142,7 @@ proptest! {
                 }
                 Move::Orphan(pid) => {
                     if !agent.tracks(pid) {
-                        prop_assert_eq!(agent.exited(pid, ExitStatus::Code(0)), None);
+                        prop_assert_eq!(gone(&mut agent, pid, ExitStatus::Code(0)), None);
                     }
                 }
                 Move::Refuse(name, on) => {
@@ -157,7 +157,7 @@ proptest! {
         agent.runtime().running.clear();
         agent.runtime().frozen.clear();
         for pid in pids {
-            prop_assert!(agent.exited(pid, ExitStatus::Signal(9)).is_some());
+            prop_assert!(gone(&mut agent, pid, ExitStatus::Signal(9)).is_some());
         }
         let ids: Vec<String> = agent.containers().map(|(id, _)| id.to_owned()).collect();
         for id in ids {

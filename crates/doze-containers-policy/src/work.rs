@@ -9,7 +9,7 @@
 use crate::{Millis, SECOND};
 
 /// At work: at least this many microseconds of CPU time in each millisecond gone by, so half a hundredth of one CPU. An
-/// idle database uses a sixth of that at the most (measured: `docs/port/containers/decisions/0027`).
+/// idle database uses a sixth of that at the most (measured).
 const CPU: u64 = 5;
 /// At work too: at least this many bytes written in each millisecond gone by, 32 KB/s. An idle database writes nothing
 /// (measured, as above).

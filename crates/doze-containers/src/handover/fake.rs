@@ -8,6 +8,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use doze_session::unix::Waited;
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 
 pub(crate) struct Helper {
@@ -16,7 +17,7 @@ pub(crate) struct Helper {
     pub(crate) released: Receiver<u64>,
 }
 
-fn hand(socket: &UnixStream, made: Option<(&UnixStream, u64)>) -> std::io::Result<()> {
+pub(crate) fn hand(socket: &UnixStream, made: Option<(&UnixStream, u64)>) -> std::io::Result<()> {
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = SendAncillaryBuffer::new(&mut space);
     let mut bytes = vec![b'x'];
@@ -53,7 +54,7 @@ fn serve(
     // sockets close (its receiver then reads its end at once; measured with descriptors opened and closed
     // on other threads).
     let mut kept = std::collections::HashMap::new();
-    for line in BufReader::new(reading).lines() {
+    for line in BufReader::new(Waited(reading)).lines() {
         let Ok(line) = line else { return };
         let words: Vec<&str> = line.split(' ').collect();
         match words.as_slice() {
@@ -101,8 +102,10 @@ pub(crate) fn helper_late(dir: &Path, make: bool, late: std::time::Duration) -> 
     let (guest, guest_end) = channel();
     let (released, released_end) = channel();
     std::thread::spawn(move || {
+        // Side by side: an agent's link holds two connections to the helper.
         for client in listener.incoming().flatten() {
-            serve(client, make, late, &guest, &released);
+            let (guest, released) = (guest.clone(), released.clone());
+            std::thread::spawn(move || serve(client, make, late, &guest, &released));
         }
     });
     Helper {

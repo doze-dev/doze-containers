@@ -3,7 +3,7 @@
 # 1. passed `cargo xtask gates`. A passing run writes the hash of the tree it checked to <git-dir>/doze-gates-ok
 #    (xtask/src/stamp.rs; the last 20, one per line; replaced by a rename, so never read half written); this hook
 #    compares. DOZE_SKIP_GATES=1 git push bypasses it (a docs-only push; CI still runs).
-# 2. a Mac checked, when the change could reach macOS. CI has no macOS job for any event (owner 2026-12-24), so the
+# 2. a Mac checked, when the change could reach macOS. CI has no macOS job for any event, so the
 #    planner names the parts of `cargo xtask mac-check` the change needs (`bun tools/ci-plan/plan.ts --mac-checks`), and
 #    <git-dir>/doze-mac-ok, where mac-check writes the tree and what it ran, must have every one of them for the tree.
 #    A stamp of `mac-check --all` always passes, and is not planned again. Without bun or origin/main the planner cannot
@@ -33,8 +33,8 @@ mac_checks() {
 }
 
 # The words of $2 that the Mac's stamp of tree $1 does not hold, one a line. A stamp's line is the tree, then what was run:
-# `macos-check` a part whole, `macos-check:<name>` that part for one name, `all` an --all run. A line with no words (as
-# they were before 2026-12-24) holds nothing.
+# `macos-check` a part whole, `macos-check:<name>` that part for one name, `all` an --all run. A line with no words
+# holds nothing.
 mac_left() {
   have=" $(grep "^$1 " "$mac_stamps" 2> /dev/null | tail -n 1 | cut -d ' ' -f 2-) "
   for word in $2; do

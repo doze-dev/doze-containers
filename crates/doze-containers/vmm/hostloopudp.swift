@@ -1,4 +1,4 @@
-// UDP from containers to the Mac (decision 0026): a version 3 request (`hostlooprequest.swift`) on the same vsock
+// UDP from containers to the Mac: a version 3 request (`hostlooprequest.swift`) on the same vsock
 // port as TCP's. The agent in the VM catches a container's UDP to the router (`host.docker.internal`) or to the doze
 // zone's block and opens one connection here per container socket and destination. This opens a UDP socket on the
 // Mac connected to the address (the zone address, or 127.0.0.1 for the Mac's loopback, ::1 when that refuses),
@@ -80,7 +80,7 @@ final class UDPCarry {
     var ended: Bool { locked { over } }
 
     /// Ends the session for both threads.
-    func end() { locked { over = true }; shutdown(vm, SHUT_RDWR) }
+    func end() { locked { over = true }; endBothWays(vm) }
 
     /// One datagram to the guest, with its length; false if the guest's side is gone.
     func toGuest(_ bytes: UnsafeRawBufferPointer) -> Bool {

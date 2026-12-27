@@ -3,9 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::fs::{self, File};
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, PoisonError};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use doze_containers_proto::guest::{Answer, ContainerStats, LayerSource, VolumeListing};
@@ -16,7 +15,7 @@ use rustix::time::{ClockId, Timespec, clock_settime};
 use crate::cgroupfs;
 use crate::ids::Layout;
 use crate::linux::net::{Dials, Net};
-use crate::linux::stream::{Registry, Stream};
+use crate::linux::stream::{Registry, Stream, held};
 use crate::linux::volume::Volumes;
 use crate::linux::{host, rootfs, uplink};
 use crate::plan::{ChildConfig, Target};
@@ -116,7 +115,6 @@ impl LinuxRuntime {
         }
     }
 
-    /// A process has been reaped: its output threads, to be joined before its exit is reported.
     /// Where a stream connection finds a connection dialled into a container.
     pub(crate) fn dials(&self) -> Dials {
         self.net.dials.clone()
@@ -127,7 +125,8 @@ impl LinuxRuntime {
         self.host.sockets.clone()
     }
 
-    pub(crate) fn ended(&mut self, pid: u32) -> Vec<JoinHandle<()>> {
+    /// A process has been reaped: its stream, to be delivered before its exit is reported.
+    pub(crate) fn ended(&mut self, pid: u32) -> Option<Arc<Stream>> {
         // What it deleted (or its container's `--rm`) is given back to the Mac once things settle.
         crate::linux::trim::kick();
         if let Some(container) = self.first.remove(&pid) {
@@ -139,8 +138,24 @@ impl LinuxRuntime {
             .tickets
             .remove(&pid)
             .and_then(|ticket| self.streams.get(&ticket).cloned());
-        stream.map(|stream| stream.reaped()).unwrap_or_default()
+        stream.inspect(|stream| stream.reaped())
     }
+
+    /// Does `what` to the streams of a container whose output is not delivered to its end.
+    fn undelivered(&self, container: &str, what: fn(&Stream)) {
+        for stream in held(&self.registry) {
+            if stream.container == container {
+                what(&stream);
+            }
+        }
+    }
+}
+
+fn unsent(signal: i32, why: &std::io::Error) -> Fault {
+    Fault::new(
+        ErrorCode::Invalid,
+        format!("sending signal {signal}: {why}"),
+    )
 }
 
 mod launch;
@@ -171,16 +186,7 @@ impl Runtime for LinuxRuntime {
         self.read_only.remove(container);
         self.stacks.remove(container);
         // Output nobody came for goes with the container.
-        let held: Vec<Arc<Stream>> = self
-            .registry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .cloned()
-            .collect();
-        for stream in held.iter().filter(|stream| stream.container == container) {
-            stream.forget();
-        }
+        self.undelivered(container, Stream::forget);
         self.streams
             .retain(|_, stream| stream.container != container);
         cgroupfs::remove(&self.layout.cgroup(container), &mut pause)
@@ -221,8 +227,7 @@ impl Runtime for LinuxRuntime {
     }
 
     fn signal(&mut self, pid: u32, signal: i32) -> Result<(), Fault> {
-        sys::kill(pid, signal)
-            .map_err(|e| Fault::new(ErrorCode::Invalid, format!("sending signal {signal}: {e}")))
+        sys::kill(pid, signal).map_err(|e| unsent(signal, &e))
     }
 
     fn unheard(
@@ -234,6 +239,10 @@ impl Runtime for LinuxRuntime {
     }
 
     fn signal_all(&mut self, container: &str, signal: i32) -> Result<(), Fault> {
+        if signal == libc::SIGKILL {
+            // Nobody waits long for what they still had to say.
+            self.undelivered(container, Stream::killed);
+        }
         let cgroup = self.layout.cgroup(container);
         if signal == libc::SIGKILL && cgroupfs::kill_all(&cgroup).is_ok() {
             return Ok(());
@@ -244,12 +253,7 @@ impl Runtime for LinuxRuntime {
                 Ok(()) => {}
                 // It ended between the listing and the signal.
                 Err(e) if e.raw_os_error() == Some(libc::ESRCH) => {}
-                Err(e) => {
-                    return Err(Fault::new(
-                        ErrorCode::Invalid,
-                        format!("sending signal {signal}: {e}"),
-                    ));
-                }
+                Err(e) => return Err(unsent(signal, &e)),
             }
         }
         Ok(())

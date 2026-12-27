@@ -10,8 +10,9 @@
 //! runs it.
 #[cfg(unix)]
 fn main() -> std::io::Result<()> {
-    use std::net::Shutdown;
     use std::os::unix::net::{UnixListener, UnixStream};
+
+    use doze_session::unix::{Waited, end};
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [listen, upstream] = args.as_slice() else {
@@ -33,13 +34,10 @@ fn main() -> std::io::Result<()> {
                     client.try_clone()?,
                     server.try_clone()?,
                 );
-                let (shut_client, shut_server) = (
-                    move || drop(c2.shutdown(Shutdown::Both)),
-                    move || drop(s2.shutdown(Shutdown::Both)),
-                );
+                let (shut_client, shut_server) = (move || end(&c2), move || end(&s2));
                 Ok(doze_h2::relay::relay(
-                    (client, cw),
-                    (server, sw),
+                    (Waited(client), cw),
+                    (Waited(server), sw),
                     (&shut_client, &shut_server),
                     &doze_h2::relay::Bytes,
                 ))

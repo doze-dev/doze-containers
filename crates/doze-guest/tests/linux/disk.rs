@@ -126,7 +126,7 @@ fn a_full_data_disk_is_the_containers_trouble_and_not_the_agents() {
 
     // One container fills the disk and then goes on trying, as a program that logs does: whatever is freed
     // it takes at once. The fill ends in blocks: from Linux 6.16 ext4 writes a file in large folios, and a
-    // `write` of 1 MiB is refused whole when less than a folio is left (7.0, 3 Dec: 10 blocks were still free
+    // `write` of 1 MiB is refused whole when less than a folio is left (7.0: 10 blocks were still free
     // after `dd bs=1M` stopped, and the writes below took them; `diskfull-probe.sh`).
     agent.prepare("hog");
     let hog = agent

@@ -11,6 +11,7 @@ use doze_runspec::{
     RestartPolicy, Ulimit, parse_port_spec,
 };
 
+use super::hostoptions;
 use crate::engine::CreateSpec;
 
 use doze_containers_proto::labels::COMPOSE_PROJECT;
@@ -109,16 +110,26 @@ fn restart(host: &HostConfig) -> Result<RestartPolicy, ApiError> {
     })
 }
 
+/// `--cpus`, or what `--cpu-quota` of a period comes to: Docker's period is 100 ms when none is given, and a quota
+/// of zero or less is no limit.
+fn cpus(host: &HostConfig) -> i64 {
+    if host.nano_cpus != 0 || host.cpu_quota <= 0 {
+        return host.nano_cpus;
+    }
+    let period = if host.cpu_period > 0 {
+        host.cpu_period
+    } else {
+        100_000
+    };
+    host.cpu_quota.saturating_mul(1_000_000_000) / period
+}
+
 fn resources(host: &HostConfig) -> Resources {
     Resources {
         memory: host.memory,
         memory_swap: host.memory_swap,
         memory_reservation: host.memory_reservation,
-        nano_cpus: if host.nano_cpus != 0 || host.cpu_period == 0 {
-            host.nano_cpus
-        } else {
-            host.cpu_quota.saturating_mul(1_000_000_000) / host.cpu_period
-        },
+        nano_cpus: cpus(host),
         cpu_shares: host.cpu_shares,
         cpuset_cpus: host.cpuset_cpus.clone(),
         pids_limit: host.pids_limit,
@@ -142,6 +153,7 @@ pub(crate) fn spec(
     raw: serde_json::Value,
 ) -> Result<CreateSpec, ApiError> {
     let (config, host) = (&body.config, &body.host_config);
+    hostoptions::check(host)?;
     let mut mounts = Vec::new();
     binds(host, &mut mounts)?;
     for target in config.volumes.keys() {
@@ -163,6 +175,11 @@ pub(crate) fn spec(
     request.cap_add.clone_from(&host.cap_add);
     request.cap_drop.clone_from(&host.cap_drop);
     request.security_opts.clone_from(&host.security_opt);
+    if hostoptions::opens_system_paths(host) {
+        request
+            .security_opts
+            .push("systempaths=unconfined".to_owned());
+    }
     request.sysctls.clone_from(&host.sysctls);
     request.ulimits = host
         .ulimits
@@ -281,8 +298,8 @@ fn process(config: &doze_dockerapi::body::ContainerConfig) -> ContainerRequest {
     }
 }
 
-/// The labels of a container as Docker clients see them: its own, and while it sleeps the one that says so
-/// (`docs/port/containers/UX.md`, row D11 of its decisions table).
+/// The labels of a container as Docker clients see them: its own, and while it sleeps the one that says so,
+/// because its state still reads `running`.
 pub(crate) fn labels(record: &crate::state::ContainerRecord) -> BTreeMap<String, String> {
     let mut labels = record.request.labels.clone();
     if record.asleep {

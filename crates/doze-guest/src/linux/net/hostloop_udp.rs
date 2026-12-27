@@ -1,4 +1,4 @@
-//! UDP from a container to the Mac (decision 0026): to the router (`host.docker.internal`, carried to the Mac's
+//! UDP from a container to the Mac: to the router (`host.docker.internal`, carried to the Mac's
 //! loopback) and to the doze zone's block (the `.doze` names' addresses, carried to the same address on the Mac),
 //! as `hostloop` carries TCP. What is pure (the request, the mark, the table of sessions) is `crate::udproad`.
 //!

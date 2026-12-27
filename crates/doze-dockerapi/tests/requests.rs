@@ -1,4 +1,4 @@
-//! Create-style requests in the shapes the S2 capture saw each client send, and Docker's tolerance for odd input.
+//! Create-style requests in the shapes each client was recorded sending, and Docker's tolerance for odd input.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 use doze_dockerapi::body::*;
@@ -152,7 +152,7 @@ fn buildx_container_driver_create() {
 
 #[test]
 fn python_sdk_create_with_the_socket_bind() {
-    // Testcontainers' Ryuk: a bind of the client's own socket path (S2 finding 6).
+    // Testcontainers' Ryuk: a bind of the client's own socket path.
     let body = r#"{"ExposedPorts":{"8080/tcp":{}},"Env":["RYUK_VERBOSE=false"],"Image":"testcontainers/ryuk:0.8.1",
       "Volumes":{"/var/run/docker.sock":{}},"Labels":{"org.testcontainers":"true"},
       "HostConfig":{"NetworkMode":"default","Binds":["/Users/me/.dz2/p.sock:/var/run/docker.sock:rw"],

@@ -46,8 +46,9 @@ router answers (`crates/doze-dockerapi/spec/answers.tsv`) and `docs/port/contain
 - API versions 1.44 to 1.54 are served (`/v1.NN/` or none). A body has one shape whatever version the client asked for: the 1.54 one. A request for a version above 1.54 is refused in Docker's words; the docker CLI negotiates down from `/_ping`'s `Api-Version`.
 - A path no operation has, and a known path under a method it does not take, are 404 `page not found`, as Docker answers them.
 - The answers Docker gives outside a swarm (503) are given before the request is read further: Docker checks some queries and bodies first (a bad `version` on `/swarm/update`, a body that is not JSON on `/services/create`), so a malformed request can get a 400 from Docker where it gets the 503 here.
+- `/version` gives the platform as `Doze Containers (Docker-compatible)`: it says whose engine this is, and has the word clients look for when they tell engines apart.
 - Nothing that is answered as Docker answers outside a swarm, or refused, wakes the VM.
-- Query parameters of built operations that the engine does not read (on `/build`, `/images/json` and `/system/df`) are listed in `crates/doze-dockerapi/NOTES.md`; request and response bodies have not been compared field by field with the specification.
+- Query parameters of built operations that the engine does not read (on `/build`, `/images/json` and `/system/df`) are listed in `crates/doze-dockerapi/NOTES.md`; of request bodies, only the options of a container have been compared field by field ("Container options", below); the other bodies, and the answers, have not.
 
 ## System
 
@@ -83,7 +84,7 @@ Built: `GET /images/json` (ImageList), `POST /build` (ImageBuild), `POST /build/
 |---|---|---|
 | `GET /images/search` (ImageSearch) | Refused | 501 Doze Containers does not search for images: `docker search` asks Docker Hub's index, which is not part of a registry; search on the registry's own site, then `docker pull` the name |
 
-Why: `docker search` asks Docker Hub's search index (`index.docker.io/v1/search`), a service of Docker's that is no part of the registry API the engine speaks (the OCI distribution API has no search). A pass-through would be small (one GET and Docker's `is-official` and `stars` filters), but it would be the one call where the engine talks to Docker's own services rather than to registries, and it would search Docker Hub alone whatever registry the person uses. Refused by name (501), as decided on 2026-12-09, with where to search instead.
+Why: `docker search` asks Docker Hub's search index (`index.docker.io/v1/search`), a service of Docker's that is no part of the registry API the engine speaks (the OCI distribution API has no search). A pass-through would be small (one GET and Docker's `is-official` and `stars` filters), but it would be the one call where the engine talks to Docker's own services rather than to registries, and it would search Docker Hub alone whatever registry the person uses. Refused by name (501), with where to search instead.
 
 ## Registries (distribution)
 
@@ -131,7 +132,7 @@ Built: `POST /session` (Session).
 
 Why: The engine is never in a swarm, so it answers as a Docker daemon in no swarm does: 503 with Docker's own words, read from moby's source at `docker-v29.5.2` (`daemon/cluster/cluster.go`, `errNoManager`: every manager call; `daemon/cluster/errors.go`, `errNoSwarm`: `POST /swarm/leave`). `/info` and `/_ping` say `Swarm: inactive` as Docker's do. A client that probes for swarm (Compose, Testcontainers, an IDE) sees what it sees on a plain Docker engine, not an error it has never met.
 
-Why: These would make this machine a swarm node, which the engine does not do: it runs containers on one machine, and `docker compose` runs several together. Refused by name (501) rather than `page not found`, which is what `docker swarm init` said before (audit 2026-12-09).
+Why: These would make this machine a swarm node, which the engine does not do: it runs containers on one machine, and `docker compose` runs several together. Refused by name (501) rather than with `page not found`.
 
 ## Nodes
 
@@ -223,13 +224,105 @@ Why: A daemon with no plugins answers an empty list, and the engine has none. `d
 
 Why: Managed plugins are how Docker adds volume, network, log and authorisation drivers: each is a privileged container the daemon calls. The engine's volumes, networks and logs are its own, so there is nothing to install, and an install that answered success would mislead. Refused by name (501). Inspect and remove of a plugin are refused too, though a daemon with no plugins would answer 404 for a name it lacks: the call is about plugins, and the answer says the engine has none to have.
 
+## Container options
+
+What each option of a container (`HostConfig` of `POST /containers/create`) does. "Host" is the VM the containers run
+in on a Mac, and the machine on Linux. A refusal fails the create with the message shown; a warning is printed by the
+docker CLI and the container is made. From `crates/doze-dockerapi/spec/host-options.tsv`, whose examples
+`crates/doze-containers/src/tests/hostoptions.rs` sends to the engine. Docker's fields for Windows containers
+(`CpuCount`, `CpuPercent`, `IOMaximumIOps`, `IOMaximumBandwidth`) are not read.
+
+| Option | Field | Here |
+|---|---|---|
+| `-v` | `Binds` | Works |
+| `--cidfile` | `ContainerIDFile` | Taken, no effect: The client writes the file itself, as with Docker. |
+| `--log-driver json-file`, `local` | `LogConfig` | Taken, no effect: The engine keeps the output itself, whichever is named, for `docker logs`. How much it keeps is its own rule: `max-size` and the other `--log-opt` options are not read. |
+| `--log-driver none` | `LogConfig` | Taken with a warning: "Doze Containers keeps every container's newest output: the log driver "none" is not used." |
+| `--log-driver`, any other | `LogConfig` | Refused: "Doze Containers does not send a container's output to the log driver "syslog": it keeps the output itself, for `docker logs`" |
+| `--network` | `NetworkMode` | Works: `host` is the network of the VM the containers run in on a Mac, and of the machine on Linux. |
+| `-p` | `PortBindings` | Works |
+| `--restart` | `RestartPolicy` | Works |
+| `--rm` | `AutoRemove` | Works |
+| `--volume-driver local` | `VolumeDriver` | Works |
+| `--volume-driver`, any other | `VolumeDriver` | Refused: "plugin "nfs" not found" |
+| `--volumes-from` | `VolumesFrom` | Works |
+| (the client's terminal) | `ConsoleSize` | Taken, no effect: The size is set by the resize call the docker CLI sends once the container runs. |
+| `--annotation` | `Annotations` | Taken, no effect: Shown by `docker inspect`; nothing else reads them. |
+| `--cap-add` | `CapAdd` | Works |
+| `--cap-drop` | `CapDrop` | Works |
+| `--cgroupns private` | `CgroupnsMode` | Works: What every container has. |
+| `--cgroupns host` | `CgroupnsMode` | Refused: "Doze Containers does not give a container the host's cgroups (`--cgroupns host`): each has a cgroup namespace of its own" |
+| `--dns` | `Dns` | Works: The servers named are asked, in order, and none other in their place. |
+| `--dns-option` | `DnsOptions` | Works |
+| `--dns-search` | `DnsSearch` | Works |
+| `--add-host` | `ExtraHosts` | Works: `host-gateway` is your computer. |
+| `--group-add` | `GroupAdd` | Works |
+| `--ipc private`, `shareable` | `IpcMode` | Works: Every container has its own; none can be shared. |
+| `--ipc host` | `IpcMode` | Taken with a warning: "Doze Containers gives every container shared memory of its own: --ipc host makes /dev/shm large, and shares nothing with the host." |
+| `--ipc container:NAME` | `IpcMode` | Refused: "Doze Containers does not share another container's shared memory (`--ipc container:...`): each has its own" |
+| `--ipc none` | `IpcMode` | Refused: "Doze Containers does not leave out a container's shared memory (`--ipc none`): each has its own" |
+| (the API only) | `Cgroup` | Refused: "Doze Containers does not run a container in another container's cgroup" |
+| `--link` | `Links` | Works |
+| `--oom-score-adj` | `OomScoreAdj` | Works |
+| `--pid host` | `PidMode` | Refused: "Doze Containers does not give a container the host's processes (`--pid host`): each has a process namespace of its own" |
+| `--pid container:NAME` | `PidMode` | Refused: "Doze Containers does not share another container's processes (`--pid container:...`): `docker exec` runs a program beside them" |
+| `--privileged` | `Privileged` | Works: The devices are the ones every container has: no device of the host is added. |
+| `-P` | `PublishAllPorts` | Works |
+| `--read-only` | `ReadonlyRootfs` | Works |
+| `--security-opt` | `SecurityOpt` | Works: `no-new-privileges`, `seccomp=unconfined` and `systempaths=unconfined`; `apparmor` and `label` change nothing; a seccomp profile of your own is refused. |
+| `--storage-opt` | `StorageOpt` | Refused: "Doze Containers does not limit the size of a container's files (`--storage-opt`)" |
+| `--tmpfs` | `Tmpfs` | Works |
+| `--uts host` | `UTSMode` | Refused: "Doze Containers does not give a container the host's name (`--uts host`): `--hostname` sets its own" |
+| `--userns host` | `UsernsMode` | Works: What every container has: users are not remapped. |
+| `--shm-size` | `ShmSize` | Works |
+| `--sysctl` | `Sysctls` | Works |
+| `--runtime runc` | `Runtime` | Taken, no effect: Docker's default runtime by name: the engine's own is used. |
+| `--runtime`, any other | `Runtime` | Refused: "unknown or invalid runtime name: nvidia" |
+| `--isolation` (Windows) | `Isolation` | Refused: "invalid isolation 'hyperv' on linux" |
+| `--security-opt systempaths=unconfined` | `MaskedPaths` | Works: The docker CLI sends it as two empty lists. |
+| (a list of its own; the API only) | `MaskedPaths` | Refused: "Doze Containers does not take a list of its own of paths to hide or protect: `--security-opt systempaths=unconfined` opens them all" |
+| (a list of its own; the API only) | `ReadonlyPaths` | Refused: "Doze Containers does not take a list of its own of paths to hide or protect: `--security-opt systempaths=unconfined` opens them all" |
+| `--mount` | `Mounts` | Works: `bind`, `volume` and `tmpfs`. |
+| `--mount type=image` | `Mounts` | Refused: "invalid mount config for type "image": Doze Containers has bind, volume and tmpfs mounts" |
+| `--mount type=volume,volume-driver=NAME` | `Mounts` | Refused: "plugin "nfs" not found" |
+| `--mount type=volume,volume-opt=...` | `Mounts` | Refused: "Doze Containers does not mount a volume from elsewhere (`volume-opt`, such as NFS): a volume is a folder on the engine's disk" |
+| `--mount type=bind,bind-recursive=...` | `Mounts` | Refused: "Doze Containers does not treat the mounts inside a folder it mounts apart from the folder (`bind-recursive`)" |
+| `--mount type=tmpfs` with further options (the API only) | `Mounts` | Refused: "Doze Containers does not take further options with `--mount type=tmpfs`: `--tmpfs PATH:OPTIONS` does" |
+| `--init` | `Init` | Works |
+| `--cpu-shares` | `CpuShares` | Works |
+| `--memory` | `Memory` | Works |
+| `--cpus` | `NanoCpus` | Works |
+| `--cgroup-parent` | `CgroupParent` | Taken with a warning: "Doze Containers keeps every container in a cgroup of its own: the parent cgroup is not used." |
+| `--blkio-weight` | `BlkioWeight` | Taken with a warning: "Your kernel does not support Block I/O weight or the cgroup is not mounted. Weight discarded." |
+| `--blkio-weight-device` | `BlkioWeightDevice` | Taken with a warning: "Your kernel does not support Block I/O weight_device or the cgroup is not mounted. Weight-device discarded." |
+| `--device-read-bps` | `BlkioDeviceReadBps` | Refused: "Doze Containers does not limit how fast a container reads or writes a disk (`--device-read-bps` and its like)" |
+| `--device-write-bps` | `BlkioDeviceWriteBps` | Refused: "Doze Containers does not limit how fast a container reads or writes a disk (`--device-read-bps` and its like)" |
+| `--device-read-iops` | `BlkioDeviceReadIOps` | Refused: "Doze Containers does not limit how fast a container reads or writes a disk (`--device-read-bps` and its like)" |
+| `--device-write-iops` | `BlkioDeviceWriteIOps` | Refused: "Doze Containers does not limit how fast a container reads or writes a disk (`--device-read-bps` and its like)" |
+| `--cpu-period` | `CpuPeriod` | Works: With `--cpu-quota`. |
+| `--cpu-quota` | `CpuQuota` | Works |
+| `--cpu-rt-period` | `CpuRealtimePeriod` | Refused: "Doze Containers does not give a container real-time CPU time (`--cpu-rt-runtime`)" |
+| `--cpu-rt-runtime` | `CpuRealtimeRuntime` | Refused: "Doze Containers does not give a container real-time CPU time (`--cpu-rt-runtime`)" |
+| `--cpuset-cpus` | `CpusetCpus` | Works |
+| `--cpuset-mems 0` | `CpusetMems` | Works: There is one memory node. |
+| `--cpuset-mems`, any other | `CpusetMems` | Refused: "Requested memory nodes are not available - requested 1, available: 0" |
+| `--device` | `Devices` | Refused: "Doze Containers does not give a container a device of the host (`--device /dev/fuse`)" |
+| `--device-cgroup-rule` | `DeviceCgroupRules` | Refused: "Doze Containers does not give a container access to more devices (`--device-cgroup-rule`)" |
+| `--gpus` | `DeviceRequests` | Taken with a warning: "This engine gives a container no graphics card and no other device: --gpus is accepted and does nothing." |
+| `--memory-reservation` | `MemoryReservation` | Works |
+| `--memory-swap` | `MemorySwap` | Works |
+| `--memory-swappiness` | `MemorySwappiness` | Taken with a warning: "Your kernel does not support memory swappiness capabilities or the cgroup is not mounted. Memory swappiness discarded." |
+| `--oom-kill-disable` | `OomKillDisable` | Taken with a warning: "Your kernel does not support OomKillDisable. OomKillDisable discarded." |
+| `--pids-limit` | `PidsLimit` | Works |
+| `--ulimit` | `Ulimits` | Works |
+
 ## Outside the specification
 
 Calls Docker's daemon routes that its specification does not list.
 
 | Call | Class | Answer | Why |
 |---|---|---|---|
-| `POST /grpc` | Built | the engine's | BuildKit's control API over an `h2c` upgrade, which buildx calls for every build: relayed to a builder the engine manages (decision 0016). Docker routes it outside its specification. |
+| `POST /grpc` | Built | the engine's | BuildKit's control API over an `h2c` upgrade, which buildx calls for every build: relayed to a builder the engine manages. Docker routes it outside its specification. |
 | `POST /build/cancel` | As Docker | 400 `build ID not provided` without an `id`, otherwise 200: what Docker answers for an id it is not building, and no build here has one | Docker routes it outside its specification (`daemon/server/router/build/build.go`); the legacy CLI calls it to cancel a BuildKit build it started by id. With no `id` Docker answers 400 `build ID not provided`, and for an id it is not building, 200; the engine gives both answers, which are true: no build here has an id (BuildKit builds go through `/grpc`, where cancelling is BuildKit's own, and the classic builder's is cancelled by closing its connection). |
 | `GET /containers/{id}/checkpoints` | Refused | 501 Doze Containers does not checkpoint containers (`docker checkpoint`, an experimental feature of Docker's) | Checkpoints are an experimental feature of Docker's (CRIU), outside its specification; a Docker daemon not in experimental mode answers 501 too. Refused by name. `DELETE /containers/{id}/checkpoints/{checkpoint}` is not routed: it reads as the removal of a container of that name, which is 404 `No such container`. |
 | `POST /containers/{id}/checkpoints` | Refused | 501 Doze Containers does not checkpoint containers (`docker checkpoint`, an experimental feature of Docker's) | As `GET /containers/{id}/checkpoints`. |

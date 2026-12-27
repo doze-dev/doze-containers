@@ -247,39 +247,30 @@ fn a_body_that_stops_sending_is_given_up_after_the_stall_and_one_that_flows_is_r
     assert_eq!(whole, b"all of it");
 }
 
-/// The exec hang: a client that half-closed its side first, a thread still reading it, and the connection closed
-/// by the server. On macOS the shutdown then fails (ENOTCONN) and sends nothing; the client must still see the end,
-/// within the read bound, every time.
+/// The exec hang: a client that half-closed its side first, and the connection closed by the server while another
+/// descriptor of it is open (the thread that reads the client has one). A `shutdown` both ways is refused then on macOS
+/// (ENOTCONN) and the client was told nothing.
 #[test]
 fn a_client_that_half_closed_first_sees_the_end_when_the_server_closes() {
-    use std::io::Read;
     use std::os::unix::net::UnixStream;
-    for _ in 0..5 {
-        let (ours, mut client) = UnixStream::pair().unwrap();
-        let (to_client, mut from_client, close) =
+    // Closed by the closer, or by letting go of the writing side.
+    for by_closer in [true, false] {
+        let (ours, client) = UnixStream::pair().unwrap();
+        let (to_client, from_client, close) =
             crate::docker::split_hijacked(ours, Vec::new(), "test".into()).unwrap();
         client.shutdown(std::net::Shutdown::Write).unwrap();
-        // The stdin thread of an exec: it reads the client until the end.
-        let reading = std::thread::spawn(move || {
-            let mut sink = Vec::new();
-            let _ = from_client.read_to_end(&mut sink);
-        });
-        // The output ended: the server lets go of its writing side and closes the connection.
-        drop(to_client);
-        close();
-        drop(close);
-        // (A read timeout cannot be set on a socket in this state on macOS: the read is on a thread.)
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 8];
-            let _ = tx.send(client.read(&mut buf).map_err(|e| e.kind()));
-        });
-        let got = rx.recv_timeout(std::time::Duration::from_secs(3));
+        if by_closer {
+            close();
+        } else {
+            drop(to_client);
+        }
+        let second = Some(std::time::Duration::from_secs(1));
         assert!(
-            matches!(got, Ok(Ok(0))),
-            "the client must see the end within 3 s, not {got:?}"
+            doze_session::unix::wait(&client, second).unwrap(),
+            "the client must see the end (by the closer: {by_closer})"
         );
-        crate::testkit::joined(reading, "the reader of a half-closed client");
+        assert_eq!(crate::testkit::read_to_end(&client, "the end"), b"");
+        drop(from_client);
     }
 }
 
@@ -354,8 +345,7 @@ fn a_clients_half_close_wakes_its_reader_under_stress() {
     eprintln!("slowest end: {slowest:?}");
 }
 
-/// A reader waiting for a client that says nothing returns as soon as the server closes the connection, not at
-/// its safety bound.
+/// A reader waiting for a client that says nothing returns as soon as the server closes the connection.
 #[test]
 fn a_waiting_reader_ends_when_the_server_closes() {
     use std::io::Read;

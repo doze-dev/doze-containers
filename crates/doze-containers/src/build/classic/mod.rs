@@ -8,7 +8,7 @@
 //! errors' words; the image config, its history (`#(nop)` lines, `|N args` before a RUN, `COPY file:<sum> in`);
 //! the cache keyed as Moby keys it. Where Moby's classic builder refuses (`--mount`, `--chmod`) this one does what
 //! BuildKit does, short of what needs a session (secrets, SSH, bind mounts of the context). Heredocs and ADD of a
-//! URL are refused by name. See `notes/HISTORY.md` ("the classic builder") for what is still unlike Moby.
+//! URL are refused by name. Still unlike Moby: the id in a metadata step's `Running in <id>` names no container.
 
 mod builder;
 mod cache;

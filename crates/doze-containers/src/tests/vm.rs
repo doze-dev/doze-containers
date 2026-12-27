@@ -108,7 +108,7 @@ fn a_vm_that_dies_takes_its_containers_with_it_and_the_next_request_boots_anothe
     );
 }
 
-/// The h2h soak's failure: a daemon left the warm VM a deadline and exited; the next daemon ran containers on it
+/// A daemon left the warm VM a deadline and exited; the next daemon ran containers on it
 /// and the deadline powered the guest off under them ("unexpected EOF"). Starts run across the deadline, under a
 /// daemon that took the VM over before it and under one that came after it.
 #[test]
@@ -250,7 +250,7 @@ fn a_change_on_the_mac_under_a_bound_directory_is_told_to_the_agent() {
     );
 }
 
-/// Kiri's balloon: the guest is shrunk gradually towards what it uses plus headroom, and let go at once under
+/// The continuous balloon: the guest is shrunk gradually towards what it uses plus headroom, and let go at once under
 /// pressure.
 #[test]
 fn the_continuous_balloon_shrinks_in_steps_and_lets_go_at_once_under_pressure() {
@@ -295,7 +295,7 @@ fn the_continuous_balloon_shrinks_in_steps_and_lets_go_at_once_under_pressure() 
 
 /// A daemon that came back serves no request before it has taken up what the last one left: a request in that
 /// first moment (socket activation starts the daemon for it) found containers the agent still ran not taken over
-/// yet, and `docker exec` of one answered 409 "is not running" (seen on Linux, 1 Dec).
+/// yet, and `docker exec` of one answered 409 "is not running" (seen on Linux).
 #[test]
 fn a_request_waits_until_the_engine_has_taken_up_what_the_last_daemon_left() {
     use std::io::{Read, Write};
@@ -465,4 +465,28 @@ fn a_daemon_that_comes_back_makes_a_container_with_no_published_port_reachable_t
     let inner = engine.lock();
     assert!(inner.listeners.contains_key(&runs), "what runs");
     assert!(inner.listeners.contains_key(&sleeps), "what sleeps");
+}
+
+/// The kernel tells of stalls on memory when one container meets its own limit too: the VM has room, and nothing may
+/// say that it has not.
+#[test]
+fn a_moment_of_memory_pressure_is_no_problem_of_the_vm() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let mut settings = config();
+    settings.balloon_continuous = true;
+    settings.balloon_tick_ms = 10;
+    settings.memory_mb = 2048;
+    let engine = engine(&fs, &world, settings);
+    engine.agent().unwrap();
+    eventually("the balloon holds some", || {
+        world.state.lock().unwrap().balloons.last() == Some(&Some(256))
+    });
+    world.event(doze_containers_proto::guest::Event::Pressure {
+        level: "full".into(),
+    });
+    eventually("the event is taken: the balloon lets go", || {
+        world.state.lock().unwrap().balloons.last() == Some(&None)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(engine.engine_view().problem, None);
 }

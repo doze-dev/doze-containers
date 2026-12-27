@@ -10,7 +10,7 @@ publish.workspace = true
 
 # The workspace table forbids `unsafe`, and a forbidden lint cannot be relaxed per crate, so this crate repeats the
 # table with `unsafe_code = "deny"`, as doze-os does. Every unsafe block is in `src/sys/`, allowed there block by
-# block with a SAFETY line; notes/HISTORY.md lists them all. Keep the rest in step with the workspace table.
+# block with a SAFETY line. Keep the rest in step with the workspace table.
 [lints.rust]
 unsafe_code = "deny"
 missing_debug_implementations = "warn"
@@ -38,8 +38,10 @@ multiple_unsafe_ops_per_block = "deny"
 # The guest protocol this agent speaks, and the plans it executes. Both are data and pure functions.
 doze-containers-proto = { workspace = true }
 doze-runspec = { workspace = true }
+doze-session = { path = "../doze-session" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rustix = { version = "1.1.6", features = ["net"] }
 
 # The syscalls. rustix where it has a safe call; libc for clone3, execve, fork, mount_setattr, the signal mask
 # and the loop-device ioctls, all behind src/sys/.
