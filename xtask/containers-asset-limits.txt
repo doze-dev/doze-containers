@@ -3,12 +3,12 @@
 # Measured on darwin/arm64 (the kernel and the agent from pinned inputs; the programs signed ad hoc with the hardened
 # runtime). The lines are 0.5 to 5% over that; the two programs' lines also hold 10,000 B for a Developer ID signature (its
 # certificate chain and timestamp; ad hoc carries neither).
-# 28 December 2026, so that containers' data survives a power cut and a lost record. The agent (+10,752 B): it asks for a
-# full flush before a trim, marks a volume's first copy and moves aside what it may not delete, and ends a container by
-# that container's own rule. The helper (+30,568 B with one toolchain; CI's makes it about 299,800): its timed flushes and
-# the wait for the last one.
+# 28 December 2026, so that containers' data survives a power cut and a lost record. The agent (+12,288 B): it asks for a
+# full flush before a trim, makes a volume's first copy beside the volume's files, and ends a container by that
+# container's own rule. The helper (+35,528 B with one toolchain; CI's should make it about 304,800): its timed flushes, the
+# one before the Mac sleeps and the wait for the last one. The daemon: what it finds out about damaged records.
 # name             max_bytes    measured
 Image              10109039   # 9,627,656
-initramfs.cpio     1635000    # 1,624,064
-doze-vmm           314000     # about 299,800 by CI's toolchain, which makes it larger than a newer Xcode does
-doze-containerd   6934800    # 6,595,040
+initramfs.cpio     1635000    # 1,625,600
+doze-vmm           318000     # about 304,800 by CI's toolchain, which makes it larger than a newer Xcode does
+doze-containerd   6918000    # 6,891,232
