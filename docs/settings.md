@@ -65,6 +65,14 @@ dzc settings addresses 10.210.0.0/16
 
 `mirrors` and `insecure` take the whole list each time; `none` empties it.
 
+## When the power fails
+
+What a container saved survives a crash of the container, the virtual machine or doze. On a Mac, a power cut or a crash of
+macOS can lose about the last half second of it, and in rare cases leave a file half-written. To rule that out, stop the
+engine with `dzc engine stop`, add `"full_flush": true` to the settings file below, and start your containers again. Every
+save then waits for the Mac's drive: a database that saves for one client at a time does so about twenty times slower.
+There is no `dzc settings` command for it yet. On Linux it changes nothing.
+
 ## Where things are
 
 | | Mac | Linux |

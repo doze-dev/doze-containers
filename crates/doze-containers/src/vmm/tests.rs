@@ -71,12 +71,36 @@ fn a_helper_whose_guest_still_flushes_is_waited_for() {
     assert!(status.success(), "ended by itself: {status}");
 }
 
+/// Builds `main` with a file of the helper's and runs it with a path of its own. Its exit code says which check failed.
+#[cfg(target_os = "macos")]
+fn helpers_own(file: &str, main: &str) {
+    let top = std::env::temp_dir().join(format!("dzv-{file}-{}", std::process::id()));
+    std::fs::create_dir_all(&top).unwrap();
+    std::fs::write(top.join("main.swift"), main).unwrap();
+    let built = Command::new("xcrun")
+        .args(["swiftc", "-swift-version", "5", "-o"])
+        .arg(top.join("run"))
+        .arg(top.join("main.swift"))
+        .arg(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("vmm")
+                .join(file),
+        )
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let ran = Command::new(top.join("run"))
+        .arg(top.join("image"))
+        .status()
+        .unwrap();
+    std::fs::remove_dir_all(&top).unwrap();
+    assert!(ran.success(), "{ran}");
+}
+
 /// The helper's own half: the wait goes on while the disk's image is written to, and ends 5 s after the last write.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_helper_waits_while_the_disk_is_written_to() {
-    let top = std::env::temp_dir().join(format!("dzv-lastflush-{}", std::process::id()));
-    std::fs::create_dir_all(&top).unwrap();
     let main = r#"
 import Foundation
 let image = CommandLine.arguments[1]
@@ -90,32 +114,106 @@ var endless = FlushWait(image: image)
 write()
 if endless.goesOn(after: FlushWait.longestMs) { exit(4) }
 "#;
-    std::fs::write(top.join("main.swift"), main).unwrap();
-    let built = Command::new("xcrun")
-        .args(["swiftc", "-swift-version", "5", "-o"])
-        .arg(top.join("run"))
-        .arg(top.join("main.swift"))
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vmm/lastflush.swift"))
-        .status()
-        .unwrap();
-    assert!(built.success());
-    let ran = Command::new(top.join("run"))
-        .arg(top.join("image"))
-        .status()
-        .unwrap();
-    std::fs::remove_dir_all(&top).unwrap();
-    assert!(ran.success(), "{ran}");
+    helpers_own("lastflush.swift", main);
 }
 
-/// What a guest's flush is on the Mac is one word in the helper, and nothing but a power cut shows a wrong one.
+/// A clock and a flush of the test's own: when each full flush begins, that no two run at once, that nothing happens while
+/// the disk is idle, and that a failed one is said and not made again.
+#[cfg(target_os = "macos")]
 #[test]
-fn a_guests_flush_reaches_the_medium_unless_it_is_measured_without() {
+fn what_the_guest_wrote_is_flushed_within_half_a_second() {
+    let main = r#"
+import Foundation
+var now = 0
+var timers: [(at: Int, then: () -> Void)] = []
+var began: [Int] = []
+var done: ((Int32) -> Void)?
+var failures: [Int32] = []
+func check(_ ok: Bool, _ code: Int32) { if !ok { print(code, now, began, failures); exit(code) } }
+let clock = FlushClock(withinMs: 500, after: { timers.append((now + $0, $1)) }, flush: {
+    check(done == nil, 1)
+    began.append(now)
+    done = $0
+}, failed: { failures.append($0) })
+func end(_ error: Int32) { let d = done!; done = nil; d(error) }
+func to(_ time: Int) {
+    while let next = timers.indices.min(by: { timers[$0].at < timers[$1].at }), timers[next].at <= time {
+        let timer = timers.remove(at: next)
+        now = timer.at
+        timer.then()
+    }
+    now = time
+}
+to(10_000)
+check(began.isEmpty && timers.isEmpty, 2)
+for ms in 10_000..<10_500 { to(ms); clock.wrote() }
+to(10_500)
+check(began == [10_500], 3)
+// A write while it runs is not covered by it, and waits for the end of it if that takes longer.
+to(10_510); clock.wrote()
+to(11_200)
+check(began == [10_500], 4)
+end(0)
+check(began == [10_500, 11_200], 5)
+end(0)
+to(60_000)
+check(began.count == 2 && timers.isEmpty, 6)
+clock.wrote(); to(60_500); end(5)
+to(90_000)
+check(failures == [5] && began.count == 3 && timers.isEmpty, 7)
+clock.wrote(); to(90_500)
+check(began.count == 4, 8)
+// What the helper asks macOS for, on a descriptor as the helper has it.
+let image = CommandLine.arguments[1]
+try! Data([1]).write(to: URL(fileURLWithPath: image))
+let fd = open(image, O_RDONLY | O_CLOEXEC)
+check(fcntl(fd, F_FULLFSYNC) == 0, 9)
+check(fcntl(fd, F_BARRIERFSYNC) == 0, 10)
+"#;
+    helpers_own("flushclock.swift", main);
+}
+
+/// Nothing but a power cut shows an end of the helper that forgets the last flush.
+#[test]
+fn every_end_of_the_helper_flushes_first() {
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vmm/vmm.swift");
     let helper = std::fs::read_to_string(source).unwrap();
-    let chosen = "getenv(\"DOZE_VMM_PLAIN_FSYNC\") == nil ? .full : .fsync";
-    assert!(helper.contains(chosen));
-    assert_eq!(helper.matches("synchronizationMode:").count(), 1);
-    assert!(helper.contains("synchronizationMode: sync)"));
+    let mut ends = helper.lines().filter(|l| l.contains("exit(")).peekable();
+    assert!(ends.peek().is_some());
+    for line in ends {
+        let before_the_disk = line.trim() == "exit(64)";
+        assert!(
+            before_the_disk || line.contains("cleanup(); exit("),
+            "{line}"
+        );
+    }
+    let cleanup = helper.split("func cleanup() {").nth(1).unwrap();
+    assert!(cleanup.trim_start().starts_with("imageFlush?.last()"));
+}
+
+/// The setting reaches the helper that is started next.
+#[test]
+fn every_flush_is_full_when_the_setting_says_so() {
+    let top = std::env::temp_dir().join(format!("dzv-fullflush-{}", std::process::id()));
+    let helper = Helper::new(&Config::new(&top.join("data"), &top, &top));
+    assert_eq!(helper.flush_args(), [""; 0]);
+    helper.set_full_flush(true);
+    assert_eq!(helper.flush_args(), ["--flush", "full"]);
+}
+
+/// The helper answers when a flush has failed, however long that takes.
+#[test]
+fn a_flush_that_fails_is_told() {
+    fn fails(line: &str, _: Instant) -> &'static str {
+        assert!(line.contains("flush-failed"));
+        "{\"ok\":true,\"why\":\"Input/output error\"}\n"
+    }
+    let (helper, ended) = stand_in("flushfail", PATIENT, Some(fails));
+    let (tx, rx) = std::sync::mpsc::channel();
+    helper.when_a_flush_fails(Box::new(move |why| tx.send(why).unwrap()));
+    assert_eq!(rx.recv().unwrap(), "Input/output error");
+    helper.signal("-TERM");
+    ended.join().unwrap();
 }
 
 /// One that does not flush gets the time it always had.

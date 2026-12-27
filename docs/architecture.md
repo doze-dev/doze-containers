@@ -145,7 +145,8 @@ it.
   and compares that with its records.
 - **The power.** Each container has two files: `<id>.json`, flushed to the disk, with what it is; and `<id>.run`, not
   flushed, with what it is doing. Losing the second costs nothing that matters. Files are written beside their final
-  place and renamed. The data disk has a journal, and a flush in the guest is a full flush on the Mac.
+  place and renamed. The data disk has a journal. What containers saved in about the last half second can be lost
+  ([decisions](decisions.md#a-flush-is-a-real-flush-except-where-losing-it-is-harmless)).
 - **An older engine meets newer data.** `data/FORMAT` holds a number, and a daemon refuses data with a higher one than
   it knows.
 - **A record is damaged.** One container's is moved to `state/damaged`, and everything else starts. Its files stay, the
@@ -214,7 +215,7 @@ measurement.
 | A daemon thread waits in `poll` before it reads a client's socket, for at most a second | macOS sometimes does not wake a blocked `read` for a half-close (79 of 696,000) | `docker/mod.rs`, shown by `spikes/e0-containers/eofwake` |
 | The helper keeps a vsock object for 100 ms after the daemon is done | closing it earlier breaks the connection, or macOS collects the descriptor on its way | `vmm.swift`, `handover.rs` |
 | The NAT road has a budget: 512 at once, then 32 a second | the Mac's packet filter holds about 10,000 connections for all programs | `engine/ports/budget.rs` |
-| The helper starts writing the disk image out every 20 ms while the guest writes | otherwise a database's flush waits for everything else that was written | `vmm.swift` |
+| The helper has the disk image written out every 20 ms while the guest writes | otherwise a database's flush waits for everything else that was written | `imageflush.swift` |
 | A port we let go of in the last 5 seconds is tried again for up to a second | macOS frees a closed listener a moment late | `engine/listen.rs` |
 | A listener waits on its socket and on a pipe | nothing ends an `accept` on both systems | `engine/closing.rs` |
 | Small shared folders are also looked at once a second | FSEvents can run seconds late on a busy Mac | `engine/watch.rs` |

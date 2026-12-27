@@ -1,7 +1,7 @@
 // doze-vmm: the process that owns one Virtualization.framework VM for the Doze Containers engine.
 //
 //   doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--boot-memory MB]
-//            [--cpus N] [--boot-cpus N] [--no-net] [--uplink ADDRESS/PREFIX,ROUTER]
+//            [--cpus N] [--boot-cpus N] [--no-net] [--uplink ADDRESS/PREFIX,ROUTER] [--flush full]
 //
 // One process per VM. The engine daemon starts it and may then exit: this process and the VM stay, and the next
 // daemon finds them by the sockets in DIR.
@@ -24,6 +24,8 @@
 //                             {"op":"heartbeat","every_ms":N,"request":"stream"|"connect"|"none"} -> no answer:
 //                                                           how often and how the VM is kept out of macOS's
 //                                                           deeper idle (below), for the measurements
+//                             {"op":"flush-failed"} -> {"ok":true,"why":"..."}  answered once a full flush of
+//                                                           the data disk has failed, and not before
 //   DIR/vsock.sock          vsock connections handed over whole: a client writes "PORT COUNT\n" lines; for each
 //                           of the COUNT connections to the guest's PORT it reads `k` and the connection's
 //                           number (8 bytes, big-endian) with its descriptor (SCM_RIGHTS), or `x` alone (it
@@ -33,9 +35,9 @@
 //                           come this way
 //   DIR/console.log         the kernel's messages and the agent's log
 //
-// Two vsock ports the guest connects to, and this process serves itself: 10243, the VM's names asked of the Mac's
-// resolver (dns.swift), and 10244, containers' connections to the Mac's loopback (hostloop.swift).
-// Neither is a socket on the Mac. One more port this process connects to by itself: 10241, the
+// Three vsock ports the guest connects to, and this process serves itself: 10243, the VM's names asked of the Mac's
+// resolver (dns.swift), 10244, containers' connections to the Mac's loopback (hostloop.swift), and 10245, a full flush of
+// the data disk before a trim (imageflush.swift). None is a socket on the Mac. One more port this process connects to by itself: 10241, the
 // agent's stream port, for the heartbeat (a stream hello the agent refuses and closes).
 //
 // --memory is the VM's ceiling; with --boot-memory under it the kernel is started with that much (`mem=`) and the
@@ -83,12 +85,18 @@ do {
 }
 guard let run = options["--run"], let kernel = options["--kernel"], let initrd = options["--initrd"],
       let data = options["--data"], let layers = options["--layers"] else {
-    FileHandle.standardError.write("usage: doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--boot-memory MB] [--cpus N] [--boot-cpus N] [--no-net] [--uplink ADDRESS/PREFIX,ROUTER]\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: doze-vmm --run DIR --kernel IMAGE --initrd CPIO --data DISK --layers DIR [--memory MB] [--boot-memory MB] [--cpus N] [--boot-cpus N] [--no-net] [--uplink ADDRESS/PREFIX,ROUTER] [--flush full]\n".data(using: .utf8)!)
     exit(64)
 }
 let sockets = ["vmm.sock", "vsock.sock"].map { run + "/" + $0 }
 var owner = false
-func cleanup() { if owner { for path in sockets { unlink(path) } } }
+/// The data disk's flushes, once there is a disk.
+var imageFlush: ImageFlush? = nil
+/// Before every end of this process that it can still act on: what the guest wrote goes to the medium.
+func cleanup() {
+    imageFlush?.last()
+    if owner { for path in sockets { unlink(path) } }
+}
 
 // One helper per run directory. The lock dies with the process, so a crashed helper leaves nothing to clear but
 // its sockets, which the next one unlinks once it holds the lock.
@@ -97,6 +105,8 @@ guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { fail("another helper
 owner = true
 _ = "\(getpid())\n".withCString { pwrite(lock, $0, strlen($0), 0) }
 
+/// `--flush full`: every flush of the guest is an F_FULLFSYNC (the engine's setting `full_flush`).
+let fullFlushes = options["--flush"] == "full"
 let cfg = VZVirtualMachineConfiguration()
 cfg.platform = VZGenericPlatformConfiguration()
 cfg.cpuCount = max(1, min(Int(options["--cpus"] ?? "") ?? 2, VZVirtualMachineConfiguration.maximumAllowedCPUCount))
@@ -169,11 +179,9 @@ if VZLinuxRosettaDirectoryShare.availability == .installed, let rosetta = try? V
 cfg.directorySharingDevices = devices
 do {
     // The data disk: the Mac's cache may hold what the guest wrote, until the guest asks for a flush (a container's
-    // fsync). With `.full` that is an F_FULLFSYNC of the image: the Mac's drive has it on its medium before the guest
-    // goes on. `.fsync` is macOS's fsync, which hands the data to the drive and no more: what is in the drive's own
-    // cache is lost with the power, a database's commits among it, and the drive may write in another order, so that the
-    // guest's journal is not safe either. DOZE_VMM_PLAIN_FSYNC=1 chooses it, to measure what `.full` costs.
-    let sync: VZDiskImageSynchronizationMode = getenv("DOZE_VMM_PLAIN_FSYNC") == nil ? .full : .fsync
+    // fsync). `.fsync` is macOS's fsync of the image; `.full` is an F_FULLFSYNC, which waits for the drive's medium and
+    // makes a database's commit about twenty times slower. What covers a power cut without it: `imageflush.swift`.
+    let sync: VZDiskImageSynchronizationMode = fullFlushes ? .full : .fsync
     let attachment = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: data), readOnly: false, cachingMode: .cached, synchronizationMode: sync)
     let disk = VZVirtioBlockDeviceConfiguration(attachment: attachment)
     disk.blockDeviceIdentifier = "doze-data"
@@ -181,32 +189,8 @@ do {
     try cfg.validate()
 } catch { fail("configuration refused: \(error)", 1) }
 
-// The data disk's writes sit in the Mac's cache until something writes them out. When the guest then asks for a
-// flush (an fsync in a container), the framework's flush of the image waits for all of them: after a 1 GiB write
-// that was 150-200 ms of an otherwise idle disk, most of the time a large fsync took. So while the guest writes,
-// this starts the write-out early: at most every 20 ms after a write, `F_FLUSH_DATA` (the start of a write-out, not
-// a wait for it, and not a promise of anything: the guest's own flush is still the framework's F_FULLFSYNC). Woken by the
-// file's write events only: nothing runs while the disk is idle. DOZE_VMM_NO_EARLY_FLUSH=1 turns it off (to measure
-// without it).
-let earlyFlushQueue = DispatchQueue(label: "data-disk-early-flush", qos: .utility)
-var earlyFlush: DispatchSourceFileSystemObject? = nil
-if getenv("DOZE_VMM_NO_EARLY_FLUSH") == nil {
-    let image = open(data, O_RDONLY | O_CLOEXEC)
-    if image >= 0 {
-        var pending = false
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: image, eventMask: [.write, .extend], queue: earlyFlushQueue)
-        source.setEventHandler {
-            if pending { return }
-            pending = true
-            earlyFlushQueue.asyncAfter(deadline: .now() + .milliseconds(20)) {
-                pending = false
-                _ = fcntl(image, F_FLUSH_DATA)
-            }
-        }
-        source.resume()
-        earlyFlush = source
-    }
-}
+imageFlush = ImageFlush(image: data, guestFlushIsFull: fullFlushes)
+if imageFlush == nil { fail("the data disk cannot be opened: \(String(cString: strerror(errno)))", 1) }
 
 final class Watch: NSObject, VZVirtualMachineDelegate {
     func guestDidStop(_ virtualMachine: VZVirtualMachine) { log("the guest powered off"); cleanup(); exit(0) }
@@ -563,7 +547,7 @@ func admin(_ line: Data) -> [String: Any] {
         return ["ok": true, "state": state, "pid": Int(getpid()), "vm_pid": child.map { Int($0) } ?? 0,
                 "footprint_bytes": footprintOf(getpid()) + guest.footprint, "started_ms": startedMs,
                 "vm_footprint_bytes": guest.footprint, "vm_resident_bytes": guest.resident, "pressure": memoryPressure(),
-                "flushing": flushing,
+                "flushing": flushing || imageFlush?.isLast == true,
                 "deadline_ms": deadlineMs.map { $0 as Any } ?? NSNull()]
     case "stop":
         stop(graceMs: (request["grace_ms"] as? Int) ?? 3000)
@@ -619,6 +603,10 @@ func admin(_ line: Data) -> [String: Any] {
             scheduleHeartbeat()
         }
         return ["ok": true]
+    case "flush-failed":
+        // Answered when a full flush of the data disk has failed, and not before: the daemon leaves one such request open.
+        guard let flushes = imageFlush else { return ["ok": false] }
+        return ["ok": true, "why": flushes.waitForFailure()]
     case "deadline":
         let wasStopping = setDeadline((request["at_ms"] as? NSNumber)?.uint64Value)
         return ["ok": true, "stopping": wasStopping]
@@ -664,6 +652,8 @@ for s in [SIGTERM, SIGINT] {
 serveHostDNS(vm)
 // Containers' connections to the Mac's loopback (hostloop.swift), from the same moment.
 serveHostLoopback(vm)
+// The guest's word before a trim (imageflush.swift).
+imageFlush?.serve(vm)
 vm.start { result in
     switch result {
     case .failure(let error): fail("start failed: \(error)", 1)

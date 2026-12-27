@@ -10,6 +10,7 @@
 //! | `wake-failed` | empty (the engine) | a wake of the VM failed | a wake works |
 //! | `disk-full` | empty (the engine) | the agent says the containers' disk is full | it has room, or is only nearly full ([`disk`]) |
 //! | `disk-nearly-full` | empty (the engine) | the disk is nearly full and could not grow (the agent grows it first when its device has room) | it has room again, or is full |
+//! | `flush-failed` | empty (the engine) | the Mac's drive refused a full flush of the disk's image ([`flush`]) | another VM starts |
 //! | `out-of-memory` | the container's id | the kernel killed its process for memory (`oom`), said with the limit it met and the fix ([`oom`]) | a later run ends another way, somebody starts it again, or it is removed |
 //!
 //! Nothing here tries anything again: a notice says what happened and waits for a person.
@@ -29,10 +30,12 @@ use crate::state::{ContainerRecord, DockerEvent, What};
 use crate::util::now_ms;
 
 pub mod disk;
+pub mod flush;
 pub mod holder;
 pub mod oom;
 
 pub use disk::{DISK_FULL, DISK_NEARLY_FULL};
+pub use flush::FLUSH_FAILED;
 pub use oom::OUT_OF_MEMORY;
 
 /// A container exits with a failure again and again.

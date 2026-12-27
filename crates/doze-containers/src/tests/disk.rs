@@ -74,3 +74,22 @@ fn nearly_full_then_full_then_room_each_said_once_and_taken_back() {
     world.event(level(false, 96 * GIB, 20 * GIB));
     eventually("room: nothing", || kinds().is_empty());
 }
+
+/// A flush that the drive refused is a notice until another VM starts: nothing makes sure of what it lost.
+#[test]
+fn a_full_flush_that_failed_is_said_until_the_next_vm() {
+    use crate::engine::needs::FLUSH_FAILED;
+    let (_, world, engine) = up();
+    let _ = made(&engine, "db", doze_runspec::RestartPolicy::No);
+    engine.start("db").unwrap();
+    let fail = world.state.lock().unwrap().at_failed_flush.take().unwrap();
+    assert!(engine.needs().is_empty());
+    fail("Input/output error".into());
+    let needs = engine.needs();
+    assert_eq!(needs[0].kind, FLUSH_FAILED);
+    assert!(needs[0].fault.message.contains("Input/output error"));
+    engine.stop("db", None).unwrap();
+    engine.stop_vm("test".into()).unwrap();
+    engine.start("db").unwrap();
+    assert!(engine.needs().is_empty(), "{:?}", engine.needs());
+}

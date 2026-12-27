@@ -281,6 +281,7 @@ impl<F: Fs> Engine<F> {
         let vm = Vm::new(vm::initial(&kept, &config));
         // The next VM starts with the kept size; one that is up keeps its own.
         vmm.set_size(settings::size_of(&kept, &config));
+        vmm.set_full_flush(kept.full_flush);
         let engine = Arc::new_cyclic(|me| Self {
             fs,
             registry,

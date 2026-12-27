@@ -49,7 +49,7 @@ Membership of the group is as good as root ([Security](security.md#who-may-use-t
 `dzc sleep --force` for all). When macOS shuts down or restarts, it asks a program like the virtual machine's to end, waits
 about 3 seconds and kills it, and no program can ask for more. Containers get their own stop signal at once, and up to
 8 seconds if macOS leaves them that long, but not the longer time that `--stop-timeout` gives them. A database that is
-cut off there loses nothing it had committed: it recovers at its next start, as after a power cut.
+cut off there loses nothing it had committed: it recovers at its next start, as after a crash.
 
 After a reboot nothing runs until something connects. That includes containers with `--restart always`.
 

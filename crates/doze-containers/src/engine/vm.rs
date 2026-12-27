@@ -236,6 +236,7 @@ impl<F: Fs> Engine<F> {
             })
             .map_err(|e| fault(ErrorCode::Host, e.to_string()))?;
         self.stage("kernel booted, agent ready");
+        self.watch_flushes(existed);
         self.set_clock(&agent)?;
         // The paths at which this engine's API is found on the Mac, and Docker's own: a container that binds one
         // of them gets a socket of the agent's whose connections come here.

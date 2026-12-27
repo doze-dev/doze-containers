@@ -8,7 +8,7 @@ for r in $(seq $rounds); do
   for v in $order; do
     case $v in thp*) a=$HOME/.doze-engine-dev/dzg-assets;; *) a=$HOME/.doze-engine-dev/dzg-assets-nothp;; esac
     case $v in *noflush) nf=1;; *) nf=;; esac
-    ( export DOZE_CONTAINERS_ASSETS=$a; [ -n "$nf" ] && export DOZE_VMM_NO_EARLY_FLUSH=1; . "$gaps/env.sh"; sh "$gaps/../engine/restart.sh" > /dev/null
+    ( export DOZE_CONTAINERS_ASSETS=$a; [ -n "$nf" ] && export DOZE_VMM_EARLY_FLUSH=none; . "$gaps/env.sh"; sh "$gaps/../engine/restart.sh" > /dev/null
       sleep 3; nice -n 10 python3 "$gaps/copybench.py" "$DOCKER_HOST" $per "$gaps/work/copyab.jsonl" $v )
     sleep 10
   done

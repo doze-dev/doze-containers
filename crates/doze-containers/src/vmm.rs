@@ -8,7 +8,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -82,6 +82,14 @@ pub trait Vmm: Send + Sync {
     fn size(&self) -> Option<VmSize> {
         None
     }
+    /// Whether every flush of the next VM's guest is a full one ([`crate::settings::Settings::full_flush`]).
+    fn set_full_flush(&self, on: bool) {
+        let _ = on;
+    }
+    /// Calls `then`, once, when a full flush of the running VM's disk has failed, with macOS's reason.
+    fn when_a_flush_fails(&self, then: Box<dyn FnOnce(String) + Send>) {
+        drop(then);
+    }
     /// Makes sure a VM is running: finds one that is, or starts one. Returns `true` if it was already running
     /// (so the agent may hold containers this daemon has not heard of).
     ///
@@ -138,6 +146,7 @@ pub struct Helper {
     next: Arc<(AtomicU32, AtomicU32)>,
     /// The size the VM that is up (or the last one) was started with; zeros until it is known.
     started: Arc<(AtomicU32, AtomicU32)>,
+    full_flush: Arc<AtomicBool>,
     waits: Waits,
 }
 
@@ -190,6 +199,7 @@ impl Helper {
                 AtomicU32::new(config.cpus),
             )),
             started: Arc::new((AtomicU32::new(0), AtomicU32::new(0))),
+            full_flush: Arc::default(),
             waits: WAITS,
         }
     }
@@ -217,6 +227,14 @@ impl Helper {
             "--boot-cpus".to_owned(),
             self.config.boot_cpus.to_string(),
         ]
+    }
+
+    fn flush_args(&self) -> &'static [&'static str] {
+        if self.full_flush.load(Ordering::Relaxed) {
+            &["--flush", "full"]
+        } else {
+            &[]
+        }
     }
 
     fn next_size(&self) -> VmSize {
@@ -389,7 +407,8 @@ impl Helper {
             .arg(data)
             .arg("--layers")
             .arg(self.config.layers())
-            .args(self.record_size_and_args());
+            .args(self.record_size_and_args())
+            .args(self.flush_args());
         if !self.config.net {
             command.arg("--no-net");
         } else if let Some(hint) = self.uplink_hint() {
@@ -431,6 +450,33 @@ impl Helper {
 }
 
 impl Vmm for Helper {
+    fn set_full_flush(&self, on: bool) {
+        self.full_flush.store(on, Ordering::Relaxed);
+    }
+
+    /// The helper keeps the request open until then; its end, or one from before that does not know the question, ends the
+    /// thread.
+    fn when_a_flush_fails(&self, then: Box<dyn FnOnce(String) + Send>) {
+        let Ok(mut stream) = UnixStream::connect(self.path("vmm.sock")) else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("flush-failed".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let mut line = String::new();
+                let asked = stream.write_all(b"{\"op\":\"flush-failed\"}\n");
+                let read = asked.and_then(|()| BufReader::new(stream).read_line(&mut line));
+                let answer: serde_json::Value = read
+                    .ok()
+                    .and_then(|_| serde_json::from_str(&line).ok())
+                    .unwrap_or_default();
+                if let Some(why) = answer.get("why").and_then(serde_json::Value::as_str) {
+                    then(why.to_owned());
+                }
+            });
+    }
+
     fn set_size(&self, size: VmSize) {
         self.next.0.store(size.memory_mb, Ordering::Relaxed);
         self.next.1.store(size.cpus, Ordering::Relaxed);

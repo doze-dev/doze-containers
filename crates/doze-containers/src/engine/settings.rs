@@ -149,6 +149,7 @@ impl<F: Fs> Engine<F> {
         // Neither takes a lock that is held while settings are asked for (`Outbound` never runs a program
         // under its own).
         self.vmm.set_size(self.size_kept(&next));
+        self.vmm.set_full_flush(next.full_flush);
         self.outbound.set(&next);
         drop(kept);
         Ok(next)

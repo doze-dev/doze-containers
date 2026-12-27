@@ -63,6 +63,10 @@ pub struct Settings {
     /// The range new networks are cut from, as a CIDR. Absent: the engine's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address_pool: Option<String>,
+    /// Whether every flush in the VM waits for the medium of the Mac's drive. Not set: it reaches the drive, and its medium
+    /// about half a second later. In force from the VM's next start; nothing on a Linux host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full_flush: bool,
     /// What another version of the engine keeps here: written back as it was read.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
@@ -83,6 +87,7 @@ impl std::fmt::Debug for Settings {
             .field("mirrors", &self.mirrors)
             .field("insecure", &self.insecure)
             .field("address_pool", &self.address_pool)
+            .field("full_flush", &self.full_flush)
             .field("other", &self.other.keys())
             .finish()
     }
@@ -194,6 +199,7 @@ pub fn lenient(bytes: &[u8]) -> (Settings, Vec<&'static str>) {
             registries::insecure(std::slice::from_ref(host)).ok()?.pop()
         }),
         address_pool: field(&mut given, "address_pool", "address_pool", &mut passed),
+        full_flush: field(&mut given, "full_flush", "full_flush", &mut passed).unwrap_or_default(),
         other: given.into_iter().collect(),
     };
     (settings, passed)
@@ -388,7 +394,7 @@ mod tests {
             "{}",
             r#"{"warm_secs":null}"#,
             r#"{"warm_secs":300}"#,
-            r#"{"warm_secs":60,"memory_mb":8192,"cpus":4,"proxy":{"mode":"off","https":"http://p:3128","no_proxy":[".corp"]},"mirrors":["https://mirror.test"],"insecure":["reg.test:5000"],"address_pool":"10.200.0.0/16","later":{"a":1}}"#,
+            r#"{"warm_secs":60,"memory_mb":8192,"cpus":4,"proxy":{"mode":"off","https":"http://p:3128","no_proxy":[".corp"]},"mirrors":["https://mirror.test"],"insecure":["reg.test:5000"],"address_pool":"10.200.0.0/16","full_flush":true,"later":{"a":1}}"#,
         ] {
             let strict: Settings = serde_json::from_str(text).unwrap();
             assert_eq!(lenient(text.as_bytes()), (strict, Vec::new()), "{text}");

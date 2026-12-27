@@ -134,6 +134,9 @@ pub struct State {
     pub at_call: Option<(&'static str, Then)>,
     /// Run once, as the helper is told of the bind device's next set and before it opens any folder of it.
     pub at_binds: Option<Then>,
+    /// What the engine wants called when a full flush of the disk fails, and whether every flush is to be a full one.
+    pub at_failed_flush: Option<Box<dyn FnOnce(String) + Send>>,
+    pub full_flush: bool,
     /// Run once, in the middle of the helper's next stop of the VM (before it is down).
     pub at_stop: Option<Then>,
     /// The firewall policy the agent holds (the last one it applied), and how long applying one takes.
@@ -459,6 +462,12 @@ impl Vmm for FakeVmm {
     }
     fn set_size(&self, size: VmSize) {
         self.0.state.lock().unwrap().size_next = Some(size);
+    }
+    fn set_full_flush(&self, on: bool) {
+        self.0.state.lock().unwrap().full_flush = on;
+    }
+    fn when_a_flush_fails(&self, then: Box<dyn FnOnce(String) + Send>) {
+        self.0.state.lock().unwrap().at_failed_flush = Some(then);
     }
     fn size(&self) -> Option<VmSize> {
         self.0.state.lock().unwrap().size
