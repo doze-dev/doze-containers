@@ -167,9 +167,10 @@ impl<F: Fs> Engine<F> {
         for aside in inner.store.aside.clone() {
             let message = format!(
                 "the container {} is not started: its record is damaged or gone (what is left of it is in {}). Its files and its volumes are kept: make the container again with the same volumes to go on with their \
-                 data",
+                 data. When you need nothing more of its own files, docker rm {} frees them, and leaves the volumes",
                 aside.id,
-                aside.path.display()
+                aside.path.display(),
+                aside.id.get(..12).unwrap_or(&aside.id)
             );
             eprintln!("state: {message}");
             let why = fault(ErrorCode::Host, message);

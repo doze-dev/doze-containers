@@ -41,7 +41,10 @@ impl<F: Fs> Engine<F> {
         volumes: bool,
         by: Option<String>,
     ) -> Result<(), Fault> {
-        let id = self.resolve(name)?;
+        let id = match self.resolve(name) {
+            Ok(id) => id,
+            Err(why) => return self.remove_aside(name, force).unwrap_or(Err(why)),
+        };
         let lock = self.container_lock(&id);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let Ok(record) = self.inspect(&id) else {
@@ -270,11 +273,20 @@ impl<F: Fs> Engine<F> {
         super::written(inner.store.save_garbage(), "the layers to release");
     }
 
+    /// Asks the agent to release a container that is written down as removed, and again if something of it still ends.
+    pub(super) fn release_now(self: &Arc<Self>, id: String) {
+        self.release_after(Duration::ZERO, id, RELEASE_TRIES);
+    }
+
     /// Asks the agent again to release a removed container it refused to, while the VM is awake: it is not woken or kept
     /// awake for this. What is left after `tries` waits for the next wake.
     fn release_later(self: &Arc<Self>, id: String, tries: u32) {
+        self.release_after(RELEASE_AGAIN, id, tries);
+    }
+
+    fn release_after(self: &Arc<Self>, wait: Duration, id: String, tries: u32) {
         let engine = Arc::clone(self);
-        self.timers.after(RELEASE_AGAIN, move || {
+        self.timers.after(wait, move || {
             let (left, _marked) = engine.releasing();
             let left = left.into_iter().find(|g| g.id == id);
             let (Some(left), Some(hold)) = (left, engine.hold_awake_vm()) else {

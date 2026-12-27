@@ -323,9 +323,9 @@ impl<F: Fs> Engine<F> {
                 ErrorCode::Conflict,
                 format!(
                     "no volume was removed: the record of the container {} is damaged or gone, so which volumes it uses is not \
-                     known. Remove volumes by name, or delete {} once you no longer need that container's data",
+                     known. Remove volumes by name, or remove that container first (docker rm {})",
                     aside.id,
-                    aside.path.display()
+                    aside.id.get(..12).unwrap_or(&aside.id)
                 ),
             ));
         }

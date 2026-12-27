@@ -131,3 +131,51 @@ fn containers_that_run_and_have_no_record_at_all_are_asked_to_end_and_their_file
         assert!(needs.iter().any(|n| n.subject == id), "{start}: {needs:?}");
     }
 }
+
+/// The notice says how its files are freed, and that does it.
+#[test]
+fn a_container_set_aside_is_removed_by_its_id() {
+    let (fs, world, first) = up();
+    let bad = first.create(named("bad")).unwrap().id;
+    first.start(&bad).unwrap();
+    drop(first);
+    for ending in ["json", "run"] {
+        write(&fs, &format!("containers/{bad}.{ending}"), b"{");
+    }
+    // It hears no signal but the last.
+    world.state.lock().unwrap().deaf.push(bad.clone());
+    let next = engine(&fs, &world, config());
+    next.resume();
+    let short = &bad[..12];
+    let needs = next.lock().needs.clone();
+    let said = &needs.iter().find(|n| n.subject == bad).unwrap().fault;
+    assert!(
+        said.message.contains(&format!("docker rm {short}")),
+        "{said:?}"
+    );
+    let why = next.remove(short, false, false).unwrap_err();
+    assert!(why.message.contains("is running"), "{why:?}");
+    assert!(next.remove(&bad[..4], true, false).is_err(), "too short");
+
+    let socket = super::doze::listening(&next, "asiderm");
+    let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    let request = format!(
+        "DELETE /containers/{short}?force=1 HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n\r\n"
+    );
+    std::io::Write::write_all(&mut stream, request.as_bytes()).unwrap();
+    let answer = std::io::read_to_string(stream).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 204"), "{answer}");
+    crate::testkit::eventually("released", || {
+        world.state.lock().unwrap().released == [(bad.clone(), Vec::new())]
+    });
+    assert!(next.lock().needs.iter().all(|n| n.subject != bad));
+    assert!(next.volumes().iter().any(|(v, _)| v.name == "bad-data"));
+    let store = Store::open(fs.process_restart(), &config().state()).unwrap();
+    assert!(store.aside.is_empty());
+    assert!(
+        !next
+            .remove_unused(vec!["bad-data".into()])
+            .unwrap()
+            .is_empty()
+    );
+}

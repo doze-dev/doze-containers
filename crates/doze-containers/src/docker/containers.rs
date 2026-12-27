@@ -204,8 +204,10 @@ fn moved<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(), ApiError> {
             )
             .map_err(api_error)?,
         Route::ContainerRemove { id, params } => {
-            let record = engine.inspect(&id).map_err(api_error)?;
-            if crate::build::kit::is_managed(&record.request.labels) {
+            // One with no record that reads has none to look at here; the removal says so, or knows it.
+            if let Ok(record) = engine.inspect(&id)
+                && crate::build::kit::is_managed(&record.request.labels)
+            {
                 return Err(crate::build::kit::refusal(&format!(
                     "container {}",
                     record.name

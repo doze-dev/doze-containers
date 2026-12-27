@@ -66,6 +66,14 @@ pub(super) fn set_aside<F: Fs>(fs: &F, root: &Path, id: &str) -> io::Result<()> 
     fs.sync_dir(&from)
 }
 
+/// Takes away what is left of the record of `id`.
+pub(super) fn over<F: Fs>(fs: &F, root: &Path, id: &str) -> io::Result<()> {
+    let dir = root.join(DIR);
+    fs.remove_file(&dir.join(format!("{id}.run")))?;
+    fs.remove_file(&dir.join(format!("{id}.json")))?;
+    fs.sync_dir(&dir)
+}
+
 /// Notes containers whose files are there and whose records are not, as [`known`] reads them: an empty file each.
 pub(super) fn note_lost<F: Fs>(fs: &F, root: &Path, ids: &[String]) -> io::Result<()> {
     let dir = root.join(DIR);

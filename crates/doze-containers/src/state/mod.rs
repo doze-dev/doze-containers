@@ -249,6 +249,16 @@ impl<F: Fs> Store<F> {
         Ok(())
     }
 
+    /// A container set aside is removed: what is left of its record goes.
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn aside_over(&mut self, id: &str) -> io::Result<()> {
+        aside::over(&self.fs, &self.root, id)?;
+        self.aside.retain(|a| a.id != id);
+        Ok(())
+    }
+
     /// A guest runs, and there is no record of any container: kept in a file until that guest has been asked, whatever
     /// is created meanwhile and however often the engine starts.
     ///
