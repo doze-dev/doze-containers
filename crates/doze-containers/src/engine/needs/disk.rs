@@ -32,14 +32,14 @@ fn mac_free(data: &std::path::Path) -> Option<u64> {
     Some(volume.f_bavail.saturating_mul(volume.f_frsize))
 }
 
-const HINT: &str = "remove images, stopped containers and volumes you no longer need (docker system prune), or free \
-                    space on the Mac: the disk grows into it at the next wake";
+const HINT: &str = "remove images and stopped containers you no longer need (docker system prune) and volumes \
+                    by name (docker volume rm), or free space on the Mac: the disk grows into it at the next wake";
 /// With `--disk-max-gib` set, the disk grows no further than that.
-const HINT_CAPPED: &str = "remove images, stopped containers and volumes you no longer need (docker system prune), \
-                           or raise the engine's --disk-max-gib";
+const HINT_CAPPED: &str = "remove images and stopped containers you no longer need (docker system prune) and \
+                           volumes by name (docker volume rm), or raise the engine's --disk-max-gib";
 /// On a Linux host the containers' data is a directory of the host's own disk.
-const HINT_HOSTED: &str = "remove images, stopped containers and volumes you no longer need (docker system prune), \
-                           or free space on this machine";
+const HINT_HOSTED: &str = "remove images and stopped containers you no longer need (docker system prune) and \
+                           volumes by name (docker volume rm), or free space on this machine";
 
 impl<F: Fs> Engine<F> {
     /// The agent's `disk` event.

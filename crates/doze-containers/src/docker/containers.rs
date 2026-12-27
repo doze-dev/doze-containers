@@ -262,9 +262,11 @@ pub(super) fn answer<F: Fs>(x: &mut Exchange<'_, F>, route: Route) -> Result<(),
                 .filter(|c| !crate::build::kit::is_managed(&c.request.labels))
                 .filter(|c| !crate::engine::stacks_own(&c.request.labels))
                 .collect();
+            // Their anonymous volumes stay, as Docker leaves them: a database that was started without a name for its
+            // volume has its data there. `docker volume prune` takes them.
             let mut ids = Vec::new();
             for container in &stopped {
-                if super::pruned(engine.remove(&container.id, false, true))?.is_some() {
+                if super::pruned(engine.remove(&container.id, false, false))?.is_some() {
                     ids.push(container.id.clone());
                 }
             }
