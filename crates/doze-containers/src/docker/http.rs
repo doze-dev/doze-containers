@@ -21,17 +21,21 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-/// What a connection is read from and written to. [`Stream::await_readable`] is called before each read that
-/// may block: a Unix socket waits there in `poll` ([`crate::readable`]: on macOS a blocking read can sleep through
-/// the client's half-close); anything else has nothing to do.
+/// What a connection is read from and written to. A Unix socket is read with [`doze_session::unix::read`]: a plain read can
+/// sleep through the client's half-close on macOS.
 pub trait Stream: Read + Write {
-    /// Waits until there is something to read, or the end.
-    fn await_readable(&self) {}
+    /// Reads what there is, or waits for it or the end.
+    ///
+    /// # Errors
+    /// The connection failed.
+    fn read_waited(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        self.read(out)
+    }
 }
 
 impl Stream for UnixStream {
-    fn await_readable(&self) {
-        crate::readable::before_read(self);
+    fn read_waited(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        doze_session::unix::read(self, out)
     }
 }
 
@@ -87,10 +91,9 @@ impl<S: Stream> Conn<S> {
         // Straight into what is held, 64 KiB at most (a body streamed through comes in fewer, larger reads).
         let had = self.pending.len();
         self.pending.resize(had + 64 * 1024, 0);
-        self.stream.await_readable();
         let read = self
             .stream
-            .read(self.pending.get_mut(had..).unwrap_or_default());
+            .read_waited(self.pending.get_mut(had..).unwrap_or_default());
         self.pending.truncate(had + read.as_ref().map_or(0, |n| *n));
         read
     }

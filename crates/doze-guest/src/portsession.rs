@@ -7,6 +7,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 
 use doze_containers_proto::guest::DIAL_CONNECTED;
+use doze_session::unix::end;
 use doze_session::{Framed, Windows, Wire};
 
 /// The most read at once each way.
@@ -30,7 +31,7 @@ pub fn carry<W: Wire>(
                 let whole = upward(&frames, container);
                 if !whole {
                     // The engine or the container is gone: the container's side ends, which ends the other direction.
-                    let _ = container.shutdown(Shutdown::Both);
+                    end(container);
                 }
                 whole
             });
@@ -44,7 +45,7 @@ pub fn carry<W: Wire>(
         }
         up.join().unwrap_or(false) && whole
     });
-    let _ = container.shutdown(Shutdown::Both);
+    end(container);
     if whole { frames.finish() } else { None }
 }
 

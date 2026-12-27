@@ -49,7 +49,7 @@ final class HostDNSConnection {
         var out = [UInt8](repeating: 0, count: count)
         var have = 0
         while have < count {
-            let got = out.withUnsafeMutableBytes { read(connection.fileDescriptor, $0.baseAddress! + have, count - have) }
+            let got = out.withUnsafeMutableBytes { readWaiting(connection.fileDescriptor, $0.baseAddress! + have, count - have) }
             if got <= 0 { return nil }
             have += got
         }

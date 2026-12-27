@@ -156,7 +156,7 @@ fn a_process_that_writes_back_its_input_gets_all_of_it() {
     let mut process = guest_end(&world, &ticket);
     let echoed = within("the process has written back all it was given", move || {
         let (mut echoed, mut chunk) = (0, vec![0u8; 64 * 1024]);
-        while let Ok(n @ 1..) = process.read(&mut chunk) {
+        while let Ok(n @ 1..) = doze_session::unix::read(&process, &mut chunk) {
             let mut frame = vec![1, 0, 0, 0];
             frame.extend_from_slice(&u32::try_from(n).unwrap().to_be_bytes());
             frame.extend_from_slice(&chunk[..n]);

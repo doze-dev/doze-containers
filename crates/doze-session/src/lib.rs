@@ -9,6 +9,7 @@
 
 mod incoming;
 mod session;
+pub mod unix;
 mod wire;
 
 use serde::{Deserialize, Serialize};

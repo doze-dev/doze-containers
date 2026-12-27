@@ -363,7 +363,7 @@ impl<F: Fs> Engine<F> {
         let began = std::time::Instant::now();
         loop {
             match std::os::unix::net::UnixStream::connect(&path) {
-                Ok(stream) => return Ok(Box::new(stream)),
+                Ok(stream) => return Ok(Box::new(doze_session::unix::Waited(stream))),
                 Err(e) if began.elapsed() >= patience => {
                     let text = format!("the builder does not listen at {}: {e}", path.display());
                     return Err(fault(ErrorCode::Host, text));

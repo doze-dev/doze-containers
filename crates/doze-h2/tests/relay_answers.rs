@@ -21,11 +21,15 @@ use doze_h2::grpc::{Message, frame, header};
 use doze_h2::io::connection;
 use doze_h2::relay::{Tap, relay};
 use doze_h2::{Config, Event, Field, Role};
+use doze_session::unix::{Waited, end};
 
 /// Echoes every stream's DATA back, then ends it with grpc-status 0.
 fn echo(socket: UnixStream) {
-    let (handle, mut reader) =
-        connection(Role::Server, Config::default(), socket.try_clone().unwrap());
+    let (handle, mut reader) = connection(
+        Role::Server,
+        Config::default(),
+        Waited(socket.try_clone().unwrap()),
+    );
     let writer = handle.clone();
     let out = socket.try_clone().unwrap();
     let w = thread::spawn(move || {
@@ -126,8 +130,8 @@ fn a_slow_answer_holds_up_no_other_stream_and_its_trailers_wait_for_it() {
         let shut_down = move || drop(d2.shutdown(Shutdown::Write));
         let shut_up = move || drop(u2.shutdown(Shutdown::Write));
         relay(
-            (relay_down, dw),
-            (relay_up, uw),
+            (Waited(relay_down), dw),
+            (Waited(relay_up), uw),
             (&shut_down, &shut_up),
             &tap,
         )
@@ -135,7 +139,7 @@ fn a_slow_answer_holds_up_no_other_stream_and_its_trailers_wait_for_it() {
     let (handle, mut reader) = connection(
         Role::Client,
         Config::default(),
-        client_end.try_clone().unwrap(),
+        Waited(client_end.try_clone().unwrap()),
     );
     let writer = handle.clone();
     let out = client_end.try_clone().unwrap();
@@ -177,7 +181,7 @@ fn a_slow_answer_holds_up_no_other_stream_and_its_trailers_wait_for_it() {
     );
     handle.close();
     w.join().unwrap().unwrap();
-    client_end.shutdown(Shutdown::Both).unwrap();
+    end(&client_end);
     relayed.join().unwrap();
     server.join().unwrap();
 }
@@ -211,12 +215,17 @@ fn a_server_that_could_not_be_had_answers_every_call_unavailable_with_why() {
         let dw = relay_down.try_clone().unwrap();
         let d2 = relay_down.try_clone().unwrap();
         let shut_down = move || drop(d2.shutdown(Shutdown::Write));
-        relay((relay_down, dw), (Gone, Gone), (&shut_down, &|| {}), &tap)
+        relay(
+            (Waited(relay_down), dw),
+            (Gone, Gone),
+            (&shut_down, &|| {}),
+            &tap,
+        )
     });
     let (handle, mut reader) = connection(
         Role::Client,
         Config::default(),
-        client_end.try_clone().unwrap(),
+        Waited(client_end.try_clone().unwrap()),
     );
     let writer = handle.clone();
     let out = client_end.try_clone().unwrap();
@@ -251,6 +260,6 @@ fn a_server_that_could_not_be_had_answers_every_call_unavailable_with_why() {
     assert_eq!(answered.first(), Some(&first));
     handle.close();
     w.join().unwrap().unwrap();
-    client_end.shutdown(Shutdown::Both).unwrap();
+    end(&client_end);
     relayed.join().unwrap();
 }

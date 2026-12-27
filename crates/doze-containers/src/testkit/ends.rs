@@ -14,15 +14,15 @@ use super::{PATIENCE, World};
 use crate::agent::AgentEvent;
 use crate::engine::Engine;
 
-/// What `stream` carries up to its end, each read waited for with [`crate::readable::wait`] for at most
+/// What `stream` carries up to its end, each read waited for with [`doze_session::unix::wait`] for at most
 /// [`PATIENCE`]; past it the test fails and says `what` it waited for.
 ///
 /// Not `read_to_end`: a relay (`doze_guest::session::relay`) and `Framed::unix` end a direction with a
-/// half-close, which a blocking read on macOS can sleep through (`crate::readable` has the measurements).
+/// half-close, which a blocking read on macOS can sleep through (`doze_session::unix` says why).
 pub fn read_to_end(stream: &UnixStream, what: &str) -> Vec<u8> {
     let (mut got, mut chunk) = (Vec::new(), [0u8; 4096]);
     loop {
-        match crate::readable::wait(stream, Some(PATIENCE)) {
+        match doze_session::unix::wait(stream, Some(PATIENCE)) {
             Ok(true) => {}
             Ok(false) => panic!("no end within {PATIENCE:?}: {what}"),
             Err(e) => panic!("{what}: {e}"),

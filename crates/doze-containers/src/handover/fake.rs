@@ -8,6 +8,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use doze_session::unix::Waited;
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 
 pub(crate) struct Helper {
@@ -53,7 +54,7 @@ fn serve(
     // sockets close (its receiver then reads its end at once; measured with descriptors opened and closed
     // on other threads).
     let mut kept = std::collections::HashMap::new();
-    for line in BufReader::new(reading).lines() {
+    for line in BufReader::new(Waited(reading)).lines() {
         let Ok(line) = line else { return };
         let words: Vec<&str> = line.split(' ').collect();
         match words.as_slice() {

@@ -29,6 +29,7 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_dockerapi::route::route;
 use doze_dockerapi::{ApiError, ApiVersion, Route, Supported};
 use doze_fs::fs::Fs;
+use doze_session::unix::end;
 use serde::Serialize;
 
 use self::http::{Chunked, Conn, Head};
@@ -200,84 +201,43 @@ pub(crate) type Hijacked = (
 
 /// A taken-over connection as its three parts: the way to the client, the way from it, and what closes it.
 ///
-/// macOS does not send the end to a client that has already half-closed its side when the connection is shut down
-/// while another descriptor of it is open (`shutdown` fails with ENOTCONN and the peer reads nothing). So no read
-/// of the client blocks without a bound, and once the connection is closed (`done`) the reader gives the end, its
-/// thread lets its descriptor go, and the last descriptor closing ends the connection for the client. (2,000 execs
-/// 8 at a time without the bound: 6 hung until their CLI was killed.)
-///
-/// Nor does macOS always wake a `read` blocked on a Unix socket when the client half-closes its side
-/// ([`crate::readable`] says what is lost and how often; traced here: a `docker exec -i` whose input was closed at
-/// once read its end only when its 1 s bound expired, 1 in about 500 of the `-i` kinds 8 at a time). So a read of
-/// the client first waits there for it to be readable, then reads what is there. [`SAFETY_BOUND`] bounds both, only
-/// so that a connection closed by the server (`done`) is seen even if no event comes.
+/// The client may have half-closed its side long ago, and the reader's thread has a descriptor of it: the connection is
+/// ended with [`end`], which the client then sees and which wakes the reader. Once it is closed (`done`) the reader gives
+/// the end, whatever the client still sent.
 pub(crate) fn split_hijacked(
     stream: UnixStream,
     early: Vec<u8>,
     label: String,
 ) -> Option<Hijacked> {
     crate::streams::trace(&label, "hijacked");
-    // (`DOZE_CONTAINERS_UNBOUNDED_READS` takes the wait and the bound away: only to reproduce the hang they prevent.)
-    let bound = (!crate::readable::unguarded()).then_some(SAFETY_BOUND);
-    if bound.is_some() {
-        let _ = stream.set_read_timeout(bound);
-    }
     let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let reader = std::io::Cursor::new(early).chain(Bounded {
+    let reader = std::io::Cursor::new(early).chain(UntilDone {
         inner: stream.try_clone().ok()?,
         done: Arc::clone(&done),
-        bound,
-        label: label.clone(),
     });
     let closing = stream.try_clone().ok()?;
     let close: crate::streams::Closer = Box::new(move || {
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         crate::streams::trace(&label, "closed both ways");
-        drop(closing.shutdown(std::net::Shutdown::Both));
+        end(&closing);
     });
     Some((Box::new(Closing(stream)), Box::new(reader), close))
 }
 
-/// The longest a read of a taken-over connection waits without an event before it looks whether the connection
-/// was closed by the server. Not what ends a wait for the client: `poll` does.
-const SAFETY_BOUND: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// A hijacked connection's reading side: waits in `poll` for the client, then reads; a wait that reaches the safety
-/// bound is tried again until the connection is closed, then it is the end.
-struct Bounded {
+/// A hijacked connection's reading side, until the client ends or the connection is closed here.
+struct UntilDone {
     inner: UnixStream,
     done: Arc<std::sync::atomic::AtomicBool>,
-    /// `None` when reads are unbounded (no wait in `poll` either).
-    bound: Option<std::time::Duration>,
-    label: String,
 }
 
-impl Read for Bounded {
+impl Read for UntilDone {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        loop {
-            if self.done.load(std::sync::atomic::Ordering::Relaxed) {
-                return Ok(0);
-            }
-            if let Some(bound) = self.bound {
-                // Nothing within the safety bound: look at `done` again.
-                if !crate::readable::wait(&self.inner, Some(bound))? {
-                    continue;
-                }
-            }
-            match self.inner.read(buf) {
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock
-                            | std::io::ErrorKind::TimedOut
-                            | std::io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    crate::streams::trace(&self.label, "readable, then a read that found nothing");
-                }
-                other => return other,
-            }
+        let closed = || self.done.load(std::sync::atomic::Ordering::Relaxed);
+        if closed() {
+            return Ok(0);
         }
+        let read = doze_session::unix::read(&self.inner, buf)?;
+        Ok(if closed() { 0 } else { read })
     }
 }
 
@@ -295,7 +255,7 @@ impl Write for Closing {
 
 impl Drop for Closing {
     fn drop(&mut self) {
-        let _ = self.0.shutdown(std::net::Shutdown::Both);
+        end(&self.0);
     }
 }
 

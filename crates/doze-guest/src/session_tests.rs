@@ -9,35 +9,15 @@ use doze_containers_proto::frames::{Deframer, push_frame};
 
 use super::{Framed, relay};
 
-/// What `stream` carries up to its end, waited for at most 30 s. Not one blocking `read_to_end`: these tests
-/// run on macOS too, which now and then does not wake a `read` asleep on a Unix socket when the peer half-closes
-/// just as the read goes to sleep, and the relay ends the handler's input that way. The end is there all the
-/// same, so each read gives up after 50 ms and the next one finds it. (On Linux, where the agent runs, the
-/// read is woken.)
+/// What `stream` carries up to its end, each read of it waited for at most 30 s.
 fn to_end(stream: &UnixStream) -> Vec<u8> {
-    // macOS refuses socket options (EINVAL) on a socket whose peer has already closed, which the relay can do before
-    // this runs (seen on macOS). Then the end is already there and a read cannot sleep past it, so
-    // the timeout is not needed; any other refusal is still a failure.
-    if let Err(e) = stream.set_read_timeout(Some(Duration::from_millis(50))) {
-        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{e}");
-    }
-    let until = std::time::Instant::now() + Duration::from_secs(30);
     let (mut got, mut chunk) = (Vec::new(), [0u8; 4096]);
     loop {
-        match (&mut &*stream).read(&mut chunk) {
-            Ok(0) => return got,
-            Ok(n) => got.extend_from_slice(&chunk[..n]),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock
-                        | std::io::ErrorKind::TimedOut
-                        | std::io::ErrorKind::Interrupted
-                ) =>
-            {
-                assert!(std::time::Instant::now() < until, "no end within 30 s");
-            }
-            Err(e) => panic!("{e}"),
+        let bound = Some(Duration::from_secs(30));
+        assert!(doze_session::unix::wait(stream, bound).unwrap(), "no end");
+        match doze_session::unix::read(stream, &mut chunk).unwrap() {
+            0 => return got,
+            n => got.extend_from_slice(&chunk[..n]),
         }
     }
 }

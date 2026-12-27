@@ -15,6 +15,26 @@ fn dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// The helper's socket is waited for in `poll` and not in the read, which could sleep through its end: a socket set not to
+/// block fails a plain read that finds nothing.
+#[cfg(target_os = "macos")]
+#[test]
+#[allow(clippy::unwrap_used)] // WHY: a test
+fn the_helpers_answer_is_not_waited_for_in_a_read() {
+    let (ours, helper) = std::os::unix::net::UnixStream::pair().unwrap();
+    ours.set_nonblocking(true).unwrap();
+    let answering = std::thread::spawn(move || {
+        // The connection, and its number a moment later.
+        for part in [&b"k"[..], &7u64.to_be_bytes()[..]] {
+            std::thread::sleep(Duration::from_millis(50));
+            (&helper).write_all(part).unwrap();
+        }
+        helper
+    });
+    assert!(matches!(super::answer(&ours), Some(super::Answer::Lost(7))));
+    drop(answering.join().unwrap());
+}
+
 #[test]
 #[allow(clippy::unwrap_used)] // WHY: a test
 fn a_connection_is_handed_over_used_again_after_a_whole_session_and_released_when_dropped() {

@@ -1,6 +1,6 @@
 //! The client's stream connections: one per process attached to.
 
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::Sender;
@@ -10,6 +10,7 @@ use doze_containers_proto::guest::{Answer, Frame, Op};
 use doze_containers_proto::wire;
 use doze_containers_proto::{Fault, GUEST_PROTO, Hello, StreamTicket};
 use doze_runspec::RunPlan;
+use doze_session::unix::{end, read};
 
 use super::{Attach, Client, Incoming, gone};
 use crate::datagram::Framed;
@@ -20,7 +21,7 @@ fn read_line(from: &mut UnixStream) -> io::Result<Vec<u8>> {
     let mut line = Vec::new();
     let mut byte = [0u8; 1];
     while line.len() < wire::MAX_LINE {
-        if from.read(&mut byte)? == 0 {
+        if read(from, &mut byte)? == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         if byte == *b"\n" {
@@ -32,14 +33,11 @@ fn read_line(from: &mut UnixStream) -> io::Result<Vec<u8>> {
 }
 
 /// Copies a stream connection's output into the client's queue until it ends.
-fn pump(mut from: UnixStream, ticket: String, how: Attach, to: &Sender<Incoming>) {
+fn pump(from: UnixStream, ticket: String, how: Attach, to: &Sender<Incoming>) {
     let mut decoder = stdcopy::Decoder::new();
     let mut buffer = vec![0u8; 256 * 1024];
-    // Never asleep in a read for longer than this without looking again: see `super::LOOK_AGAIN`.
-    let _ = from.set_read_timeout(Some(super::LOOK_AGAIN));
     loop {
-        let read = match from.read(&mut buffer) {
-            Err(e) if super::only_waiting(&e) => continue,
+        let read = match read(&from, &mut buffer) {
             Ok(0) | Err(_) => break,
             Ok(read) => read,
         };
@@ -268,9 +266,9 @@ impl Client {
     pub fn close(&mut self) {
         // Shutting a socket down wakes the thread that reads it, which then lets go of its copy; only when
         // every copy is closed does the other end see this one as gone, as it would a process that exited.
-        let _ = self.control.shutdown(Shutdown::Both);
+        end(&self.control);
         for conn in std::mem::take(&mut self.writers).into_values() {
-            let _ = conn.shutdown(Shutdown::Both);
+            end(&conn);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -278,7 +276,7 @@ impl Client {
     /// Closes a stream connection altogether, as an engine that goes away does.
     pub fn detach(&mut self, ticket: &StreamTicket) {
         if let Some(conn) = self.writers.remove(&ticket.0) {
-            let _ = conn.shutdown(Shutdown::Both);
+            end(&conn);
         }
     }
 }

@@ -2,7 +2,7 @@
 //! on the dial port (the road on a Mac), each waiting for its port to listen as the real agent's do, and given up when
 //! the container's process ends or the engine closes its end.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
@@ -148,10 +148,11 @@ impl FakeAgent {
 /// The agent's side of one connection to the dial port, a session after another: its line, the wait, then a program
 /// that answers "pong" to the first bytes or the end of what the client sends.
 fn serve(world: &Arc<World>, mut guest: UnixStream) {
+    use doze_session::unix::{end, read};
     loop {
         let (mut line, mut byte) = (Vec::new(), [0u8; 1]);
         while !line.ends_with(b"\n") {
-            if !matches!(guest.read(&mut byte), Ok(1)) {
+            if !matches!(read(&guest, &mut byte), Ok(1)) {
                 return;
             }
             line.push(byte[0]);
@@ -168,7 +169,7 @@ fn serve(world: &Arc<World>, mut guest: UnixStream) {
         let reader = std::thread::spawn(move || {
             let (mut frames, mut chunk) = (Deframer::new(), [0u8; 4096]);
             loop {
-                let n = (&reading).read(&mut chunk).unwrap_or(0);
+                let n = read(&reading, &mut chunk).unwrap_or(0);
                 let mut sent = sent.lock().unwrap();
                 sent.1 = n == 0;
                 let fed = frames.feed(&chunk[..n], |p| -> Result<(), ()> {
@@ -189,7 +190,7 @@ fn serve(world: &Arc<World>, mut guest: UnixStream) {
         };
         if let Err(fault) = dial.wait(world, &closed) {
             let _ = guest.write_all(&wire::encode(&Frame::Err { id: 0, fault }).unwrap());
-            let _ = guest.shutdown(std::net::Shutdown::Both);
+            end(&guest);
             return;
         }
         while early.lock().unwrap().0.is_empty() && !reader.is_finished() {

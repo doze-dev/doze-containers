@@ -92,6 +92,27 @@ fn closed_before_the_agents_end_the_session_is_cut_and_a_blocked_reader_wakes() 
     assert!(rest.is_empty());
 }
 
+/// The connection is read with [`doze_session::unix::read`]: no read sleeps on it, so none can sleep through its end. Set not
+/// to block, a socket fails a plain read that finds nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_session_never_sleeps_in_a_read_of_its_connection() {
+    let (ours, mut guest) = pair();
+    ours.set_nonblocking(true).unwrap();
+    let mut stream = Framed::over(Arc::new(ours), None, None);
+    let agent = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        let mut down = Vec::new();
+        push_frame(&mut down, b"hi");
+        guest.write_all(&down).unwrap();
+        guest
+    });
+    let mut got = [0u8; 2];
+    stream.read_exact(&mut got).unwrap();
+    assert_eq!(&got, b"hi");
+    drop(agent.join().unwrap());
+}
+
 #[test]
 fn a_large_write_is_cut_into_frames_and_a_connection_cut_inside_a_frame_is_an_error() {
     let (ours, mut guest) = pair();
@@ -142,7 +163,7 @@ fn guest(end: UnixStream, sessions: std::sync::mpsc::Sender<()>) {
     loop {
         while !held.contains(&b'\n') {
             let mut chunk = [0u8; 256];
-            match (&end).read(&mut chunk) {
+            match doze_session::unix::read(&end, &mut chunk) {
                 Ok(0) | Err(_) => return,
                 Ok(n) => held.extend_from_slice(&chunk[..n]),
             }
@@ -155,9 +176,6 @@ fn guest(end: UnixStream, sessions: std::sync::mpsc::Sender<()>) {
             handler
                 .write_all(b"{\"proto\":2,\"peer\":\"agent\"}\n")
                 .unwrap();
-            // The relay ends the input with a half-close of the pair. Not a blocking read to the end: macOS
-            // now and then leaves one asleep on such a half-close, and the session then never got its echo
-            // (about 1 session in 15,000 with three of these tests at once; `testkit::read_to_end`).
             let input = crate::testkit::read_to_end(&handler, "the handler's input and its end");
             handler.write_all(&input).unwrap();
         });

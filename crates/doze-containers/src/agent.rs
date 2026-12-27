@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -14,6 +13,7 @@ use std::time::Duration;
 
 use doze_containers_proto::guest::{Answer, Capabilities, Event, Frame, Op, PortDial, Request};
 use doze_session::Windows;
+use doze_session::unix::{Waited, end};
 
 /// The agent's dial port (vsock).
 const DIAL_PORT: u32 = 10_242;
@@ -51,18 +51,19 @@ pub trait Duplex: Read + Write + Send {
     }
 }
 
-impl Duplex for UnixStream {
+/// A plain socket (a Linux host's agent). Not for a bare `UnixStream`, whose reads can sleep through an end on macOS.
+impl Duplex for Waited {
     fn split(&self) -> io::Result<Box<dyn Duplex>> {
-        Ok(Box::new(self.try_clone()?))
+        Ok(Box::new(Self(self.0.try_clone()?)))
     }
     fn close_write(&self) {
-        let _ = self.shutdown(Shutdown::Write);
+        let _ = self.0.shutdown(std::net::Shutdown::Write);
     }
     fn close(&self) {
-        let _ = self.shutdown(Shutdown::Both);
+        end(&self.0);
     }
     fn unix(&self) -> Option<UnixStream> {
-        self.try_clone().ok()
+        self.0.try_clone().ok()
     }
 }
 
@@ -224,7 +225,8 @@ impl AgentLink {
         let (mut stream, kept) = control(road, patience)?;
         stream.set_read_timeout(Some(patience)).map_err(wake)?;
         stream.write_all(&wire::encode(&hello())?).map_err(wake)?;
-        let mut reader = BufReader::with_capacity(64 * 1024, stream.try_clone().map_err(wake)?);
+        let reading = Waited(stream.try_clone().map_err(wake)?);
+        let mut reader = BufReader::with_capacity(64 * 1024, reading);
         let theirs: Hello = wire::decode(read_line(&mut reader, "before its hello")?.as_bytes())?;
         if theirs.proto != GUEST_PROTO {
             return Err(Fault::new(
@@ -303,7 +305,7 @@ fn answered(
 }
 
 /// The reading side: answers go to whoever waits for them, everything else to the engine.
-fn read_frames(mut reader: BufReader<UnixStream>, waiting: &Waiting, events: &Sender<AgentEvent>) {
+fn read_frames(mut reader: BufReader<Waited>, waiting: &Waiting, events: &Sender<AgentEvent>) {
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -412,7 +414,7 @@ impl AgentLink {
                 session.stream().write_all(&opening).map_err(host)?;
                 if let Some(held) = held {
                     let conn = session.shared();
-                    held(Box::new(move || drop(conn.shutdown(Shutdown::Both))));
+                    held(Box::new(move || end(&*conn)));
                 }
                 let stream = crate::framed::Framed::new(session, windows);
                 answered(Box::new(stream), host)
@@ -422,9 +424,9 @@ impl AgentLink {
                 stream.write_all(&opening).map_err(host)?;
                 if let Some(held) = held {
                     let conn = stream.try_clone().map_err(host)?;
-                    held(Box::new(move || drop(conn.shutdown(Shutdown::Both))));
+                    held(Box::new(move || end(&conn)));
                 }
-                answered(Box::new(stream), host)
+                answered(Box::new(Waited(stream)), host)
             }
         }
     }
@@ -495,11 +497,7 @@ impl Agent for AgentLink {
     }
 
     fn close(&self) {
-        let _ = self
-            .control
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .shutdown(Shutdown::Both);
+        end(&*self.control.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
 

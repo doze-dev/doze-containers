@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use doze_session::unix::{end, read, wait};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
 
 /// Fewer idle (and asked for) than this, and as many again are asked for.
@@ -153,6 +154,8 @@ fn answer(socket: &UnixStream) -> Option<Answer> {
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = RecvAncillaryBuffer::new(&mut space);
     let got = loop {
+        // Asleep here and not in `recvmsg`, for the reason `doze_session::unix` gives.
+        wait(socket, None).ok()?;
         match recvmsg(
             socket,
             &mut [IoSliceMut::new(&mut byte)],
@@ -180,7 +183,13 @@ fn answer(socket: &UnixStream) -> Option<Answer> {
         return Some(Answer::Failed);
     }
     let mut number = [0u8; 8];
-    std::io::Read::read_exact(&mut &*socket, &mut number).ok()?;
+    let mut at = 0;
+    while let Some(rest) = number.get_mut(at..).filter(|rest| !rest.is_empty()) {
+        match read(socket, rest) {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => at += n,
+        }
+    }
     let number = u64::from_be_bytes(number);
     Some(handed.map_or(Answer::Lost(number), |c| Answer::Made(c, number)))
 }
@@ -332,11 +341,7 @@ impl Drop for Handover {
     /// The helper sees the end of the requests, answers what was asked, and closes; the idle connections close
     /// with this.
     fn drop(&mut self) {
-        let _ = self
-            .requests
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .shutdown(std::net::Shutdown::Both);
+        end(&*self.requests.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
 

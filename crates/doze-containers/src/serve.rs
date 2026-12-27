@@ -3,7 +3,6 @@
 //! which is what lets launchd or systemd hold it while no daemon runs and hand it over as the daemon's standard
 //! input (`--inherit`), with the Docker socket a second name for it.
 
-use std::io::Read;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 
@@ -28,7 +27,7 @@ pub fn connection<F: Fs>(engine: &Arc<Engine<F>>, stream: UnixStream) {
 /// [`connection`], with the thread made by `spawn` (the tests' seam for a thread that cannot be made).
 fn connection_on<F: Fs>(
     engine: &Arc<Engine<F>>,
-    mut stream: UnixStream,
+    stream: UnixStream,
     spawn: impl FnOnce(Work) -> std::io::Result<()>,
 ) {
     engine.busy();
@@ -36,9 +35,8 @@ fn connection_on<F: Fs>(
     let work: Work = Box::new(move || {
         served.wait_resumed(std::time::Duration::from_secs(30));
         let mut first = [0u8; 1];
-        // (A client that half-closes having sent nothing must not hold this thread and its hold: `readable`.)
-        crate::readable::before_read(&stream);
-        if matches!(stream.read(&mut first), Ok(1)) {
+        // (A client that half-closes having sent nothing must not hold this thread and its hold.)
+        if matches!(doze_session::unix::read(&stream, &mut first), Ok(1)) {
             if first == *b"{" {
                 crate::control::serve(&served, stream, first.to_vec());
             } else {

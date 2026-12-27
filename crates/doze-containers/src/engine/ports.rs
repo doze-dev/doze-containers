@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use doze_containers_proto::guest::Op;
 use doze_containers_proto::{ErrorCode, Fault, StreamTicket};
 use doze_fs::fs::Fs;
+use doze_session::unix::end;
 
 use super::{Engine, fault};
 use budget::{budget, nat_first};
@@ -234,8 +235,7 @@ impl<F: Fs> Engine<F> {
             }
             if let Some(place) = &place {
                 let conn = session.0.shared();
-                let end = move || drop(conn.shutdown(Shutdown::Both));
-                place.ends_by(id, Box::new(end));
+                place.ends_by(id, Box::new(move || end(&*conn)));
             }
             return carry_session(client, session, early.len(), (&through, &sent)).map_err(said);
         }
@@ -378,7 +378,7 @@ impl<F: Fs> Engine<F> {
                     drop(up_to.shutdown(Shutdown::Write));
                 } else {
                     // Both ways: what waits for the server's answer waits for nobody.
-                    drop(up_to.shutdown(Shutdown::Both));
+                    end(&up_to);
                 }
             });
         let to_client = client.try_clone().map_err(io)?;
