@@ -435,8 +435,7 @@ impl<F: Fs> Engine<F> {
         let mut converter = self.converter(owner);
         converter.streams = Some(&streams);
         let began = std::time::Instant::now();
-        // The puller names a layer it has by its digest alone.
-        let size = |digest: &Digest| self.blobs().size(digest).ok().flatten().unwrap_or(0);
+        // Its manifest is the first thing the puller reports.
         let mut resolved = false;
         let mut puller = Puller::new(&shared, self.blobs())
             .with_tap(&shared)
@@ -445,47 +444,9 @@ impl<F: Fs> Engine<F> {
             &asked.parsed,
             &asked.platform,
             self.config.pull_workers,
-            &mut |step| match step {
-                Progress::Resolved { layers, bytes } => {
-                    resolved = true;
-                    progress(PullEvent::Resolved { layers, bytes })
-                }
-                Progress::Cached(digest) => {
-                    let size = size(&digest);
-                    progress(PullEvent::Layer {
-                        digest: digest.clone(),
-                        state: LayerStep::Cached,
-                        done: size,
-                        size,
-                    });
-                    converter.layer(&digest, progress);
-                }
-                Progress::Fetching(digest, bytes) => progress(PullEvent::Layer {
-                    digest,
-                    state: LayerStep::Fetching,
-                    done: 0,
-                    size: bytes,
-                }),
-                Progress::Fetched(digest) => {
-                    let size = size(&digest);
-                    progress(PullEvent::Layer {
-                        digest: digest.clone(),
-                        state: LayerStep::Fetched,
-                        done: size,
-                        size,
-                    });
-                    let converting = std::time::Instant::now();
-                    converter.layer(&digest, progress);
-                    if crate::util::tracing() {
-                        crate::util::trace(
-                            format_args!(
-                                "pull fetched and converted {}",
-                                digest.hex().get(..12).unwrap_or_default()
-                            ),
-                            converting,
-                        );
-                    }
-                }
+            &mut |step| {
+                resolved = true;
+                self.reported(step, &mut converter, progress);
             },
         );
         let pulled = pulled.map_err(|error| Ended::Registry { error, resolved })?;
@@ -507,6 +468,48 @@ impl<F: Fs> Engine<F> {
             .insert(parsed.to_string(), std::time::Instant::now());
         drop(inner);
         Ok(image)
+    }
+
+    /// The puller's step told as the pull's, and a layer that is here converted.
+    fn reported(
+        &self,
+        step: Progress,
+        converter: &mut Converter<'_, F>,
+        progress: &mut dyn FnMut(PullEvent),
+    ) {
+        let (digest, state) = match step {
+            Progress::Resolved { layers, bytes } => {
+                return progress(PullEvent::Resolved { layers, bytes });
+            }
+            Progress::Fetching(digest, size) => {
+                return progress(PullEvent::Layer {
+                    digest,
+                    state: LayerStep::Fetching,
+                    done: 0,
+                    size,
+                });
+            }
+            Progress::Cached(digest) => (digest, LayerStep::Cached),
+            Progress::Fetched(digest) => (digest, LayerStep::Fetched),
+        };
+        let size = self.blobs().size(&digest).ok().flatten().unwrap_or(0);
+        progress(PullEvent::Layer {
+            digest: digest.clone(),
+            state,
+            done: size,
+            size,
+        });
+        let converting = std::time::Instant::now();
+        converter.layer(&digest, progress);
+        if state == LayerStep::Fetched && crate::util::tracing() {
+            crate::util::trace(
+                format_args!(
+                    "pull fetched and converted {}",
+                    digest.hex().get(..12).unwrap_or_default()
+                ),
+                converting,
+            );
+        }
     }
 
     /// What tells a pull's count of `reference` to who listens to events now (`images/counted.rs`).

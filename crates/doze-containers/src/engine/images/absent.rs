@@ -63,7 +63,7 @@ pub(super) fn said(image: &Reference, no: &No<'_>) -> Option<(Fault, bool)> {
         (No::Refused(Refusal::WantsLogin), true) => {
             let message = format!("there is no image \"{name}\" on Docker Hub, or it is private");
             let hint = format!(
-                "{}. If it is private: `docker login`, then `docker pull {whole}`",
+                "{}. If it is private, run `docker login`, then `docker pull {whole}`",
                 spelling(&name)
             );
             Some((told(message, hint), true))
@@ -78,7 +78,9 @@ pub(super) fn said(image: &Reference, no: &No<'_>) -> Option<(Fault, bool)> {
         // sends the login: a client of the control protocol has none to send.
         (No::Refused(refusal @ Refusal::WantsLogin), false) => {
             let host = image.endpoint_host();
-            let hint = format!("run `docker login {host}`, then `docker pull {whole}`");
+            let hint = format!(
+                "check the name; if it needs a login, run `docker login {host}`, then `docker pull {whole}`"
+            );
             Some((told(refusal.sentence(host), hint), true))
         }
         (No::Refused(_), _) => None,
@@ -118,104 +120,69 @@ fn spelling(name: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Each answer, for an image of each kind: what is said, and whether a login could be the answer.
+    /// What is said of `image`: the message, the hint, and whether a login could be the answer.
+    fn check(image: &str, no: &No<'_>, want: Option<(&str, &str, bool)>) {
+        let got = said(&image.parse().unwrap(), no);
+        let got = got
+            .as_ref()
+            .map(|(f, login)| (f.message.as_str(), f.hint.as_deref().unwrap_or(""), *login));
+        assert_eq!(got, want, "{image}");
+    }
+
     #[test]
-    fn a_no_is_said_of_the_image_that_was_asked_for() {
-        let said = |image: &str, no: No<'_>| {
-            super::said(&image.parse().unwrap(), &no)
-                .map(|(fault, login)| (fault.message, fault.hint.unwrap_or_default(), login))
-        };
-        let row =
-            |message: &str, hint: &str, login| Some((message.to_owned(), hint.to_owned(), login));
-        let pin = format!("sha256:{}", "0".repeat(64));
-        let table = [
-            (
-                said("postgrs:18", No::Refused(&Refusal::WantsLogin)),
-                row(
-                    "there is no image \"postgrs\" on Docker Hub",
-                    "check the spelling; did you mean postgres?",
-                    false,
-                ),
-            ),
-            (
-                said("billing", No::Refused(&Refusal::NoAccess)),
-                row(
-                    "there is no image \"billing\" on Docker Hub",
-                    "check the spelling",
-                    false,
-                ),
-            ),
+    fn a_refusal_is_said_of_the_name_that_was_asked_for() {
+        use Refusal::{Limited, NoAccess, WantsLogin, WrongLogin};
+        let none = "there is no image \"postgrs\" on Docker Hub";
+        let meant = "check the spelling; did you mean postgres?";
+        let private = "there is no image \"team/app\" on Docker Hub, or it is private";
+        let not_read =
+            "there is no image \"team/app\" on Docker Hub, or this login may not read it";
+        let hub_login = "check the spelling. If it is private, run `docker login`, then `docker pull team/app:2`";
+        let elsewhere = "ghcr.io wants a login, or has no such repository";
+        let login = "check the name; if it needs a login, run `docker login ghcr.io`, then `docker pull \
+                     ghcr.io/team/app:2`";
+        for (image, refusal, want) in [
+            ("postgrs:18", WantsLogin, Some((none, meant, false))),
+            ("postgrs:18", NoAccess, Some((none, meant, false))),
             // Docker Hub has it: that it refuses is something else.
-            (said("postgres:18", No::Refused(&Refusal::WantsLogin)), None),
+            ("postgres:18", WantsLogin, None),
+            ("team/app:2", WantsLogin, Some((private, hub_login, true))),
             (
-                said("team/app:2", No::Refused(&Refusal::WantsLogin)),
-                row(
-                    "there is no image \"team/app\" on Docker Hub, or it is private",
-                    "check the spelling. If it is private: `docker login`, then `docker pull team/app:2`",
-                    true,
-                ),
+                "team/app:2",
+                NoAccess,
+                Some((not_read, "check the spelling", true)),
             ),
             (
-                said("team/app:2", No::Refused(&Refusal::NoAccess)),
-                row(
-                    "there is no image \"team/app\" on Docker Hub, or this login may not read it",
-                    "check the spelling",
-                    true,
-                ),
+                "ghcr.io/team/app:2",
+                WantsLogin,
+                Some((elsewhere, login, true)),
             ),
+            ("ghcr.io/team/app:2", NoAccess, None),
+            ("team/app:2", WrongLogin, None),
+            ("postgrs:18", Limited(Some(3)), None),
+        ] {
+            check(image, &No::Refused(&refusal), want);
+        }
+    }
+
+    #[test]
+    fn a_manifest_that_is_not_there_is_a_version_or_an_image_that_is_not() {
+        let pin = format!("sha256:{}", "0".repeat(64));
+        let tags = "its versions are at https://hub.docker.com/_/postgres/tags";
+        let latest = "write the one you want, as team/app:VERSION; its versions are at \
+                      https://hub.docker.com/r/team/app/tags";
+        let pinned = format!("postgres has no image with the digest {pin}");
+        for (image, message, hint) in [
+            ("postgres:188", "postgres has no version 188", tags),
+            ("team/app", "team/app has no version \"latest\"", latest),
+            (&format!("postgres:18@{pin}"), &pinned, tags),
             (
-                said("ghcr.io/team/app:2", No::Refused(&Refusal::WantsLogin)),
-                row(
-                    "ghcr.io wants a login, or has no such repository",
-                    "run `docker login ghcr.io`, then `docker pull ghcr.io/team/app:2`",
-                    true,
-                ),
+                "localhost:5000/team/app:2",
+                "localhost:5000 has no image \"team/app:2\"",
+                "check the name and the version",
             ),
-            (
-                said("ghcr.io/team/app:2", No::Refused(&Refusal::NoAccess)),
-                None,
-            ),
-            (said("team/app:2", No::Refused(&Refusal::WrongLogin)), None),
-            (
-                said("postgres:18", No::Refused(&Refusal::Limited(Some(3)))),
-                None,
-            ),
-            (
-                said("postgres:188", No::Unknown),
-                row(
-                    "postgres has no version 188",
-                    "its versions are at https://hub.docker.com/_/postgres/tags",
-                    false,
-                ),
-            ),
-            (
-                said("team/app", No::Unknown),
-                row(
-                    "team/app has no version \"latest\"",
-                    "write the one you want, as team/app:VERSION; its versions are at \
-                     https://hub.docker.com/r/team/app/tags",
-                    false,
-                ),
-            ),
-            (
-                said(&format!("postgres:18@{pin}"), No::Unknown),
-                row(
-                    &format!("postgres has no image with the digest {pin}"),
-                    "its versions are at https://hub.docker.com/_/postgres/tags",
-                    false,
-                ),
-            ),
-            (
-                said("localhost:5000/team/app:2", No::Unknown),
-                row(
-                    "localhost:5000 has no image \"team/app:2\"",
-                    "check the name and the version",
-                    false,
-                ),
-            ),
-        ];
-        for (got, want) in table {
-            assert_eq!(got, want);
+        ] {
+            check(image, &No::Unknown, Some((message, hint, false)));
         }
     }
 }

@@ -57,8 +57,9 @@ target/containers-assets/dzc run --rm alpine echo hello
 export DOCKER_HOST=$(target/containers-assets/dzc env --host)     # for docker
 ```
 
-`engine stop` ends the containers, the virtual machine and the daemon. Do not only `kill` the daemon: the virtual machine
-would stay for another half hour.
+`engine stop` ends the containers, the virtual machine and the daemon. Do not only `kill` the daemon: that is how a
+newer one takes its place, so the virtual machine (`doze-vmm`) stays for the next daemon. While a container runs it stays
+until something stops it, and otherwise until its warm time is over, half an hour. The daemon's log says which.
 
 ```sh
 target/containers-assets/dzc engine stop --force

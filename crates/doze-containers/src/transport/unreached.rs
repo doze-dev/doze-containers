@@ -5,6 +5,7 @@ use doze_oci::Error;
 
 /// Why nobody was there to ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "tls"), allow(dead_code))] // WHY: without a network there is no request that finds none
 enum Why {
     /// No address is known for the name: a name that is not there, or a computer that is not online.
     NoName,
@@ -75,10 +76,12 @@ impl Unreached {
         let dockers = self.host.ends_with(".docker.io") || self.host.ends_with(".docker.com");
         match self.why {
             _ if self.proxy => {
-                "is this computer on the network the proxy belongs to? The proxy is one of the engine's settings"
+                "check that this computer is on the proxy's network, or change the proxy in the engine's settings"
             }
-            Why::NoName if !dockers => "is this computer online, and is the name right?",
-            _ => "is this computer online?",
+            Why::NoName if !dockers => {
+                "check that this computer is online and that the name is right"
+            }
+            _ => "check that this computer is online",
         }
     }
 }
@@ -129,22 +132,22 @@ mod tests {
             (
                 ("registry.invalid", None),
                 "could not find registry.invalid",
-                "is this computer online, and is the name right?",
+                "check that this computer is online and that the name is right",
             ),
             (
                 ("registry-1.docker.io", None),
                 "could not find Docker Hub (registry-1.docker.io)",
-                "is this computer online?",
+                "check that this computer is online",
             ),
             (
                 ("auth.docker.io", None),
                 "could not find auth.docker.io",
-                "is this computer online?",
+                "check that this computer is online",
             ),
             (
                 ("ghcr.io", Some("http://ana:s3cret@proxy.corp:3128")),
                 "could not find the proxy proxy.corp",
-                "is this computer on the network the proxy belongs to? The proxy is one of the engine's settings",
+                "check that this computer is on the proxy's network, or change the proxy in the engine's settings",
             ),
         ];
         for ((host, proxy), message, hint) in rows {

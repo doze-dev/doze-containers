@@ -58,6 +58,9 @@ Layers are not unpacked. Each one is converted, on the Mac, to a read-only file 
 stored under its chain id (itself and everything below it). The largest layer of a pull is converted while it downloads.
 The directory of layers is shared with the virtual machine, so a new layer is there about a millisecond later.
 
+While a layer comes in, its bytes are told twice a second, on the pull's own stream and to whoever follows the events. The
+event log does not keep them.
+
 A registry's login comes with each request and is never stored.
 
 ## The virtual machine starts

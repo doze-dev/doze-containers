@@ -262,7 +262,7 @@ fn a_failed_pull_says_the_registrys_reason_and_a_pull_that_works_takes_it_back()
     assert_eq!(
         kept[0].fault.hint.as_deref(),
         Some(
-            "run `docker login registry.test`, then `docker pull registry.test/private/billing:5`"
+            "check the name; if it needs a login, run `docker login registry.test`, then `docker pull registry.test/private/billing:5`"
         )
     );
     assert_eq!(kept[0].details["wants_login"], "true");

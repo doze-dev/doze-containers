@@ -72,7 +72,9 @@ fn a_private_image_wants_a_login_and_says_so_in_the_notice() {
         );
         assert_eq!(
             hint,
-            format!("run `docker login guarded.test`, then `docker pull {PRIVATE}`")
+            format!(
+                "check the name; if it needs a login, run `docker login guarded.test`, then `docker pull {PRIVATE}`"
+            )
         );
         let kept = engine.needs();
         assert_eq!(kept.len(), 1);
