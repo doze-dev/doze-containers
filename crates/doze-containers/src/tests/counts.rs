@@ -111,7 +111,10 @@ fn a_layer_is_told_while_it_comes_in_to_everyone_and_not_kept_in_the_log() {
                 done_bytes: done @ 1..,
                 ..
             })) if state == "fetching" => {
-                assert_eq!(event.seq, last);
+                // The step that says a layer has begun is an event of its own, with a number of its own, and a count
+                // from the thread that reads the bytes can be ahead of it: then it has bytes too.
+                assert!(event.seq >= last);
+                last = event.seq;
                 told |= digest == blob && done == there.0;
             }
             _ => {
