@@ -24,9 +24,19 @@ launchd job in place (no password) that starts it on the first docker command an
     docker run --rm hello-world
     bin/dzc
 
+Containers can have names, so `http://web.containers.doze` and `db.containers.doze:5432` work without `-p`. That needs
+your Mac password once, so it is asked for only when you run:
+
+    bin/dzc install
+
+It says what it adds (a small network helper, a rule for `.doze` lookups, a certificate made on your Mac) and waits for
+your yes. macOS then asks in its own window whether to trust the certificate. Say no and containers are reached at
+`localhost` and their published port; `dzc doctor` turns names on later, and mends them. If you have doze, names are
+set up already and nothing changes.
+
 `dzc install` from a newer download moves to the newer engine (when no container runs) and keeps the one before
-(`dzc install --previous` goes back). `dzc uninstall` removes the job and the engine; your images and volumes stay
-unless you ask.
+(`dzc install --previous` goes back). `dzc uninstall` removes the job and the engine, and the
+names too when nothing else on the Mac uses them; your images and volumes stay unless you ask.
 
 The programs are signed ad hoc and are not notarised. A browser marks a download as quarantined, and macOS then
 refuses to run them; `curl` and Homebrew do not mark it.

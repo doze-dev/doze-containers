@@ -81,7 +81,7 @@ engine:
 
 ```console
 $ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock docker:cli docker version --format '{{.Server.Version}}'
-29.0.0-doze.0.1.11
+29.0.0-doze.0.1.12
 ```
 
 A container with the socket can do whatever you can do with `docker`. On Linux that is as much as root.
@@ -141,6 +141,12 @@ it says that there is no such name. Container names on a network of your own, an
 
 ## `.doze` names
 
-With doze on the same Mac, `web` is also at `http://web.containers.doze`, and a Compose service at
-`http://<service>.<project>.containers.doze`. Doze's app or a running doze project has to be there to answer them, so
-the engine by itself has ports only. See [Names and addresses](https://doze-dev.com/docs/idea/names/).
+On a Mac, `web` is also at `http://web.containers.doze`, and a Compose service at
+`http://<service>.<project>.containers.doze`. This needs a small helper that runs as root, so it is set up once and asks for
+your password: `dzc install` offers it after the engine, and `dzc doctor` later. Nothing asks when there is no terminal.
+With doze on the same Mac it is doze's helper, and there is nothing more to do.
+
+Containers that run when you turn names on have theirs a moment later; none is restarted. `dzc uninstall` takes the helper
+away, unless another program uses it. Homebrew does not know of it, so run `dzc uninstall` before `brew uninstall`.
+
+See [Names and addresses](https://doze-dev.com/docs/idea/names/).

@@ -18,8 +18,8 @@ when something connects. It asks for no password. `dzc install --dry-run` shows 
 Without Homebrew, fetch the archive with `curl`:
 
 ```sh
-curl -LO https://github.com/doze-dev/doze-containers/releases/download/engine/v0.1.11/doze-containers-0.1.11-darwin-arm64.tar.gz
-tar -xzf doze-containers-0.1.11-darwin-arm64.tar.gz
+curl -LO https://github.com/doze-dev/doze-containers/releases/download/engine/v0.1.12/doze-containers-0.1.12-darwin-arm64.tar.gz
+tar -xzf doze-containers-0.1.12-darwin-arm64.tar.gz
 ./doze-containers/bin/dzc
 ```
 
@@ -37,8 +37,8 @@ own kernel, without a virtual machine, so the engine is a service that runs as r
 Take the package from the [releases](https://github.com/doze-dev/doze-containers/releases) and install it:
 
 ```sh
-sudo apt install ./doze-containers_0.1.11_amd64.deb          # Debian, Ubuntu
-sudo dnf install ./doze-containers-0.1.11-1.x86_64.rpm       # Fedora, RHEL
+sudo apt install ./doze-containers_0.1.12_amd64.deb          # Debian, Ubuntu
+sudo dnf install ./doze-containers-0.1.12-1.x86_64.rpm       # Fedora, RHEL
 sudo usermod -aG doze-containers $USER                       # then log out and in
 ```
 
@@ -87,7 +87,7 @@ The engine answers Docker's API, versions 1.44 to 1.54, but brings no `docker` c
 $ eval "$(dzc shell-init)"
 
 $ docker version --format '{{.Server.Version}}'
-29.0.0-doze.0.1.11
+29.0.0-doze.0.1.12
 ```
 
 Put the `eval` line in `~/.zshrc` or `~/.bashrc` to have it in every shell. For fish it is

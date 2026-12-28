@@ -34,6 +34,7 @@ use own::{FRONT_DOOR_PORTS, own_ports};
 
 mod learned;
 mod own;
+mod renew;
 mod rule;
 mod udp;
 pub(crate) mod web;

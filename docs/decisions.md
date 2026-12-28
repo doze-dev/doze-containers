@@ -131,3 +131,11 @@ Docker's command has a place for them already. A second copy would be one more t
 
 It is started for each command and then ends, so speed inside it does not show. Building it for size made it 28 %
 smaller.
+
+## `dzc` is its own helper for names
+
+`.doze` names need two jobs of root's on a Mac and a rule for its resolver. The setup copies the running `dzc` to
+`/Library/PrivilegedHelperTools` and starts it with a word that it answers before its own commands, as `doze` does. A helper
+of its own would have been one more file to sign, and 0.9 MB more in all. The copy outlives an upgrade. A newer `dzc`
+replaces it only when the helper itself has a newer version, and never one that an older doze put there: the two would
+replace each other's in turn.
