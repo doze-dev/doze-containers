@@ -177,8 +177,9 @@ fn take_host(flags: &Flags) -> Result<Option<std::fs::File>, ExitCode> {
     }
 }
 
-/// A child of the engine on a Linux host: the protocol on Unix sockets, or on standard input and output.
+/// A child of the engine on a Linux host, or of a test: the protocol on Unix sockets, or on standard input and output.
 pub(crate) fn hosted(args: &[String]) -> ExitCode {
+    super::CHILD.store(true, std::sync::atomic::Ordering::Relaxed);
     let Some(flags) = flags(args) else {
         return usage();
     };

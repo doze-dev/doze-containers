@@ -58,8 +58,9 @@ pub(crate) fn now(data: &Path) -> Result<u64, Fault> {
         || rustix::fs::syncfs(dir.as_fd()).map_err(|e| host("committing the data disk", e));
     let medium =
         || flush_the_macs_drive().map_err(|e| host("flushing the data disk before a trim", e));
-    let in_a_vm = !crate::linux::on_host();
-    trim(commit, in_a_vm.then_some(medium), || give_back(&dir))
+    trim(commit, crate::linux::has_helper().then_some(medium), || {
+        give_back(&dir)
+    })
 }
 
 fn give_back(dir: &File) -> Result<u64, Fault> {

@@ -4,7 +4,9 @@
 use std::io;
 use std::os::fd::OwnedFd;
 
-use rustix::net::{AddressFamily, RecvFlags, SendFlags, SocketType, recv, send, socket};
+use rustix::net::{
+    AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType, recv, send, socket_with,
+};
 
 use crate::netlink::replies::{self, Link, NLMSG_DONE, messages};
 use crate::netlink::rtnl;
@@ -21,7 +23,12 @@ impl Rtnl {
     pub(crate) fn open() -> io::Result<Self> {
         // Protocol 0 is NETLINK_ROUTE.
         Ok(Self {
-            socket: socket(AddressFamily::NETLINK, SocketType::RAW, None)?,
+            socket: socket_with(
+                AddressFamily::NETLINK,
+                SocketType::RAW,
+                SocketFlags::CLOEXEC,
+                None,
+            )?,
             seq: 1,
         })
     }

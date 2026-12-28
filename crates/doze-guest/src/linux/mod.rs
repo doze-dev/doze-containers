@@ -63,6 +63,14 @@ pub(crate) fn on_host() -> bool {
     ON_HOST.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static CHILD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a helper on the Mac answers on the host's vsock ports: in doze's VM, and not for an agent that is some program's
+/// child (`--listen`, `--stdio`). Such a machine may have a vsock host all the same, one that lets a connect wait for seconds.
+pub(crate) fn has_helper() -> bool {
+    !CHILD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// One line for whoever watches the console (in the VM) or the agent's standard error (on a Linux host).
 pub(crate) fn log(message: &str) {
     eprintln!("doze-guest: {message}");
