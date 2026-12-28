@@ -70,7 +70,10 @@ fn a_private_image_wants_a_login_and_says_so_in_the_notice() {
             message,
             "guarded.test wants a login, or has no such repository"
         );
-        assert_eq!(hint, "run `docker login guarded.test`, then try again");
+        assert_eq!(
+            hint,
+            format!("run `docker login guarded.test`, then `docker pull {PRIVATE}`")
+        );
         let kept = engine.needs();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].kind, PULL_FAILED);

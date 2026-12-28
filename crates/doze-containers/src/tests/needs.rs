@@ -246,7 +246,7 @@ fn a_failed_pull_says_the_registrys_reason_and_a_pull_that_works_takes_it_back()
         [(PULL_FAILED.to_owned(), IMAGE.to_owned(), None)]
     );
 
-    // A registry that wants a login says so in those words; one that has no such image says what it answered.
+    // A registry that wants a login says so in those words, and one that has no such image says that.
     engine
         .pull("registry.test/private/billing:5", None, &mut |_| {})
         .unwrap_err();
@@ -261,14 +261,15 @@ fn a_failed_pull_says_the_registrys_reason_and_a_pull_that_works_takes_it_back()
     );
     assert_eq!(
         kept[0].fault.hint.as_deref(),
-        Some("run `docker login registry.test`, then try again")
+        Some(
+            "run `docker login registry.test`, then `docker pull registry.test/private/billing:5`"
+        )
     );
     assert_eq!(kept[0].details["wants_login"], "true");
     assert_eq!(kept[0].details["refusal"], "wants-login");
-    assert!(
-        kept[1].fault.message.contains("404"),
-        "{}",
-        kept[1].fault.message
+    assert_eq!(
+        kept[1].fault.message,
+        "Pulling registry.test/absent:1 failed: registry.test has no image \"absent:1\""
     );
     assert!(!kept[1].details.contains_key("wants_login"));
     // A reference that is not one is the caller's slip, told to the caller alone.
@@ -276,6 +277,39 @@ fn a_failed_pull_says_the_registrys_reason_and_a_pull_that_works_takes_it_back()
         .pull("NOT A REFERENCE", None, &mut |_| {})
         .unwrap_err();
     assert_eq!(engine.needs().len(), 2);
+}
+
+/// Docker Hub answers a name it does not have as one that wants a login. An official image wants none of anybody, so
+/// the person is told of the name, and no client offers a login for it.
+#[test]
+fn a_mistyped_name_is_told_as_one_and_not_as_a_login_that_is_missing() {
+    struct Hub;
+    impl Transport for Hub {
+        fn send(&self, _: &HttpRequest) -> Result<HttpResponse, Error> {
+            Ok(HttpResponse {
+                status: 401,
+                headers: Vec::new(),
+                body: Box::new(std::io::empty()),
+            })
+        }
+    }
+    let vmm = Arc::new(FakeVmm(Arc::new(World::default())));
+    let engine = Engine::open(config(), SimFs::new(), vmm, Box::new(Hub)).unwrap();
+    engine.pull("postgrs:18", None, &mut |_| {}).unwrap_err();
+    engine.pull("team/app:1", None, &mut |_| {}).unwrap_err();
+    let kept = engine.needs();
+    assert_eq!(
+        kept[0].fault.message,
+        "Pulling postgrs:18 failed: there is no image \"postgrs\" on Docker Hub"
+    );
+    assert_eq!(
+        kept[0].fault.hint.as_deref(),
+        Some("check the spelling; did you mean postgres?")
+    );
+    assert!(!kept[0].details.contains_key("wants_login"));
+    assert!(!kept[0].details.contains_key("refusal"));
+    // Somebody's image may be a private one.
+    assert_eq!(kept[1].details["wants_login"], "true");
 }
 
 #[test]

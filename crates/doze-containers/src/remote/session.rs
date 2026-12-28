@@ -10,6 +10,7 @@ use doze_oci::{Challenge, Error, HttpRequest, HttpResponse, Transport, parse_cha
 
 use super::refusal::{Refusal, retry_after};
 use super::{Body, Wire, WireRequest, origin, registry_origin};
+use crate::settings::registries::HUB_HOST;
 
 /// A token and what it is for.
 pub(super) struct Token {
@@ -153,6 +154,11 @@ impl<'a> Session<'a> {
     }
 
     fn plain_fault(&self, error: &Error) -> Fault {
+        if let Some(nobody) = crate::transport::Unreached::of(error) {
+            let mut fault = Fault::new(ErrorCode::Registry, nobody.to_string());
+            fault.hint = Some(nobody.hint().to_owned());
+            return fault;
+        }
         let mut fault = Fault::new(ErrorCode::Registry, error.to_string());
         // The silent one may be where the registry sent the engine for a layer: the registry is named as well.
         if let Some(silent) = crate::transport::Silent::of(error)
@@ -160,7 +166,11 @@ impl<'a> Session<'a> {
         {
             fault.message = format!("{}: {silent}", self.host);
         }
-        if matches!(error, Error::Transport(_)) && self.origin.starts_with("https://") {
+        // Docker Hub speaks it: there that is not what is wrong.
+        if matches!(error, Error::Transport(_))
+            && self.origin.starts_with("https://")
+            && self.host != HUB_HOST
+        {
             fault.hint = Some(
                 "the engine speaks HTTPS to every registry but this machine's own (localhost, 127.0.0.1, ::1) and \
                  those listed as insecure in its settings"

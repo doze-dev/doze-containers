@@ -17,8 +17,10 @@ use crate::state::images::find;
 use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
 
+mod absent;
 mod adopt;
 mod counted;
+mod likely;
 mod mirrors;
 mod once;
 mod pulls;
@@ -87,15 +89,33 @@ pub enum PullEvent {
     },
 }
 
-/// A pull's error as a fault: a registry's refusal in the session's words, a slip of the caller's as `invalid`.
-fn pull_fault(session: &Session<'_>, e: &doze_oci::Error) -> Failed {
+/// The error of a pull of `image` as a fault: that there is no such image (`images/absent.rs`), a registry's refusal
+/// in the session's words, a slip of the caller's as `invalid`. `resolved`: the registry had the image's manifest.
+fn pull_fault(
+    session: &Session<'_>,
+    e: &doze_oci::Error,
+    image: &Reference,
+    resolved: bool,
+) -> Failed {
     match e {
         doze_oci::Error::BadReference(_)
         | doze_oci::Error::BadPlatform(_)
         | doze_oci::Error::BadDigest(_) => fault(ErrorCode::Invalid, e.to_string()).into(),
         _ => {
             let (fault, refusal) = session.failure(e);
-            Failed { fault, refusal }
+            let no = match (&refusal, e) {
+                _ if resolved => None,
+                (Some(refusal), _) => Some(absent::No::Refused(refusal)),
+                (None, doze_oci::Error::Registry { status: 404, .. }) => Some(absent::No::Unknown),
+                (None, _) => None,
+            };
+            match no.and_then(|no| absent::said(image, &no)) {
+                Some((fault, a_login_helps)) => Failed {
+                    fault,
+                    refusal: refusal.filter(|_| a_login_helps),
+                },
+                None => Failed { fault, refusal },
+            }
         }
     }
 }
@@ -117,7 +137,11 @@ struct Failed {
 /// Why one try at a pull stopped: the registry (or the way to it), told in its session's words, or the engine
 /// itself.
 enum Ended {
-    Registry(doze_oci::Error),
+    Registry {
+        error: doze_oci::Error,
+        /// It had the image's manifest.
+        resolved: bool,
+    },
     Engine(Fault),
 }
 
@@ -135,7 +159,10 @@ impl Ended {
         use std::io::ErrorKind as Kind;
         match self {
             Self::Engine(_) => true,
-            Self::Registry(doze_oci::Error::Io(e)) => matches!(
+            Self::Registry {
+                error: doze_oci::Error::Io(e),
+                ..
+            } => matches!(
                 e.kind(),
                 Kind::StorageFull
                     | Kind::QuotaExceeded
@@ -145,13 +172,13 @@ impl Ended {
                     | Kind::AlreadyExists
                     | Kind::FileTooLarge
             ),
-            Self::Registry(_) => false,
+            Self::Registry { .. } => false,
         }
     }
 
-    fn said(self, session: &Session<'_>) -> Failed {
+    fn said(self, session: &Session<'_>, image: &Reference) -> Failed {
         match self {
-            Self::Registry(e) => pull_fault(session, &e),
+            Self::Registry { error, resolved } => pull_fault(session, &error, image, resolved),
             Self::Engine(fault) => fault.into(),
         }
     }
@@ -330,9 +357,9 @@ impl<F: Fs> Engine<F> {
                 }
                 // What failed here (the disk, a layer's conversion) would fail from the next mirror and from
                 // Docker Hub too: it is the pull's failure, and nothing more is asked.
-                Err(why) if why.is_ours() => return Err(why.said(&mirrored.session)),
+                Err(why) if why.is_ours() => return Err(why.said(&mirrored.session, parsed)),
                 Err(why) => {
-                    let why = why.said(&mirrored.session);
+                    let why = why.said(&mirrored.session, parsed);
                     eprintln!(
                         "pull {reference}: the mirror {host} is passed over: {}",
                         why.fault.message
@@ -342,7 +369,7 @@ impl<F: Fs> Engine<F> {
         }
         let session = Session::new(self.wire(), parsed.endpoint_host(), asked.login.clone());
         self.pull_through(&session, asked, run, progress)
-            .map_err(|why| why.said(&session))
+            .map_err(|why| why.said(&session, parsed))
     }
 
     /// Whether `mirror` is to be pulled from: it answers that it has the manifest. One that did not answer a
@@ -410,6 +437,7 @@ impl<F: Fs> Engine<F> {
         let began = std::time::Instant::now();
         // The puller names a layer it has by its digest alone.
         let size = |digest: &Digest| self.blobs().size(digest).ok().flatten().unwrap_or(0);
+        let mut resolved = false;
         let mut puller = Puller::new(&shared, self.blobs())
             .with_tap(&shared)
             .stop_when(owner);
@@ -419,6 +447,7 @@ impl<F: Fs> Engine<F> {
             self.config.pull_workers,
             &mut |step| match step {
                 Progress::Resolved { layers, bytes } => {
+                    resolved = true;
                     progress(PullEvent::Resolved { layers, bytes })
                 }
                 Progress::Cached(digest) => {
@@ -459,7 +488,7 @@ impl<F: Fs> Engine<F> {
                 }
             },
         );
-        let pulled = pulled.map_err(Ended::Registry)?;
+        let pulled = pulled.map_err(|error| Ended::Registry { error, resolved })?;
         let Asked {
             reference, parsed, ..
         } = asked;

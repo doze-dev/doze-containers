@@ -15,6 +15,8 @@ use doze_oci::{Error, HttpRequest, HttpResponse, Transport};
 pub mod roots;
 #[cfg(feature = "tls")]
 mod route;
+mod unreached;
+pub(crate) use unreached::Unreached;
 
 /// HTTPS and plain HTTP with `ureq`.
 ///
@@ -209,6 +211,9 @@ impl Https {
                 };
                 let silent = Silent::new(route::host_of(url), waited);
                 return (Error::Io(std::io::Error::other(silent)), how);
+            }
+            if let Some(nobody) = Unreached::from(&e, route::host_of(url), route.proxy.as_deref()) {
+                return (nobody.error(), how);
             }
             let said = crate::proxy::scrub(&e.to_string(), &proxies);
             (Error::Transport(said), how)
