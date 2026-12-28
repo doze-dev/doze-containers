@@ -12,7 +12,8 @@
 # modules before: doze-local, the local socket, and doze-order.
 doze-containers 9070000 83 0
 #
-# dzc, the command: a main over doze's doze-containers-cli with its live view. Measured: 2,678,296 B and 93 packages, its
-# own crates built for size; the line is 2,704,080 B plus 5%, and five packages of room. It serves nothing, so no memory.
-# 99 packages since volumes are copied to and from an archive: tar and filetime, and four of doze's own crates.
-dzc 2840000 104 0
+# dzc, the command: a main over doze's doze-containers-cli with its live view. Measured: 2,915,632 B and 99 packages, its
+# own crates built for size; the line is that plus 1%, and five packages of room. It serves nothing, so no memory.
+# 237,336 B and six packages came with turning names on without doze and with copying volumes to and from an archive: tar and
+# filetime, and four of doze's own crates.
+dzc 2945000 104 0
