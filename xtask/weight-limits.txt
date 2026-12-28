@@ -8,9 +8,11 @@
 # No idle memory here: on Linux the daemon runs as root only, and this job does not. The macOS programs, the kernel and
 # the initramfs have their lines in xtask/containers-asset-limits.txt.
 # 81 packages, not 80: doze-guest, our own agent, for the one number both sides must agree on (`agent::OWN_STOP`). On macOS it
-# was there already, and it brings nothing else with it.
-doze-containers 9070000 81 0
+# was there already, and it brings nothing else with it. 83 with doze's next SDK, for two small crates of its own that were
+# modules before: doze-local, the local socket, and doze-order.
+doze-containers 9070000 83 0
 #
 # dzc, the command: a main over doze's doze-containers-cli with its live view. Measured: 2,678,296 B and 93 packages, its
 # own crates built for size; the line is 2,704,080 B plus 5%, and five packages of room. It serves nothing, so no memory.
-dzc 2840000 98 0
+# 99 packages since volumes are copied to and from an archive: tar and filetime, and four of doze's own crates.
+dzc 2840000 104 0

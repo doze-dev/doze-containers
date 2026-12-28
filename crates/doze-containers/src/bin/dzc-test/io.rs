@@ -1,14 +1,12 @@
 //! `dzc-test`'s terminal side: a stream's bytes to and from this process's standard streams.
 
 use std::io::{IsTerminal, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 use std::thread::JoinHandle;
 
-use doze_containers_client::Client;
+use doze_containers_client::{Client, LocalStream};
 use doze_containers_proto::StreamTicket;
 use doze_containers_proto::control::Op;
-use doze_session::unix::Waited;
 
 fn stty(args: &[&str]) -> Option<String> {
     let tty = std::fs::File::open("/dev/tty").ok()?;
@@ -39,7 +37,7 @@ pub(crate) fn resize(client: &mut Client, stream: &StreamTicket) {
 }
 
 /// Docker's frames, split onto standard output and standard error.
-fn frames(mut stream: Waited) {
+fn frames(mut stream: LocalStream) {
     let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
     let mut head = [0u8; 8];
     let mut body = Vec::new();
@@ -60,7 +58,7 @@ fn frames(mut stream: Waited) {
 /// Carries a stream until its output ends: output to this process's standard output (and error, for a stream
 /// without a terminal), standard input the other way when asked. With a terminal on both sides, this one is put
 /// into raw mode for as long as the stream lasts.
-pub(crate) fn carry(stream: UnixStream, stdin: bool, tty: bool) -> JoinHandle<()> {
+pub(crate) fn carry(stream: LocalStream, stdin: bool, tty: bool) -> JoinHandle<()> {
     let saved = (tty && std::io::stdin().is_terminal())
         .then(|| stty(&["-g"]))
         .flatten();
@@ -83,8 +81,8 @@ pub(crate) fn carry(stream: UnixStream, stdin: bool, tty: bool) -> JoinHandle<()
             let _ = to_engine.shutdown(std::net::Shutdown::Write);
         });
     }
-    let mut stream = Waited(stream);
     std::thread::spawn(move || {
+        let mut stream = stream;
         if tty {
             let _ = std::io::copy(&mut stream, &mut std::io::stdout().lock());
         } else {
