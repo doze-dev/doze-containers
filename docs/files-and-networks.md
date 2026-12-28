@@ -81,7 +81,7 @@ engine:
 
 ```console
 $ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock docker:cli docker version --format '{{.Server.Version}}'
-29.0.0-doze.0.1.12
+29.0.0-doze.0.1.13
 ```
 
 A container with the socket can do whatever you can do with `docker`. On Linux that is as much as root.

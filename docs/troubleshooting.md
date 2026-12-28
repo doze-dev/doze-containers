@@ -8,7 +8,7 @@ $ dzc doctor
   ✓  engine          answers at ~/.doze/containers/run/engine.sock · awake
   ✓  virtualization  kern.hv_support is 1
   ✓  data on APFS    /Users/you/.doze/containers/data
-  ✓  program         doze-containerd 0.1.12, files match the manifest
+  ✓  program         doze-containerd 0.1.13, files match the manifest
   ✓  address range   172.16.0.0/12 overlaps none of this machine's networks
   ✓  socket path     88 characters (the limit is 103)
   ✓  docker          /opt/homebrew/bin/docker 29.7 · not pointed here yet

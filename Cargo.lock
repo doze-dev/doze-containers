@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "doze-containers"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "doze-containers-client",
  "doze-containers-policy",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "doze-guest"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "doze-containers-proto",
  "doze-fs",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "dzc"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "doze-containers-cli",
 ]

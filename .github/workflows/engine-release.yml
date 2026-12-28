@@ -363,7 +363,7 @@ jobs:
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
           cat > "$RUNNER_TEMP/notes.md" <<NOTES
-          doze-containers $VERSION: a Docker-compatible container engine that sleeps when nothing uses it and wakes on the first connection. This release is the engine: macOS on Apple silicon (a tarball; the programs are signed ad hoc and not notarised), Linux x86_64 and arm64 (a tarball, a deb and an rpm each); \`doze-containers.rb\` is the Homebrew formula for the macOS tarball. You bring your own \`docker\` command. \`SHA256SUMS\` holds the SHA-256 of each file. Commit $GITHUB_SHA.
+          doze-containers $VERSION: a Docker-compatible container engine that sleeps when nothing uses it and wakes on the first connection. This release is the engine: macOS on Apple silicon (a tarball; the programs are signed with a Developer ID and notarised by Apple), Linux x86_64 and arm64 (a tarball, a deb and an rpm each); \`doze-containers.rb\` is the Homebrew formula for the macOS tarball. You bring your own \`docker\` command. \`SHA256SUMS\` holds the SHA-256 of each file. Commit $GITHUB_SHA.
 
           Where it was built: the Linux files and the VM's kernel by GitHub Actions; the macOS programs on the maintainer's Mac. \`mac-build.json\` says with which tools and which checks passed, and \`mac-build.json.sig\` is the maintainer's signature on it.
           NOTES

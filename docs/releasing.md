@@ -77,7 +77,7 @@ This signature is ours, over the list of files. The programs have one of their o
 ## Signing with Apple
 
 macOS stops a program that a browser downloaded, unless a Developer ID signed it and Apple has looked it over
-("notarised" it). Our programs are signed ad hoc and not notarised until `recipe.ts` names a team. Once per Mac:
+("notarised" it). `team` in `recipe.ts` says whose Developer ID that is. Once per Mac:
 
 1. **The certificate.** At <https://developer.apple.com/account/resources/certificates/add> choose **Developer ID
    Application**, and give it a signing request made in Keychain Access on this Mac. An old request will do while its
@@ -110,12 +110,7 @@ macOS stops a program that a browser downloaded, unless a Developer ID signed it
    just release-mac --dry-run --sign
    ```
 
-Then, in each repository, a pull request adds `team: "<team id>"` to the recipe in `tools/release-mac/recipe.ts`. From
-the next tag on, `--upload` signs and notarises, and the workflow refuses files that are not. `bun test ./tools/release-mac`
-names the pages that still tell users the programs are not notarised; change them in the same pull request, with the words
-on this page and, here, the release's text in `engine-release.yml`.
-
-What is different in a release after that:
+`--upload` signs and notarises, and the workflow refuses files that are not. What to expect:
 
 - macOS asks before `codesign` may use the key, once for each program, when they have been built. Choose **Allow**.
   **Always Allow** would let any program running as you sign as you. If you miss it, the build waits and asks whether to
