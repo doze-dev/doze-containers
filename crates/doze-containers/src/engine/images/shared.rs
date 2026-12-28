@@ -13,7 +13,9 @@ use doze_oci::{
     TapSink, Transport,
 };
 
-use super::once::{Claim, Once, Stopped};
+use super::counted::{Counted, Tell};
+use super::once::{Claim, Once};
+use super::pulls::Run;
 use crate::engine::convert::{FromStart, Streams};
 use crate::remote::origin;
 
@@ -33,8 +35,10 @@ pub(super) struct Shared<'a, T, F: Fs> {
     via: &'a T,
     blobs: &'a BlobStore<F>,
     downloads: &'a Arc<Once>,
-    owner: &'a Stopped,
     streams: &'a Streams<F>,
+    /// The pull, and what tells its count.
+    run: &'a Arc<Run>,
+    tell: Tell,
     layers: Mutex<Layers>,
 }
 
@@ -42,15 +46,17 @@ impl<'a, T, F: Fs> Shared<'a, T, F> {
     pub(super) fn new(
         via: &'a T,
         blobs: &'a BlobStore<F>,
-        (downloads, owner): (&'a Arc<Once>, &'a Stopped),
+        downloads: &'a Arc<Once>,
         streams: &'a Streams<F>,
+        (run, tell): (&'a Arc<Run>, Tell),
     ) -> Self {
         Self {
             via,
             blobs,
             downloads,
-            owner,
             streams,
+            run,
+            tell,
             layers: Mutex::default(),
         }
     }
@@ -95,7 +101,7 @@ impl<T: Transport, F: Fs> Transport for Shared<'_, T, F> {
         // Another try at a layer that is this pull's already.
         if !self.layers().claims.contains_key(&name) {
             let what = format!("{}/{name}", origin(&request.url));
-            let Some(claim) = self.downloads.claim(&what, self.owner) else {
+            let Some(claim) = self.downloads.claim(&what, &self.run.stopped) else {
                 return Err(Error::Transport("the pull was ended".to_owned()));
             };
             if self.blobs.size(&digest)? == Some(size) {
@@ -118,18 +124,21 @@ impl<T: Transport, F: Fs> Transport for Shared<'_, T, F> {
 
 /// A layer's bytes on their way into the store: the claim goes once the layer is there, or the attempt failed.
 struct Held {
+    counted: Counted,
     stream: Option<Box<dyn TapSink>>,
     _claim: Option<Claim>,
 }
 
 impl TapSink for Held {
     fn write(&mut self, bytes: &[u8]) {
+        self.counted.add(bytes.len());
         if let Some(stream) = &mut self.stream {
             stream.write(bytes);
         }
     }
 
     fn complete(self: Box<Self>) {
+        self.counted.whole();
         if let Some(stream) = self.stream {
             stream.complete();
         }
@@ -154,6 +163,7 @@ impl<T: Sync, F: Fs> LayerTap for Shared<'_, T, F> {
         };
         let stream = (!stored).then(|| self.streams.open(layer)).flatten();
         Some(Box::new(Held {
+            counted: Counted::new(self.run, &self.tell, layer),
             stream,
             _claim: claim.map(|(_, claim)| claim),
         }))

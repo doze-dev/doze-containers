@@ -18,6 +18,7 @@ use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
 
 mod adopt;
+mod counted;
 mod mirrors;
 mod once;
 mod pulls;
@@ -79,8 +80,10 @@ pub enum PullEvent {
         digest: Digest,
         /// Where it is.
         state: LayerStep,
-        /// Its size, when the step knows it.
-        bytes: u64,
+        /// How many of its bytes are here.
+        done: u64,
+        /// Its size.
+        size: u64,
     },
 }
 
@@ -289,7 +292,7 @@ impl<F: Fs> Engine<F> {
     fn pull_once(
         &self,
         asked: &Asked,
-        run: &Run,
+        run: &Arc<Run>,
         progress: &mut dyn FnMut(PullEvent),
     ) -> Result<ImageRecord, Failed> {
         let Asked {
@@ -390,16 +393,23 @@ impl<F: Fs> Engine<F> {
         &self,
         via: &T,
         asked: &Asked,
-        run: &Run,
+        run: &Arc<Run>,
         progress: &mut dyn FnMut(PullEvent),
     ) -> Result<ImageRecord, Ended> {
         let streams = self.streams();
         let owner = &run.stopped;
-        let shared =
-            shared::Shared::new(via, self.blobs(), (&self.pulls.downloads, owner), &streams);
+        let shared = shared::Shared::new(
+            via,
+            self.blobs(),
+            &self.pulls.downloads,
+            &streams,
+            (run, self.teller(&asked.reference)),
+        );
         let mut converter = self.converter(owner);
         converter.streams = Some(&streams);
         let began = std::time::Instant::now();
+        // The puller names a layer it has by its digest alone.
+        let size = |digest: &Digest| self.blobs().size(digest).ok().flatten().unwrap_or(0);
         let mut puller = Puller::new(&shared, self.blobs())
             .with_tap(&shared)
             .stop_when(owner);
@@ -412,23 +422,28 @@ impl<F: Fs> Engine<F> {
                     progress(PullEvent::Resolved { layers, bytes })
                 }
                 Progress::Cached(digest) => {
+                    let size = size(&digest);
                     progress(PullEvent::Layer {
                         digest: digest.clone(),
                         state: LayerStep::Cached,
-                        bytes: 0,
+                        done: size,
+                        size,
                     });
                     converter.layer(&digest, progress);
                 }
                 Progress::Fetching(digest, bytes) => progress(PullEvent::Layer {
                     digest,
                     state: LayerStep::Fetching,
-                    bytes,
+                    done: 0,
+                    size: bytes,
                 }),
                 Progress::Fetched(digest) => {
+                    let size = size(&digest);
                     progress(PullEvent::Layer {
                         digest: digest.clone(),
                         state: LayerStep::Fetched,
-                        bytes: 0,
+                        done: size,
+                        size,
                     });
                     let converting = std::time::Instant::now();
                     converter.layer(&digest, progress);
@@ -463,6 +478,16 @@ impl<F: Fs> Engine<F> {
             .insert(parsed.to_string(), std::time::Instant::now());
         drop(inner);
         Ok(image)
+    }
+
+    /// What tells a pull's count of `reference` to who listens to events now (`images/counted.rs`).
+    fn teller(&self, reference: &str) -> counted::Tell {
+        let (engine, reference) = (self.me.clone(), reference.to_owned());
+        Arc::new(move |step| {
+            if let Some(engine) = engine.upgrade() {
+                engine.tell_now(What::Pull(step.progress(Some(reference.clone()))));
+            }
+        })
     }
 
     fn log_pull(&self, reference: &str, began: std::time::Instant, converter: &Converter<'_, F>) {

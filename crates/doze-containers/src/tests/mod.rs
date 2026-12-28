@@ -14,6 +14,7 @@ mod build_login;
 mod builder_idle;
 mod builder_registry;
 mod collected;
+mod counts;
 mod cpufit;
 mod damaged;
 mod disk;
