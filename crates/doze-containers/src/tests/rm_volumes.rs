@@ -119,8 +119,6 @@ fn on_a_host_a_new_agent_releases_writable_layers_no_container_owns() {
     let data = std::env::temp_dir().join(format!("doze-strays-{}", std::process::id()));
     let layers = data.join("host").join("containers");
     let stray = "ab".repeat(32);
-    std::fs::create_dir_all(layers.join(&stray)).unwrap();
-    std::fs::create_dir_all(layers.join(".half-made")).unwrap();
     let mut config = config();
     config.data.clone_from(&data);
     config.hosted = true;
@@ -128,7 +126,9 @@ fn on_a_host_a_new_agent_releases_writable_layers_no_container_owns() {
     let engine = engine(&fs, &world, config);
     engine.pull(IMAGE, None, &mut |_| {}).unwrap();
     let known = engine.create(anonymous_volume(false, "known")).unwrap();
-    std::fs::create_dir_all(layers.join(&known.id)).unwrap();
+    for left in [stray.as_str(), ".half-made", &known.id] {
+        std::fs::create_dir_all(layers.join(left)).unwrap();
+    }
     engine.start(&known.id).unwrap();
     let released = world.state.lock().unwrap().released.clone();
     let _ = std::fs::remove_dir_all(&data);
@@ -293,4 +293,234 @@ fn a_removal_the_disk_refuses_leaves_no_note_that_deletes_the_files() {
         }
     }
     assert!(refused > 0);
+}
+
+fn mounting(name: &str, volume: &str) -> CreateSpec {
+    let mut spec = anonymous_volume(false, name);
+    for mount in &mut spec.request.mounts {
+        if let Mount::Volume { name, .. } = mount {
+            *name = Some(volume.to_owned());
+        }
+    }
+    spec
+}
+
+/// `docker run --volumes-from old`, then `docker rm -v old`: the volume is mounted by a container that stays. The agent
+/// knows only the containers it holds, and the engine looked only at whose volume it was first: the data went.
+#[test]
+fn rm_v_keeps_an_anonymous_volume_another_container_mounts_by_name() {
+    for awake in [true, false] {
+        let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+        let engine = engine(&fs, &world, config());
+        engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+        let old = engine.create(anonymous_volume(false, "old")).unwrap();
+        let volume = old.anonymous_volumes[0].clone();
+        engine.start(&old.id).unwrap();
+        engine.create(mounting("heir", &volume)).unwrap();
+        world.crash();
+        eventually("the container is recorded as lost with its agent", || {
+            engine.inspect(&old.id).unwrap().phase == Phase::Exited
+        });
+        let other = engine.create(anonymous_volume(false, "other")).unwrap();
+        if awake {
+            engine.start(&other.id).unwrap();
+        }
+        engine.remove(&old.id, false, true).unwrap();
+        if !awake {
+            engine.start(&other.id).unwrap();
+        }
+        let released = world.state.lock().unwrap().released.clone();
+        assert_eq!(
+            released,
+            vec![(old.id.clone(), Vec::new())],
+            "awake: {awake}"
+        );
+        assert!(
+            on_disk(&fs).contains(&volume),
+            "and the engine still knows it"
+        );
+    }
+}
+
+/// An anonymous volume of a removed container, to be deleted at the next wake, that a container was made on since.
+#[test]
+fn a_volume_taken_up_again_is_not_released_at_the_next_wake() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let old = engine.create(anonymous_volume(false, "old")).unwrap();
+    let volume = old.anonymous_volumes[0].clone();
+    engine.start(&old.id).unwrap();
+    world.crash();
+    eventually("the container is recorded as lost with its agent", || {
+        engine.inspect(&old.id).unwrap().phase == Phase::Exited
+    });
+    engine.remove(&old.id, false, true).unwrap();
+    let heir = engine.create(mounting("heir", &volume)).unwrap();
+    engine.start(&heir.id).unwrap();
+    let released = world.state.lock().unwrap().released.clone();
+    assert_eq!(released, vec![(old.id.clone(), Vec::new())]);
+}
+
+/// A container is made on a volume while its removal is with the guest (a prune beside a Compose recreate). It waits, and
+/// then has a volume of its own; it used to be answered at once, and its volume and the record of it went after.
+#[test]
+fn a_create_waits_for_the_removal_of_a_volume_it_names() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let keep = engine.create(anonymous_volume(false, "keep")).unwrap();
+    engine.start(&keep.id).unwrap();
+    let first = engine.create(mounting("first", "pgdata")).unwrap();
+    engine.start(&first.id).unwrap();
+    engine.stop(&first.id, None).unwrap();
+    engine.remove(&first.id, false, false).unwrap();
+    let (made, answer) = std::sync::mpsc::channel();
+    let (early, looked) = std::sync::mpsc::channel();
+    let other = Arc::clone(&engine);
+    world.state.lock().unwrap().at_call = Some((
+        "volume-remove",
+        Box::new(move || {
+            let answer = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let done = Arc::clone(&answer);
+            std::thread::spawn(move || {
+                let _ = made.send(other.create(mounting("second", "pgdata")));
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let _ = early.send(answer.load(std::sync::atomic::Ordering::SeqCst));
+        }),
+    ));
+    engine.volume_remove("pgdata").unwrap();
+    assert!(
+        !looked.recv().unwrap(),
+        "answered while the volume was going"
+    );
+    let second = answer
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .unwrap()
+        .unwrap();
+    assert!(on_disk(&fs).contains(&"pgdata".to_owned()));
+    engine.start(&second.id).unwrap();
+    assert!(
+        world
+            .state
+            .lock()
+            .unwrap()
+            .volumes
+            .contains(&"pgdata".to_owned())
+    );
+}
+
+/// The records are gone (a state directory put aside, a disk not mounted) and the containers' folders are not: the first
+/// wake of the new agent took every one for a stray and removed it.
+#[test]
+fn on_a_host_with_no_records_at_all_no_writable_layer_is_released() {
+    let data = std::env::temp_dir().join(format!("doze-no-records-{}", std::process::id()));
+    let layers = data.join("host").join("containers");
+    std::fs::create_dir_all(layers.join("ab".repeat(32))).unwrap();
+    let mut config = config();
+    config.data.clone_from(&data);
+    config.hosted = true;
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config);
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    // What a stack does next: makes its containers again.
+    let made = engine.create(anonymous_volume(false, "again")).unwrap();
+    engine.start(&made.id).unwrap();
+    let released = world.state.lock().unwrap().released.clone();
+    let _ = std::fs::remove_dir_all(&data);
+    assert_eq!(released, vec![]);
+    let said = engine.lock().needs.clone();
+    assert!(
+        said.iter().any(|n| n.subject == "ab".repeat(32)),
+        "{said:?}"
+    );
+}
+
+/// The last container removed, and the daemon started again before the agent had taken its folder away: it was said to be
+/// damaged, and nothing unused could be removed any more.
+#[test]
+fn on_a_host_the_last_container_removed_is_not_one_with_a_lost_record() {
+    for noted in [true, false] {
+        let data = std::env::temp_dir().join(format!("doze-last-{noted}-{}", std::process::id()));
+        let mut config = config();
+        config.data.clone_from(&data);
+        config.hosted = true;
+        let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+        let first = engine(&fs, &world, config.clone());
+        first.pull(IMAGE, None, &mut |_| {}).unwrap();
+        let id = first.create(anonymous_volume(false, "last")).unwrap().id;
+        first.start(&id).unwrap();
+        first.stop_engine().unwrap();
+        first.remove(&id, false, false).unwrap();
+        if !noted {
+            // The agent was killed while it released it.
+            first.lock().store.garbage.clear();
+            first.lock().store.save_garbage().unwrap();
+        }
+        drop(first);
+        std::fs::create_dir_all(data.join("host/containers").join(&id)).unwrap();
+        world.state.lock().unwrap().released.clear();
+        let next = engine(&fs, &world, config);
+        assert!(next.lock().needs.is_empty(), "{noted}");
+        next.volume_create(Some("data".into()), Default::default(), Default::default())
+            .unwrap();
+        let pruned = next.volume_prune(true, &|_| true).unwrap();
+        assert!(pruned.contains(&"data".to_owned()), "{pruned:?}");
+        next.wake().unwrap();
+        crate::testkit::eventually("its files go", || {
+            let released = &world.state.lock().unwrap().released;
+            released.iter().any(|(c, _)| *c == id)
+        });
+        let _ = std::fs::remove_dir_all(&data);
+    }
+}
+
+/// While the guest deletes a removed container's volume, at the removal and at the next wake, a container that names it
+/// waits: it would start on a volume that goes from under it.
+#[test]
+fn a_volume_is_marked_while_the_guest_releases_it() {
+    for asleep in [false, true] {
+        let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+        let engine = engine(&fs, &world, config());
+        engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+        let old = engine.create(anonymous_volume(false, "old")).unwrap();
+        let volume = old.anonymous_volumes[0].clone();
+        engine.start(&old.id).unwrap();
+        world.exit(&old.id, 0);
+        eventually("exited", || {
+            engine.inspect(&old.id).unwrap().phase == Phase::Exited
+        });
+        let (tell, told) = std::sync::mpsc::channel();
+        let (seen, name) = (Arc::clone(&engine), volume.clone());
+        let look = move || {
+            let _ = tell.send(seen.lock().removing.contains(&name));
+        };
+        if asleep {
+            engine.stop_engine().unwrap();
+        }
+        world.state.lock().unwrap().at_call = Some(("release", Box::new(look)));
+        engine.remove(&old.id, false, true).unwrap();
+        engine.wake().unwrap();
+        let marked = told.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(marked, Ok(true), "asleep: {asleep}");
+        eventually("and not for longer", || engine.lock().removing.is_empty());
+    }
+}
+
+/// A clean-up goes on past a volume that came into use since it was listed.
+#[test]
+fn a_clean_up_passes_over_a_volume_that_came_into_use() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let engine = engine(&fs, &world, config());
+    engine.pull(IMAGE, None, &mut |_| {}).unwrap();
+    let used = engine.create(anonymous_volume(false, "db")).unwrap();
+    let used = used.anonymous_volumes[0].clone();
+    engine
+        .volume_create(Some("free".into()), Default::default(), Default::default())
+        .unwrap();
+    let listed = vec![used.clone(), "gone".into(), "free".into()];
+    assert_eq!(engine.remove_unused(listed).unwrap(), ["free"]);
+    assert!(engine.volumes().iter().any(|(v, _)| v.name == used));
 }

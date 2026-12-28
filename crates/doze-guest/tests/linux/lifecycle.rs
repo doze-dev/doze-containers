@@ -145,6 +145,31 @@ fn exit_codes_signals_and_failures_to_start() {
     agent.shutdown();
 }
 
+/// Asked to end by an engine that has lost its record, a container that hears nothing is killed once it has had the time of
+/// its own start.
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn one_asked_by_its_own_rule_is_killed_after_its_own_time() {
+    let mut agent = Agent::start("ownrule");
+    agent.prepare("c");
+    let deaf = agent
+        .begin(
+            "c",
+            &request("trap '' TERM; echo up; while :; do sleep 0.05; done"),
+        )
+        .unwrap();
+    agent
+        .client
+        .wait_output(&deaf, |o| o.stdout.starts_with(b"up"))
+        .unwrap();
+    let asked = std::time::Instant::now();
+    agent.signal("c", doze_guest::agent::OWN_STOP, false);
+    assert_eq!(agent.wait(&deaf).0.code, 137);
+    assert!(asked.elapsed() < Duration::from_secs(30));
+    agent.release("c");
+    agent.shutdown();
+}
+
 /// Three looks in a row, as the engine takes them before a sleep's signal, within its patience: whether the agent is sure
 /// that SIGTERM would be thrown away.
 fn surely_unheard(agent: &mut Agent) -> bool {

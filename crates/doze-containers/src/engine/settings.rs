@@ -149,6 +149,7 @@ impl<F: Fs> Engine<F> {
         // Neither takes a lock that is held while settings are asked for (`Outbound` never runs a program
         // under its own).
         self.vmm.set_size(self.size_kept(&next));
+        self.vmm.set_full_flush(next.full_flush);
         self.outbound.set(&next);
         drop(kept);
         Ok(next)
@@ -229,7 +230,7 @@ impl<F: Fs> Engine<F> {
         &self,
         record: &ContainerRecord,
     ) -> (ContainerRequest, Option<String>) {
-        let mut request = record.request.clone();
+        let mut request = self.as_binds(&record.request);
         let fitted = super::cpufit::fit(&mut request.resources, self.vm_size().cpus);
         // The setting is asked now as well as when the container was made: turned off since, the proxy is no
         // longer given (the engine's own builder gets it whatever the setting says of containers).

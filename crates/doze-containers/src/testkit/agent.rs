@@ -194,6 +194,9 @@ impl Agent for FakeAgent {
                 ));
             }
         }
+        if state.failing == Some(name.as_str()) {
+            return Err(Fault::new(ErrorCode::Host, "made to fail"));
+        }
         if name == "start" {
             state.last_start = serde_json::to_value(&op).ok();
         }
@@ -368,7 +371,7 @@ impl Agent for FakeAgent {
                     .iter()
                     .map(|name| VolumeListing {
                         name: name.clone(),
-                        used_by: Vec::new(),
+                        used_by: state.mounted.get(name).cloned().into_iter().collect(),
                         bytes: state.volume_bytes.get(name).copied().filter(|_| sizes),
                         complete: true,
                         anonymous: false,

@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::net::sockopt::{set_socket_broadcast, set_socket_reuseaddr};
 use rustix::net::{
-    AddressFamily, RecvFlags, SendFlags, SocketType, bind, ipproto, recv, sendto, socket,
+    AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType, bind, ipproto, recv, sendto,
+    socket_with,
 };
 use rustix::time::Timespec;
 
@@ -101,7 +102,12 @@ fn random_u32() -> u32 {
 }
 
 fn open_socket(interface: &str) -> io::Result<OwnedFd> {
-    let socket = socket(AddressFamily::INET, SocketType::DGRAM, Some(ipproto::UDP))?;
+    let socket = socket_with(
+        AddressFamily::INET,
+        SocketType::DGRAM,
+        SocketFlags::CLOEXEC,
+        Some(ipproto::UDP),
+    )?;
     set_socket_reuseaddr(&socket, true)?;
     set_socket_broadcast(&socket, true)?;
     sys::bind_to_device(socket.as_fd(), interface)?;

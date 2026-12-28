@@ -275,7 +275,7 @@ pub struct VolumeRecord {
     /// Labels.
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
-    /// Driver options, kept and given back; the engine has one driver and uses none.
+    /// Driver options, kept and given back: none, or a folder of the person's that the volume is (`engine/binds/volume.rs`).
     #[serde(default)]
     pub options: BTreeMap<String, String>,
     /// Made for an image's `VOLUME` or a `-v /path`, with a name nobody chose.

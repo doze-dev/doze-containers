@@ -185,7 +185,8 @@ impl<F: Fs> Engine<F> {
         let proxy_env = self.proxy_names(&image, &spec.request);
         let plan = self.plan_for(&id, &image, &spec.request)?;
         super::ready::named(&spec.request, None, plan.process.health.is_some())?;
-        let mut inner = self.lock();
+        let volumes: Vec<String> = super::removing::named(&spec.request).cloned().collect();
+        let mut inner = self.none_removing(&volumes)?;
         // Removed since it was looked up: nothing kept it for a container that was not there yet.
         if !inner.store.images.iter().any(|i| i.digest == image.digest) {
             return Err(missing());
@@ -253,6 +254,9 @@ fn remember_volumes<F: Fs>(inner: &mut Inner<F>, record: &ContainerRecord) -> Re
         {
             super::volumes::remember(inner, name, false).map_err(host)?;
         }
+    }
+    if super::volumes::own(&mut inner.store, record) {
+        inner.store.save_volumes().map_err(host)?;
     }
     Ok(())
 }

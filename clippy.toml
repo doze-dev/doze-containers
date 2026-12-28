@@ -5,6 +5,14 @@ allow-indexing-slicing-in-tests = true
 allow-panic-in-tests = true
 allow-dbg-in-tests = true
 
+# A descriptor that is not closed at an execve is handed to a container's program.
+disallowed-methods = [
+    { path = "rustix::net::socket", reason = "use socket_with and SocketFlags::CLOEXEC" },
+    { path = "rustix::net::accept", reason = "use accept_with and SocketFlags::CLOEXEC" },
+    { path = "rustix::pipe::pipe", reason = "use pipe_with and PipeFlags::CLOEXEC" },
+    { path = "rustix::io::dup", reason = "use fcntl_dupfd_cloexec" },
+]
+
 # Small functions.
 too-many-lines-threshold = 70
 cognitive-complexity-threshold = 20

@@ -4,11 +4,14 @@
 //! | kind | subject | begins | ends |
 //! |---|---|---|---|
 //! | `container-keeps-exiting` | the container's id | 3 failed exits within 60 s ([`doze_containers_policy::Exits`]) | it exits with 0, is stopped by the user, goes 60 s without failing, or is removed |
+//! | `record-damaged` | the container's id | the engine started and the container's record did not read, or is gone while its files are there | the engine starts with the file no longer there |
+//! | `volume-elsewhere` | the volume's name | the engine started, and the volume's data is on its own disk although its options name a folder or a server | the volume is removed |
 //! | `port-taken` | the container's id | a start could not bind a published port another program holds | a start binds its ports, or it is removed |
 //! | `pull-failed` | the reference | a pull failed at the registry or on the disk | a pull of the same reference works |
 //! | `wake-failed` | empty (the engine) | a wake of the VM failed | a wake works |
 //! | `disk-full` | empty (the engine) | the agent says the containers' disk is full | it has room, or is only nearly full ([`disk`]) |
 //! | `disk-nearly-full` | empty (the engine) | the disk is nearly full and could not grow (the agent grows it first when its device has room) | it has room again, or is full |
+//! | `flush-failed` | empty (the engine) | the Mac's drive refused a full flush of the disk's image ([`flush`]) | another VM starts |
 //! | `out-of-memory` | the container's id | the kernel killed its process for memory (`oom`), said with the limit it met and the fix ([`oom`]) | a later run ends another way, somebody starts it again, or it is removed |
 //!
 //! Nothing here tries anything again: a notice says what happened and waits for a person.
@@ -23,21 +26,28 @@ use doze_containers_proto::control::NeedsYouView;
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
+use super::binds::said_elsewhere;
 use super::{Engine, Inner, fault};
 use crate::state::{ContainerRecord, DockerEvent, What};
 use crate::util::now_ms;
 
 pub mod disk;
+pub mod flush;
 pub mod holder;
 pub mod oom;
 
 pub use disk::{DISK_FULL, DISK_NEARLY_FULL};
+pub use flush::FLUSH_FAILED;
 pub use oom::OUT_OF_MEMORY;
 
 /// A container exits with a failure again and again.
 pub const KEEPS_EXITING: &str = "container-keeps-exiting";
 /// A published port could not be bound: another program holds it.
 pub const PORT_TAKEN: &str = "port-taken";
+/// A container's record did not read, or is gone.
+pub const RECORD_DAMAGED: &str = "record-damaged";
+/// A volume's data is not where its options say.
+pub const VOLUME_ELSEWHERE: &str = "volume-elsewhere";
 /// A pull failed.
 pub const PULL_FAILED: &str = "pull-failed";
 /// The VM could not be woken.
@@ -155,6 +165,56 @@ impl<F: Fs> Engine<F> {
             let oldest = inner.needs.remove(0);
             let (what, docker) = told(&oldest, true);
             self.emit(inner, what, Some(docker));
+        }
+    }
+
+    /// At the start: says which containers are not here because their records did not read.
+    pub(crate) fn say_damaged(&self) {
+        let mut inner = self.lock();
+        for aside in inner.store.aside.clone() {
+            let message = format!(
+                "the container {} is not started: its record is damaged or gone (what is left of it is in {}). Its files and its volumes are kept: make the container again with the same volumes to go on with their \
+                 data. When you need nothing more of its own files, docker rm {} frees them, and leaves the volumes",
+                aside.id,
+                aside.path.display(),
+                aside.id.get(..12).unwrap_or(&aside.id)
+            );
+            eprintln!("state: {message}");
+            let why = fault(ErrorCode::Host, message);
+            self.need(
+                &mut inner,
+                (RECORD_DAMAGED, &aside.id),
+                why,
+                BTreeMap::new(),
+            );
+        }
+    }
+
+    /// At the start: says which volumes an engine before this one made on its own disk, against their options. To use the
+    /// folder now would hide what is there.
+    pub(crate) fn say_elsewhere(&self) {
+        let mut inner = self.lock();
+        let volumes: Vec<(String, String)> = inner
+            .store
+            .volumes
+            .values()
+            .filter_map(|v| Some((v.name.clone(), said_elsewhere(v)?.to_owned())))
+            .collect();
+        for (name, device) in volumes {
+            let mut why = fault(
+                ErrorCode::Host,
+                format!(
+                    "the data of the volume {name} is on the engine's own disk, and not in {device}, which its options name: an \
+                     older engine took the options and did not use them"
+                ),
+            );
+            why.hint = Some(format!(
+                "it stays in use there. Do not remove the volume (docker compose down -v does) before you have copied what it \
+                 holds, for instance with docker cp. Then remove it and make it again to have it in {device}"
+            ));
+            eprintln!("volumes: {}", why.message);
+            let details = details([("device", device)]);
+            self.need(&mut inner, (VOLUME_ELSEWHERE, &name), why, details);
         }
     }
 

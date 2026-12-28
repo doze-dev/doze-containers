@@ -8,7 +8,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -82,12 +82,28 @@ pub trait Vmm: Send + Sync {
     fn size(&self) -> Option<VmSize> {
         None
     }
+    /// Whether every flush of the next VM's guest is a full one ([`crate::settings::Settings::full_flush`]).
+    fn set_full_flush(&self, on: bool) {
+        let _ = on;
+    }
+    /// Calls `then`, once, when a full flush of the running VM's disk has failed, with macOS's reason.
+    fn when_a_flush_fails(&self, then: Box<dyn FnOnce(String) + Send>) {
+        drop(then);
+    }
     /// Makes sure a VM is running: finds one that is, or starts one. Returns `true` if it was already running
     /// (so the agent may hold containers this daemon has not heard of).
     ///
     /// # Errors
     /// `wake-failed`, with why.
     fn ensure(&self) -> Result<bool, Fault>;
+    /// The data disk's file when there is none (it was never made, or it has gone) and no VM runs from it; `None`: it is
+    /// there, or this machine's guest has no such file.
+    ///
+    /// # Errors
+    /// `wake-failed` when the disk cannot be looked at: that is not "there is none".
+    fn missing_disk(&self) -> Result<Option<PathBuf>, Fault> {
+        Ok(None)
+    }
     /// Whether a VM is running right now, without starting one.
     fn running(&self) -> bool;
     /// Connects to the agent of the running VM.
@@ -130,14 +146,54 @@ pub struct Helper {
     next: Arc<(AtomicU32, AtomicU32)>,
     /// The size the VM that is up (or the last one) was started with; zeros until it is known.
     started: Arc<(AtomicU32, AtomicU32)>,
+    full_flush: Arc<AtomicBool>,
+    waits: Waits,
 }
+
+/// How long the helper is waited for, beside the time a stop gives the guest.
+#[derive(Debug, Clone, Copy)]
+struct Waits {
+    /// After the guest's time is up: the helper then stops the VM hard, which takes it a moment.
+    margin: Duration,
+    /// After a SIGTERM: the helper gives the guest 10 s for one.
+    after_term: Duration,
+    /// For the answer that takes away the deadline of a VM that is taken over.
+    claim: Duration,
+    /// For one look at whether the guest still flushes, asked again when it fails.
+    looks: Duration,
+}
+
+const WAITS: Waits = Waits {
+    margin: Duration::from_secs(5),
+    after_term: Duration::from_secs(10),
+    claim: Duration::from_secs(10),
+    looks: Duration::from_secs(5),
+};
 
 /// Where the size a VM was started with is noted, in the run directory: gone with the VM at a restart of the
 /// machine, and read by a daemon that takes a running VM over.
 const SIZE_FILE: &str = "vm-size.json";
 
+/// Whether the helper's `answer` has `what` as true.
+fn said(answer: &serde_json::Value, what: &str) -> bool {
+    answer.get(what).and_then(serde_json::Value::as_bool) == Some(true)
+}
+
 fn wake(what: impl std::fmt::Display) -> Fault {
     Fault::new(ErrorCode::WakeFailed, what.to_string())
+}
+
+/// `disk`, if nothing at all has that name. A link that leads nowhere is there, and is not replaced; a name that cannot be
+/// looked at (no permission, a failing disk) may be a disk full of data.
+fn missing(disk: PathBuf) -> Result<Option<PathBuf>, Fault> {
+    match std::fs::symlink_metadata(&disk) {
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Some(disk)),
+        Err(e) => Err(wake(format!(
+            "the engine's disk cannot be read: {}: {e}",
+            disk.display()
+        ))),
+    }
 }
 
 impl Helper {
@@ -151,6 +207,8 @@ impl Helper {
                 AtomicU32::new(config.cpus),
             )),
             started: Arc::new((AtomicU32::new(0), AtomicU32::new(0))),
+            full_flush: Arc::default(),
+            waits: WAITS,
         }
     }
 
@@ -177,6 +235,14 @@ impl Helper {
             "--boot-cpus".to_owned(),
             self.config.boot_cpus.to_string(),
         ]
+    }
+
+    fn flush_args(&self) -> &'static [&'static str] {
+        if self.full_flush.load(Ordering::Relaxed) {
+            &["--flush", "full"]
+        } else {
+            &[]
+        }
     }
 
     fn next_size(&self) -> VmSize {
@@ -209,6 +275,68 @@ impl Helper {
         }
     }
 
+    /// Sends the helper a signal: its pid is in the lock file.
+    fn signal(&self, signal: &str) {
+        let pid = std::fs::read_to_string(self.path("vmm.lock")).unwrap_or_default();
+        let _ = Command::new("/bin/kill")
+            .arg(signal)
+            .arg(pid.trim())
+            .status();
+    }
+
+    /// Whether the helper is gone before `limit` is over. While it says that the guest still writes to the disk, the limit
+    /// waits: what is being written are containers' files, and the helper itself stops a guest that no longer gets on
+    /// with it (`vmm/lastflush.swift`). A helper from before that never says so.
+    fn ends_within(&self, limit: Duration) -> bool {
+        let mut until = Instant::now() + limit;
+        while self.alive() {
+            if Instant::now() > until {
+                if !self.flushing() {
+                    return !self.alive();
+                }
+                until = Instant::now() + Duration::from_millis(500);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+
+    /// Whether the helper says so. One look that fails says nothing about the guest's files: only a helper that does not
+    /// answer for a while is taken not to flush.
+    fn flushing(&self) -> bool {
+        let until = Instant::now() + self.waits.looks;
+        loop {
+            match self.admin(&serde_json::json!({"op": "status"})) {
+                Ok(status) => {
+                    return said(&status, "flushing");
+                }
+                Err(_) if !self.alive() || Instant::now() > until => return false,
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+
+    /// Takes away the deadline of the VM that is up: `false` if it is stopping already, or gone. One whose helper does not
+    /// answer keeps its deadline and would stop under the containers started in it, so it is asked again for a while and
+    /// then not used.
+    fn claim(&self) -> Result<bool, Fault> {
+        let until = Instant::now() + self.waits.claim;
+        loop {
+            match self.admin(&serde_json::json!({"op": "deadline", "at_ms": null})) {
+                Ok(answer) if said(&answer, "ok") => return Ok(!said(&answer, "stopping")),
+                _ if !self.alive() => return Ok(false),
+                why if Instant::now() > until => {
+                    let why = why.map_or_else(|e| e.to_string(), |answer| answer.to_string());
+                    return Err(wake(format!(
+                        "the VM that is running does not answer ({why}), so the deadline it was left with could not be \
+                         taken away. Stop the engine and start it again"
+                    )));
+                }
+                _ => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+
     fn admin(&self, request: &serde_json::Value) -> io::Result<serde_json::Value> {
         let mut stream = UnixStream::connect(self.path("vmm.sock"))?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -220,13 +348,13 @@ impl Helper {
 
     /// The data disk: made the first time, a sparse file formatted as ext4 by `doze-ext4` (64 GiB, a 64 MiB
     /// journal, the real time, a random UUID). Nothing is run and nothing is copied. It is formatted under another
-    /// name and renamed, so a crash in the middle leaves no half disk under the real one.
+    /// name and renamed, so a crash in the middle leaves no half disk under the real one. Whether one that is not there
+    /// may be made is the engine's to say, before (`engine/there.rs`).
     fn ensure_data_disk(&self) -> Result<PathBuf, Fault> {
         use doze_fs::fs::{Fs, FsFile, RealFs};
-        let disk = self.config.data_disk();
-        if disk.exists() {
-            return Ok(disk);
-        }
+        let Some(disk) = missing(self.config.data_disk())? else {
+            return Ok(self.config.data_disk());
+        };
         let parent = disk.parent().unwrap_or(&self.config.data);
         std::fs::create_dir_all(parent).map_err(wake)?;
         let staged = disk.with_extension("img.tmp");
@@ -295,7 +423,8 @@ impl Helper {
             .arg(data)
             .arg("--layers")
             .arg(self.config.layers())
-            .args(self.record_size_and_args());
+            .args(self.record_size_and_args())
+            .args(self.flush_args());
         if !self.config.net {
             command.arg("--no-net");
         } else if let Some(hint) = self.uplink_hint() {
@@ -337,6 +466,33 @@ impl Helper {
 }
 
 impl Vmm for Helper {
+    fn set_full_flush(&self, on: bool) {
+        self.full_flush.store(on, Ordering::Relaxed);
+    }
+
+    /// The helper keeps the request open until then; its end, or one from before that does not know the question, ends the
+    /// thread.
+    fn when_a_flush_fails(&self, then: Box<dyn FnOnce(String) + Send>) {
+        let Ok(mut stream) = UnixStream::connect(self.path("vmm.sock")) else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("flush-failed".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let mut line = String::new();
+                let asked = stream.write_all(b"{\"op\":\"flush-failed\"}\n");
+                let read = asked.and_then(|()| BufReader::new(stream).read_line(&mut line));
+                let answer: serde_json::Value = read
+                    .ok()
+                    .and_then(|_| serde_json::from_str(&line).ok())
+                    .unwrap_or_default();
+                if let Some(why) = answer.get("why").and_then(serde_json::Value::as_str) {
+                    then(why.to_owned());
+                }
+            });
+    }
+
     fn set_size(&self, size: VmSize) {
         self.next.0.store(size.memory_mb, Ordering::Relaxed);
         self.next.1.store(size.cpus, Ordering::Relaxed);
@@ -364,24 +520,21 @@ impl Vmm for Helper {
             // Taken over: the deadline a daemon before this one left is taken away before anything else. If it
             // fired already the guest is shutting down; that VM is let end and a new one started, rather than
             // connecting to one that is going (runs failed with "unexpected EOF" as it powered off).
-            let claimed = self.admin(&serde_json::json!({"op": "deadline", "at_ms": null}));
-            let stopping = claimed
-                .as_ref()
-                .ok()
-                .and_then(|a| a.get("stopping"))
-                .and_then(serde_json::Value::as_bool);
-            if stopping != Some(true) {
+            if self.claim()? {
                 return Ok(true);
             }
-            let until = std::time::Instant::now() + Duration::from_secs(20);
-            while self.alive() {
-                if std::time::Instant::now() > until {
-                    return Err(wake("the VM that was stopping did not end within 20 s"));
-                }
-                std::thread::sleep(Duration::from_millis(50));
+            if !self.ends_within(Duration::from_secs(20)) {
+                return Err(wake("the VM that was stopping did not end within 20 s"));
             }
         }
         self.spawn().map(|()| false)
+    }
+
+    fn missing_disk(&self) -> Result<Option<PathBuf>, Fault> {
+        if self.alive() {
+            return Ok(None);
+        }
+        missing(self.config.data_disk())
     }
 
     fn running(&self) -> bool {
@@ -424,27 +577,26 @@ impl Vmm for Helper {
         }
         let grace_ms = u64::try_from(grace.as_millis()).unwrap_or(3000);
         let asked = self.admin(&serde_json::json!({"op": "stop", "grace_ms": grace_ms}));
-        let until = Instant::now() + grace + Duration::from_secs(5);
-        while self.alive() {
-            if Instant::now() > until || asked.is_err() {
-                // The helper does not answer or does not go: its pid is in the lock file.
-                let pid = std::fs::read_to_string(self.path("vmm.lock")).unwrap_or_default();
-                let _ = Command::new("/bin/kill")
-                    .arg("-KILL")
-                    .arg(pid.trim())
-                    .status();
-                std::thread::sleep(Duration::from_millis(200));
-                if self.alive() {
-                    return Err(Fault::new(
-                        ErrorCode::Host,
-                        "the VM helper could not be stopped",
-                    ));
-                }
-                break;
+        let ended = match asked {
+            Ok(_) => self.ends_within(grace + self.waits.margin),
+            // It was not asked, and containers may be running: a SIGTERM asks for the same, by another way.
+            Err(why) => {
+                eprintln!("the VM helper could not be asked to stop ({why}): sending it a SIGTERM");
+                self.signal("-TERM");
+                self.ends_within(grace.max(self.waits.after_term) + self.waits.margin)
             }
-            std::thread::sleep(Duration::from_millis(5));
+        };
+        if ended {
+            return Ok(());
         }
-        Ok(())
+        self.signal("-KILL");
+        if self.ends_within(Duration::from_millis(200)) {
+            return Ok(());
+        }
+        Err(Fault::new(
+            ErrorCode::Host,
+            "the VM helper could not be stopped",
+        ))
     }
 
     fn set_deadline(&self, at_ms: Option<u64>) {
@@ -471,3 +623,6 @@ impl Vmm for Helper {
         let _ = self.admin(&serde_json::json!({"op": "balloon", "target_mb": target_mb.unwrap_or_else(|| self.size().map_or(self.config.memory_mb, |s| s.memory_mb))}));
     }
 }
+
+#[cfg(test)]
+mod tests;

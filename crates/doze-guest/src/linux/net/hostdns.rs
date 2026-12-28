@@ -66,10 +66,10 @@ pub(crate) struct HostDns {
 
 static HOST: OnceLock<Option<HostDns>> = OnceLock::new();
 
-/// The helper's resolver, in the VM; `None` on a Linux host.
+/// The helper's resolver, in the VM; `None` where there is no helper.
 pub(crate) fn host() -> Option<&'static HostDns> {
     HOST.get_or_init(|| {
-        if crate::linux::on_host() {
+        if !crate::linux::has_helper() {
             return None;
         }
         Some(HostDns {
@@ -116,9 +116,10 @@ fn as_answer(message: &[u8], id: u16, router: Option<Ipv4Addr>) -> Vec<u8> {
 }
 
 fn connect() -> Option<File> {
-    let socket = rustix::net::socket(
+    let socket = rustix::net::socket_with(
         rustix::net::AddressFamily::VSOCK,
         rustix::net::SocketType::STREAM,
+        rustix::net::SocketFlags::CLOEXEC,
         None,
     )
     .ok()?;

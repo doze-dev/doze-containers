@@ -399,3 +399,39 @@ fn a_power_cut_anywhere_in_a_removed_on_exit_run_loses_at_most_that_container() 
             .unwrap();
     }
 }
+
+/// A rename and a new network are answered once they are flushed. The older unflushed record, whose removal was not, came
+/// back after a power cut and was read in their place.
+#[test]
+fn what_was_flushed_wins_over_an_older_unflushed_record_after_a_power_cut() {
+    let mut lost = [0, 0];
+    for seed in 0..100 {
+        let (fs, _world, engine) = super::life::up();
+        let made = engine
+            .create(CreateSpec {
+                name: Some("before".into()),
+                image: IMAGE.into(),
+                ..CreateSpec::default()
+            })
+            .unwrap();
+        engine.start(&made.id).unwrap();
+        engine.stop(&made.id, None).unwrap();
+        engine.rename(&made.id, "after").unwrap();
+        {
+            let mut inner = engine.lock();
+            inner.store.save_net(false).unwrap();
+            inner.store.net.created.insert("shop".into(), 7);
+            inner.store.save_net(true).unwrap();
+        }
+        let data = [DataCut::Keep, DataCut::Pages][usize::try_from(seed % 2).unwrap()];
+        let cut = Cut {
+            data,
+            names: NameCut::Random,
+            seed,
+        };
+        let store = Store::open(fs.power_cut(cut), &config().state()).unwrap();
+        lost[0] += u32::from(store.containers[&made.id].name != "after");
+        lost[1] += u32::from(!store.net.created.contains_key("shop"));
+    }
+    assert_eq!(lost, [0, 0], "renames and networks, of 100 power cuts");
+}

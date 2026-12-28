@@ -69,7 +69,7 @@ pub(crate) struct Spawn<'a> {
 
 /// The child's half of [`spawn`]: put the descriptors in place and execute. Never returns.
 ///
-/// Only `dup2`, `execve` and `_exit` are called and nothing is allocated, because the child is a copy of one
+/// Only `dup2`, `close_range`, `execve` and `_exit` are called and nothing is allocated, because the child is a copy of one
 /// thread of a process that has others: a lock another thread held (the allocator's) stays held for ever here.
 #[allow(unsafe_code)]
 fn become_program(fds: &[RawFd], exe: &CStr, argv: &[*const c_char]) -> ! {
@@ -83,6 +83,17 @@ fn become_program(fds: &[RawFd], exe: &CStr, argv: &[*const c_char]) -> ! {
             unsafe { libc::_exit(125) }
         }
     }
+    // Whatever else is open here is the agent's, or was open in the program that started it, and is nothing a container may
+    // hold. Before Linux 5.11 the kernel refuses this, and each descriptor's own mark is what closes it.
+    // SAFETY: close_range takes three integers and only marks descriptors of this process, whose table is its own.
+    unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            fds.len(),
+            libc::c_uint::MAX,
+            libc::CLOSE_RANGE_CLOEXEC,
+        )
+    };
     // SAFETY: `exe` is a NUL-terminated string, and `argv` and `envp` are arrays of pointers to NUL-terminated
     // strings that end with a null pointer; all of them outlive the call (they live in the caller's frame, which
     // this copy of the address space keeps until execve replaces it).

@@ -13,7 +13,7 @@ use doze_runspec::{ContainerRequest, Mount};
 
 use super::{Engine, Inner, fault, host};
 use crate::agent::Agent;
-use crate::state::{DockerEvent, NetworkRecord, Store, VolumeRecord, What};
+use crate::state::{ContainerRecord, DockerEvent, NetworkRecord, Store, VolumeRecord, What};
 use crate::util::{now_ms, random_hex};
 
 /// The three networks every Docker engine has. They exist here in name.
@@ -56,6 +56,65 @@ pub(crate) fn remember<F: Fs>(inner: &mut Inner<F>, name: &str, anonymous: bool)
     inner.store.save_volumes()
 }
 
+/// The label on an anonymous volume of a doze stack's container that says where the container mounts it: with the stack's
+/// and the block's, what the stack finds its data by once the container is gone.
+pub(crate) const PATH: &str = "dev.doze.path";
+
+/// The labels the anonymous volume `name` of a container with this request has: whose it is, when a doze stack made the
+/// container ([`stacks_own`]), so that no clean-up takes it; none for any other container, as under Docker.
+fn owner<'a>(
+    request: &'a ContainerRequest,
+    name: &str,
+) -> impl Iterator<Item = (&'static str, &'a str)> {
+    let labelled = [labels::STACK, labels::BLOCK]
+        .into_iter()
+        .filter_map(|key| Some((key, request.labels.get(key)?.as_str())));
+    let at = request.mounts.iter().find_map(|m| match m {
+        Mount::Volume {
+            name: Some(n),
+            target,
+            ..
+        } if n == name => Some((PATH, target.as_str())),
+        _ => None,
+    });
+    let owned = stacks_own(&request.labels);
+    labelled.chain(at).filter(move |_| owned)
+}
+
+/// Gives the anonymous volumes of `record` their owner's labels, where they have none. Whether a volume changed that is
+/// kept on disk.
+pub(crate) fn own<F: Fs>(store: &mut Store<F>, record: &ContainerRecord) -> bool {
+    let mut changed = false;
+    for name in &record.anonymous_volumes {
+        let Some(volume) = store.volumes.get_mut(name) else {
+            continue;
+        };
+        for (key, value) in owner(&record.request, name) {
+            if !volume.labels.contains_key(key) {
+                volume.labels.insert(key.to_owned(), value.to_owned());
+                changed |= !volume.ephemeral;
+            }
+        }
+    }
+    changed
+}
+
+/// At the start: the volumes made before they were given labels get them, while their containers are there to say whose
+/// they are.
+pub(crate) fn own_all<F: Fs>(store: &mut Store<F>) -> io::Result<()> {
+    let records: Vec<ContainerRecord> = store
+        .containers
+        .values()
+        .filter(|c| stacks_own(&c.request.labels) && !c.anonymous_volumes.is_empty())
+        .cloned()
+        .collect();
+    let changed = records.iter().filter(|r| own(store, r)).count();
+    if changed > 0 {
+        store.save_volumes()?;
+    }
+    Ok(())
+}
+
 /// An anonymous volume of a `--rm` container: it goes with its container, so it is kept in memory only
 /// ([`VolumeRecord::ephemeral`]).
 pub(crate) fn remember_brief<F: Fs>(inner: &mut Inner<F>, name: &str) {
@@ -79,22 +138,9 @@ fn valid(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
-pub(super) fn users<F: Fs>(inner: &Inner<F>, volume: &str) -> Vec<String> {
-    let mounts = |c: &&crate::state::ContainerRecord| {
-        c.request
-            .mounts
-            .iter()
-            .any(|m| matches!(m, Mount::Volume { name: Some(n), .. } if n == volume))
-    };
-    inner
-        .store
-        .containers
-        .values()
-        .filter(mounts)
-        .map(|c| c.id.clone())
-        .collect()
-}
+pub(super) use super::removing::users;
 
+use doze_containers_proto::labels;
 /// Whether a doze stack owns this container or volume ([`doze_containers_proto::labels::stacks_own`]). No clean-up
 /// removes one (Docker's `container prune`, `volume prune`, `disk.reclaim`): the stack makes it once and keeps its
 /// data in it, stopped or asleep (an app may remove a stack's stopped containers as leftovers).
@@ -106,7 +152,7 @@ impl<F: Fs> Engine<F> {
     /// it. Making one that exists answers the one that exists, as Docker does.
     ///
     /// # Errors
-    /// `invalid` for a name Docker would refuse, in its words.
+    /// `invalid` for a name Docker would refuse, in its words, and for driver options the engine does not honour.
     pub fn volume_create(
         &self,
         name: Option<String>,
@@ -124,7 +170,11 @@ impl<F: Fs> Engine<F> {
             );
             return Err(fault(ErrorCode::Invalid, message));
         }
-        let mut inner = self.lock();
+        super::binds::check_options(&self.config, &options)?;
+        if !options.is_empty() {
+            self.folders_are_used()?;
+        }
+        let mut inner = self.none_removing(std::slice::from_ref(&name))?;
         if let Some(known) = inner.store.volumes.get(&name) {
             return Ok(known.clone());
         }
@@ -178,8 +228,8 @@ impl<F: Fs> Engine<F> {
     /// # Errors
     /// `not-found`; `conflict` while a container (running or not) mounts it, in Docker's words.
     pub fn volume_remove(self: &Arc<Self>, name: &str) -> Result<(), Fault> {
-        let record = {
-            let inner = self.lock();
+        let (record, _marked) = {
+            let mut inner = self.lock();
             let record =
                 inner.store.volumes.get(name).cloned().ok_or_else(|| {
                     fault(ErrorCode::NotFound, format!("get {name}: no such volume"))
@@ -191,9 +241,19 @@ impl<F: Fs> Engine<F> {
                     format!("remove {name}: volume is in use - [{}]", users.join(", ")),
                 ));
             }
-            record
+            // From here a create that names it waits: it would be given a volume that goes a moment later.
+            let marked = self.mark_removing(&mut inner, &[name.to_owned()], None);
+            if marked.names.is_empty() {
+                // Dropped with nothing marked: it takes no lock.
+                return Err(fault(
+                    ErrorCode::Conflict,
+                    format!("remove {name}: the volume is being removed already"),
+                ));
+            }
+            (record, marked)
         };
-        if record.in_guest {
+        // A disk that has gone has nothing of it: how a person starts afresh after losing one.
+        if record.in_guest && self.vmm.missing_disk()?.is_none() {
             // Held for the request: a volume no container mounts keeps no VM up by itself.
             self.because(format!("volume rm {name}"));
             let hold = self.hold_vm()?;
@@ -206,9 +266,11 @@ impl<F: Fs> Engine<F> {
             }
         }
         let mut inner = self.lock();
+        Self::guest_has(&mut inner, name, false);
         inner.store.volumes.remove(name);
         inner.store.save_volumes().map_err(host)?;
         inner.store.volume_gone(name);
+        self.need_over(&mut inner, super::needs::VOLUME_ELSEWHERE, name);
         let docker = DockerEvent {
             kind: "volume".into(),
             action: "destroy".into(),
@@ -242,10 +304,44 @@ impl<F: Fs> Engine<F> {
                 .map(|v| v.name.clone())
                 .collect()
         };
-        for name in &unused {
-            self.volume_remove(name)?;
+        self.remove_unused(unused)
+    }
+
+    /// Removes each of these volumes that is still there and still unused; what went, or came into use, since they were
+    /// listed is passed over. Answers those removed.
+    ///
+    /// # Errors
+    /// What removing one refuses for any other reason.
+    pub(crate) fn remove_unused(
+        self: &Arc<Self>,
+        mut names: Vec<String>,
+    ) -> Result<Vec<String>, Fault> {
+        if !names.is_empty()
+            && let Some(aside) = self.aside_now()?.first()
+        {
+            return Err(fault(
+                ErrorCode::Conflict,
+                format!(
+                    "no volume was removed: the record of the container {} is damaged or gone, so which volumes it uses is not \
+                     known. Remove volumes by name, or remove that container first (docker rm {})",
+                    aside.id,
+                    aside.id.get(..12).unwrap_or(&aside.id)
+                ),
+            ));
         }
-        Ok(unused)
+        let mut why = None;
+        names.retain(|name| {
+            why.is_none()
+                && match self.volume_remove(name) {
+                    Ok(()) => true,
+                    Err(f) if matches!(f.code, ErrorCode::Conflict | ErrorCode::NotFound) => false,
+                    Err(f) => {
+                        why = Some(f);
+                        false
+                    }
+                }
+        });
+        why.map_or(Ok(names), Err)
     }
 
     /// Before a start: every named volume the request mounts exists in the guest.
@@ -267,7 +363,7 @@ impl<F: Fs> Engine<F> {
                 .volumes
                 .get(name)
                 .map_or((false, false), |v| (v.in_guest, v.anonymous));
-            if known {
+            if known && self.volume_is_there(agent, name)? {
                 continue;
             }
             match agent.call(Op::VolumeCreate {
@@ -282,6 +378,7 @@ impl<F: Fs> Engine<F> {
                 Err(f) => return Err(f),
             }
             let mut inner = self.lock();
+            Self::guest_has(&mut inner, name, true);
             remember(&mut inner, name, anonymous).map_err(host)?;
             let ephemeral = inner.store.volumes.get_mut(name).is_some_and(|volume| {
                 volume.in_guest = true;

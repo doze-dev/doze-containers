@@ -128,6 +128,17 @@ impl Runtime for Fake {
         );
         self.call("signal", format!("{pid} {signal}"))
     }
+    fn kill_after(
+        &mut self,
+        container: &str,
+        pid: u32,
+        patience: std::time::Duration,
+    ) -> Result<(), Fault> {
+        self.call(
+            "kill_after",
+            format!("{container} {pid} {}", patience.as_secs()),
+        )
+    }
     fn unheard(&mut self, pid: u32, signal: i32) -> Option<Vec<ProcessInfo>> {
         self.call("look", format!("{pid} {signal}")).ok()?;
         self.deaf.contains(&pid).then(|| {

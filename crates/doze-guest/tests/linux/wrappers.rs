@@ -94,6 +94,19 @@ fn init_forks_execs_forwards_signals_and_reaps() {
     );
 }
 
+/// Neither a descriptor the agent was started with nor its own sockets reach a container's program, a first or a later one.
+#[test]
+#[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
+fn a_program_holds_no_descriptor_of_the_agent() {
+    let open_nine = ["sh", "-c", "exec 9</etc/passwd; exec \"$@\"", "sh"];
+    let mut agent = Agent::start_wrapped("handed", &Agent::data("handed"), &open_nine, &[]);
+    let nine = format!("/proc/{}/fd/9", agent.pid());
+    assert!(std::fs::read_link(nine).unwrap().ends_with("etc/passwd"));
+    let (_, out, _) = agent.run("c", &request("ls /proc/self/fd | tr '\\n' ' '"));
+    assert_eq!(lines(&out)[0].trim(), "0 1 2 3");
+    agent.shutdown();
+}
+
 #[test]
 #[ignore = "needs root, cgroup v2 and a rootfs: run spikes/e0-containers/guest-boot/test-linux.sh"]
 fn spawn_puts_the_child_in_new_namespaces_and_its_cgroup_with_only_its_descriptors() {

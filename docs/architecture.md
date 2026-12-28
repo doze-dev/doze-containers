@@ -131,6 +131,10 @@ Three things sleep, each for its own reason. What decides is pure code without a
 Everything that needs the virtual machine takes a hold on it, and only `Engine::settle_vm` may stop it, under the same
 lock that a start takes. So a start that arrives while the machine goes to sleep waits for the stop to end, then boots.
 
+The last thing the guest does before it powers off is to put on the disk what containers wrote and never flushed. The
+helper gives it as long as it goes on writing (`vmm/lastflush.swift`), and stops it hard only 5 seconds after the last
+write.
+
 On this path nothing is tried again behind your back. If a step fails, that request fails with the reason, and the next
 request starts afresh. The one exception is a program that has started and does not listen yet: its connection waits for
 it.
@@ -141,9 +145,25 @@ it.
   and compares that with its records.
 - **The power.** Each container has two files: `<id>.json`, flushed to the disk, with what it is; and `<id>.run`, not
   flushed, with what it is doing. Losing the second costs nothing that matters. Files are written beside their final
-  place and renamed. The data disk has a journal.
+  place and renamed. The data disk has a journal. What containers saved in about the last half second can be lost
+  ([decisions](decisions.md#a-flush-is-a-real-flush-except-where-losing-it-is-harmless)).
 - **An older engine meets newer data.** `data/FORMAT` holds a number, and a daemon refuses data with a higher one than
-  it knows.
+  it knows. It is 1, and 2 while there is something that 0.1.11 would misread: a volume that is a folder of yours, which it
+  would not use, or a container set aside in `state/damaged`, whose files it would delete on Linux. The way back to
+  0.1.11 is then to put the record or the state directory back from a backup, or to remove for good what it is about
+  (`docker rm` with the container's id; `docker volume rm`, which leaves your folder), and to start this engine once
+  more: at a start with neither left the number is 1 again.
+- **A record is damaged.** One container's is moved to `state/damaged`, and everything else starts. Its files stay, the
+  engine says which container it is, and no clean-up takes a volume while the record is there. The same holds when
+  the whole state directory is lost: containers that still run are asked to end, each by its own stop signal, and noted in
+  `state/damaged` instead of being taken for removed ones. `docker rm` with its id frees such a
+  container's own files and leaves its volumes. Nothing starts on the data of one that still runs. If the list of
+  volumes or images is damaged, or every one of several containers' records, the daemon does not start, and its message
+  says what to do. Nor does it when a record is whole and was written by a newer engine.
+- **A volume's first copy from its image was cut off.** The image's files are copied beside the volume's own and moved in
+  only when all are there, so what is left of the copy is deleted, or the last moves are made. The volume itself is never
+  emptied. 0.1.11 copied straight into it: if it was cut off there and left files, a container that would have the volume
+  filled is refused, and the message says how to keep them or begin again.
 
 All reading and writing of records goes through `doze-fs`, so that tests can cut the power after every operation on a
 simulated disk.
@@ -204,7 +224,7 @@ measurement.
 | A daemon thread waits in `poll` before it reads a client's socket, for at most a second | macOS sometimes does not wake a blocked `read` for a half-close (79 of 696,000) | `docker/mod.rs`, shown by `spikes/e0-containers/eofwake` |
 | The helper keeps a vsock object for 100 ms after the daemon is done | closing it earlier breaks the connection, or macOS collects the descriptor on its way | `vmm.swift`, `handover.rs` |
 | The NAT road has a budget: 512 at once, then 32 a second | the Mac's packet filter holds about 10,000 connections for all programs | `engine/ports/budget.rs` |
-| The helper starts writing the disk image out every 20 ms while the guest writes | otherwise a database's flush waits for everything else that was written | `vmm.swift` |
+| The helper has the disk image written out every 20 ms while the guest writes | otherwise a database's flush waits for everything else that was written | `imageflush.swift` |
 | A port we let go of in the last 5 seconds is tried again for up to a second | macOS frees a closed listener a moment late | `engine/listen.rs` |
 | A listener waits on its socket and on a pipe | nothing ends an `accept` on both systems | `engine/closing.rs` |
 | Small shared folders are also looked at once a second | FSEvents can run seconds late on a busy Mac | `engine/watch.rs` |

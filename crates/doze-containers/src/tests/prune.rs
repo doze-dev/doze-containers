@@ -12,7 +12,7 @@ use super::life::up;
 use crate::docker::pruned;
 use crate::testkit::IMAGE;
 
-fn ask(socket: &Path, method: &str, path: &str) -> String {
+pub(super) fn ask(socket: &Path, method: &str, path: &str) -> String {
     let mut s = UnixStream::connect(socket).unwrap();
     let request = format!(
         "{method} /v1.47{path} HTTP/1.1\r\nHost: docker\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -81,4 +81,36 @@ fn a_prune_passes_over_what_went_or_came_into_use_and_fails_on_anything_else() {
     assert!(matches!(pruned(refused(ErrorCode::NotFound)), Ok(None)));
     assert!(matches!(pruned(refused(ErrorCode::Conflict)), Ok(None)));
     assert!(pruned(refused(ErrorCode::Host)).is_err());
+}
+/// Docker's `container prune` leaves a removed container's anonymous volume (moby `daemon/prune.go`: `ContainerRmConfig{}`).
+#[test]
+fn a_container_prune_keeps_the_anonymous_volumes() {
+    let (_fs, world, engine) = up();
+    let spec = crate::engine::CreateSpec {
+        name: Some("pg".into()),
+        image: IMAGE.into(),
+        request: doze_runspec::ContainerRequest {
+            mounts: vec![doze_runspec::Mount::Volume {
+                name: None,
+                target: "/var/lib/postgresql/data".into(),
+                read_only: false,
+                nocopy: false,
+                subpath: None,
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let pg = engine.create(spec).unwrap();
+    let volume = pg.anonymous_volumes[0].clone();
+    engine.start(&pg.id).unwrap();
+    engine.stop(&pg.id, None).unwrap();
+    let socket = listening(&engine, "prunevolumes");
+    ask(&socket, "POST", "/containers/prune");
+    assert!(engine.inspect(&pg.id).is_err());
+    let released = world.state.lock().unwrap().released.clone();
+    assert!(
+        engine.volumes().iter().any(|(v, _)| v.name == volume),
+        "the volume went too: released {released:?}"
+    );
 }

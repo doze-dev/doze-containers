@@ -24,9 +24,11 @@ mod folder;
 mod replaced;
 mod rule;
 mod slow;
+mod volume;
 
 pub(crate) use replaced::Bound;
 pub(crate) use rule::asked_for;
+pub(crate) use volume::{check_options, said_elsewhere};
 
 /// The device the helper shows bound directories through.
 pub(crate) const TAG: &str = "doze-binds";
@@ -416,6 +418,31 @@ impl<F: Fs> Engine<F> {
         }
     }
 
+    /// Every folder and file that a container binds. One that runs has what it was started with, wherever a link in a
+    /// folder volume's `device=` leads by now; any other gets what its next start would find.
+    fn bound_sources(&self) -> Vec<String> {
+        let (mut sources, others) = {
+            let inner = self.lock();
+            let (mut sources, mut others) = (Vec::new(), Vec::new());
+            for (id, record) in &inner.store.containers {
+                match inner.runtime.get(id).filter(|r| r.ticket.is_some()) {
+                    Some(run) => sources.extend(run.binds.iter().map(|b| b.source.clone())),
+                    None => others.push(record.request.clone()),
+                }
+            }
+            (sources, others)
+        };
+        // The folders are looked at without the engine's lock.
+        for request in &others {
+            for mount in self.as_binds(request).mounts {
+                if let Mount::Bind { source, .. } = mount {
+                    sources.push(source);
+                }
+            }
+        }
+        sources
+    }
+
     /// After a container is removed: shares that no remaining container binds from are taken away.
     pub(crate) fn unshare_unused(self: &Arc<Self>) {
         // One change of the set at a time, from reading it to the device showing it (`Engine::binds_sync`).
@@ -423,18 +450,9 @@ impl<F: Fs> Engine<F> {
             .binds_sync
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let sources = self.bound_sources();
         let (unused, agent) = {
             let inner = self.lock();
-            let sources: Vec<String> = inner
-                .store
-                .containers
-                .values()
-                .flat_map(|c| c.request.mounts.iter())
-                .filter_map(|m| match m {
-                    Mount::Bind { source, .. } => Some(source.clone()),
-                    _ => None,
-                })
-                .collect();
             let unused: Vec<String> = inner
                 .shares
                 .keys()
@@ -450,6 +468,7 @@ impl<F: Fs> Engine<F> {
         if unused.is_empty() {
             return;
         }
+        let mut kept = Vec::new();
         if let Some(agent) = &agent {
             for dir in &unused {
                 // An agent that does not answer is not asked for the rest: each would wait as long again.
@@ -459,14 +478,17 @@ impl<F: Fs> Engine<F> {
                     },
                     AGENT_PATIENCE,
                 );
-                if removed.is_err_and(|f| f.message.contains("did not answer")) {
-                    break;
+                match removed {
+                    // A container that runs has it, whatever is known here.
+                    Err(why) if why.code == ErrorCode::Conflict => kept.push(dir),
+                    Err(why) if why.message.contains("did not answer") => break,
+                    _ => {}
                 }
             }
         }
         let dirs = {
             let mut inner = self.lock();
-            for dir in &unused {
+            for dir in unused.iter().filter(|dir| !kept.contains(dir)) {
                 inner.shares.remove(dir);
             }
             device_set(&inner.shares)

@@ -230,6 +230,45 @@ impl Runtime for LinuxRuntime {
         sys::kill(pid, signal).map_err(|e| unsent(signal, &e))
     }
 
+    fn kill_after(&mut self, container: &str, pid: u32, patience: Duration) -> Result<(), Fault> {
+        let refused = |e: rustix::io::Errno| host("watching the process", e);
+        let raw = i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw);
+        let first = raw.ok_or_else(|| refused(rustix::io::Errno::SRCH))?;
+        // By a descriptor: the number may be another process's by then.
+        let first = rustix::process::pidfd_open(first, rustix::process::PidfdFlags::empty())
+            .map_err(refused)?;
+        let cgroup = self.layout.cgroup(container);
+        std::thread::Builder::new()
+            .name("kill-after".into())
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let until = Instant::now() + patience;
+                loop {
+                    let left = until.saturating_duration_since(Instant::now());
+                    let left = rustix::time::Timespec {
+                        tv_sec: i64::try_from(left.as_secs()).unwrap_or(i64::MAX),
+                        tv_nsec: i64::from(left.subsec_nanos()),
+                    };
+                    let mut watched = [rustix::event::PollFd::new(
+                        &first,
+                        rustix::event::PollFlags::IN,
+                    )];
+                    match rustix::event::poll(&mut watched, Some(&left)) {
+                        Err(rustix::io::Errno::INTR) => {}
+                        Ok(0) => {
+                            let _ = cgroupfs::kill_all(&cgroup);
+                            return;
+                        }
+                        _ => return,
+                    }
+                }
+            })
+            .map(|_| ())
+            .map_err(|e| host("watching the process", e))
+    }
+
     fn unheard(
         &mut self,
         pid: u32,
@@ -389,6 +428,11 @@ impl Runtime for LinuxRuntime {
                 pause();
             }
         };
+        // Where the Mac is shutting down this VM may be killed in the middle of the wait (macOS gives the helper about 3 s),
+        // so what containers have written so far goes to the disk meanwhile, and not only at the end.
+        if !patience.is_zero() && !crate::linux::on_host() {
+            std::thread::spawn(rustix::fs::sync);
+        }
         wait(patience);
         if let Ok(entries) = fs::read_dir(&self.layout.cgroups) {
             for entry in entries.flatten().filter(|e| e.path().is_dir()) {

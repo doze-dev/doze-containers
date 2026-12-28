@@ -22,7 +22,7 @@ use crate::engine::sleep::Asked;
 /// One bind of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Bound {
-    source: String,
+    pub(super) source: String,
     target: String,
     /// What it was made from.
     which: Which,

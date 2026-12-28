@@ -1,5 +1,6 @@
 //! An engine that was away, or a VM that is new: the stored state and what the agent holds are made to agree.
 
+use std::io;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -8,10 +9,12 @@ use doze_containers_proto::{ErrorCode, Fault};
 use doze_fs::fs::Fs;
 
 use super::vm::LOST;
-use super::{Engine, fault};
+use super::{Engine, fault, host};
 use crate::agent::Agent;
-use crate::state::{ContainerRecord, Phase};
+use crate::config::Config;
+use crate::state::{ContainerRecord, Phase, Store};
 use crate::util::now_ms;
+use doze_guest::agent::OWN_STOP;
 
 /// A run this daemon took over: what watches it begins with it (`Engine::watch_taken`).
 pub(super) struct Taken {
@@ -53,6 +56,7 @@ impl<F: Fs> Engine<F> {
                 ));
             }
         };
+        self.note_without_record(&listed)?;
         let (mut running, mut taken) = (Vec::new(), Vec::new());
         for listing in &listed {
             if !self
@@ -61,17 +65,7 @@ impl<F: Fs> Engine<F> {
                 .containers
                 .contains_key(&listing.container)
             {
-                // A container this engine does not know: removed while nobody was connected.
-                let container = listing.container.clone();
-                let _ = agent.call(Op::Signal {
-                    container: container.clone(),
-                    signal: 9,
-                    all: true,
-                });
-                let _ = agent.call(Op::Release {
-                    container,
-                    volumes: Vec::new(),
-                });
+                self.end_unknown(agent, listing);
                 continue;
             }
             self.lock().held.insert(listing.container.clone());
@@ -111,23 +105,87 @@ impl<F: Fs> Engine<F> {
         Ok(taken)
     }
 
+    /// The first look at what a guest holds after an open with no container's record at all. A container removed while
+    /// nobody was connected has no record either, but it is one, and the engine that removed it knew of others or of
+    /// none; this engine cannot tell. So all that the guest holds is noted as lost, and kept: a layer too many is said
+    /// and can be removed, one too few cannot be brought back.
+    fn note_without_record(&self, listed: &[Listing]) -> Result<(), Fault> {
+        let noted = {
+            let mut inner = self.lock();
+            let store = &mut inner.store;
+            let lost: Vec<String> = listed
+                .iter()
+                .filter(|_| store.no_records)
+                .map(|l| l.container.clone())
+                .filter(|id| is_id(id) && store.lost(id))
+                .collect();
+            if !lost.is_empty() {
+                store.records_lost(&lost).map_err(host)?;
+            }
+            store.records_settled().map_err(host)?;
+            !lost.is_empty()
+        };
+        if noted {
+            self.say_damaged();
+        }
+        Ok(())
+    }
+
+    /// A container the agent holds and this engine has no record of.
+    fn end_unknown(&self, agent: &Arc<dyn Agent>, listing: &Listing) {
+        let container = listing.container.clone();
+        // One whose record is set aside: asked to end by its own stop signal, which only the agent still knows. The
+        // agent kills it once it has had its own time to stop, the engine does not. Its files stay, and until it has ended
+        // nothing starts on its data (`aside.rs`).
+        if self.set_aside(&container) {
+            if listing.state == ContainerState::Paused {
+                let _ = agent.call(Op::Thaw {
+                    container: container.clone(),
+                });
+            }
+            let ask = |signal| {
+                agent.call(Op::Signal {
+                    container: container.clone(),
+                    signal,
+                    all: false,
+                })
+            };
+            // An agent from before that has its kernel refuse the number.
+            if ask(OWN_STOP).is_err() {
+                let _ = ask(15);
+            }
+            return;
+        }
+        // Removed while nobody was connected.
+        let _ = agent.call(Op::Signal {
+            container: container.clone(),
+            signal: 9,
+            all: true,
+        });
+        let _ = agent.call(Op::Release {
+            container,
+            volumes: Vec::new(),
+        });
+    }
+
+    /// Whether this container's record did not read, and was set aside.
+    fn set_aside(&self, container: &str) -> bool {
+        let aside = &self.lock().store.aside;
+        aside.iter().any(|a| a.id == container)
+    }
+
     /// On a Linux host the agent's data directory is on this machine: a writable layer there whose container
     /// this engine has no record of is released. That is what an agent killed while it released a removed
     /// container leaves (on a host the release runs on a thread of its own after the answer, and the record goes
     /// with the answer), and what a container killed half made leaves. Once per new agent; the agent removes the
     /// directory as it does for any container it does not hold.
     fn release_strays(&self, agent: &Arc<dyn Agent>) {
-        let Ok(entries) = std::fs::read_dir(self.config.data.join("host").join("containers"))
-        else {
-            return;
-        };
         let strays: Vec<String> = {
             let inner = self.lock();
-            entries
-                .flatten()
-                .filter_map(|entry| entry.file_name().into_string().ok())
-                .filter(|name| name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()))
+            with_files(&self.config)
+                .into_iter()
                 .filter(|name| !inner.store.containers.contains_key(name))
+                .filter(|name| inner.store.aside.iter().all(|a| a.id != *name))
                 .collect()
         };
         for container in strays {
@@ -232,7 +290,8 @@ impl<F: Fs> Engine<F> {
         Self::expect_output(&mut inner, &id);
         let _ = inner.vm.hold(now_ms());
         drop(inner);
-        self.note_bound(&id, &record.request);
+        let request = self.as_binds(&record.request);
+        self.note_bound(&id, &request);
         self.spawn_pump(agent, &id, &first.stdio, tty);
         let health = self.health_config(&record);
         let ready = self.ready_adopted(&**agent, &record, health.as_ref());
@@ -246,4 +305,55 @@ impl<F: Fs> Engine<F> {
         });
         true
     }
+}
+
+/// The containers with a writable layer on this machine (a Linux host's), by id.
+fn with_files(config: &Config) -> Vec<String> {
+    let entries = std::fs::read_dir(config.data.join("host").join("containers"));
+    entries
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_id(name))
+        .collect()
+}
+
+fn is_id(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// At the open: whether the containers' records were lost, and the data's format for what is kept because of it.
+///
+/// # Errors
+/// The disk refuses.
+pub(super) fn look_for_lost_records<F: Fs>(
+    config: &Config,
+    store: &mut Store<F>,
+    guest_runs: bool,
+) -> io::Result<()> {
+    keep_what_lost_its_record(config, store)?;
+    if store.no_records && guest_runs {
+        store.doubt_records()?;
+    }
+    crate::dataformat::fit(store.fs(), &config.data, store.not_for_older()?)
+        .map_err(io::Error::other)
+}
+
+/// At the open, on a Linux host: files of containers, and not one record. The records are lost (a state directory put
+/// aside, a disk that was not mounted), and to the next agent every folder would be a stray to remove. They are noted, so
+/// that they are kept from now on, whatever is created since.
+///
+/// # Errors
+/// The disk refuses.
+fn keep_what_lost_its_record<F: Fs>(config: &Config, store: &mut Store<F>) -> io::Result<()> {
+    if !config.hosted || !store.no_records {
+        return Ok(());
+    }
+    let mut lost = with_files(config);
+    lost.retain(|id| store.lost(id));
+    if lost.is_empty() {
+        return Ok(());
+    }
+    store.records_lost(&lost)
 }

@@ -274,8 +274,10 @@ impl<F: Fs> Engine<F> {
         image: &ImageRecord,
         plan: RunPlan,
     ) -> Result<(StreamTicket, u32, bool), Fault> {
-        self.share_binds(agent, &record.request)?;
-        self.note_bound(&record.id, &record.request);
+        let request = self.binds_to_start(&record.request)?;
+        self.none_set_aside_writes(agent, &request)?;
+        self.share_binds(agent, &request)?;
+        self.note_bound(&record.id, &request);
         self.has_left(record)?;
         let net = self.net_join(agent, record, &self.ports_of(record, image))?;
         let embedded_dns = net.dns.is_some();
@@ -451,7 +453,8 @@ impl<F: Fs> Engine<F> {
         let id = &record.id;
         self.prepare_root(agent, record, image)?;
         self.stage("root prepared (layers mounted)");
-        self.guest_volumes(agent, &record.request)?;
+        let request = self.as_binds(&record.request);
+        self.guest_volumes(agent, &request)?;
         self.stage("volumes ready");
         let generation = self.lock().runtime.get(id).map_or(0, |r| r.generation) + 1;
         let ticket = Self::ticket_for(id, generation);

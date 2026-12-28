@@ -815,3 +815,22 @@ fn settings_are_read_and_set_over_the_control_socket_and_wake_nothing() {
     assert_eq!(world.state.lock().unwrap().boots, 0, "nothing woke");
     assert_eq!(settings_file(&fs), r#"{"memory_mb":4096}"#);
 }
+
+/// `full_flush` in the file reaches the next VM, and another setting's change keeps it.
+#[test]
+fn full_flushes_are_off_unless_the_file_says_so() {
+    let (fs, world) = (SimFs::new(), Arc::new(World::default()));
+    let state = config().state();
+    drop(open(&fs, &world, config()));
+    assert!(!world.state.lock().unwrap().full_flush);
+    doze_fs::fs::write_durably(&fs, &state.join("settings.json"), br#"{"full_flush":true}"#)
+        .unwrap();
+    let engine = open(&fs, &world, config());
+    assert!(world.state.lock().unwrap().full_flush);
+    let cpus = Configure {
+        cpus: Some(2),
+        ..Configure::default()
+    };
+    engine.configure(cpus).unwrap();
+    assert!(settings_file(&fs).contains(r#""full_flush":true"#));
+}

@@ -4,21 +4,44 @@
 //! freed by a transaction that is not committed yet are still held, and a trim before the commit would pass them
 //! over (the delete of a gigabyte a moment ago would stay on the Mac until the next trim).
 //!
+//! In between, in a VM, the helper is asked to put what was committed on the medium of the Mac's drive (`vmm/imageflush.swift`,
+//! vsock port [`FLUSH_PORT`]), and with no such answer nothing is trimmed: a block given back is gone at once, and with the
+//! change that freed it lost in a power cut its file would be there again, empty. A file deleted between that answer and
+//! the trim is not covered: a few milliseconds, longer on a very large disk.
+//!
 //! Kicked ([`kick`]) when a container's process ends, a container is removed or a volume is removed; also when
 //! the engine asks (`trim`, at once).
 
 use std::fs::File;
+use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use doze_containers_proto::{ErrorCode, Fault};
 
+use crate::linux::conn::Conn;
 use crate::linux::{host, log};
 use crate::sys;
-use crate::trims::{Next, Trims};
+use crate::trims::{FLUSH_PORT, Next, Trims, on_the_medium, trim};
+
+/// How long the answer is waited for. A flush takes about 4 ms, and longer behind a large write.
+const FLUSH_WAIT: Duration = Duration::from_secs(30);
+
+fn flush_the_macs_drive() -> io::Result<()> {
+    let socket = rustix::net::socket_with(
+        rustix::net::AddressFamily::VSOCK,
+        rustix::net::SocketType::STREAM,
+        rustix::net::SocketFlags::CLOEXEC,
+        None,
+    )?;
+    sys::vsock_connect_host(socket.as_fd(), FLUSH_PORT)?;
+    let conn = Conn::from_fd(socket);
+    conn.read_within(Some(FLUSH_WAIT));
+    on_the_medium(|answer| conn.read(answer))
+}
 
 /// One trim at a time: the thread's and the engine's ask do not overlap.
 static TRIMMING: Mutex<()> = Mutex::new(());
@@ -31,7 +54,16 @@ static THREAD: OnceLock<Arc<(Mutex<Trims>, Condvar)>> = OnceLock::new();
 pub(crate) fn now(data: &Path) -> Result<u64, Fault> {
     let _one = TRIMMING.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = File::open(data).map_err(|e| host(format!("opening {}", data.display()), e))?;
-    rustix::fs::syncfs(dir.as_fd()).map_err(|e| host("committing the data disk", e))?;
+    let commit =
+        || rustix::fs::syncfs(dir.as_fd()).map_err(|e| host("committing the data disk", e));
+    let medium =
+        || flush_the_macs_drive().map_err(|e| host("flushing the data disk before a trim", e));
+    trim(commit, crate::linux::has_helper().then_some(medium), || {
+        give_back(&dir)
+    })
+}
+
+fn give_back(dir: &File) -> Result<u64, Fault> {
     sys::fitrim(dir.as_fd()).map_err(|e| match e.raw_os_error() {
         // EOPNOTSUPP, or ENOTTY from a file system with no FITRIM at all (the overlayfs a test container's data
         // directory is on, in CI): either way this disk takes no trims.

@@ -100,6 +100,24 @@ program has a socket for that port.
 On macOS a full flush takes about 4 ms and every program waits for it. What a container *is* gets one. What it is *doing*
 does not: after a power cut nothing is running anyway.
 
+Inside the virtual machine it is different. When a program in a container asks for its data to be on the disk (a
+database at each commit), the helper asks macOS for a plain `fsync` of the disk's image. The Mac's drive then has the
+data, in its own cache. A full flush each time (`F_FULLFSYNC`) would put it on the medium, and one Postgres client saved
+221 times a second with that and 4,735 times without.
+
+So what was saved survives the crash of a container, of the virtual machine, of the daemon and of doze. It may not
+survive a power cut or a crash of macOS: the helper makes a full flush 500 ms after a write
+(`vmm/imageflush.swift`), so about the last half second of saves can be lost. A full flush is also made before the helper
+ends, before the Mac sleeps, and before freed blocks are given back to the Mac.
+
+A drive may write what is in its cache in another order. In that half second a power cut can therefore do worse than lose
+saves, though this is unlikely: a file, or a database's own files, may be left half-written, and a program that relies on
+the order of its flushes cannot repair that. The guest's file system has checksums on its metadata and its journal, so
+it recognises a half-written journal. Where the journal says a change is complete and its blocks do not match, the kernel
+refuses to mount the disk, and the disk has to be repaired with `e2fsck` first. The helper asks for the writes to be put
+in order 20 ms after each (`F_BARRIERFSYNC`), which makes the window smaller and does not close it. The setting
+`full_flush` closes it, at the price above.
+
 ## BuildKit runs as it is
 
 `docker build` depends on BuildKit's own protocol and language, which change often. Passing the calls to its own image

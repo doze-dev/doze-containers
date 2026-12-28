@@ -155,7 +155,7 @@ pub enum Collect<'a> {
 /// Makes the images, the blob store and the layers directory agree, and throws away what nothing uses.
 ///
 /// An image is kept only if every blob and every converted layer of it is there (a power cut cannot leave one
-/// that is not, given the order of writes; a person with `rm` can). A converted layer, a directory index or a
+/// that is not, given the order of writes; a person with `rm` can). One the disk refuses a look at is not missing. A converted layer, a directory index or a
 /// blob that no kept image names is removed, as far as `collect` says: an interrupted pull's blobs are what the
 /// next pull resumes from, so the open of the store keeps them and `image.remove` does not.
 ///
@@ -177,7 +177,7 @@ pub fn settle<F: Fs>(
             .layers
             .iter()
             .all(|l| on_disk.contains(&l.file_name()))
-            && blobs_of(&image).all(|d| matches!(blobs.size(d), Ok(Some(_))));
+            && !blobs_of(&image).any(|d| matches!(blobs.size(d), Ok(None)));
         if whole {
             kept.push(image);
         } else {
@@ -191,6 +191,8 @@ pub fn settle<F: Fs>(
     if matches!(collect, Collect::Nothing) {
         return Ok(done);
     }
+    // Not while a container's record is set aside: which layers it is made of is not known.
+    let known = state.look_aside()?.is_empty();
     // A layer file stays while an image names it, or a container record does (the guest may have it mounted).
     let used: BTreeSet<String> = state
         .images
@@ -204,7 +206,7 @@ pub fn settle<F: Fs>(
                 .flat_map(|c| c.layer_files.iter().cloned()),
         )
         .collect();
-    for name in on_disk.difference(&used) {
+    for name in on_disk.difference(&used).filter(|_| known) {
         let path = layers.join(name);
         done.bytes += fs.stat(&path).map_or(0, |s| s.bytes);
         fs.remove_file(&path)?;
@@ -271,6 +273,7 @@ pub fn same_id<'a>(images: &'a [ImageRecord], image: &ImageRecord) -> Vec<&'a Im
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use doze_oci::{Digest, Platform};
 
     use super::{ImageRecord, find, same_id};
@@ -287,6 +290,44 @@ mod tests {
             parent: None,
             origin: None,
         }
+    }
+
+    /// A disk that refuses a look at a blob is not a blob that is gone: the image's record was forgotten, for good, for
+    /// one error at one start. One whose blob is gone still goes.
+    #[cfg(unix)]
+    #[test]
+    fn an_image_whose_blobs_cannot_be_looked_at_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use doze_fs::fs::RealFs;
+        use doze_oci::BlobStore;
+
+        use super::{Collect, Store, settle};
+        let top = std::env::temp_dir().join(format!("doze-settle-{}", std::process::id()));
+        let (blobs_at, layers) = (top.join("store"), top.join("layers"));
+        std::fs::create_dir_all(&layers).unwrap();
+        let blobs = BlobStore::open(RealFs, &blobs_at).unwrap();
+        blobs.put(b"m1").unwrap();
+        blobs.put(b"config").unwrap();
+        let mut store = Store::open(RealFs, &top.join("state")).unwrap();
+        store.images = vec![
+            record(b"m1", b"config", "a.test/kept:1"),
+            record(b"gone", b"config", "a.test/gone:1"),
+        ];
+        let mode = |bits| {
+            std::fs::set_permissions(&blobs_at, std::fs::Permissions::from_mode(bits)).unwrap();
+        };
+        mode(0);
+        let dropped = settle(&mut store, &blobs, &layers, Collect::Nothing)
+            .unwrap()
+            .dropped;
+        mode(0o755);
+        assert_eq!(dropped, [], "none can be looked at");
+        let dropped = settle(&mut store, &blobs, &layers, Collect::Nothing)
+            .unwrap()
+            .dropped;
+        assert_eq!(dropped, [Digest::of(b"gone")]);
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     /// The same image pulled from two repositories (each with its own manifest): its id, or a prefix of it, names

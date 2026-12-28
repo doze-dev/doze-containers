@@ -17,7 +17,7 @@ const MUCH: usize = 3 << 20;
 
 /// A "process" that prints `MUCH` bytes and then `end`, raw (as with a terminal), and what says it has printed them.
 fn printing(registry: &Registry) -> (Arc<Stream>, Receiver<()>) {
-    let (read, write) = rustix::pipe::pipe().unwrap();
+    let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).unwrap();
     let ends = Ends {
         input: None,
         outputs: vec![(Channel::Stdout, read)],

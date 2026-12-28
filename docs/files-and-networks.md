@@ -13,7 +13,39 @@ folders.
 | Speed on a Mac | full | slow when there are many small files |
 
 A volume survives sleep, restarts and `docker rm`. A path alone (`-v /data`) makes a volume without a name, which goes
-with a `--rm` container.
+with a `--rm` container or with `docker rm -v`. `docker system prune` leaves it, with your data in it, and
+`docker volume prune` takes it.
+
+A volume can also be a folder of yours under a name:
+
+```yaml
+volumes:
+  pgdata:
+    driver_opts: { type: none, o: bind, device: /Users/you/shop/pgdata }
+```
+
+It is then that folder in every way, speed included. Make the folder first; removing the volume leaves the files.
+
+The volume starts as the folder is. This differs from Docker, which fills an empty one with what the image has at that
+path: the engine puts nothing of its own into a folder of yours. If the program needs those files, copy them once, or use a
+volume without `driver_opts`, which is filled:
+
+```sh
+docker create --name once IMAGE
+docker cp once:/path/in/the/image/. /Users/you/shop/files
+docker rm once
+```
+
+Other driver options, such as NFS, are refused. Older engines took such options and kept the data inside the
+engine all the same. A volume from then stays there: copy the data out, remove the volume and make it again to use the
+folder. The engine names each such volume when it starts.
+
+An engine of version 0.1.11 or older would not use the folder. So once you have made such a volume, going back to one with
+`dzc install --previous` does not start it: it says that the data is a newer engine's. To go back, remove such volumes (your
+folders stay), start the newer engine once more, and then go back.
+
+If the engine's disk or a volume on it has gone missing, nothing is started on an empty one in its place: the message
+names the file or the volume and says what to do.
 
 `docker cp` and `docker commit` keep a file's owner, mode, time and what `setcap` gave it. As with Docker, its other extended
 attributes (`user.*`) stay behind; a volume and an image keep them.

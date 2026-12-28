@@ -7,6 +7,7 @@
 
 pub(crate) mod balloon;
 pub use commit::CommitSpec;
+mod aside;
 mod binds;
 mod change;
 mod clean;
@@ -54,8 +55,10 @@ mod ready;
 mod reclaim;
 mod reconcile;
 mod remove;
+pub(crate) mod removing;
 mod rmi;
 mod rouse;
+mod there;
 pub(crate) use rouse::Came;
 pub use rouse::{CONTAINER, ENGINE, Roused, Trigger, phase_of, roused};
 mod saveload;
@@ -258,6 +261,8 @@ impl<F: Fs> Engine<F> {
         clear_staging(&fs, &config.layers())?;
         settle(&mut store, blobs, &config.layers(), Collect::Nothing)?;
         volumes::default_networks(&mut store)?;
+        volumes::own_all(&mut store)?;
+        reconcile::look_for_lost_records(&config, &mut store, vmm.running())?;
         // On a Linux host the default bridge is moved off Docker's name and range, once.
         if config.hosted
             && hosted::localize_default_bridge(&mut store.net.state, &crate::host::routes())
@@ -273,6 +278,7 @@ impl<F: Fs> Engine<F> {
         let vm = Vm::new(vm::initial(&kept, &config));
         // The next VM starts with the kept size; one that is up keeps its own.
         vmm.set_size(settings::size_of(&kept, &config));
+        vmm.set_full_flush(kept.full_flush);
         let engine = Arc::new_cyclic(|me| Self {
             fs,
             registry,
@@ -307,6 +313,8 @@ impl<F: Fs> Engine<F> {
         });
         #[cfg(test)]
         crate::testkit::wakes::begin(&engine);
+        engine.say_damaged();
+        engine.say_elsewhere();
         Ok(engine)
     }
 

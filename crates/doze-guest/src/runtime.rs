@@ -79,6 +79,18 @@ pub trait Runtime {
     /// The kernel refused (a number that is no signal).
     fn signal(&mut self, pid: u32, signal: i32) -> Result<(), Fault>;
 
+    /// Kills everything in the container's cgroup if its first process, `pid`, still runs after `patience`. Answers at
+    /// once.
+    ///
+    /// # Errors
+    /// The kernel refused to watch the process.
+    fn kill_after(
+        &mut self,
+        container: &str,
+        pid: u32,
+        patience: std::time::Duration,
+    ) -> Result<(), Fault>;
+
     /// One look at whether `signal` would reach a process: `None` if it may, the process as `top` lists it if the kernel
     /// would throw it away, nobody if another look may tell (`procinfo::reach`).
     fn unheard(&mut self, _pid: u32, _signal: i32) -> Option<Vec<ProcessInfo>> {

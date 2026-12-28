@@ -53,6 +53,8 @@ struct Held {
 #[derive(Default)]
 pub struct State {
     pub vm_up: bool,
+    /// The data disk's file has gone; the next boot makes one, with nothing on it.
+    pub disk_missing: bool,
     pub boots: u32,
     pub stops: u32,
     pub deadline: Option<u64>,
@@ -127,11 +129,18 @@ pub struct State {
     pub started: Vec<String>,
     /// Every request the agent got, by name.
     pub calls: Vec<String>,
+    /// The container that has each volume mounted, by the volume's name.
+    pub mounted: std::collections::BTreeMap<String, String>,
+    /// The requests of this name the agent answers with an error.
+    pub failing: Option<&'static str>,
     /// Run once, in the middle of the agent's next request of this name (before it answers): what happens to the
     /// engine while a request is in flight, without a clock.
     pub at_call: Option<(&'static str, Then)>,
     /// Run once, as the helper is told of the bind device's next set and before it opens any folder of it.
     pub at_binds: Option<Then>,
+    /// What the engine wants called when a full flush of the disk fails, and whether every flush is to be a full one.
+    pub at_failed_flush: Option<Box<dyn FnOnce(String) + Send>>,
+    pub full_flush: bool,
     /// Run once, in the middle of the helper's next stop of the VM (before it is down).
     pub at_stop: Option<Then>,
     /// The firewall policy the agent holds (the last one it applied), and how long applying one takes.
@@ -438,17 +447,31 @@ impl Vmm for FakeVmm {
         let existed = state.vm_up;
         if !existed {
             state.boots += 1;
+            if std::mem::take(&mut state.disk_missing) {
+                state.volumes.clear();
+            }
             state.size = state.size_next;
             state.shares.reset();
             state.vm_up = true;
         }
         Ok(existed)
     }
+    fn missing_disk(&self) -> Result<Option<std::path::PathBuf>, Fault> {
+        let state = self.0.state.lock().unwrap();
+        let missing = state.disk_missing && !state.vm_up;
+        Ok(missing.then(|| "/data/vm/data.img".into()))
+    }
     fn running(&self) -> bool {
         self.0.state.lock().unwrap().vm_up
     }
     fn set_size(&self, size: VmSize) {
         self.0.state.lock().unwrap().size_next = Some(size);
+    }
+    fn set_full_flush(&self, on: bool) {
+        self.0.state.lock().unwrap().full_flush = on;
+    }
+    fn when_a_flush_fails(&self, then: Box<dyn FnOnce(String) + Send>) {
+        self.0.state.lock().unwrap().at_failed_flush = Some(then);
     }
     fn size(&self) -> Option<VmSize> {
         self.0.state.lock().unwrap().size

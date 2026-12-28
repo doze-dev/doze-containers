@@ -243,8 +243,9 @@ mod tests {
         let (_closer, open) = pair().unwrap();
         let nobody = UdpSocket::bind("127.0.0.1:0").unwrap();
         let at = nobody.local_addr().unwrap();
-        drop(nobody);
+        // Before that port is free again: Linux may give it to this one, which then hears itself.
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        drop(nobody);
         socket.connect(at).unwrap();
         // Refused, which the next read says.
         socket.send(b"ping").unwrap();

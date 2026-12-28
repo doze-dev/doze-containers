@@ -45,6 +45,12 @@ sudo usermod -aG doze-containers $USER                       # then log out and 
 For any other distribution there is a `.tar.gz`: unpack it and run its `dzc install`, which asks for your password once.
 Membership of the group is as good as root ([Security](security.md#who-may-use-the-engine)).
 
+**Before you shut a Mac down,** stop a container that needs more than a second or two to end (`dzc stop db`, or
+`dzc sleep --force` for all). When macOS shuts down or restarts, it asks a program like the virtual machine's to end, waits
+about 3 seconds and kills it, and no program can ask for more. Containers get their own stop signal at once, and up to
+8 seconds if macOS leaves them that long, but not the longer time that `--stop-timeout` gives them. A database that is
+cut off there loses nothing it had committed: it recovers at its next start, as after a crash.
+
 After a reboot nothing runs until something connects. That includes containers with `--restart always`.
 
 ## A first container
@@ -130,6 +136,8 @@ dzc install
 ```
 
 It moves to the newer engine when no container runs, and keeps the one before. `dzc install --previous` goes back to it.
+Going back to 0.1.11 is refused while there is a [volume that is a folder of yours](files-and-networks.md) or a container
+whose record is damaged; [how it works](architecture.md) says what to do.
 On Linux, install the newer package. An engine with containers in it goes on with the old programs until it is idle.
 
 ## Removing it

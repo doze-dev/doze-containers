@@ -6,7 +6,9 @@ use std::io;
 use std::os::fd::AsFd;
 
 use rustix::mount::{MountFlags, mount, mount_move, mount_remount};
-use rustix::net::{AddressFamily, RecvFlags, SendFlags, SocketType, recv, send, socket};
+use rustix::net::{
+    AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType, recv, send, socket_with,
+};
 
 use crate::netlink::{ack, link_up};
 
@@ -93,7 +95,12 @@ fn standard_streams() {
 
 /// Brings up interface 1 of the current network namespace: its loopback.
 pub(crate) fn loopback_up() -> io::Result<()> {
-    let socket = socket(AddressFamily::NETLINK, SocketType::RAW, None)?; // protocol 0 is NETLINK_ROUTE
+    let socket = socket_with(
+        AddressFamily::NETLINK,
+        SocketType::RAW,
+        SocketFlags::CLOEXEC,
+        None,
+    )?; // protocol 0 is NETLINK_ROUTE
     send(&socket, &link_up(1), SendFlags::empty())?;
     let mut reply = [0u8; 256];
     let (read, _) = recv(&socket, &mut reply, RecvFlags::empty())?;

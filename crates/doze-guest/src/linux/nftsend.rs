@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_runspec::net::Policy;
 use rustix::event::{PollFd, PollFlags, poll};
-use rustix::net::{AddressFamily, RecvFlags, SendFlags, SocketType, recv, send, socket};
+use rustix::net::{
+    AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType, recv, send, socket_with,
+};
 use serde::Deserialize;
 
 use crate::linux::host;
@@ -70,9 +72,10 @@ fn refusal(batch: &[u8], seq: u32, errno: i32) -> Fault {
 /// was applied. Or no answer at all.
 pub(crate) fn apply(batch: &[u8]) -> Result<(), Fault> {
     let failed = |what: &'static str| move |e: rustix::io::Errno| host(what, e);
-    let socket = socket(
+    let socket = socket_with(
         AddressFamily::NETLINK,
         SocketType::RAW,
+        SocketFlags::CLOEXEC,
         Some(rustix::net::netlink::NETFILTER),
     )
     .map_err(failed("opening a netfilter socket"))?;
