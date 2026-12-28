@@ -3,9 +3,15 @@
 //   just release-mac engine/v0.1.11             build and check them; nothing leaves this Mac
 //   just release-mac engine/v0.1.11 --upload    the same, then sign and put them on the tag's draft release
 //   just release-mac --dry-run                  build and check HEAD, tag or not; can never be uploaded
+//   just release-mac engine/v0.1.11 --sign      build and check them signed with the Developer ID and notarised; no upload
+//   just release-mac --dry-run --sign           the same of HEAD, to try the certificate and the notary login
 //
 //   --key FILE   the release key (default: $DOZE_RELEASE_KEY, else ~/.ssh/doze-release)
 //   --rebuild    build again, though target/release-mac has this tag's files already
+//
+// Once recipe.ts names the owner's Apple team, --upload signs the programs with their Developer ID and has Apple notarise
+// them before anything is uploaded (apple.ts). Only --sign and --upload ever sign with it or ask Apple
+// anything: any other run is ad hoc.
 //
 // It refuses unless the tree is clean, HEAD is the commit the tag names (here and on GitHub), and that commit is on
 // origin/main; to upload, `cargo xtask mac-check --all` must have passed on that tree in this checkout. It builds in a fresh clone in a temporary folder, with a cargo home, a home and a target dir of its own
@@ -18,9 +24,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { constants, getPriority, setPriority } from "node:os";
 import { join, resolve } from "node:path";
+import { asOwner, doubts, faults, type Identity, laidOut, notarise, signer, signing } from "./apple";
 import { github, type Hub, put, type Release } from "./github";
 import { unfit } from "./macho";
-import { BUILT_ON, differences, entry, MANIFEST, type MacBuild, mismatches, parse, SIGNATURE, TARGET } from "./manifest";
+import { BUILT_ON, differences, entry, MANIFEST, type MacBuild, mismatches, parse, SIGNATURE, TARGET, write } from "./manifest";
 import { buildEnv, gather, git, refusals } from "./preflight";
 import { recipe } from "./recipe";
 import { Build, type Rules } from "./rules";
@@ -28,18 +35,19 @@ import { hasSigner, refused, sign, SIGNERS, unlocked } from "./signature";
 
 const repo = resolve(import.meta.dir, "../..");
 
-export type Args = { tag?: string; upload: boolean; dryRun: boolean; rebuild: boolean; key?: string };
+export type Args = { tag?: string; upload: boolean; dryRun: boolean; rebuild: boolean; sign: boolean; key?: string };
 
 export function args(argv: string[]): Args {
-  const out: Args = { upload: false, dryRun: false, rebuild: false };
+  const out: Args = { upload: false, dryRun: false, rebuild: false, sign: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--upload") out.upload = true;
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--rebuild") out.rebuild = true;
+    else if (a === "--sign") out.sign = true;
     else if (a === "--key" && argv[i + 1]) out.key = argv[++i];
     else if (!a.startsWith("-") && !out.tag) out.tag = a;
-    else throw new Error(`unknown argument ${a} (a tag, --upload, --dry-run, --rebuild, --key FILE)`);
+    else throw new Error(`unknown argument ${a} (a tag, --upload, --sign, --dry-run, --rebuild, --key FILE)`);
   }
   if (!out.tag && !out.dryRun) throw new Error("which release? Name its tag, or --dry-run");
   return out;
@@ -100,7 +108,7 @@ export function personalPaths(bytes: Uint8Array, home: string): boolean {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes(`${home}/`);
 }
 
-async function build(tag: string, version: string, commit: string, dryRun: boolean, out: string): Promise<MacBuild> {
+async function build(tag: string, version: string, commit: string, dryRun: boolean, out: string, who?: Identity): Promise<MacBuild> {
   const parent = process.env;
   const work = realpathSync(mkdtempSync(join(parent.TMPDIR ?? "/tmp", "dzr.")));
   const beside = `${out}.work`;
@@ -119,7 +127,7 @@ async function build(tag: string, version: string, commit: string, dryRun: boole
       ["git", "clone", "--quiet", "--shared", "--no-checkout", repo, src],
       ["git", "-C", src, "checkout", "--quiet", "--detach", commit],
     ]) if (Bun.spawnSync(cmd, { stdout: "inherit", stderr: "inherit" }).exitCode !== 0) throw new Error(`${cmd.join(" ")} failed`);
-    const b = new Build(src, work, beside, join(work, "files"), version, commit, tag, buildEnv(parent, work, recipe.env));
+    const b = new Build(src, work, beside, join(work, "files"), version, commit, tag, buildEnv(parent, work, recipe.env), signer(asOwner, who));
     const installed = b.read(["rustup", "target", "list", "--installed"]).split("\n");
     for (const t of recipe.targets) if (!installed.includes(t)) throw new Error(`the Rust target ${t} is not installed: in ${repo}, run \`rustup target add ${t}\``);
     const used = tools(b);
@@ -129,6 +137,13 @@ async function build(tag: string, version: string, commit: string, dryRun: boole
 
     await b.check("each program's oldest macOS is not newer than before, and it is signed", () => {
       const wrong = recipe.programs(b.out, version).flatMap((p) => unfit(p.name, p.bytes, p.newestMacos));
+      if (wrong.length) throw new Error(wrong.join("\n"));
+    });
+    // On what is in the files, not on what was signed: packing may not have changed it.
+    await b.check(`each program is signed ${who ? `by team ${who.team}, with a secure timestamp` : "ad hoc"}, with the hardened runtime, its own identifier and no entitlement but its own`, () => {
+      const programs = recipe.programs(b.out, version);
+      const paths = laidOut(programs, join(work, "signed"));
+      const wrong = programs.flatMap((p, i) => faults(asOwner, p, paths[i], who?.team));
       if (wrong.length) throw new Error(wrong.join("\n"));
     });
     await b.check("no program holds a path of this Mac's owner", () => {
@@ -151,6 +166,7 @@ async function build(tag: string, version: string, commit: string, dryRun: boole
       target: TARGET,
       tools: used,
       checks: b.checks,
+      ...(who && { apple: { team: who.team } }),
       files: recipe.files(version).map((name) => entry(b.out, name)),
     };
     // Held to the rules the workflow will hold it to, apart from a dry run's being one.
@@ -159,8 +175,7 @@ async function build(tag: string, version: string, commit: string, dryRun: boole
     rmSync(out, { recursive: true, force: true });
     mkdirSync(out, { recursive: true });
     for (const f of m.files) writeFileSync(join(out, f.name), readFileSync(join(b.out, f.name)), { mode: 0o755 });
-    writeFileSync(join(out, MANIFEST), `${JSON.stringify(m, null, 2)}\n`);
-    return m;
+    return write(out, m);
   } finally {
     process.off("SIGINT", stop).off("SIGTERM", stop);
     clean();
@@ -169,11 +184,12 @@ async function build(tag: string, version: string, commit: string, dryRun: boole
 
 const expected = (tag: string, version: string, commit: string) => ({ repository: recipe.repository, tag, version, commit, files: recipe.files(version), checks: recipe.checks });
 
-/** This tag's files from an earlier run, if they are whole and this commit's. */
-export function kept(out: string, want: ReturnType<typeof expected>): MacBuild | undefined {
+/** This tag's files from an earlier run, if they are whole and this commit's; a dry run's only for a dry run. */
+export function kept(out: string, want: ReturnType<typeof expected>, dryRun = false): MacBuild | undefined {
   if (!existsSync(join(out, MANIFEST))) return undefined;
   const m = parse(readFileSync(join(out, MANIFEST), "utf8"));
-  return mismatches(m, want).length || differences(m, out).length ? undefined : m;
+  if (m.dryRun !== dryRun) return undefined;
+  return mismatches({ ...m, dryRun: false }, want).length || differences(m, out).length ? undefined : m;
 }
 
 const say = (list: string[]) => {
@@ -195,29 +211,44 @@ async function main() {
   const hub = github(recipe.repository);
   const key = a.key ?? process.env.DOZE_RELEASE_KEY ?? join(process.env.HOME ?? "", ".ssh/doze-release");
   const signers = git(repo, "show", `refs/remotes/origin/main:${SIGNERS}`) ?? "";
+  const why: string[] = [];
   if (a.upload) {
     const publicKey = existsSync(`${key}.pub`) ? readFileSync(`${key}.pub`, "utf8").trim() : undefined;
-    const why = await uploadRefusals(hub, recipe, tag, version, { publicKey, path: key, unlocked: unlocked(key) }, signers);
-    if (why.length) return say(why);
+    why.push(...(await uploadRefusals(hub, recipe, tag, version, { publicKey, path: key, unlocked: unlocked(key) }, signers)));
   }
+  const out = join(repo, "target/release-mac", `${tag.replaceAll("/", "-")}${a.dryRun ? "-dry-run" : ""}`);
+  // A dry run builds each time, but for one whose files wait for Apple's answer.
+  const earlier = a.rebuild || (a.dryRun && !a.sign) ? undefined : kept(out, expected(tag, version, head), a.dryRun);
+  const profile = process.env.DOZE_RELEASE_NOTARY_PROFILE;
+  const apple = signing(asOwner, a, recipe.team, earlier, { identity: process.env.DOZE_RELEASE_IDENTITY, profile });
+  why.push(...apple.why);
+  if (why.length) return say(why);
 
   // Lower than what else runs here; a shell already lower stays so (raising it back is refused).
   if (getPriority() < constants.priority.PRIORITY_BELOW_NORMAL) setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
-  const out = join(repo, "target/release-mac", `${tag.replaceAll("/", "-")}${a.dryRun ? "-dry-run" : ""}`);
-  const before = a.rebuild || a.dryRun ? undefined : kept(out, expected(tag, version, head));
+  // Someone is to sign: the files from before are not that team's.
+  const before = apple.who ? undefined : earlier;
+  if (earlier && !before) console.log(`${out} has this tag's files, signed ${earlier.apple ? `by team ${earlier.apple.team}` : "ad hoc"}: they are built again, to be signed by team ${apple.who?.team}`);
+  if (a.upload && !apple.who && !before?.apple) console.log("recipe.ts names no Apple team, so what is uploaded is signed ad hoc and not notarised, also where --sign made signed files before. To upload signed ones: --sign --upload");
   if (before) console.log(`${out} has this tag's files, built ${before.builtAt} (--rebuild builds them again)`);
-  const m = before ?? (await build(tag, version, head, a.dryRun, out));
+  let m = before ?? (await build(tag, version, head, a.dryRun, out, apple.who));
+  if (m.apple && (a.sign || a.upload)) m = notarise(asOwner, out, m, () => recipe.programs(out, version), profile ?? "");
   console.log(`\n${out}`);
   for (const f of m.files) console.log(`  ${f.sha256}  ${f.bytes}  ${f.name}`);
   console.log(`  ${MANIFEST}: ${m.checks.length} checks passed`);
+  console.log(m.apple ? `  signed by team ${m.apple.team}${m.apple.accepted ? ", and notarised" : "; not notarised yet"}` : "  signed ad hoc: no Developer ID, not notarised (--sign does both)");
 
   if (!a.upload) {
     console.log(a.dryRun ? "\nA dry run: these files cannot be released." : `\nNothing was uploaded. To put them on ${tag}'s draft release: just release-mac ${tag} --upload`);
     return;
   }
+  if (m.apple) {
+    const wrong = doubts(asOwner, recipe.programs(out, version), m.apple.team);
+    if (wrong.length) throw new Error(`the programs in ${out} cannot be confirmed, so nothing was uploaded:\n- ${wrong.join("\n- ")}\nIf only Apple's word is missing, see that this Mac is online and give the same command again in a few minutes: nothing is built again. If that does not help, they are not the programs Apple accepted: add --sign --rebuild`);
+  }
   sign(join(out, MANIFEST), key);
-  const why = refused(readFileSync(join(out, MANIFEST)), readFileSync(join(out, SIGNATURE), "utf8"), signers);
-  if (why) throw new Error(`the signature just made does not verify: ${why}. Nothing was uploaded.`);
+  const unsigned = refused(readFileSync(join(out, MANIFEST)), readFileSync(join(out, SIGNATURE), "utf8"), signers);
+  if (unsigned) throw new Error(`the signature just made does not verify: ${unsigned}. Nothing was uploaded.`);
   const draft = await upload(hub, recipe, tag, version, out);
   const run = (await hub.runs(recipe.workflow, tag))[0];
   console.log(`\nOn the draft release of ${tag}: ${draft.html_url}\nIt is not public. The release workflow checks these files and publishes.`);

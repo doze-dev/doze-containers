@@ -1,15 +1,21 @@
 // doze-containers' macOS file: doze-containers-<v>-darwin-arm64.tar.gz, by the commands engine-release.yml's `macos` and
 // `smoke-macos` jobs ran on GitHub's runners until 2026-12-24, in their order and with their flags.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { github } from "./github";
+import { entry } from "./manifest";
 import { type Build, fromTarball, type Recipe } from "./rules";
 
 const REPOSITORY = "doze-dev/doze-containers";
 const WORKFLOW = "engine-release.yml";
 const tarball = (v: string) => `doze-containers-${v}-darwin-arm64.tar.gz`;
 const ENGINE = "doze-containers/libexec/doze-containers";
+
+// What xtask signs them as too (containers_parts.rs): recipe.test.ts holds the two together.
+const VMM = "dev.doze.containers.vmm";
+const DAEMON = "dev.doze.containers.daemon";
+const DZC = "dev.doze.containers.dzc";
 
 const SET = "the set is its manifest's, and within its size lines";
 const SMOKE = "the tarball: its layout and manifest, the signatures, --version, the daemon and dzc answering (no VM)";
@@ -25,9 +31,9 @@ export const recipe: Recipe = {
   checks: [SET, SMOKE, FORMULA],
   // 26.0 is what the releases built on GitHub's macOS 26 runners ask for; xtask's containers_parts.rs sets it.
   programs: (dir, v) => [
-    { name: "doze-vmm", bytes: fromTarball(join(dir, tarball(v)), `${ENGINE}/doze-vmm`), newestMacos: "26.0" },
-    { name: "doze-containerd", bytes: fromTarball(join(dir, tarball(v)), `${ENGINE}/doze-containerd`), newestMacos: "11.0" },
-    { name: "dzc", bytes: fromTarball(join(dir, tarball(v)), "doze-containers/bin/dzc"), newestMacos: "11.0" },
+    { name: "doze-vmm", bytes: fromTarball(join(dir, tarball(v)), `${ENGINE}/doze-vmm`), newestMacos: "26.0", identifier: VMM, entitlements: ["com.apple.security.virtualization"] },
+    { name: "doze-containerd", bytes: fromTarball(join(dir, tarball(v)), `${ENGINE}/doze-containerd`), newestMacos: "11.0", identifier: DAEMON },
+    { name: "dzc", bytes: fromTarball(join(dir, tarball(v)), "doze-containers/bin/dzc"), newestMacos: "11.0", identifier: DZC },
   ],
   env: { RUSTFLAGS: "-D warnings", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0" },
   targets: ["aarch64-unknown-linux-musl"], // the agent in the VM
@@ -38,8 +44,14 @@ export const recipe: Recipe = {
     const set = join(b.work, "set");
     const dzc = join(b.work, "dzc");
     await b.run(["cargo", "xtask", "containers-assets", "--only", "kernel,agent,helper,daemon", "--out", set]);
-    await b.check(SET, () => b.run(["sh", "packaging/release/verify-set.sh", "darwin", set, b.version, b.commit]));
     await b.run(["cargo", "xtask", "dzc", "--out", dzc]);
+    // xtask signed them ad hoc: the build is told no identity. The sizes and hashes in the set's manifest are
+    // those programs', so it is brought up to date before anything reads it.
+    b.sign(join(set, "doze-vmm"), VMM, "crates/doze-containers/vmm/ent.plist");
+    b.sign(join(set, "doze-containerd"), DAEMON);
+    b.sign(dzc, DZC);
+    relist(set, ["doze-vmm", "doze-containerd"]);
+    await b.check(SET, () => b.run(["sh", "packaging/release/verify-set.sh", "darwin", set, b.version, b.commit]));
     await b.run(["sh", "packaging/release/darwin-tarball.sh", set, b.version, b.out, dzc]);
     const made = join(b.out, tarball(b.version));
     await b.check(SMOKE, () => b.run(["sh", "packaging/darwin/smoke.sh", made, b.version, b.commit]));
@@ -59,6 +71,20 @@ export const recipe: Recipe = {
     });
   },
 };
+
+/** The set's manifest with the size and sha256 its files `names` have now. A line of it is a file (xtask's
+ * containers_manifest.rs writes it, verify-set.sh reads it back). */
+export function relist(set: string, names: string[]) {
+  const path = join(set, "manifest.json");
+  let text = readFileSync(path, "utf8");
+  for (const name of names) {
+    const line = new RegExp(`^(    "${name}": )\\{"bytes": \\d+, "sha256": "[0-9a-f]{64}"\\}`, "m");
+    if (!line.test(text)) throw new Error(`${path} has no line for ${name}`);
+    const { bytes, sha256 } = entry(set, name);
+    text = text.replace(line, `$1{"bytes": ${bytes}, "sha256": "${sha256}"}`);
+  }
+  writeFileSync(path, text);
+}
 
 /** The VM's kernel, put where `containers-assets` looks for one it built before. This Mac does not build it (that takes
  * Docker): it is the one the tag's run built in its `kernel` job, or, when the kernel's inputs have not changed since,

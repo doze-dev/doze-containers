@@ -1,10 +1,12 @@
 // What a repository's recipe.ts says: which files its release takes from the Mac, how the Mac makes them, and what must
 // have passed. check.ts reads the rules on a Linux runner; release-mac.ts runs `build` on the Mac.
 import { mkdirSync } from "node:fs";
+import type { Signer } from "./apple";
 import type { Check } from "./manifest";
 
-/** A program that is one of the files or inside one, and the newest macOS it may ask for. */
-export type Program = { name: string; bytes: Uint8Array; newestMacos: string };
+/** A program that is one of the files or inside one, the newest macOS it may ask for, and what its signature must say: a
+ * fixed identifier, and the entitlements it has (none, if they are not named). */
+export type Program = { name: string; bytes: Uint8Array; newestMacos: string; identifier: string; entitlements?: string[] };
 
 export type Rules = {
   repository: string;
@@ -20,6 +22,9 @@ export type Rules = {
   /** The checks mac-build.json must list as passed. release-mac.ts fails if its build did not run one. */
   checks: string[];
   programs(dir: string, version: string): Program[];
+  /** The owner's Apple team. Once a recipe names it, an upload is signed with its Developer ID and notarised, and the
+   * release workflow refuses anything else. Until then a release is signed ad hoc. */
+  team?: string;
   /** The module whose rolling release this goes to: a version already in its index is refused before anything is built. */
   module?: string;
 };
@@ -45,6 +50,7 @@ export class Build {
     readonly commit: string,
     readonly tag: string,
     readonly env: Record<string, string>,
+    private readonly signer: Signer,
   ) {}
 
   async run(cmd: string[], extra: Record<string, string> = {}): Promise<void> {
@@ -52,6 +58,13 @@ export class Build {
     const p = Bun.spawn(cmd, { cwd: this.src, env: { ...this.env, ...extra }, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
     const code = await p.exited;
     if (code !== 0) throw new Error(`\`${cmd.join(" ")}\` ended with ${code}`);
+  }
+
+  /** Signs a program the build made, before anything is packed or checked; `entitlements` is a file of the source's. Not in
+   * the build's environment, which is told no identity: apple.ts says how. */
+  sign(program: string, identifier: string, entitlements?: string): void {
+    this.signer.sign(program, identifier, entitlements && `${this.src}/${entitlements}`);
+    console.log(`signed ${identifier} ${this.signer.team ? `by team ${this.signer.team}` : "ad hoc"}`);
   }
 
   /** What a command printed. */

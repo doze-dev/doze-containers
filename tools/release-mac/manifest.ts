@@ -1,10 +1,10 @@
 // What the Mac says about the files it built: `mac-build.json`, written by release-mac.ts, read by check.ts. One file
 // for both sides, so that the writer and the checker cannot disagree about its shape.
 //
-// This folder is the same in doze, doze-containers, doze-cloud and doze-broker, apart from recipe.ts, its test and the
-// justfile line that runs it. Change it in one, then copy it to the others.
+// This folder is the same in doze-containers, doze-cloud and doze-broker, apart from recipe.ts, its test and the justfile
+// line that runs it. Change it in one, then copy it to the others. doze has an older copy, from before apple.ts.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const MANIFEST = "mac-build.json";
@@ -28,17 +28,26 @@ export type MacBuild = {
   target: typeof TARGET;
   tools: Record<string, string>;
   checks: Check[];
+  /** Signed with a Developer ID, by this team; ad hoc without it. `submission`: what Apple's notary calls the programs
+   * it was sent. `accepted`: when its yes to them was read. */
+  apple?: { team: string; submission?: string; accepted?: string };
   files: Entry[];
 };
 
-/** What a release of `tag` at `commit` must carry. */
-export type Expected = { repository: string; tag: string; version: string; commit: string; files: string[]; checks: string[] };
+/** What a release of `tag` at `commit` must carry. With a team: signed by it and notarised. */
+export type Expected = { repository: string; tag: string; version: string; commit: string; files: string[]; checks: string[]; team?: string };
 
 export const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 
 export function entry(dir: string, name: string): Entry {
   const path = join(dir, name);
   return { name, bytes: statSync(path).size, sha256: sha256(readFileSync(path)) };
+}
+
+/** Writes the manifest into `dir`, and gives it back. */
+export function write(dir: string, m: MacBuild): MacBuild {
+  writeFileSync(join(dir, MANIFEST), `${JSON.stringify(m, null, 2)}\n`);
+  return m;
 }
 
 const record = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -58,6 +67,8 @@ export function parse(text: string): MacBuild {
   if (typeof v.dryRun !== "boolean") throw bad('no "dryRun"');
   if (!record(v.tools)) throw bad('no "tools"');
   if (!Array.isArray(v.checks) || !v.checks.every((c) => record(c) && typeof c.name === "string" && typeof c.result === "string")) throw bad('"checks" is not a list of checks');
+  const apple = v.apple;
+  if (apple !== undefined && (!record(apple) || typeof apple.team !== "string" || ["submission", "accepted"].some((k) => apple[k] !== undefined && typeof apple[k] !== "string"))) throw bad('"apple" does not name a team');
   if (!Array.isArray(v.files)) throw bad('"files" is not a list');
   for (const f of v.files) {
     if (!record(f) || typeof f.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(f.name)) throw bad(`a file's name is not a plain name: ${JSON.stringify(record(f) ? f.name : f)}`);
@@ -78,6 +89,11 @@ export function mismatches(m: MacBuild, want: Expected): string[] {
   for (const f of want.files) if (!names.includes(f)) out.push(`it does not name ${f}`);
   for (const f of names) if (!want.files.includes(f)) out.push(`it names ${f}, which is not one of this release's macOS files`);
   for (const c of want.checks) if (!m.checks.some((d) => d.name === c && d.result === "passed")) out.push(`it does not say the check "${c}" passed`);
+  if (want.team) {
+    if (!m.apple) out.push(`its programs are signed ad hoc, and this release's are signed by team ${want.team}`);
+    else if (m.apple.team !== want.team) out.push(`its programs are signed by team ${m.apple.team}, not ${want.team}`);
+    else if (!m.apple.submission || !m.apple.accepted) out.push("Apple has not accepted its programs (they are not notarised)");
+  }
   return out;
 }
 

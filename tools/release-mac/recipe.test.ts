@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { COMMIT, temp } from "./fake";
 import { sha256 } from "./manifest";
-import { recipe } from "./recipe";
+import { recipe, relist } from "./recipe";
 
 const root = resolve(import.meta.dir, "../..");
 
@@ -14,6 +14,31 @@ test("the tags it releases, and the file each has", () => {
   for (const t of ["v0.1.11", "engine/v0.1", "engine/v0.1.11-rc1", "x/engine/v0.1.11", "engine/v0.1.11\n"]) expect(recipe.version(t)).toBeUndefined();
   expect(recipe.files("0.1.11")).toEqual(["doze-containers-0.1.11-darwin-arm64.tar.gz"]);
   expect(recipe.version(recipe.tag(recipe.treeVersion(root)))).toBe(recipe.treeVersion(root));
+});
+
+test("the programs are signed as xtask signs them", () => {
+  const xtask = readFileSync(join(root, "xtask/src/containers_parts.rs"), "utf8");
+  const recipes = readFileSync(join(import.meta.dir, "recipe.ts"), "utf8");
+  for (const [ours, theirs] of [["VMM", "HELPER_ID"], ["DAEMON", "DAEMON_ID"], ["DZC", "DZC_ID"]]) {
+    const id = new RegExp(`^const ${ours} = "(.*)";$`, "m").exec(recipes)?.[1];
+    expect(xtask).toContain(`const ${theirs}: &str = "${id}";`);
+  }
+});
+
+test("a program signed again gets its new size and sha256 in the set's manifest, and nothing else changes", () => {
+  const dir = temp();
+  const old = "0".repeat(64);
+  const text = (vmm: string) => `{\n  "format": 1,\n  "files": {\n    "Image": {"bytes": 1, "sha256": "${old}"},\n    "doze-vmm": ${vmm}\n  }\n}\n`;
+  writeFileSync(join(dir, "manifest.json"), text(`{"bytes": 1, "sha256": "${old}"}`));
+  writeFileSync(join(dir, "doze-vmm"), "signed");
+  relist(dir, ["doze-vmm"]);
+  expect(readFileSync(join(dir, "manifest.json"), "utf8")).toBe(text(`{"bytes": 6, "sha256": "${sha256("signed")}"}`));
+  expect(() => relist(dir, ["doze-containerd"])).toThrow("has no line for doze-containerd");
+});
+
+// Naming the team in recipe.ts and changing these is one pull request: they go out with the release.
+test.each(["packaging/darwin/README.md", "docs/running.md", "docs/security.md"])("%s says the programs are not notarised, for as long as that is so", (file) => {
+  expect(/not\s+notarised/.test(readFileSync(join(root, file), "utf8"))).toBe(!recipe.team);
 });
 
 describe("verify-mac.sh", () => {

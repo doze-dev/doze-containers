@@ -82,19 +82,20 @@ test("the facts are git's: a clean tagged commit on main, then each way it stops
 
 test("nothing of the owner's shell reaches the build but what is listed", () => {
   const env = buildEnv(
-    { HOME: "/Users/someone", PATH: "/opt/homebrew/bin", TMPDIR: "/t/", DOZE_SIGN_ID: "x", GH_TOKEN: "x", RUSTFLAGS: "x", RUSTC_WRAPPER: "x", SDKROOT: "x", CARGO_TARGET_DIR: "x", CARGO_BUILD_JOBS: "2" },
+    { HOME: "/Users/someone", PATH: "/opt/homebrew/bin", TMPDIR: "/t/", DOZE_SIGN_ID: "x", DOZE_RELEASE_IDENTITY: "x", DOZE_RELEASE_NOTARY_PROFILE: "x", GH_TOKEN: "x", RUSTFLAGS: "x", RUSTC_WRAPPER: "x", SDKROOT: "x", CARGO_TARGET_DIR: "x", CARGO_BUILD_JOBS: "2" },
     "/w",
     { RUSTFLAGS: "-D warnings" },
   );
   expect(env).toMatchObject({ RUSTFLAGS: "-D warnings", CARGO_BUILD_JOBS: "2", HOME: "/w/home", CARGO_HOME: "/w/cargo" });
   expect(env.PATH).toBe("/Users/someone/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin");
-  for (const k of ["DOZE_SIGN_ID", "GH_TOKEN", "RUSTC_WRAPPER", "SDKROOT", "CARGO_TARGET_DIR"]) expect(env).not.toHaveProperty(k);
+  for (const k of ["DOZE_SIGN_ID", "DOZE_RELEASE_IDENTITY", "DOZE_RELEASE_NOTARY_PROFILE", "GH_TOKEN", "RUSTC_WRAPPER", "SDKROOT", "CARGO_TARGET_DIR"]) expect(env).not.toHaveProperty(k);
 });
 
 test("the words it takes: upload only when asked", () => {
-  expect(args(["engine/v1.2.3"])).toEqual({ tag: "engine/v1.2.3", upload: false, dryRun: false, rebuild: false });
+  expect(args(["engine/v1.2.3"])).toEqual({ tag: "engine/v1.2.3", upload: false, dryRun: false, rebuild: false, sign: false });
   expect(args(["engine/v1.2.3", "--upload", "--key", "k"])).toMatchObject({ upload: true, key: "k" });
-  expect(args(["--dry-run"])).toEqual({ upload: false, dryRun: true, rebuild: false });
+  expect(args(["--dry-run"])).toEqual({ upload: false, dryRun: true, rebuild: false, sign: false });
+  expect(args(["--dry-run", "--sign"])).toMatchObject({ dryRun: true, sign: true, upload: false });
   expect(() => args([])).toThrow("which release?");
   expect(() => args(["engine/v1.2.3", "--publish"])).toThrow("unknown argument --publish");
 });
@@ -179,6 +180,13 @@ test("files kept from an earlier build are used only if they are whole and this 
   const want = { repository: "doze-dev/example", tag: "engine/v1.2.3", version: "1.2.3", commit: COMMIT, files: ["thing-1.2.3.bin"], checks: ["it runs"] };
   expect(kept(dir, want)?.tag).toBe("engine/v1.2.3");
   expect(kept(dir, { ...want, commit: OTHER })).toBeUndefined();
+  // A dry run's go on as a dry run and as nothing else.
+  expect(kept(dir, want, true)).toBeUndefined();
+  writeFileSync(join(dir, MANIFEST), JSON.stringify({ ...m, dryRun: true }));
+  expect(kept(dir, want, true)?.dryRun).toBe(true);
+  expect(kept(dir, { ...want, commit: OTHER }, true)).toBeUndefined();
+  expect(kept(dir, want)).toBeUndefined();
+  writeFileSync(join(dir, MANIFEST), JSON.stringify(m));
   writeFileSync(join(dir, "thing-1.2.3.bin"), "hullo\n");
   expect(kept(dir, want)).toBeUndefined();
   expect(kept(temp(), want)).toBeUndefined();
