@@ -208,3 +208,78 @@ fn where_names_are_translated_the_front_doors_route_is_the_names_own_address_and
     engine.remove(&id, true, false).unwrap();
     assert!(registry.lookup("web.containers.doze").is_none());
 }
+
+/// Names turned on while containers run: the next list has each name at an address of its own, its ports registered
+/// there; asked again nothing moves; and one asleep is renewed without waking.
+#[test]
+fn a_container_started_before_names_worked_is_named_by_the_next_list() {
+    let _one = PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = zone();
+    let (fs, world) = (SimFs::new(), std::sync::Arc::new(World::default()));
+    let engine = engine(
+        &fs,
+        &world,
+        crate::config::Config {
+            names_home: Some(home.clone()),
+            ..config()
+        },
+    );
+    let registry = doze_names::Registry::open(&home, crate::engine::names::OWNER)
+        .with_net(doze_names::pool::TRANSLATED_LOOPBACK);
+    *engine.names_lock() = crate::engine::names::Names::with(Some(registry.clone()));
+    engine
+        .pull(crate::testkit::IMAGE, None, &mut |_| {})
+        .unwrap();
+    let port = free_port();
+    let awake = on(
+        &engine,
+        "web",
+        NetworkMode::Bridge,
+        &format!("{port}:3000"),
+        Sleep::Default,
+    );
+    let asleep = on(&engine, "db", NetworkMode::Bridge, "", Sleep::After(0));
+    eventually("it sleeps", || engine.inspect(&asleep).unwrap().asleep);
+    let at = |name: &str| {
+        registry
+            .lookup(&format!("{name}.containers.doze"))
+            .unwrap()
+            .ip
+    };
+    engine.renew_names();
+    assert_eq!(
+        (at("web"), at("db")),
+        ("127.0.0.1".into(), "127.0.0.1".into())
+    );
+
+    std::fs::write(
+        home.join(doze_names::listen::NETD_SERVING_FILE),
+        std::process::id().to_string(),
+    )
+    .unwrap();
+    engine.renew_names();
+    let first = (at("web"), at("db"));
+    assert!(
+        first.0 != "127.0.0.1" && first.1 != "127.0.0.1",
+        "{first:?}"
+    );
+    assert_ne!(first.0, first.1);
+    let entry = registry.lookup("web.containers.doze").unwrap();
+    assert!(entry.ports.contains_key("3000"), "{:?}", entry.ports);
+    assert_eq!(entry.ports.get(&port.to_string()), Some(&port));
+    assert!(entry.target.starts_with(&entry.ip), "{}", entry.target);
+    assert!(engine.inspect(&asleep).unwrap().asleep, "nothing was woken");
+
+    engine.renew_names();
+    assert_eq!((at("web"), at("db")), first, "once is enough");
+    assert_eq!(
+        registry.lookup("web.containers.doze").unwrap().ports,
+        entry.ports
+    );
+    for id in [awake, asleep] {
+        engine.remove(&id, true, false).unwrap();
+    }
+    assert!(registry.lookup("web.containers.doze").is_none());
+}
