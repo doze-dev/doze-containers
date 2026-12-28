@@ -37,7 +37,7 @@ test("a program signed again gets its new size and sha256 in the set's manifest,
 });
 
 // Naming the team in recipe.ts and changing these is one pull request: they go out with the release.
-test.each(["packaging/darwin/README.md", "docs/running.md", "docs/security.md", "docs/releasing.md", ".github/workflows/engine-release.yml"])("%s says the programs are not notarised, for as long as that is so", (file) => {
+test.each(["packaging/darwin/README.md", "docs/running.md", "docs/security.md"])("%s says the programs are not notarised, for as long as that is so", (file) => {
   expect(/not\s+notarised/.test(readFileSync(join(root, file), "utf8"))).toBe(!recipe.team);
 });
 

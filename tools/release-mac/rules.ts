@@ -61,7 +61,7 @@ export class Build {
   }
 
   /** Signs a program the build made, before anything is packed or checked; `entitlements` is a file of the source's. Not in
-   * the build's environment, which knows no keychain: apple.ts says how. */
+   * the build's environment, which is told no identity: apple.ts says how. */
   sign(program: string, identifier: string, entitlements?: string): void {
     this.signer.sign(program, identifier, entitlements && `${this.src}/${entitlements}`);
     console.log(`signed ${identifier} ${this.signer.team ? `by team ${this.signer.team}` : "ad hoc"}`);

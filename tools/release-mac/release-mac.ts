@@ -4,7 +4,7 @@
 //   just release-mac engine/v0.1.11 --upload    the same, then sign and put them on the tag's draft release
 //   just release-mac --dry-run                  build and check HEAD, tag or not; can never be uploaded
 //   just release-mac engine/v0.1.11 --sign      build and check them signed with the Developer ID and notarised; no upload
-//   just release-mac --dry-run --sign           the same of HEAD: to try the certificate and the notary login
+//   just release-mac --dry-run --sign           the same of HEAD, to try the certificate and the notary login
 //
 //   --key FILE   the release key (default: $DOZE_RELEASE_KEY, else ~/.ssh/doze-release)
 //   --rebuild    build again, though target/release-mac has this tag's files already
@@ -24,7 +24,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { constants, getPriority, setPriority } from "node:os";
 import { join, resolve } from "node:path";
-import { asOwner, faults, type Identity, laidOut, notarise, signer, signing } from "./apple";
+import { asOwner, doubts, faults, type Identity, laidOut, notarise, signer, signing } from "./apple";
 import { github, type Hub, put, type Release } from "./github";
 import { unfit } from "./macho";
 import { BUILT_ON, differences, entry, MANIFEST, type MacBuild, mismatches, parse, SIGNATURE, TARGET, write } from "./manifest";
@@ -184,11 +184,12 @@ async function build(tag: string, version: string, commit: string, dryRun: boole
 
 const expected = (tag: string, version: string, commit: string) => ({ repository: recipe.repository, tag, version, commit, files: recipe.files(version), checks: recipe.checks });
 
-/** This tag's files from an earlier run, if they are whole and this commit's. */
-export function kept(out: string, want: ReturnType<typeof expected>): MacBuild | undefined {
+/** This tag's files from an earlier run, if they are whole and this commit's; a dry run's only for a dry run. */
+export function kept(out: string, want: ReturnType<typeof expected>, dryRun = false): MacBuild | undefined {
   if (!existsSync(join(out, MANIFEST))) return undefined;
   const m = parse(readFileSync(join(out, MANIFEST), "utf8"));
-  return mismatches(m, want).length || differences(m, out).length ? undefined : m;
+  if (m.dryRun !== dryRun) return undefined;
+  return mismatches({ ...m, dryRun: false }, want).length || differences(m, out).length ? undefined : m;
 }
 
 const say = (list: string[]) => {
@@ -216,7 +217,8 @@ async function main() {
     why.push(...(await uploadRefusals(hub, recipe, tag, version, { publicKey, path: key, unlocked: unlocked(key) }, signers)));
   }
   const out = join(repo, "target/release-mac", `${tag.replaceAll("/", "-")}${a.dryRun ? "-dry-run" : ""}`);
-  const earlier = a.rebuild || a.dryRun ? undefined : kept(out, expected(tag, version, head));
+  // A dry run builds each time, but for one whose files wait for Apple's answer.
+  const earlier = a.rebuild || (a.dryRun && !a.sign) ? undefined : kept(out, expected(tag, version, head), a.dryRun);
   const profile = process.env.DOZE_RELEASE_NOTARY_PROFILE;
   const apple = signing(asOwner, a, recipe.team, earlier, { identity: process.env.DOZE_RELEASE_IDENTITY, profile });
   why.push(...apple.why);
@@ -227,17 +229,22 @@ async function main() {
   // Someone is to sign: the files from before are not that team's.
   const before = apple.who ? undefined : earlier;
   if (earlier && !before) console.log(`${out} has this tag's files, signed ${earlier.apple ? `by team ${earlier.apple.team}` : "ad hoc"}: they are built again, to be signed by team ${apple.who?.team}`);
+  if (a.upload && !apple.who && !before?.apple) console.log("recipe.ts names no Apple team, so what is uploaded is signed ad hoc and not notarised, also where --sign made signed files before. To upload signed ones: --sign --upload");
   if (before) console.log(`${out} has this tag's files, built ${before.builtAt} (--rebuild builds them again)`);
   let m = before ?? (await build(tag, version, head, a.dryRun, out, apple.who));
   if (m.apple && (a.sign || a.upload)) m = notarise(asOwner, out, m, () => recipe.programs(out, version), profile ?? "");
   console.log(`\n${out}`);
   for (const f of m.files) console.log(`  ${f.sha256}  ${f.bytes}  ${f.name}`);
   console.log(`  ${MANIFEST}: ${m.checks.length} checks passed`);
-  console.log(m.apple ? `  signed by team ${m.apple.team}${m.apple.accepted ? ", and notarised" : "; not notarised yet"}` : "  signed ad hoc: no Developer ID, not notarised (--sign and --upload are what signs)");
+  console.log(m.apple ? `  signed by team ${m.apple.team}${m.apple.accepted ? ", and notarised" : "; not notarised yet"}` : "  signed ad hoc: no Developer ID, not notarised (--sign does both)");
 
   if (!a.upload) {
     console.log(a.dryRun ? "\nA dry run: these files cannot be released." : `\nNothing was uploaded. To put them on ${tag}'s draft release: just release-mac ${tag} --upload`);
     return;
+  }
+  if (m.apple) {
+    const wrong = doubts(asOwner, recipe.programs(out, version), m.apple.team);
+    if (wrong.length) throw new Error(`the programs in ${out} cannot be confirmed, so nothing was uploaded:\n- ${wrong.join("\n- ")}\nIf only Apple's word is missing, see that this Mac is online and give the same command again in a few minutes: nothing is built again. If that does not help, they are not the programs Apple accepted: add --sign --rebuild`);
   }
   sign(join(out, MANIFEST), key);
   const unsigned = refused(readFileSync(join(out, MANIFEST)), readFileSync(join(out, SIGNATURE), "utf8"), signers);

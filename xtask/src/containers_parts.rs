@@ -4,8 +4,9 @@
 //! Signing is done here, before the set's manifest is written: `cargo xtask app-bundle` and the CLI-only tarball carry
 //! the set's programs byte for byte. Signing changes a program's size, and the daemon refuses a set whose files are not
 //! the sizes its manifest says (`doze_containers::assets`), so whoever signs a program again corrects the manifest too.
-//! A release does: `just release-mac` builds with no keychain in reach, then signs the programs with the same
-//! identifiers and the owner's Developer ID (tools/release-mac/recipe.ts, docs/releasing.md).
+//! A release does: `just release-mac` builds without being told an identity, then signs the programs with the
+//! same identifiers and the owner's Developer ID (tools/release-mac/recipe.ts, docs/releasing.md). The build runs as the
+//! same user, so what keeps it from the key is macOS's prompt.
 
 use std::path::Path;
 use std::process::Command;

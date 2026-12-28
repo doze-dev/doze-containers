@@ -180,6 +180,13 @@ test("files kept from an earlier build are used only if they are whole and this 
   const want = { repository: "doze-dev/example", tag: "engine/v1.2.3", version: "1.2.3", commit: COMMIT, files: ["thing-1.2.3.bin"], checks: ["it runs"] };
   expect(kept(dir, want)?.tag).toBe("engine/v1.2.3");
   expect(kept(dir, { ...want, commit: OTHER })).toBeUndefined();
+  // A dry run's go on as a dry run and as nothing else.
+  expect(kept(dir, want, true)).toBeUndefined();
+  writeFileSync(join(dir, MANIFEST), JSON.stringify({ ...m, dryRun: true }));
+  expect(kept(dir, want, true)?.dryRun).toBe(true);
+  expect(kept(dir, { ...want, commit: OTHER }, true)).toBeUndefined();
+  expect(kept(dir, want)).toBeUndefined();
+  writeFileSync(join(dir, MANIFEST), JSON.stringify(m));
   writeFileSync(join(dir, "thing-1.2.3.bin"), "hullo\n");
   expect(kept(dir, want)).toBeUndefined();
   expect(kept(temp(), want)).toBeUndefined();

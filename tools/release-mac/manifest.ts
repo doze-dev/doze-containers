@@ -1,8 +1,8 @@
 // What the Mac says about the files it built: `mac-build.json`, written by release-mac.ts, read by check.ts. One file
 // for both sides, so that the writer and the checker cannot disagree about its shape.
 //
-// This folder is the same in doze, doze-containers, doze-cloud and doze-broker, apart from recipe.ts, its test and the
-// justfile line that runs it. Change it in one, then copy it to the others.
+// This folder is the same in doze-containers, doze-cloud and doze-broker, apart from recipe.ts, its test and the justfile
+// line that runs it. Change it in one, then copy it to the others. doze has an older copy, from before apple.ts.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

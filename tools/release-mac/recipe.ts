@@ -45,7 +45,7 @@ export const recipe: Recipe = {
     const dzc = join(b.work, "dzc");
     await b.run(["cargo", "xtask", "containers-assets", "--only", "kernel,agent,helper,daemon", "--out", set]);
     await b.run(["cargo", "xtask", "dzc", "--out", dzc]);
-    // xtask signed them ad hoc, in an environment that has no other way. The sizes and hashes in the set's manifest are
+    // xtask signed them ad hoc: the build is told no identity. The sizes and hashes in the set's manifest are
     // those programs', so it is brought up to date before anything reads it.
     b.sign(join(set, "doze-vmm"), VMM, "crates/doze-containers/vmm/ent.plist");
     b.sign(join(set, "doze-containerd"), DAEMON);

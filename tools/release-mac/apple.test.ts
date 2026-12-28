@@ -2,7 +2,7 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { asOwner, faults, identity, laidOut, notarise, signer, signing } from "./apple";
+import { asOwner, doubts, faults, identity, laidOut, notarise, signer, signing } from "./apple";
 import { FakeApple, SHA1, TEAM, temp } from "./fake";
 import { MANIFEST, type MacBuild, parse } from "./manifest";
 import type { Program } from "./rules";
@@ -11,7 +11,7 @@ const quiet = spyOn(console, "log").mockImplementation(() => {});
 afterAll(() => quiet.mockRestore());
 
 const VM = "com.apple.security.virtualization";
-const names = { identity: TEAM, profile: "doze-notary" };
+const names = { identity: TEAM, profile: "notary" };
 const manifest = (apple?: MacBuild["apple"]): MacBuild => ({ ...parse(readFileSync(join(import.meta.dir, "fixtures/mac-build.json"), "utf8")), apple });
 const upload = { sign: false, upload: true };
 
@@ -23,9 +23,10 @@ describe("who signs", () => {
     expect(signing(apple.run, upload, undefined, manifest(), names)).toEqual({ why: [] });
     expect(apple.log).toEqual([]);
   });
-  test("the one certificate, by its team, its SHA-1 or its name; the recipe's team when none is named", () => {
+  test("the one certificate, by its team or its SHA-1, not by a person's name; the recipe's team when none is given", () => {
     const { run } = new FakeApple();
-    for (const wanted of [TEAM, SHA1, SHA1.toLowerCase(), "A Person", undefined]) expect(identity(run, wanted, TEAM)).toEqual({ sha1: SHA1, team: TEAM });
+    for (const wanted of [TEAM, SHA1, SHA1.toLowerCase(), undefined]) expect(identity(run, wanted, TEAM)).toEqual({ sha1: SHA1, team: TEAM });
+    expect(identity(run, "A Person", TEAM)).toContain("no valid \"Developer ID Application\" certificate");
   });
   test("a certificate in two keychains is one; two certificates are not", () => {
     const apple = new FakeApple();
@@ -43,7 +44,7 @@ describe("who signs", () => {
     const { why } = signing(apple.run, upload, TEAM, undefined, { identity: "A Person" });
     expect(why).toHaveLength(2);
     expect(why[0]).toContain("no valid \"Developer ID Application\" certificate");
-    expect(why[1]).toContain("xcrun notarytool store-credentials doze-notary");
+    expect(why[1]).toContain("xcrun notarytool store-credentials notary");
     expect(why.join()).not.toContain("A Person");
   });
   test("a login that Apple does not take is known before the build, and nothing was sent", () => {
@@ -113,6 +114,37 @@ describe("a signature", () => {
     expect(faults(ok.run, plain, laidOut([plain], temp())[0])[0]).toContain("not signed at all");
     expect(() => signed(Object.assign(new FakeApple(), { certificates: [] }), plain, TEAM, { by: TEAM })).toThrow("no identity found");
   });
+  describe("that fails keeps the build", () => {
+    const CLOCK = "x: The timestamp service is not available.";
+    const DENIED = "x: errSecInternalComponent";
+    /** Signs with codesign failing as given, and answers what it asks with `answers`. */
+    function stumble(stumbles: string[], answers: boolean[] = [], who: { sha1: string; team: string } | null = { sha1: SHA1, team: TEAM }) {
+      const apple = Object.assign(new FakeApple(), { stumbles });
+      const [path] = laidOut([plain], temp());
+      const pauses: number[] = [];
+      const sign = () => signer(apple.run, who ?? undefined, { pause: (ms) => void pauses.push(ms), again: () => answers.shift() ?? false }).sign(path, plain.identifier);
+      return { sign, pauses, wrong: () => faults(apple.run, plain, path, who?.team) };
+    }
+    test("Apple's clock is asked again by itself, three times", () => {
+      const s = stumble([CLOCK, CLOCK, CLOCK]);
+      s.sign();
+      expect(s.pauses).toHaveLength(3);
+      expect(s.wrong()).toEqual([]);
+      expect(stumble([CLOCK, CLOCK, CLOCK, CLOCK]).sign).toThrow("timestamp service is not available");
+    });
+    test("after a denied prompt the person is asked, as often as they say yes", () => {
+      const s = stumble([DENIED, DENIED], [true, true]);
+      s.sign();
+      expect(s.wrong()).toEqual([]);
+      expect(s.pauses).toEqual([]);
+      expect(stumble([DENIED, DENIED], [true, false]).sign).toThrow(/errSecInternalComponent[^]*it needs "Allow"/);
+    });
+    test("ad hoc, nobody is asked", () => {
+      const answers = [true];
+      expect(stumble([DENIED], answers, null).sign).toThrow("codesign could not sign");
+      expect(answers).toEqual([true]);
+    });
+  });
   // The stand-in words things as codesign did when it was written. Ad hoc, the real one can be asked.
   test.if(process.platform === "darwin")("ad hoc, by this Mac's own codesign", () => {
     const program = join(temp(), "true");
@@ -127,13 +159,40 @@ describe("a signature", () => {
   });
 });
 
+describe("right before the upload", () => {
+  const thing: Program = { name: "thing", bytes: Buffer.from("program"), newestMacos: "26.0", identifier: "dev.doze.thing" };
+  const pauses: number[] = [];
+  function asked(apple: FakeApple, sign = true, team = TEAM) {
+    const [path] = laidOut([thing], temp());
+    if (sign) signer(apple.run, { sha1: SHA1, team: TEAM }).sign(path, thing.identifier);
+    pauses.length = 0;
+    return doubts(apple.run, [{ ...thing, bytes: readFileSync(path) }], team, (ms) => void pauses.push(ms));
+  }
+  test("Apple is asked about the programs themselves", () => {
+    const apple = new FakeApple();
+    expect(asked(apple)).toEqual([]);
+    expect(apple.asked("codesign").at(-1)?.slice(0, -1)).toEqual(["--verify", "--strict", "--check-notarization", "-R=notarized"]);
+  });
+  test("an answer that has not spread yet is waited for, not for ever", () => {
+    expect(asked(Object.assign(new FakeApple(), { unknown: 2 }))).toEqual([]);
+    expect(pauses).toHaveLength(2);
+    expect(asked(Object.assign(new FakeApple(), { unknown: 3 })).join()).toContain("thing: Apple does not confirm that it is notarised");
+  });
+  test("a program that is not signed, or by another team, is refused without asking", () => {
+    const apple = new FakeApple();
+    expect(asked(apple, false).join()).toContain("not signed at all");
+    expect(asked(apple, true, "ZZZZZ99999").join()).toContain(`its team is ${TEAM}, not ZZZZZ99999`);
+    expect(apple.asked("codesign").flat()).not.toContain("--check-notarization");
+  });
+});
+
 describe("Apple's yes", () => {
   const programs = () => ["doze-vmm", "a, b"].map((name) => ({ name, bytes: Buffer.from(name), newestMacos: "26.0", identifier: name }));
   function files(apple: MacBuild["apple"] = { team: TEAM }) {
     const dir = temp();
     writeFileSync(join(dir, MANIFEST), JSON.stringify(manifest(apple)));
     const saved = () => parse(readFileSync(join(dir, MANIFEST), "utf8"));
-    return { dir, saved, ask: (a: FakeApple) => notarise(a.run, dir, saved(), programs, "doze-notary") };
+    return { dir, saved, ask: (a: FakeApple) => notarise(a.run, dir, saved(), programs, "notary") };
   }
   const ID = "00000000-0000-4000-8000-000000000001";
   test("is written down, with the submission; every program was sent", () => {
@@ -171,7 +230,7 @@ describe("Apple's yes", () => {
   });
   test("is not for programs signed ad hoc", () => {
     const apple = new FakeApple();
-    expect(() => notarise(apple.run, temp(), manifest(), programs, "doze-notary")).toThrow("signed ad hoc");
+    expect(() => notarise(apple.run, temp(), manifest(), programs, "notary")).toThrow("signed ad hoc");
     expect(apple.log).toEqual([]);
   });
 });

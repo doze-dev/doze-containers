@@ -82,12 +82,16 @@ export class FakeApple {
   log: string[][] = [];
   /** What `security find-identity` lists. */
   certificates = [{ sha1: SHA1, title: `Developer ID Application: A Person (${TEAM})` }];
-  profiles = ["doze-notary"];
+  profiles = ["notary"];
   /** What becomes of a submission, and whether Apple has got that far. */
   verdict = "Accepted";
   answered = true;
   /** Changes a signature as it is made: a flag codesign was not given, a clock that was not Apple's. */
   spoil: (s: Record<string, unknown>) => void = () => {};
+  /** What the next signatures fail with, one each. */
+  stumbles: string[] = [];
+  /** How often Apple does not know a program yet, when asked whether it is notarised. */
+  unknown = 0;
   /** The programs of each submission. */
   sent: string[][] = [];
 
@@ -122,6 +126,8 @@ export class FakeApple {
     if (a.includes("--sign")) {
       const who = after("--sign");
       const cert = this.certificates.find((c) => c.sha1 === who);
+      const stumble = this.stumbles.shift();
+      if (stumble) return no(stumble);
       if (who !== "-" && !cert) return no(`${who}: no identity found`);
       const s = { title: cert?.title, runtime: after("--options") === "runtime", identifier: after("--identifier"), entitlements: a.includes("--entitlements") ? readFileSync(after("--entitlements") as string, "utf8") : "", timestamp: a.includes("--timestamp") };
       this.spoil(s);
@@ -131,6 +137,7 @@ export class FakeApple {
     }
     if (!text.includes(SIGNED)) return no(`${path}: code object is not signed at all`);
     const s = JSON.parse(text.split(SIGNED)[1]);
+    if (a.includes("--check-notarization") && (!s.title || this.unknown-- > 0)) return no("test-requirement: code failed to satisfy specified code requirement(s)");
     if (a.includes("--verify")) return ok();
     if (a.includes("--entitlements")) return ok(s.entitlements);
     const flags = [...(s.title ? [] : ["adhoc"]), ...(s.runtime ? ["runtime"] : [])];
