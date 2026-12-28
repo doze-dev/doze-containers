@@ -190,18 +190,26 @@ impl<F: Fs> Engine<F> {
     /// A VM that holds something (a running container), or whose warm window is "never", is left with no
     /// deadline: the next daemon takes it over. One not up yet gets a whole window from now. Never "now": a
     /// deadline is not a way to stop a VM (stopping is done by a daemon that is connected).
-    pub fn hand_over(self: &Arc<Self>) {
-        let (deadline, window, holds, connected) = {
+    ///
+    /// Returns what stays, for the log: a helper without its daemon looks like one that was forgotten.
+    pub fn hand_over(self: &Arc<Self>) -> Option<String> {
+        let (deadline, window, holds, connected, running) = {
             let inner = self.lock();
             (
                 inner.vm.deadline(),
                 inner.vm.window(),
                 inner.vm.holds(),
                 inner.agent.is_some(),
+                inner.running(),
             )
         };
-        if !connected || holds > 0 {
-            return;
+        if !connected {
+            return None;
+        }
+        if holds > 0 {
+            return Some(format!(
+                "containers running: {running}, left so for the next daemon; `dzc engine stop --force` ends all of it"
+            ));
         }
         // No helper keeps a deadline on a Linux host: an agent with nothing running stops with the daemon (it would
         // be the engine's only process left; a new one starts in milliseconds). One that holds containers stays,
@@ -209,14 +217,20 @@ impl<F: Fs> Engine<F> {
         if self.config.hosted {
             // Asked again under the wake's lock: a start that began since holds it.
             let _ = self.settle_vm(None, |vm| (vm.holds() == 0).then_some(VmAction::Stop));
-            return;
+            return None;
         }
         let at = deadline.or_else(|| window.map(|w| now_ms().saturating_add(w)));
-        if let Some(at) = at {
-            // A deadline already past (the policy would have stopped the VM at its next tick) is moved ten
-            // seconds on: never "now", which would start a shutdown that a daemon starting this instant meets.
-            self.vmm
-                .set_deadline(Some(at.max(now_ms().saturating_add(10_000))));
-        }
+        let Some(at) = at else {
+            return Some("the virtual machine stays up for the next daemon".to_owned());
+        };
+        // A deadline already past (the policy would have stopped the VM at its next tick) is moved ten seconds on:
+        // never "now", which would start a shutdown that a daemon starting this instant meets.
+        let now = now_ms();
+        let at = at.max(now.saturating_add(10_000));
+        self.vmm.set_deadline(Some(at));
+        let secs = at.saturating_sub(now).div_ceil(1000);
+        Some(format!(
+            "the virtual machine stays warm for the next daemon, and stops by itself in {secs} s"
+        ))
     }
 }

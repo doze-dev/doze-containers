@@ -27,14 +27,14 @@ struct State {
 
 /// Registries on any host, each with images of one shared layer and one of their own; any part can be shut.
 #[derive(Default)]
-struct Shelves {
+pub(super) struct Shelves {
     documents: BTreeMap<String, Vec<u8>>,
     state: Mutex<State>,
     opened: Condvar,
 }
 
 /// A tar of one file.
-fn layer(name: &str) -> Vec<u8> {
+pub(super) fn layer(name: &str) -> Vec<u8> {
     let mut header = tar::Header::new_ustar();
     header.set_mode(0o644);
     header.set_size(name.len() as u64);
@@ -50,7 +50,7 @@ fn shared() -> Digest {
 
 impl Shelves {
     /// With `images` as `host/name`, each tagged 1.
-    fn with(images: &[&str]) -> Arc<Self> {
+    pub(super) fn with(images: &[&str]) -> Arc<Self> {
         let own = |image: &&str| {
             let name = image.split_once('/').unwrap().1;
             (
@@ -134,7 +134,7 @@ impl Shelves {
     }
 }
 
-struct Way(Arc<Shelves>);
+pub(super) struct Way(pub(super) Arc<Shelves>);
 
 impl Transport for Way {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, Error> {
@@ -158,7 +158,7 @@ impl Transport for Way {
     }
 }
 
-type Engined = Arc<Engine<SimFs>>;
+pub(super) type Engined = Arc<Engine<SimFs>>;
 
 fn engine_on(shelves: &Arc<Shelves>) -> (SimFs, Engined) {
     engine_with(shelves, config())
@@ -173,13 +173,13 @@ fn engine_with(shelves: &Arc<Shelves>, config: crate::config::Config) -> (SimFs,
 }
 
 /// One client's pull on a thread of its own: its end, its steps, and how it is made to leave.
-struct Client {
+pub(super) struct Client {
     pull: std::thread::JoinHandle<Result<ImageRecord, Fault>>,
-    steps: Arc<Mutex<Vec<PullEvent>>>,
+    pub(super) steps: Arc<Mutex<Vec<PullEvent>>>,
     quit: Arc<Cancel>,
 }
 
-fn pull(engine: &Engined, image: &str) -> Client {
+pub(super) fn pull(engine: &Engined, image: &str) -> Client {
     let (engine, image) = (Arc::clone(engine), format!("{image}:1"));
     let (steps, quit) = (Arc::default(), Arc::<Cancel>::default());
     let (told, left) = (Arc::clone(&steps), Arc::clone(&quit));
@@ -192,7 +192,7 @@ fn pull(engine: &Engined, image: &str) -> Client {
 }
 
 impl Client {
-    fn end(self) -> Result<ImageRecord, Fault> {
+    pub(super) fn end(self) -> Result<ImageRecord, Fault> {
         joined(self.pull, "a pull")
     }
 
@@ -237,11 +237,21 @@ fn an_image_asked_for_twice_is_one_pull_that_both_follow() {
     eventually("told of the first layer", || second.done() == 1);
     shelves.open(&own);
     eventually("both told all", || first.done() == 2 && second.done() == 2);
-    assert_eq!(
-        *first.steps.lock().unwrap(),
-        *second.steps.lock().unwrap(),
-        "the same steps"
-    );
+    // How far a layer is on its way is told as of when each looks (`counts.rs`).
+    let steps = |client: &Client| {
+        let mut steps = client.steps.lock().unwrap().clone();
+        steps.retain(|s| {
+            !matches!(
+                s,
+                PullEvent::Layer {
+                    state: LayerStep::Fetching,
+                    ..
+                }
+            )
+        });
+        steps
+    };
+    assert_eq!(steps(&first), steps(&second), "the same steps");
     assert_eq!(first.end().unwrap(), second.end().unwrap());
     assert_eq!(shelves.asked("/manifests/"), 1);
     assert_eq!(shelves.asked("/blobs/"), 3);

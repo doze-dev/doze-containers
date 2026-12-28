@@ -169,7 +169,7 @@ fn what_no_mirror_and_not_docker_hub_has_fails_in_docker_hubs_words() {
     let why = engine.pull("app:1", None, &mut |_| {}).unwrap_err();
     assert_eq!(why.code, ErrorCode::Registry);
     assert_eq!(order(&asked), [a, HUB]);
-    assert!(!why.message.contains("a.mirror.test"), "{}", why.message);
+    assert_eq!(why.message, "app has no version 1");
 }
 
 #[test]

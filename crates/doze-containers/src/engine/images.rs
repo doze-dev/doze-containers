@@ -17,7 +17,10 @@ use crate::state::images::find;
 use crate::state::{DockerEvent, ImageRecord, What};
 use crate::util::now_ms;
 
+mod absent;
 mod adopt;
+mod counted;
+mod likely;
 mod mirrors;
 mod once;
 mod pulls;
@@ -79,20 +82,40 @@ pub enum PullEvent {
         digest: Digest,
         /// Where it is.
         state: LayerStep,
-        /// Its size, when the step knows it.
-        bytes: u64,
+        /// How many of its bytes are here.
+        done: u64,
+        /// Its size.
+        size: u64,
     },
 }
 
-/// A pull's error as a fault: a registry's refusal in the session's words, a slip of the caller's as `invalid`.
-fn pull_fault(session: &Session<'_>, e: &doze_oci::Error) -> Failed {
+/// The error of a pull of `image` as a fault: that there is no such image (`images/absent.rs`), a registry's refusal
+/// in the session's words, a slip of the caller's as `invalid`. `resolved`: the registry had the image's manifest.
+fn pull_fault(
+    session: &Session<'_>,
+    e: &doze_oci::Error,
+    image: &Reference,
+    resolved: bool,
+) -> Failed {
     match e {
         doze_oci::Error::BadReference(_)
         | doze_oci::Error::BadPlatform(_)
         | doze_oci::Error::BadDigest(_) => fault(ErrorCode::Invalid, e.to_string()).into(),
         _ => {
             let (fault, refusal) = session.failure(e);
-            Failed { fault, refusal }
+            let no = match (&refusal, e) {
+                _ if resolved => None,
+                (Some(refusal), _) => Some(absent::No::Refused(refusal)),
+                (None, doze_oci::Error::Registry { status: 404, .. }) => Some(absent::No::Unknown),
+                (None, _) => None,
+            };
+            match no.and_then(|no| absent::said(image, &no)) {
+                Some((fault, a_login_helps)) => Failed {
+                    fault,
+                    refusal: refusal.filter(|_| a_login_helps),
+                },
+                None => Failed { fault, refusal },
+            }
         }
     }
 }
@@ -114,7 +137,11 @@ struct Failed {
 /// Why one try at a pull stopped: the registry (or the way to it), told in its session's words, or the engine
 /// itself.
 enum Ended {
-    Registry(doze_oci::Error),
+    Registry {
+        error: doze_oci::Error,
+        /// It had the image's manifest.
+        resolved: bool,
+    },
     Engine(Fault),
 }
 
@@ -132,7 +159,10 @@ impl Ended {
         use std::io::ErrorKind as Kind;
         match self {
             Self::Engine(_) => true,
-            Self::Registry(doze_oci::Error::Io(e)) => matches!(
+            Self::Registry {
+                error: doze_oci::Error::Io(e),
+                ..
+            } => matches!(
                 e.kind(),
                 Kind::StorageFull
                     | Kind::QuotaExceeded
@@ -142,13 +172,13 @@ impl Ended {
                     | Kind::AlreadyExists
                     | Kind::FileTooLarge
             ),
-            Self::Registry(_) => false,
+            Self::Registry { .. } => false,
         }
     }
 
-    fn said(self, session: &Session<'_>) -> Failed {
+    fn said(self, session: &Session<'_>, image: &Reference) -> Failed {
         match self {
-            Self::Registry(e) => pull_fault(session, &e),
+            Self::Registry { error, resolved } => pull_fault(session, &error, image, resolved),
             Self::Engine(fault) => fault.into(),
         }
     }
@@ -289,7 +319,7 @@ impl<F: Fs> Engine<F> {
     fn pull_once(
         &self,
         asked: &Asked,
-        run: &Run,
+        run: &Arc<Run>,
         progress: &mut dyn FnMut(PullEvent),
     ) -> Result<ImageRecord, Failed> {
         let Asked {
@@ -327,9 +357,9 @@ impl<F: Fs> Engine<F> {
                 }
                 // What failed here (the disk, a layer's conversion) would fail from the next mirror and from
                 // Docker Hub too: it is the pull's failure, and nothing more is asked.
-                Err(why) if why.is_ours() => return Err(why.said(&mirrored.session)),
+                Err(why) if why.is_ours() => return Err(why.said(&mirrored.session, parsed)),
                 Err(why) => {
-                    let why = why.said(&mirrored.session);
+                    let why = why.said(&mirrored.session, parsed);
                     eprintln!(
                         "pull {reference}: the mirror {host} is passed over: {}",
                         why.fault.message
@@ -339,7 +369,7 @@ impl<F: Fs> Engine<F> {
         }
         let session = Session::new(self.wire(), parsed.endpoint_host(), asked.login.clone());
         self.pull_through(&session, asked, run, progress)
-            .map_err(|why| why.said(&session))
+            .map_err(|why| why.said(&session, parsed))
     }
 
     /// Whether `mirror` is to be pulled from: it answers that it has the manifest. One that did not answer a
@@ -390,16 +420,23 @@ impl<F: Fs> Engine<F> {
         &self,
         via: &T,
         asked: &Asked,
-        run: &Run,
+        run: &Arc<Run>,
         progress: &mut dyn FnMut(PullEvent),
     ) -> Result<ImageRecord, Ended> {
         let streams = self.streams();
         let owner = &run.stopped;
-        let shared =
-            shared::Shared::new(via, self.blobs(), (&self.pulls.downloads, owner), &streams);
+        let shared = shared::Shared::new(
+            via,
+            self.blobs(),
+            &self.pulls.downloads,
+            &streams,
+            (run, self.teller(&asked.reference)),
+        );
         let mut converter = self.converter(owner);
         converter.streams = Some(&streams);
         let began = std::time::Instant::now();
+        // Its manifest is the first thing the puller reports.
+        let mut resolved = false;
         let mut puller = Puller::new(&shared, self.blobs())
             .with_tap(&shared)
             .stop_when(owner);
@@ -407,44 +444,12 @@ impl<F: Fs> Engine<F> {
             &asked.parsed,
             &asked.platform,
             self.config.pull_workers,
-            &mut |step| match step {
-                Progress::Resolved { layers, bytes } => {
-                    progress(PullEvent::Resolved { layers, bytes })
-                }
-                Progress::Cached(digest) => {
-                    progress(PullEvent::Layer {
-                        digest: digest.clone(),
-                        state: LayerStep::Cached,
-                        bytes: 0,
-                    });
-                    converter.layer(&digest, progress);
-                }
-                Progress::Fetching(digest, bytes) => progress(PullEvent::Layer {
-                    digest,
-                    state: LayerStep::Fetching,
-                    bytes,
-                }),
-                Progress::Fetched(digest) => {
-                    progress(PullEvent::Layer {
-                        digest: digest.clone(),
-                        state: LayerStep::Fetched,
-                        bytes: 0,
-                    });
-                    let converting = std::time::Instant::now();
-                    converter.layer(&digest, progress);
-                    if crate::util::tracing() {
-                        crate::util::trace(
-                            format_args!(
-                                "pull fetched and converted {}",
-                                digest.hex().get(..12).unwrap_or_default()
-                            ),
-                            converting,
-                        );
-                    }
-                }
+            &mut |step| {
+                resolved = true;
+                self.reported(step, &mut converter, progress);
             },
         );
-        let pulled = pulled.map_err(Ended::Registry)?;
+        let pulled = pulled.map_err(|error| Ended::Registry { error, resolved })?;
         let Asked {
             reference, parsed, ..
         } = asked;
@@ -463,6 +468,58 @@ impl<F: Fs> Engine<F> {
             .insert(parsed.to_string(), std::time::Instant::now());
         drop(inner);
         Ok(image)
+    }
+
+    /// The puller's step told as the pull's, and a layer that is here converted.
+    fn reported(
+        &self,
+        step: Progress,
+        converter: &mut Converter<'_, F>,
+        progress: &mut dyn FnMut(PullEvent),
+    ) {
+        let (digest, state) = match step {
+            Progress::Resolved { layers, bytes } => {
+                return progress(PullEvent::Resolved { layers, bytes });
+            }
+            Progress::Fetching(digest, size) => {
+                return progress(PullEvent::Layer {
+                    digest,
+                    state: LayerStep::Fetching,
+                    done: 0,
+                    size,
+                });
+            }
+            Progress::Cached(digest) => (digest, LayerStep::Cached),
+            Progress::Fetched(digest) => (digest, LayerStep::Fetched),
+        };
+        let size = self.blobs().size(&digest).ok().flatten().unwrap_or(0);
+        progress(PullEvent::Layer {
+            digest: digest.clone(),
+            state,
+            done: size,
+            size,
+        });
+        let converting = std::time::Instant::now();
+        converter.layer(&digest, progress);
+        if state == LayerStep::Fetched && crate::util::tracing() {
+            crate::util::trace(
+                format_args!(
+                    "pull fetched and converted {}",
+                    digest.hex().get(..12).unwrap_or_default()
+                ),
+                converting,
+            );
+        }
+    }
+
+    /// What tells a pull's count of `reference` to who listens to events now (`images/counted.rs`).
+    fn teller(&self, reference: &str) -> counted::Tell {
+        let (engine, reference) = (self.me.clone(), reference.to_owned());
+        Arc::new(move |step| {
+            if let Some(engine) = engine.upgrade() {
+                engine.tell_now(What::Pull(step.progress(Some(reference.clone()))));
+            }
+        })
     }
 
     fn log_pull(&self, reference: &str, began: std::time::Instant, converter: &Converter<'_, F>) {

@@ -20,16 +20,17 @@ pub(crate) fn line(event: &PullEvent) -> Option<ProgressMessage> {
     let PullEvent::Layer {
         digest,
         state,
-        bytes,
+        done,
+        size,
     } = event
     else {
         return None;
     };
     let id = short(digest);
-    let total = i64::try_from(*bytes).unwrap_or(0);
+    let [done, total] = [*done, *size].map(|bytes| i64::try_from(bytes).unwrap_or(0));
     Some(match *state {
         LayerStep::Cached => ProgressMessage::layer_status(&id, "Already exists"),
-        LayerStep::Fetching => ProgressMessage::layer_progress(&id, "Downloading", 0, total),
+        LayerStep::Fetching => ProgressMessage::layer_progress(&id, "Downloading", done, total),
         LayerStep::Fetched => ProgressMessage::layer_status(&id, "Download complete"),
         LayerStep::Converting => ProgressMessage::layer_progress(&id, "Extracting", 0, total),
         LayerStep::Done => ProgressMessage::layer_status(&id, "Pull complete"),

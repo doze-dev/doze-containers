@@ -391,6 +391,21 @@ impl<F: Fs> Engine<F> {
         }
     }
 
+    /// Tells who listens now, and keeps nothing: for what is out of date by the time somebody asks for it (a download's
+    /// count). It has the number of the last event there was, so a reader that resumes from it misses none.
+    pub(crate) fn tell_now(&self, what: What) {
+        let mut inner = self.lock();
+        let event = Arc::new(Happening {
+            seq: inner.store.events.next_seq().saturating_sub(1),
+            at_nanos: u64::try_from(now_nanos()).unwrap_or(u64::MAX),
+            what,
+            docker: None,
+        });
+        inner
+            .subscribers
+            .retain(|(_, tx)| tx.send(Arc::clone(&event)).is_ok());
+    }
+
     /// A container's event, with Docker's name for it and the attributes Docker gives it.
     pub(crate) fn emit_container(
         &self,

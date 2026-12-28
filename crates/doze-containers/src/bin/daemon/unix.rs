@@ -201,7 +201,7 @@ fn until_the_end(
                 let _ = std::fs::remove_file(config.control_socket());
                 let _ = std::fs::remove_file(config.docker_socket());
             }
-            engine.hand_over();
+            engine.hand_over().into_iter().for_each(said);
             return;
         }
         if engine.exit_asked() {
@@ -217,7 +217,7 @@ fn until_the_end(
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            engine.hand_over();
+            engine.hand_over().into_iter().for_each(said);
             eprintln!("doze-containerd: stopped by engine.stop, exiting");
             return;
         }
@@ -232,7 +232,7 @@ fn until_the_end(
             while engine.in_use() {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            engine.hand_over();
+            engine.hand_over().into_iter().for_each(said);
             return;
         }
     }

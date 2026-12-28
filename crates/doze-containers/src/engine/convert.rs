@@ -238,14 +238,16 @@ impl<F: Fs> Converter<'_, F> {
             progress(PullEvent::Layer {
                 digest: blob.clone(),
                 state: super::images::LayerStep::Done,
-                bytes: blob_bytes,
+                done: blob_bytes,
+                size: blob_bytes,
             });
             return Ok(());
         }
         progress(PullEvent::Layer {
             digest: blob.clone(),
             state: super::images::LayerStep::Converting,
-            bytes: blob_bytes,
+            done: blob_bytes,
+            size: blob_bytes,
         });
         let mut dirs = self.dirs_below()?;
         // Converted as it downloaded: only what is left (the names and metadata over the layers below) is done now.
@@ -294,7 +296,8 @@ impl<F: Fs> Converter<'_, F> {
         progress(PullEvent::Layer {
             digest: blob.clone(),
             state: super::images::LayerStep::Done,
-            bytes: blob_bytes,
+            done: blob_bytes,
+            size: blob_bytes,
         });
         Ok(())
     }

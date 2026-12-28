@@ -12,10 +12,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use doze_containers_proto::{ErrorCode, Fault};
 use doze_dockerapi::body::RegistryAuth;
+use doze_oci::Digest;
 
-use super::PullEvent;
 use super::once::{Once, Stopped};
 use super::turns::Turns;
+use super::{LayerStep, PullEvent};
 use crate::cancel::Cancel;
 use crate::engine::fault;
 use crate::state::ImageRecord;
@@ -36,7 +37,20 @@ pub(crate) struct Pulls {
 #[derive(Default)]
 struct Progress {
     steps: Vec<PullEvent>,
+    /// The layers that are coming in, each with its last count: a follower is told where they are, not every count
+    /// on the way.
+    coming: Vec<Coming>,
+    /// How many counts there were.
+    counts: u64,
     ended: Option<Result<ImageRecord, Fault>>,
+}
+
+struct Coming {
+    digest: Digest,
+    done: u64,
+    size: u64,
+    /// Which of the pull's counts this was.
+    count: u64,
 }
 
 /// One pull under way.
@@ -119,21 +133,26 @@ impl Pulls {
             drop(woken.progress());
             woken.changed.notify_all();
         });
-        let mut told = 0;
+        let (mut told, mut counted) = (0, 0);
         let outcome = loop {
             let progress = run
                 .changed
                 .wait_while(run.progress(), |p| {
-                    p.steps.len() == told && p.ended.is_none() && !quit.is_set()
+                    p.steps.len() == told
+                        && p.counts == counted
+                        && p.ended.is_none()
+                        && !quit.is_set()
                 })
                 .unwrap_or_else(PoisonError::into_inner);
-            let new: Vec<PullEvent> = progress.steps.get(told..).unwrap_or_default().to_vec();
+            let mut new: Vec<PullEvent> = progress.steps.get(told..).unwrap_or_default().to_vec();
+            told += new.len();
+            new.extend(progress.counts_after(counted));
+            counted = progress.counts;
             let ended = progress.ended.clone();
             drop(progress);
             if quit.is_set() {
                 break Err(left());
             }
-            told += new.len();
             for event in new {
                 step(event);
             }
@@ -144,6 +163,19 @@ impl Pulls {
         };
         self.leave(run);
         outcome
+    }
+}
+
+impl Progress {
+    /// Where the layers are whose count is later than the pull's count `told`.
+    fn counts_after(&self, told: u64) -> impl Iterator<Item = PullEvent> {
+        let later = self.coming.iter().filter(move |c| c.count > told);
+        later.map(|c| PullEvent::Layer {
+            digest: c.digest.clone(),
+            state: LayerStep::Fetching,
+            done: c.done,
+            size: c.size,
+        })
     }
 }
 
@@ -158,9 +190,45 @@ impl Run {
         self.progress.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A step, for everyone who follows.
-    pub(super) fn step(&self, step: PullEvent) {
-        self.progress().steps.push(step);
+    /// A step, for everyone who follows. Returned as it was said to them.
+    pub(super) fn step(&self, mut step: PullEvent) -> PullEvent {
+        let mut progress = self.progress();
+        if let PullEvent::Layer {
+            digest,
+            state,
+            done,
+            ..
+        } = &mut step
+        {
+            let at = progress.coming.iter().position(|c| c.digest == *digest);
+            match (state, at.and_then(|at| progress.coming.get(at))) {
+                // Its bytes are counted on another thread, and may be ahead of this.
+                (LayerStep::Fetching, Some(coming)) => *done = coming.done,
+                (_, Some(_)) => progress.coming.retain(|c| c.digest != *digest),
+                (_, None) => {}
+            }
+        }
+        progress.steps.push(step.clone());
+        drop(progress);
+        self.changed.notify_all();
+        step
+    }
+
+    /// So much of a layer is here.
+    pub(super) fn moved(&self, digest: &Digest, done: u64, size: u64) {
+        let mut progress = self.progress();
+        progress.counts += 1;
+        let now = Coming {
+            digest: digest.clone(),
+            done,
+            size,
+            count: progress.counts,
+        };
+        match progress.coming.iter_mut().find(|c| c.digest == *digest) {
+            Some(coming) => *coming = now,
+            None => progress.coming.push(now),
+        }
+        drop(progress);
         self.changed.notify_all();
     }
 

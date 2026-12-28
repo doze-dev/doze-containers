@@ -116,7 +116,11 @@ fn starts_across_a_warm_vm_deadline_left_by_the_last_daemon_all_work() {
     let (fs, world, engine) = up();
     let id = made(&engine, "runs", RestartPolicy::No);
     engine.start(&id).unwrap();
-    engine.hand_over();
+    let stays = engine.hand_over().unwrap();
+    assert!(
+        stays.starts_with("containers running: 1, left so"),
+        "{stays}"
+    );
     assert_eq!(
         world.state.lock().unwrap().deadline,
         None,
@@ -124,7 +128,8 @@ fn starts_across_a_warm_vm_deadline_left_by_the_last_daemon_all_work() {
     );
     world.exit(&id, 0);
     eventually("it has ended", || phase(&engine, &id) == Phase::Exited);
-    engine.hand_over();
+    let stays = engine.hand_over().unwrap();
+    assert!(stays.contains("stops by itself in"), "{stays}");
     crate::agent::Agent::close(&*engine.agent().unwrap());
     drop(engine);
     for (round, deadline_in_ms) in [(0, 150_i64), (1, -50)] {
