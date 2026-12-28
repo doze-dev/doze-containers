@@ -1,10 +1,11 @@
 //! The macOS programs of a Doze Containers asset set (the helper `doze-vmm` and the daemon `doze-containerd`), how
 //! they are signed, and the size lines every set is held to.
 //!
-//! Signing is done here, before the set's manifest is written, and nowhere after: `cargo xtask app-bundle` and the
-//! CLI-only tarball carry the set's programs byte for byte. Signing changes a program's size, and the daemon refuses
-//! a set whose files are not the sizes its manifest says (`doze_containers::assets`), so a program signed after its
-//! manifest would be refused (docs/releasing.md).
+//! Signing is done here, before the set's manifest is written: `cargo xtask app-bundle` and the CLI-only tarball carry
+//! the set's programs byte for byte. Signing changes a program's size, and the daemon refuses a set whose files are not
+//! the sizes its manifest says (`doze_containers::assets`), so whoever signs a program again corrects the manifest too.
+//! A release does: `just release-mac` builds with no keychain in reach, then signs the programs with the same
+//! identifiers and the owner's Developer ID (tools/release-mac/recipe.ts, docs/releasing.md).
 
 use std::path::Path;
 use std::process::Command;

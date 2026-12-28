@@ -7,7 +7,9 @@
 // the commit is not on main or the tag does not name it; the release is already published; there is no draft or no
 // macOS file in it; mac-build.json is not signed by a key `allowed-signers` on main lists; it names another
 // repository, tag, version or commit, or a dry run; a check the recipe needs is not in it; a file is missing, or not the
-// size and sha256 it says; a program needs a newer macOS than before, or has no code signature.
+// size and sha256 it says; a program needs a newer macOS than before, or has no code signature; the recipe names an
+// Apple team, and the manifest does not say that this team signed the programs and Apple accepted them. (Only a Mac can look
+// into the signatures: the owner's did, before it signed the manifest.)
 import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { github, type Hub } from "./github";
@@ -57,7 +59,7 @@ export async function check(hub: Hub, rules: Rules, at: Tagged, out: string): Pr
     if (why) throw new Error(`${MANIFEST} of ${at.tag}: ${why}. Nothing was published.`);
     const m = parse(text);
     const wrong = [
-      ...mismatches(m, { repository: rules.repository, tag: at.tag, version, commit: at.commit, files: rules.files(version), checks: rules.checks }).map((w) => `${MANIFEST}: ${w}`),
+      ...mismatches(m, { repository: rules.repository, tag: at.tag, version, commit: at.commit, files: rules.files(version), checks: rules.checks, team: rules.team }).map((w) => `${MANIFEST}: ${w}`),
       ...differences(m, out),
     ];
     // Only files that are the signed ones are opened.
@@ -77,6 +79,8 @@ export function summary(m: MacBuild): string {
     `### macOS files of ${m.tag}`,
     "",
     `Built on ${m.builtOn}, not by GitHub, from commit ${m.commit} (${m.builtAt}). GitHub checked the owner's signature and each sha256; it did not see the build.`,
+    "",
+    m.apple ? `Signed by Apple team ${m.apple.team}${m.apple.accepted ? `, and notarised: submission ${m.apple.submission}, accepted ${m.apple.accepted}` : ", not notarised"}.` : "Signed ad hoc, not notarised.",
     "",
     "| File | Bytes | sha256 |",
     "|---|---:|---|",

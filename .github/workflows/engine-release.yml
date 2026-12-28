@@ -19,7 +19,7 @@
 #
 # What is released, per target:
 #   macOS arm64    doze-containers-<v>-darwin-arm64.tar.gz: doze-containerd, doze-vmm, Image, initramfs.cpio,
-#                  manifest.json, and bin/dzc (the programs signed ad hoc, doze-vmm with its virtualization entitlement)
+#                  manifest.json, and bin/dzc (the programs signed, doze-vmm with its virtualization entitlement)
 #   Linux x86_64   doze-containers-<v>-linux-x86_64.tar.gz, doze-containers_<v>_amd64.deb, doze-containers-<v>-1.x86_64.rpm
 #   Linux arm64    doze-containers-<v>-linux-arm64.tar.gz, doze-containers_<v>_arm64.deb, doze-containers-<v>-1.aarch64.rpm
 #   and doze-containers.rb, the Homebrew formula for the macOS tarball, and SHA256SUMS over all of them.
@@ -32,7 +32,8 @@
 # the secret HOMEBREW_TAP_TOKEN (contents and pull-requests write there). Without that secret it says so and skips:
 # the release is not held back by it, and the formula is still the release's asset.
 #
-# Signing: ad hoc, on the Mac. A Developer ID signature and notarisation would be made there too.
+# Signing: on the Mac, by tools/release-mac: ad hoc until its recipe.ts names an Apple team, then with that team's
+# Developer ID, and notarised. `mac-files` refuses anything less.
 #
 # Trust: GitHub does not see the macOS build. What stands in for that is a maintainer's signature on mac-build.json, by a
 # key tools/release-mac/allowed-signers on main lists (docs/releasing.md). Both are published with

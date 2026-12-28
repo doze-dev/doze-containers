@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, summary, type Tagged } from "./check";
-import { COMMIT, FakeHub, key, machO, temp } from "./fake";
+import { COMMIT, FakeHub, key, machO, TEAM, temp } from "./fake";
 import { MANIFEST, type MacBuild, parse, sha256, SIGNATURE } from "./manifest";
 import type { Rules } from "./rules";
 import { sign, SIGNERS } from "./signature";
@@ -18,7 +18,7 @@ const rules: Rules = {
   tag: (v) => `engine/v${v}`,
   files: (v) => [`thing-${v}.bin`],
   checks: ["it runs"],
-  programs: (dir, v) => [{ name: "thing", bytes: readFileSync(join(dir, `thing-${v}.bin`)), newestMacos: "26.0" }],
+  programs: (dir, v) => [{ name: "thing", bytes: readFileSync(join(dir, `thing-${v}.bin`)), newestMacos: "26.0", identifier: "dev.doze.example.thing" }],
 };
 const owner = key("owner");
 const at: Tagged = { tag: TAG, commit: COMMIT, onMain: true, signers: owner.signers, run: "42" };
@@ -42,9 +42,9 @@ const swap = (hub: FakeHub, name: string, content: Buffer) => {
   hub.all[0].assets = hub.all[0].assets.filter((a) => a.name !== name);
   hub.asset(hub.all[0], name, content);
 };
-async function refusal(hub: FakeHub, tagged: Partial<Tagged> = {}) {
+async function refusal(hub: FakeHub, tagged: Partial<Tagged> = {}, by: Rules = rules) {
   const out = join(temp(), "out");
-  const e = await check(hub, rules, { ...at, ...tagged }, out).then(
+  const e = await check(hub, by, { ...at, ...tagged }, out).then(
     () => undefined,
     (e: Error) => e,
   );
@@ -135,6 +135,27 @@ describe("a manifest the owner signed is still held to the release's rules", () 
     ["a size that is not the file's", (m) => void (m.files[0].bytes = 5), "bytes, and"],
   ])("%s", async (_, change, why) => expect(await refusal(draft(change).hub)).toContain(why));
   test("a program for a newer macOS", async () => expect(await refusal(draft(() => {}, owner, machO([27, 0])).hub)).toContain("needs macOS 27.0"));
+});
+
+describe("a product that is to be notarised", () => {
+  const by = { ...rules, team: TEAM };
+  const yes = { team: TEAM, submission: "00000000-0000-4000-8000-000000000001", accepted: "2026-12-28T21:00:00Z" };
+  test("is taken with its team's signature and Apple's yes, and the summary names both", async () => {
+    const m = await check(draft((m) => void (m.apple = yes)).hub, by, at, join(temp(), "out"));
+    expect(summary(m)).toContain(`Signed by Apple team ${TEAM}, and notarised: submission ${yes.submission}`);
+  });
+  test.each<[string, MacBuild["apple"], string]>([
+    ["signed ad hoc", undefined, "signed ad hoc"],
+    ["signed by another team", { ...yes, team: "ZZZZZ99999" }, "signed by team ZZZZZ99999, not"],
+    ["never sent to Apple", { team: TEAM }, "Apple has not accepted"],
+    ["still waiting for Apple", { ...yes, accepted: undefined }, "Apple has not accepted"],
+  ])("is refused %s", async (_, apple, why) => expect(await refusal(draft((m) => void (m.apple = apple)).hub, {}, by)).toContain(why));
+  test("until then, ad hoc is what a release is, and the summary says so", async () => {
+    expect(summary(await check(draft().hub, rules, at, join(temp(), "out")))).toContain("Signed ad hoc, not notarised.");
+  });
+  test("the manifest's word on it has to be whole", () => {
+    for (const apple of ["yes", {}, { team: TEAM, submission: 1 }]) expect(() => parse(JSON.stringify({ ...fixture(), apple }))).toThrow('"apple" does not name a team');
+  });
 });
 
 test("a manifest's file names cannot leave the folder", () => {
