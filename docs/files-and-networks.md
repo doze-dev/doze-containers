@@ -20,11 +20,11 @@ A volume can also be a folder of yours under a name:
 
 ```yaml
 volumes:
-  pgdata:
-    driver_opts: { type: none, o: bind, device: /Users/you/shop/pgdata }
+  files:
+    driver_opts: { type: none, o: bind, device: /Users/you/shop/files }
 ```
 
-It is then that folder in every way, speed included. Make the folder first; removing the volume leaves the files.
+It is then that folder in every way, speed included, and on a Mac [no place for a database](#your-folders-on-a-mac). Make the folder first; removing the volume leaves the files.
 
 The volume starts as the folder is. This differs from Docker, which fills an empty one with what the image has at that
 path: the engine puts nothing of its own into a folder of yours. If the program needs those files, copy them once, or use a
@@ -57,7 +57,11 @@ attributes (`user.*`) stay behind; a volume and an image keep them.
 - **Changes arrive.** When you save a file, a program in the container gets a normal Linux file event, so watchers and
   hot reload work without polling.
 - **Owners.** Every file belongs to you, whichever user made it in the container, and looks to a container's user like
-  its own. `chown` succeeds and changes nothing; `chmod` works.
+  its own. `chown` changes nothing: on files inside the folder it succeeds, on the mounted folder itself it is refused.
+  `chmod` works.
+- **Not for a database's data.** Database images usually begin with a `chown` of their data folder and so do not start
+  with one of yours there. One that does start can be refused its own files under load. Keep a database in a named
+  volume. A volume made with `driver_opts` and `device: /Users/…` is a folder of yours, not such a volume.
 - **macOS may ask.** The first time a container reads your Desktop, Documents, Downloads or an external disk, macOS asks
   you whether `doze-vmm` may. The container waits until you answer, and can look stuck.
 - **If the folder does not exist,** `-v` makes it and `--mount` refuses.

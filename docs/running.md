@@ -165,6 +165,8 @@ the folder and the group `doze-containers`.
   another size), which is what a browser or PyTorch asks it for. Nothing is shared with your computer, and `docker run`
   prints a warning that says so. `--ipc container:NAME` is refused.
 - `seccomp=unconfined` works; a seccomp profile of your own is refused.
+- On a Mac, a database cannot keep its data in a folder of yours. Use a named volume
+  ([why](files-and-networks.md#your-folders-on-a-mac)).
 - There is no version for Windows or for Macs with Intel processors.
 
 [Docker's API, call by call](port/containers/COMPATIBILITY.md) has the full list, with
