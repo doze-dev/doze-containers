@@ -647,9 +647,9 @@ impl Vmm for Helper {
         }
         let why = answer.map_or_else(
             |e| e.to_string(),
-            |answer| match answer["error"].as_str() {
-                Some(why) => why.to_owned(),
-                None => "it does not say why".to_owned(),
+            |answer| {
+                let why = answer.get("error").and_then(serde_json::Value::as_str);
+                why.unwrap_or("it does not say why").to_owned()
             },
         );
         Err(Fault::new(
