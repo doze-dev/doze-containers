@@ -5,7 +5,8 @@
 // one out. A folder that is shown already cannot be left out either: a container may be writing to files it has open in
 // it. What macOS looks at again each time is only that the path leads to a folder; what the device shows under a
 // name stays the folder that was there first. So macOS is given a link of the helper's own in place of each path, and
-// the link of a folder that is gone is turned to an empty folder.
+// the link of a folder that is gone is turned to an empty folder. Each gets one of its own: after some 1,024 sets with the
+// same folder in them the virtual machine's process dies, and one that is in a set four times counts four times.
 
 import Foundation
 
@@ -32,20 +33,21 @@ let heaviestFolders = 460 << 10
 /// The links, in a folder of their own in the run directory.
 struct BindFolders {
     let folder: String
-    private var empty: String { folder + "/.gone" }
+
+    /// The empty folder that stands for the one shown as `name` while that is gone.
+    func empty(_ name: String) -> String { folder + "/.gone-" + name }
 
     /// Begins with none: what an earlier virtual machine was shown is over. Nil if the folder cannot be made.
     init?(run: String) {
         folder = run + "/binds"
         if let listed = opendir(folder) {
             while let entry = readdir(listed) {
-                withUnsafePointer(to: &entry.pointee.d_name.0) { _ = unlinkat(dirfd(listed), $0, 0) }
+                // A link, or an empty folder: one with anything in it stays.
+                withUnsafePointer(to: &entry.pointee.d_name.0) { if unlinkat(dirfd(listed), $0, 0) != 0 { _ = unlinkat(dirfd(listed), $0, AT_REMOVEDIR) } }
             }
             closedir(listed)
         }
-        for (path, mode) in [(folder, mode_t(0o700)), (empty, 0o500)] {
-            if mkdir(path, mode) != 0 && errno != EEXIST { return nil }
-        }
+        if mkdir(folder, 0o700) != 0 && errno != EEXIST { return nil }
     }
 
     func link(_ name: String) -> String { folder + "/" + name }
@@ -57,16 +59,18 @@ struct BindFolders {
     }
 
     /// Turns the link of each folder to where it is. One that is `shown` already and is gone (the daemon says so, or it is
-    /// seen here) keeps its place by the empty folder; a new one that cannot be shown refuses the request, by its path.
+    /// seen here) keeps its place by an empty folder; a new one that cannot be shown refuses the request, by its path.
     func turn(_ dirs: [String: String], shown: [String: String], gone: Set<String>) throws {
         for (name, path) in dirs {
             if name.isEmpty || name.hasPrefix(".") || name.contains("/") { throw Refused(why: "\(name) is no name for a folder") }
             guard let why = gone.contains(name) ? "it is gone" : unshowable(path) else {
                 try point(name, path)
+                rmdir(empty(name))
                 continue
             }
             if shown[name] != path { throw Refused(why: "\(path): \(why)") }
-            try point(name, empty)
+            if mkdir(empty(name), 0o500) != 0 && errno != EEXIST { throw Refused(why: "\(empty(name)): \(String(cString: strerror(errno)))") }
+            try point(name, empty(name))
         }
     }
 
@@ -79,8 +83,8 @@ struct BindFolders {
         }
     }
 
-    /// The links of folders that are no longer shown.
-    func forget(_ names: [String]) { for name in names { unlink(link(name)) } }
+    /// The links of folders that are no longer shown, and what stood for them.
+    func forget(_ names: [String]) { for name in names { unlink(link(name)); rmdir(empty(name)) } }
 }
 
 /// The longest request the admin socket takes: some thousands of shared folders.

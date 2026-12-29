@@ -400,25 +400,30 @@ func why(_ dirs: [String: String], _ shown: [String: String] = [:], _ gone: Set<
 }
 for name in ["", "/a", "/shut", "/binds"] { mkdir(top + name, 0o700) }
 symlink("/nowhere", top + "/binds/left")
+mkdir(top + "/binds/.gone-left", 0o500)
+func there(_ path: String) -> Bool { access(path, F_OK) == 0 }
 let folders = BindFolders(run: top)!
-check(leads(folders.link("left")) == nil, 1)
+check(leads(folders.link("left")) == nil && !there(folders.empty("left")), 1)
 let (a, b) = (["a": top + "/a"], ["b": top + "/b"])
 check(why(a) == nil && leads(folders.link("a")) == top + "/a", 2)
 check(why(b) == top + "/b: No such file or directory", 3)
 // Shown already: its link leads to a folder all the same, and back when it is back.
 rmdir(top + "/a")
-check(why(a, a) == nil && leads(folders.link("a")) == folders.folder + "/.gone", 4)
+check(why(a, a) == nil && leads(folders.link("a")) == folders.empty("a"), 4)
 check(unshowable(folders.link("a")) == nil, 5)
 mkdir(top + "/a", 0o700)
-check(why(a, a) == nil && leads(folders.link("a")) == top + "/a", 6)
-check(why(a, a, ["a"]) == nil && leads(folders.link("a")) == folders.folder + "/.gone", 7)
+check(why(a, a) == nil && leads(folders.link("a")) == top + "/a" && !there(folders.empty("a")), 6)
+// Two that are gone at once are two folders to macOS: it counts how often it was given each.
+let two = ["a": top + "/a", "c": top + "/c"]
+check(why(two, two, ["a", "c"]) == nil && leads(folders.link("a")) != leads(folders.link("c")), 7)
+check(there(folders.link("a")) && there(folders.link("c")), 21)
 chmod(top + "/shut", 0)
 if getuid() != 0 { check(why(["s": top + "/shut"]) == top + "/shut: Permission denied", 8) }
 FileManager.default.createFile(atPath: top + "/file", contents: nil)
 check(why(["f": top + "/file"]) == top + "/file: Not a directory", 9)
 check(why(["../x": top + "/a"]) != nil, 10)
-folders.forget(["a"])
-check(leads(folders.link("a")) == nil, 11)
+folders.forget(["a", "c"])
+check(leads(folders.link("a")) == nil && !there(folders.empty("a")) && !there(folders.empty("c")), 11)
 // macOS holds only so much of all the folders a machine was ever shown.
 let many = Dictionary(uniqueKeysWithValues: (0..<2000).map { ("\($0)", "/Users/me/projects/one-\($0)") })
 check((try? folders.weigh(many, ever: [])) != nil, 12)
