@@ -51,7 +51,8 @@ about 3 seconds and kills it, and no program can ask for more. Containers get th
 8 seconds if macOS leaves them that long, but not the longer time that `--stop-timeout` gives them. A database that is
 cut off there loses nothing it had committed: it recovers at its next start, as after a crash.
 
-After a reboot nothing runs until something connects. That includes containers with `--restart always`.
+After a reboot a container that slept wakes at its next connection. One that ran does not start by itself, not even with
+`--restart always`: start it with `dzc start`.
 
 ## A first container
 
@@ -135,7 +136,9 @@ Testcontainers finds the engine through `DOCKER_HOST`, which `eval "$(dzc shell-
 dzc install
 ```
 
-It moves to the newer engine when no container runs, and keeps the one before. `dzc install --previous` goes back to it.
+It moves to the newer engine when no container runs, and keeps the one before. If containers run, it says so and changes
+nothing yet: run `dzc sleep --force`, then `dzc install` again, and start your containers with `dzc start`.
+`dzc install --previous` goes back to the one before.
 Going back to 0.1.11 is refused while there is a [volume that is a folder of yours](files-and-networks.md) or a container
 whose record is damaged; [how it works](architecture.md) says what to do.
 On Linux, install the newer package. An engine with containers in it goes on with the old programs until it is idle.
