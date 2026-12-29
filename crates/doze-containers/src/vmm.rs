@@ -1,6 +1,7 @@
 //! The VM, as the engine sees it: a helper process (`vmm/vmm.swift`) that owns the Virtualization.framework
 //! machine, found by the sockets and the lock in the run directory, and outliving this daemon.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -128,13 +129,20 @@ pub trait Vmm: Send + Sync {
     fn balloon(&self, target_mb: Option<u32>) {
         let _ = target_mb;
     }
-    /// What the VM's bind device shows from now on: a name in the device for each host directory.
+    /// What the VM's bind device shows from now on: a name in the device for each host directory. `gone` are the names
+    /// of those that are not there any more, or may not be; they stay as they are for whoever has them open.
+    ///
+    /// `false`: this helper (one from before 0.1.13) cannot do that. With one that is gone, macOS shows nothing new.
     ///
     /// # Errors
-    /// The helper could not change the device.
-    fn set_binds(&self, dirs: &std::collections::BTreeMap<String, String>) -> Result<(), Fault> {
-        let _ = dirs;
-        Ok(())
+    /// The helper could not change the device, or refused to.
+    fn set_binds(
+        &self,
+        dirs: &BTreeMap<String, String>,
+        gone: &BTreeSet<String>,
+    ) -> Result<bool, Fault> {
+        let _ = (dirs, gone);
+        Ok(true)
     }
 }
 
@@ -603,20 +611,29 @@ impl Vmm for Helper {
         let _ = self.admin(&serde_json::json!({"op": "deadline", "at_ms": at_ms}));
     }
 
-    fn set_binds(&self, dirs: &std::collections::BTreeMap<String, String>) -> Result<(), Fault> {
-        match self.admin(&serde_json::json!({ "op": "binds", "dirs": dirs })) {
-            Ok(answer) if answer.get("ok").and_then(serde_json::Value::as_bool) == Some(true) => {
-                Ok(())
-            }
-            Ok(_) => Err(Fault::new(
-                ErrorCode::Host,
-                "the VM has no device for bind mounts",
-            )),
-            Err(e) => Err(Fault::new(
-                ErrorCode::Host,
-                format!("the VM helper did not take the bind directories: {e}"),
-            )),
+    fn set_binds(
+        &self,
+        dirs: &BTreeMap<String, String>,
+        gone: &BTreeSet<String>,
+    ) -> Result<bool, Fault> {
+        let request = serde_json::json!({ "op": "binds", "dirs": dirs, "gone": gone });
+        let answer = self.admin(&request);
+        if let Ok(answer) = &answer
+            && said(answer, "ok")
+        {
+            return Ok(said(answer, "keeps"));
         }
+        let why = answer.map_or_else(
+            |e| e.to_string(),
+            |answer| match answer["error"].as_str() {
+                Some(why) => why.to_owned(),
+                None => "it does not say why".to_owned(),
+            },
+        );
+        Err(Fault::new(
+            ErrorCode::Host,
+            format!("the virtual machine cannot be given the folder: {why}"),
+        ))
     }
 
     fn balloon(&self, target_mb: Option<u32>) {

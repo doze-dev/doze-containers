@@ -28,9 +28,10 @@ pub const DOCTORS_PROBE: &str = "probe-doctor";
 /// The files in DATA.
 const DATA_FILES: [&str; 2] = [crate::dataformat::FILE, ".FORMAT.new"];
 /// What the engine, its helper and `dzc` keep in RUN.
-const RUN_NAMES: [&str; 14] = [
+const RUN_NAMES: [&str; 15] = [
     "agent",
     "agent.log",
+    "binds",
     "console.log",
     "daemon.lock",
     "daemon.log",

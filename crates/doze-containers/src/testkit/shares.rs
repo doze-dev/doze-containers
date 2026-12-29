@@ -32,6 +32,8 @@ pub struct Shares {
     /// An agent from before 0.1.11: a directory keeps the name it was given, and a container that has ended still
     /// holds its shares.
     pub old_agent: bool,
+    /// A helper from before 0.1.13: it hands macOS the set as it is, and says yes whatever macOS makes of it.
+    pub old_helper: bool,
 }
 
 fn inode(path: &str) -> Option<u64> {
@@ -39,8 +41,24 @@ fn inode(path: &str) -> Option<u64> {
 }
 
 impl Shares {
-    /// The helper's `binds` op.
-    pub fn set(&mut self, dirs: &BTreeMap<String, String>) {
+    /// The helper's `binds` op. macOS refuses the whole set for one path that leads to no folder it may read, and says
+    /// nothing. The helper gives it another path for one it shows already.
+    pub fn set(
+        &mut self,
+        dirs: &BTreeMap<String, String>,
+        gone: &BTreeSet<String>,
+    ) -> Result<bool, Fault> {
+        for (name, dir) in dirs {
+            if std::fs::read_dir(dir).is_ok() && !gone.contains(name) {
+                continue;
+            }
+            if self.old_helper {
+                return Ok(false);
+            }
+            if self.device.get(name) != Some(dir) {
+                return Err(Fault::new(ErrorCode::Host, format!("{dir}: refused")));
+            }
+        }
         for (dir, spec) in &self.told {
             let shown = spec.name.as_ref().and_then(|n| dirs.get(n));
             if shown != Some(dir) {
@@ -55,6 +73,7 @@ impl Shares {
         self.opened = opened.collect();
         self.device.clone_from(dirs);
         self.sets += 1;
+        Ok(!self.old_helper)
     }
 
     /// The agent's `share-add`: the directory must be there in the device under its name.
@@ -136,6 +155,7 @@ impl Shares {
     pub fn reset(&mut self) {
         *self = Self {
             old_agent: self.old_agent,
+            old_helper: self.old_helper,
             ..Self::default()
         };
     }

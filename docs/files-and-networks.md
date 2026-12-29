@@ -63,6 +63,7 @@ attributes (`user.*`) stay behind; a volume and an image keep them.
 - **If the folder does not exist,** `-v` makes it and `--mount` refuses.
 - **If you replace the folder** while the container runs (delete it and make it again, say), the container keeps the old,
   now empty one. Its log says so. Restart it.
+- **If you delete the folder,** its container says so when it is started again. Other containers do not notice.
 - **Names.** A Mac's disk usually takes `Readme` and `README` for one file, and so does a container that uses your
   folder.
 - Mount propagation (`rshared`, `rslave`) is accepted and has no effect.

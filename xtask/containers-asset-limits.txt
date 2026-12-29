@@ -7,8 +7,10 @@
 # full flush before a trim, makes a volume's first copy beside the volume's files, and ends a container by that
 # container's own rule. The helper (+35,528 B with one toolchain; CI's should make it about 304,800): its timed flushes, the
 # one before the Mac sleeps and the wait for the last one. The daemon: what it finds out about damaged records.
+# 29 December 2026, the helper: +5,900 B of code for shared folders that are gone, for longer requests and for macOS's limit
+# of folders. A program grows by 16 KiB at a time, so its file is 20,500 B more: 317,872 here, some 7,400 more by CI's.
 # name             max_bytes    measured
 Image              10109039   # 9,627,656
 initramfs.cpio     1635000    # 1,625,600
-doze-vmm           318000     # about 304,800 by CI's toolchain, which makes it larger than a newer Xcode does
+doze-vmm           338500     # 317,872; about 325,300 by CI's toolchain, which makes it larger than a newer Xcode does
 doze-containerd   6918000    # 6,891,232
