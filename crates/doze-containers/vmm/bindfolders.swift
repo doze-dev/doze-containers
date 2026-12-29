@@ -23,6 +23,12 @@ func unshowable(_ path: String) -> String? {
     return String(cString: strerror(errno))
 }
 
+/// What all the folders one virtual machine was ever shown may weigh, a folder being its path and about 135 bytes more.
+/// macOS keeps something of each until the machine ends, also when it is shown no more, and at 512 KiB the machine's
+/// process dies and every container with it: after 2,960 folders with paths of 45 bytes, 1,420 of 234 (measured on macOS
+/// 27). The same path again weighs nothing. This stops at about 2,200 folders of ordinary names.
+let heaviestFolders = 460 << 10
+
 /// The links, in a folder of their own in the run directory.
 struct BindFolders {
     let folder: String
@@ -43,6 +49,12 @@ struct BindFolders {
     }
 
     func link(_ name: String) -> String { folder + "/" + name }
+
+    /// Refuses a set that would bring the folders ever shown over `heaviestFolders`; `ever` is what was, by path.
+    func weigh(_ dirs: [String: String], ever: Set<String>) throws {
+        if ever.union(dirs.values).reduce(0, { $0 + 140 + $1.utf8.count }) <= heaviestFolders { return }
+        throw Refused(why: "it was given \(ever.count) different folders since it started, and macOS allows no more. Stop the engine and start it again")
+    }
 
     /// Turns the link of each folder to where it is. One that is `shown` already and is gone (the daemon says so, or it is
     /// seen here) keeps its place by the empty folder; a new one that cannot be shown refuses the request, by its path.
@@ -69,4 +81,24 @@ struct BindFolders {
 
     /// The links of folders that are no longer shown.
     func forget(_ names: [String]) { for name in names { unlink(link(name)) } }
+}
+
+/// The longest request the admin socket takes: some thousands of shared folders.
+let longestRequest = 1 << 20
+
+/// One request line from `read`; nil if it is over `most`. It is read to its end all the same: a client that is still
+/// writing would not hear the answer.
+func requestLine(most: Int = longestRequest, _ read: (UnsafeMutableRawPointer, Int) -> Int) -> Data? {
+    var line = Data()
+    var over = false
+    var buffer = [UInt8](repeating: 0, count: 16384)
+    while true {
+        let n = read(&buffer, buffer.count)
+        if n <= 0 { break }
+        let part = buffer.prefix(n)
+        let end = part.firstIndex(of: 10)
+        if line.count + (end ?? n) > most { over = true } else if !over { line.append(contentsOf: part[..<(end ?? n)]) }
+        if end != nil { break }
+    }
+    return over ? nil : line
 }

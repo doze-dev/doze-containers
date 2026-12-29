@@ -64,6 +64,9 @@ attributes (`user.*`) stay behind; a volume and an image keep them.
 - **If you replace the folder** while the container runs (delete it and make it again, say), the container keeps the old,
   now empty one. Its log says so. Restart it.
 - **If you delete the folder,** its container says so when it is started again. Other containers do not notice.
+- **How many.** one virtual machine can be given about 2,200 different folders before it is started again, those of
+  removed containers included. The limit is macOS's. A container that needs one more is refused and says so: stop the
+  engine and start it again.
 - **Names.** A Mac's disk usually takes `Readme` and `README` for one file, and so does a container that uses your
   folder.
 - Mount propagation (`rshared`, `rslave`) is accepted and has no effect.

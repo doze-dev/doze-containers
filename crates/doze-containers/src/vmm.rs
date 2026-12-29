@@ -158,6 +158,9 @@ pub struct Helper {
     waits: Waits,
 }
 
+/// The longest request a helper from before 0.1.13 reads.
+const OLD_HELPERS_LINE: usize = 4096;
+
 /// How long the helper is waited for, beside the time a stop gives the guest.
 #[derive(Debug, Clone, Copy)]
 struct Waits {
@@ -622,6 +625,25 @@ impl Vmm for Helper {
             && said(answer, "ok")
         {
             return Ok(said(answer, "keeps"));
+        }
+        // It read so much of a request and no more, so it answers that this is none, or its end of the socket closes
+        // before all is written.
+        let not_read = match &answer {
+            Ok(answer) => answer["error"] == "not a request",
+            Err(e) => matches!(
+                e.kind(),
+                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+            ),
+        };
+        if not_read && request.to_string().len() >= OLD_HELPERS_LINE {
+            return Err(Fault::new(
+                ErrorCode::Host,
+                format!(
+                    "the virtual machine was started by an older engine, which can share about 40 folders and not {}: \
+                     stop the engine and start it again",
+                    dirs.len()
+                ),
+            ));
         }
         let why = answer.map_or_else(
             |e| e.to_string(),

@@ -228,6 +228,7 @@ measurement.
 | The helper keeps a vsock object for 100 ms after the daemon is done | closing it earlier breaks the connection, or macOS collects the descriptor on its way | `vmm.swift`, `handover.rs` |
 | The NAT road has a budget: 512 at once, then 32 a second | the Mac's packet filter holds about 10,000 connections for all programs | `engine/ports/budget.rs` |
 | macOS is given a link in `run/binds` for each shared folder, and the link of a folder that is gone leads to an empty one | macOS refuses the whole set of folders for one that is gone, and does not say so; one that a container has open cannot be left out | `bindfolders.swift`, `engine/binds/look.rs` |
+| The helper counts every folder it was ever given, and refuses more at about 2,200 | the virtual machine's process dies, and every container with it, when macOS holds 512 KiB for them. It lets go of none before the machine ends | `bindfolders.swift` |
 | The helper has the disk image written out every 20 ms while the guest writes | otherwise a database's flush waits for everything else that was written | `imageflush.swift` |
 | A port we let go of in the last 5 seconds is tried again for up to a second | macOS frees a closed listener a moment late | `engine/listen.rs` |
 | A listener waits on its socket and on a pipe | nothing ends an `accept` on both systems | `engine/closing.rs` |

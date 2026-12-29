@@ -167,9 +167,10 @@ share.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileU
 // is replaced while the VM runs (admin op `binds`); the framework has no call to add a device to a running VM.
 let binds = VZVirtioFileSystemDeviceConfiguration(tag: "doze-binds")
 binds.share = VZMultipleDirectoryShare(directories: [:])
-/// What the bind device shows now, by name in the device: the path and the object the framework knows it by; and how many
-/// requests for a set there were. Read and written on the main queue only.
+/// What the bind device shows now, by name in the device: the path and the object the framework knows it by; every
+/// path it was ever shown; and how many requests for a set there were. Read and written on the main queue only.
 var bindsShown: [String: (path: String, directory: VZSharedDirectory)] = [:]
+var bindsEver: Set<String> = []
 var bindsAsked = 0
 guard let bindFolders = BindFolders(run: run) else { fail("\(run)/binds cannot be made: \(String(cString: strerror(errno)))", 1) }
 var devices: [VZDirectorySharingDeviceConfiguration] = [share, binds]
@@ -553,10 +554,11 @@ func scheduleHeartbeat() {
 /// the path: with a new object for the same path, every bind a running container has from that directory answers "No such
 /// file or directory" from then on (seen on a real VM: the second `docker run -v` took the first container's folder away).
 func showBinds(_ dirs: [String: String], gone: Set<String>) throws {
-    let (mine, shown) = DispatchQueue.main.sync { () -> (Int, [String: String]) in
+    let (mine, shown, ever) = DispatchQueue.main.sync { () -> (Int, [String: String], Set<String>) in
         bindsAsked += 1
-        return (bindsAsked, bindsShown.mapValues { $0.path })
+        return (bindsAsked, bindsShown.mapValues { $0.path }, bindsEver)
     }
+    try bindFolders.weigh(dirs, ever: ever)
     // Not on the main queue: a folder on a disk that has died may never answer.
     try bindFolders.turn(dirs, shown: shown, gone: gone)
     let done = DispatchSemaphore(value: 0)
@@ -575,6 +577,7 @@ func showBinds(_ dirs: [String: String], gone: Set<String>) throws {
         device.share = VZMultipleDirectoryShare(directories: kept.mapValues { $0.directory })
         bindFolders.forget(bindsShown.keys.filter { kept[$0] == nil })
         bindsShown = kept
+        bindsEver.formUnion(dirs.values)
         refused = nil
     }
     let answered = done.wait(timeout: .now() + 5) == .success
@@ -643,10 +646,9 @@ func serveAdmin(_ path: String) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             Thread.detachNewThread {
-                var line = Data()
-                var byte: UInt8 = 0
-                while line.count < 4096, readWaiting(client, &byte, 1) == 1, byte != 10 { line.append(byte) }
-                var answer = (try? JSONSerialization.data(withJSONObject: admin(line))) ?? Data("{\"ok\":false}".utf8)
+                let line = requestLine { readWaiting(client, $0, $1) }
+                let said = line.map(admin) ?? ["ok": false, "error": "the request is over \(longestRequest) bytes"]
+                var answer = (try? JSONSerialization.data(withJSONObject: said)) ?? Data("{\"ok\":false}".utf8)
                 answer.append(10)
                 answer.withUnsafeBytes { _ = write(client, $0.baseAddress, answer.count) }
                 close(client)

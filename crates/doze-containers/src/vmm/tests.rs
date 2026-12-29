@@ -359,7 +359,9 @@ fn a_stop_that_cannot_be_asked_is_a_sigterm_first() {
 #[test]
 fn a_set_of_folders_that_is_refused_says_why() {
     fn refuses(line: &str, _: Instant) -> &'static str {
-        if line.contains("/shut") {
+        if line.len() > 4096 {
+            "{\"ok\":false,\"error\":\"not a request\"}\n"
+        } else if line.contains("/shut") {
             "{\"ok\":false,\"error\":\"/shut: Permission denied\"}\n"
         } else if line.contains("/new") {
             "{\"ok\":true,\"keeps\":true}\n"
@@ -376,11 +378,15 @@ fn a_set_of_folders_that_is_refused_says_why() {
     assert!(!ask(&["/old".into()]).unwrap());
     let shut = ask(&["/shut".into()]).unwrap_err().message;
     assert!(shut.ends_with("folder: /shut: Permission denied"), "{shut}");
+    let many: Vec<String> = (0..200).map(|n| format!("/Users/me/project-{n}")).collect();
+    let over = ask(&many).unwrap_err().message;
+    assert!(over.contains("started by an older engine"), "{over}");
+    assert!(over.contains("not 200: stop the engine"), "{over}");
     helper.signal("-TERM");
     ended.join().unwrap();
 }
 
-/// The helper's own half: what it takes for a folder.
+/// The helper's own half: what it takes for a folder, a request of 200 folders and one that is too long.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_helper_keeps_a_folder_that_is_gone_and_refuses_a_new_one() {
@@ -413,6 +419,29 @@ check(why(["f": top + "/file"]) == top + "/file: Not a directory", 9)
 check(why(["../x": top + "/a"]) != nil, 10)
 folders.forget(["a"])
 check(leads(folders.link("a")) == nil, 11)
+// macOS holds only so much of all the folders a machine was ever shown.
+let many = Dictionary(uniqueKeysWithValues: (0..<2000).map { ("\($0)", "/Users/me/projects/one-\($0)") })
+check((try? folders.weigh(many, ever: [])) != nil, 12)
+check((try? folders.weigh(many, ever: Set(many.values))) != nil, 13)
+check((try? folders.weigh(many, ever: Set((0..<2000).map { "/elsewhere/\($0)" }))) == nil, 14)
+// A request in pieces, as a socket gives it.
+func line(_ text: String, most: Int = longestRequest) -> Data? {
+    var left = Array(text.utf8)[...]
+    let read = requestLine(most: most) { into, count in
+        let part = left.prefix(min(count, 1000))
+        part.withUnsafeBytes { into.copyMemory(from: $0.baseAddress!, byteCount: part.count) }
+        left = left.dropFirst(part.count)
+        return part.count
+    }
+    check(left.isEmpty, 15)
+    return read
+}
+let long = String(repeating: "x", count: 20000)
+check(line(long + "\n") == Data(long.utf8), 16)
+check(line(long) == Data(long.utf8), 17)
+check(line(long + "\n", most: 19999) == nil, 18)
+check(line(long + "\n", most: 20000) != nil, 19)
+check(line("\n") == Data(), 20)
 chmod(top + "/shut", 0o700)
 "#;
     helpers_own(&["bindfolders.swift"], main);
