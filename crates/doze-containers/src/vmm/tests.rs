@@ -355,6 +355,103 @@ fn a_stop_that_cannot_be_asked_is_a_sigterm_first() {
     assert!(!ended.join().unwrap().success(), "and SIGKILL after");
 }
 
+/// What the daemon says of a set the helper refused, by what each helper answers.
+#[test]
+fn a_set_of_folders_that_is_refused_says_why() {
+    fn refuses(line: &str, _: Instant) -> &'static str {
+        if line.len() > 4096 {
+            "{\"ok\":false,\"error\":\"not a request\"}\n"
+        } else if line.contains("/shut") {
+            "{\"ok\":false,\"error\":\"/shut: Permission denied\"}\n"
+        } else if line.contains("/new") {
+            "{\"ok\":true,\"keeps\":true}\n"
+        } else {
+            "{\"ok\":true}\n"
+        }
+    }
+    let (helper, ended) = stand_in("binds", PATIENT, Some(refuses));
+    let ask = |dirs: &[String]| {
+        let dirs = dirs.iter().map(|d| (d.replace('/', ""), d.clone()));
+        helper.set_binds(&dirs.collect(), &BTreeSet::new())
+    };
+    assert!(ask(&["/new".into()]).unwrap());
+    assert!(!ask(&["/old".into()]).unwrap());
+    let shut = ask(&["/shut".into()]).unwrap_err().message;
+    assert!(shut.ends_with("folder: /shut: Permission denied"), "{shut}");
+    let many: Vec<String> = (0..200).map(|n| format!("/Users/me/project-{n}")).collect();
+    let over = ask(&many).unwrap_err().message;
+    assert!(over.contains("started by an older engine"), "{over}");
+    assert!(over.contains("not 200: stop the engine"), "{over}");
+    helper.signal("-TERM");
+    ended.join().unwrap();
+}
+
+/// The helper's own half: what it takes for a folder, a request of 200 folders and one that is too long.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_helper_keeps_a_folder_that_is_gone_and_refuses_a_new_one() {
+    let main = r#"
+import Foundation
+let top = CommandLine.arguments[1]
+func check(_ ok: Bool, _ code: Int32) { if !ok { print("check \(code)"); exit(code) } }
+func leads(_ to: String) -> String? { try? FileManager.default.destinationOfSymbolicLink(atPath: to) }
+func why(_ dirs: [String: String], _ shown: [String: String] = [:], _ gone: Set<String> = []) -> String? {
+    do { try folders.turn(dirs, shown: shown, gone: gone); return nil } catch { return (error as! Refused).why }
+}
+for name in ["", "/a", "/shut", "/binds"] { mkdir(top + name, 0o700) }
+symlink("/nowhere", top + "/binds/left")
+mkdir(top + "/binds/.gone-left", 0o500)
+func there(_ path: String) -> Bool { access(path, F_OK) == 0 }
+let folders = BindFolders(run: top)!
+check(leads(folders.link("left")) == nil && !there(folders.empty("left")), 1)
+let (a, b) = (["a": top + "/a"], ["b": top + "/b"])
+check(why(a) == nil && leads(folders.link("a")) == top + "/a", 2)
+check(why(b) == top + "/b: No such file or directory", 3)
+// Shown already: its link leads to a folder all the same, and back when it is back.
+rmdir(top + "/a")
+check(why(a, a) == nil && leads(folders.link("a")) == folders.empty("a"), 4)
+check(unshowable(folders.link("a")) == nil, 5)
+mkdir(top + "/a", 0o700)
+check(why(a, a) == nil && leads(folders.link("a")) == top + "/a" && !there(folders.empty("a")), 6)
+// Two that are gone at once are two folders to macOS: it counts how often it was given each.
+let two = ["a": top + "/a", "c": top + "/c"]
+check(why(two, two, ["a", "c"]) == nil && leads(folders.link("a")) != leads(folders.link("c")), 7)
+check(there(folders.link("a")) && there(folders.link("c")), 21)
+chmod(top + "/shut", 0)
+if getuid() != 0 { check(why(["s": top + "/shut"]) == top + "/shut: Permission denied", 8) }
+FileManager.default.createFile(atPath: top + "/file", contents: nil)
+check(why(["f": top + "/file"]) == top + "/file: Not a directory", 9)
+check(why(["../x": top + "/a"]) != nil, 10)
+folders.forget(["a", "c"])
+check(leads(folders.link("a")) == nil && !there(folders.empty("a")) && !there(folders.empty("c")), 11)
+// macOS holds only so much of all the folders a machine was ever shown.
+let many = Dictionary(uniqueKeysWithValues: (0..<2000).map { ("\($0)", "/Users/me/projects/one-\($0)") })
+check((try? folders.weigh(many, ever: [])) != nil, 12)
+check((try? folders.weigh(many, ever: Set(many.values))) != nil, 13)
+check((try? folders.weigh(many, ever: Set((0..<2000).map { "/elsewhere/\($0)" }))) == nil, 14)
+// A request in pieces, as a socket gives it.
+func line(_ text: String, most: Int = longestRequest) -> Data? {
+    var left = Array(text.utf8)[...]
+    let read = requestLine(most: most) { into, count in
+        let part = left.prefix(min(count, 1000))
+        part.withUnsafeBytes { into.copyMemory(from: $0.baseAddress!, byteCount: part.count) }
+        left = left.dropFirst(part.count)
+        return part.count
+    }
+    check(left.isEmpty, 15)
+    return read
+}
+let long = String(repeating: "x", count: 20000)
+check(line(long + "\n") == Data(long.utf8), 16)
+check(line(long) == Data(long.utf8), 17)
+check(line(long + "\n", most: 19999) == nil, 18)
+check(line(long + "\n", most: 20000) != nil, 19)
+check(line("\n") == Data(), 20)
+chmod(top + "/shut", 0o700)
+"#;
+    helpers_own(&["bindfolders.swift"], main);
+}
+
 /// The deadline the daemon before left was not taken away, and the VM was used all the same: it stopped under the
 /// containers that had just started.
 #[test]

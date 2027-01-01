@@ -38,8 +38,8 @@ set up already and nothing changes.
 (`dzc install --previous` goes back). `dzc uninstall` removes the job and the engine, and the
 names too when nothing else on the Mac uses them; your images and volumes stay unless you ask.
 
-The programs are signed ad hoc and are not notarised. A browser marks a download as quarantined, and macOS then
-refuses to run them; `curl` and Homebrew do not mark it.
+The programs are signed with an Apple Developer ID and notarised by Apple. If a browser downloaded them, macOS asks Apple
+about each the first time it runs, so be online for that.
 
 You bring your own `docker` command; doze-containers ships none. Source, documentation and issues:
 https://github.com/doze-dev/doze-containers

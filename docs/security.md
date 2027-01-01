@@ -71,5 +71,5 @@ Environment variables of a container, passwords among them, are kept on disk in 
 ## Checking a download
 
 Each release has a `SHA256SUMS`. Every engine also has a `manifest.json` with the size and checksum of each of its
-files, and refuses to start when a size does not match. The programs are signed, but not with an Apple developer
-certificate, and are not notarised.
+files, and refuses to start when a size does not match. The macOS programs are signed with an Apple Developer ID and
+notarised by Apple.

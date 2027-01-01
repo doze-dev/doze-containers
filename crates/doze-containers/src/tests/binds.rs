@@ -155,6 +155,93 @@ fn a_new_vm_is_shown_the_folders_again_at_the_next_start() {
     assert!(lost.is_empty(), "{lost:?}");
 }
 
+/// Folders that macOS will not show again, of containers that are stopped: deleted, on a disk that was taken out (the path
+/// is gone), replaced by a file. They used to keep every folder that was not shared yet from every start.
+fn others_folders_gone(old_helper: bool) {
+    let (_fs, world, engine) = up();
+    world.state.lock().unwrap().shares.old_helper = old_helper;
+    let dirs = Dirs::new(if old_helper { "others-old" } else { "others" });
+    let (deleted, filed, stays) = (dirs.dir("deleted"), dirs.dir("filed"), dirs.dir("stays"));
+    let mut stopped = Vec::new();
+    for (name, dir) in [("one", &deleted), ("two", &filed), ("three", &stays)] {
+        let id = bound(&engine, name, std::slice::from_ref(dir));
+        engine.start(&id).unwrap();
+        engine.stop(&id, Some(1)).unwrap();
+        stopped.push(id);
+    }
+    std::fs::remove_dir(&deleted).unwrap();
+    std::fs::remove_dir(&filed).unwrap();
+    std::fs::write(&filed, "").unwrap();
+    let new = dirs.dir("new");
+    engine
+        .start(&bound(&engine, "new", std::slice::from_ref(&new)))
+        .unwrap();
+    assert_eq!(device(&world).0.len(), 2, "{:?}", device(&world));
+    // Its own container is told, and starts again once it is back.
+    let fault = engine.start(&stopped[0]).unwrap_err();
+    assert!(fault.message.contains("does not exist"), "{fault:?}");
+    dirs.dir("deleted");
+    engine.start(&stopped[0]).unwrap();
+    engine.start(&stopped[2]).unwrap();
+    assert!(device(&world).1.is_empty(), "{:?}", device(&world));
+}
+
+#[test]
+fn a_stopped_containers_folder_that_is_gone_keeps_no_other_from_starting() {
+    others_folders_gone(false);
+}
+
+/// The VM was started by an engine from before 0.1.13, whose helper hands macOS the set as it is.
+#[test]
+fn nor_does_it_in_a_vm_of_an_older_helper() {
+    others_folders_gone(true);
+}
+
+/// A running container may be writing to files it has open in a folder that was deleted: it stays shown. An older helper
+/// cannot do that and show a new one too; the start then says which container is in the way, at once.
+#[test]
+fn a_running_containers_folder_that_is_gone_is_not_taken_from_it() {
+    let (_fs, world, engine) = up();
+    let dirs = Dirs::new("held");
+    let (held, new) = (dirs.dir("held"), dirs.dir("new"));
+    let web = bound(&engine, "web", std::slice::from_ref(&held));
+    engine.start(&web).unwrap();
+    std::fs::remove_dir(&held).unwrap();
+    let next = bound(&engine, "next", std::slice::from_ref(&new));
+    world.state.lock().unwrap().shares.old_helper = true;
+    let fault = engine.start(&next).unwrap_err();
+    assert!(
+        fault.message.contains(&held) && fault.message.contains("stop web, then start"),
+        "{fault:?}"
+    );
+    world.state.lock().unwrap().shares.old_helper = false;
+    engine.start(&next).unwrap();
+    let (shown, lost) = device(&world);
+    assert!(shown.contains(&held) && shown.contains(&new), "{shown:?}");
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+/// The container's own folder is deleted between the look at it and the helper's: the start says so in Docker's words.
+#[test]
+fn a_folder_deleted_in_the_middle_of_a_start_is_said_to_be_gone() {
+    let (_fs, world, engine) = up();
+    let dirs = Dirs::new("midway-gone");
+    let app = dirs.dir("app");
+    let id = bound(&engine, "web", std::slice::from_ref(&app));
+    let at = app.clone();
+    world.state.lock().unwrap().at_binds = Some(Box::new(move || {
+        std::fs::remove_dir(&at).unwrap();
+    }));
+    let fault = engine.start(&id).unwrap_err();
+    assert!(
+        fault
+            .message
+            .ends_with(&format!("bind source path does not exist: {app}")),
+        "{fault:?}"
+    );
+    assert!(device(&world).0.is_empty());
+}
+
 /// A folder deleted while the container (or the VM) was down: the start says so at once. Nothing is shared in
 /// its place (the folder's parent would be), and nothing is tried again.
 #[test]

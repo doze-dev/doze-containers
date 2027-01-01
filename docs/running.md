@@ -18,13 +18,13 @@ when something connects. It asks for no password. `dzc install --dry-run` shows 
 Without Homebrew, fetch the archive with `curl`:
 
 ```sh
-curl -LO https://github.com/doze-dev/doze-containers/releases/download/engine/v0.1.12/doze-containers-0.1.12-darwin-arm64.tar.gz
-tar -xzf doze-containers-0.1.12-darwin-arm64.tar.gz
+curl -LO https://github.com/doze-dev/doze-containers/releases/download/engine/v0.1.13/doze-containers-0.1.13-darwin-arm64.tar.gz
+tar -xzf doze-containers-0.1.13-darwin-arm64.tar.gz
 ./doze-containers/bin/dzc
 ```
 
-The programs are not notarised by Apple, so macOS refuses a copy that a browser downloaded. Keep `bin` and `libexec`
-side by side: `dzc` looks for the engine there.
+Apple has notarised the programs. The first time you run one, macOS asks Apple about it, so be online. Keep `bin` and
+`libexec` side by side: `dzc` looks for the engine there.
 
 If you have [doze](https://github.com/doze-dev/doze), you already have this engine. There is one per computer, and both
 use it.
@@ -37,8 +37,8 @@ own kernel, without a virtual machine, so the engine is a service that runs as r
 Take the package from the [releases](https://github.com/doze-dev/doze-containers/releases) and install it:
 
 ```sh
-sudo apt install ./doze-containers_0.1.12_amd64.deb          # Debian, Ubuntu
-sudo dnf install ./doze-containers-0.1.12-1.x86_64.rpm       # Fedora, RHEL
+sudo apt install ./doze-containers_0.1.13_amd64.deb          # Debian, Ubuntu
+sudo dnf install ./doze-containers-0.1.13-1.x86_64.rpm       # Fedora, RHEL
 sudo usermod -aG doze-containers $USER                       # then log out and in
 ```
 
@@ -51,7 +51,8 @@ about 3 seconds and kills it, and no program can ask for more. Containers get th
 8 seconds if macOS leaves them that long, but not the longer time that `--stop-timeout` gives them. A database that is
 cut off there loses nothing it had committed: it recovers at its next start, as after a crash.
 
-After a reboot nothing runs until something connects. That includes containers with `--restart always`.
+After a reboot a container that slept wakes at its next connection. One that ran does not start by itself, not even with
+`--restart always`: start it with `dzc start`.
 
 ## A first container
 
@@ -87,7 +88,7 @@ The engine answers Docker's API, versions 1.44 to 1.54, but brings no `docker` c
 $ eval "$(dzc shell-init)"
 
 $ docker version --format '{{.Server.Version}}'
-29.0.0-doze.0.1.12
+29.0.0-doze.0.1.13
 ```
 
 Put the `eval` line in `~/.zshrc` or `~/.bashrc` to have it in every shell. For fish it is
@@ -135,7 +136,9 @@ Testcontainers finds the engine through `DOCKER_HOST`, which `eval "$(dzc shell-
 dzc install
 ```
 
-It moves to the newer engine when no container runs, and keeps the one before. `dzc install --previous` goes back to it.
+It moves to the newer engine when no container runs, and keeps the one before. If containers run, it says so and changes
+nothing yet: run `dzc sleep --force`, then `dzc install` again, and start your containers with `dzc start`.
+`dzc install --previous` goes back to the one before.
 Going back to 0.1.11 is refused while there is a [volume that is a folder of yours](files-and-networks.md) or a container
 whose record is damaged; [how it works](architecture.md) says what to do.
 On Linux, install the newer package. An engine with containers in it goes on with the old programs until it is idle.
@@ -165,6 +168,8 @@ the folder and the group `doze-containers`.
   another size), which is what a browser or PyTorch asks it for. Nothing is shared with your computer, and `docker run`
   prints a warning that says so. `--ipc container:NAME` is refused.
 - `seccomp=unconfined` works; a seccomp profile of your own is refused.
+- On a Mac, a database cannot keep its data in a folder of yours. Use a named volume
+  ([why](files-and-networks.md#your-folders-on-a-mac)).
 - There is no version for Windows or for Macs with Intel processors.
 
 [Docker's API, call by call](port/containers/COMPATIBILITY.md) has the full list, with

@@ -16,7 +16,10 @@
 //                                                           after the grace, then exits
 //                             {"op":"balloon","target_mb":N} -> {"ok":true}  asks the guest's balloon for all memory
 //                                                           above N MB back (a kernel with the driver obeys)
-//                             {"op":"binds","dirs":{name:path}} -> {"ok":true}  what the bind device shows
+//                             {"op":"binds","dirs":{name:path},"gone":[name]} -> {"ok":true,"keeps":true}  what the
+//                                                           bind device shows, all of it; `gone`, those whose
+//                                                           folder is not there any more (bindfolders.swift).
+//                                                           `keeps`: they do not keep the others out
 //                             {"op":"deadline","at_ms":N|null} -> {"ok":true,"stopping":B}  stop as above at that
 //                                                           time unless told otherwise: how a daemon that exits
 //                                                           leaves a warm VM to sleep on time with nobody watching;
@@ -164,9 +167,12 @@ share.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileU
 // is replaced while the VM runs (admin op `binds`); the framework has no call to add a device to a running VM.
 let binds = VZVirtioFileSystemDeviceConfiguration(tag: "doze-binds")
 binds.share = VZMultipleDirectoryShare(directories: [:])
-/// What the bind device shows now, by name in the device: the path and the object the framework knows it by.
-/// Read and written on the main queue only.
+/// What the bind device shows now, by name in the device: the path and the object the framework knows it by; every
+/// path it was ever shown; and how many requests for a set there were. Read and written on the main queue only.
 var bindsShown: [String: (path: String, directory: VZSharedDirectory)] = [:]
+var bindsEver: Set<String> = []
+var bindsAsked = 0
+guard let bindFolders = BindFolders(run: run) else { fail("\(run)/binds cannot be made: \(String(cString: strerror(errno)))", 1) }
 var devices: [VZDirectorySharingDeviceConfiguration] = [share, binds]
 // x86-64 images through Rosetta, when macOS has it installed: the agent mounts the tag `rosetta` and registers it
 // with binfmt_misc, and says `amd64` among its architectures. Without it (not installed, an Intel Mac) there is no
@@ -542,6 +548,43 @@ func scheduleHeartbeat() {
 
 // ---- the admin channel ---------------------------------------------------------------------------------------
 
+/// The directories the bind device shows from now on, all writable (a `:ro` bind is made read-only in the guest).
+///
+/// A directory that stays keeps its VZSharedDirectory object. The framework tells directories apart by the object, not by
+/// the path: with a new object for the same path, every bind a running container has from that directory answers "No such
+/// file or directory" from then on (seen on a real VM: the second `docker run -v` took the first container's folder away).
+func showBinds(_ dirs: [String: String], gone: Set<String>) throws {
+    let (mine, shown, ever) = DispatchQueue.main.sync { () -> (Int, [String: String], Set<String>) in
+        bindsAsked += 1
+        return (bindsAsked, bindsShown.mapValues { $0.path }, bindsEver)
+    }
+    try bindFolders.weigh(dirs, ever: ever)
+    // Not on the main queue: a folder on a disk that has died may never answer.
+    try bindFolders.turn(dirs, shown: shown, gone: gone)
+    let done = DispatchSemaphore(value: 0)
+    var refused: String? = "the main queue did not get to it"
+    DispatchQueue.main.async {
+        defer { done.signal() }
+        // The daemon gave this one up and has asked for another set since.
+        guard mine == bindsAsked else { refused = "another set was asked for"; return }
+        let device = vm.directorySharingDevices.lazy.compactMap { $0 as? VZVirtioFileSystemDevice }.first { $0.tag == "doze-binds" }
+        guard let device = device else { refused = "the VM has no device for them"; return }
+        var kept: [String: (path: String, directory: VZSharedDirectory)] = [:]
+        for (name, path) in dirs {
+            if let held = bindsShown[name], held.path == path { kept[name] = held; continue }
+            kept[name] = (path, VZSharedDirectory(url: URL(fileURLWithPath: bindFolders.link(name)), readOnly: false))
+        }
+        device.share = VZMultipleDirectoryShare(directories: kept.mapValues { $0.directory })
+        bindFolders.forget(bindsShown.keys.filter { kept[$0] == nil })
+        bindsShown = kept
+        bindsEver.formUnion(dirs.values)
+        refused = nil
+    }
+    let answered = done.wait(timeout: .now() + 5) == .success
+    if !answered { throw Refused(why: "the main queue did not get to it") }
+    if let why = refused { throw Refused(why: why) }
+}
+
 func admin(_ line: Data) -> [String: Any] {
     guard let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], let op = request["op"] as? String else {
         return ["ok": false, "error": "not a request"]
@@ -569,36 +612,10 @@ func admin(_ line: Data) -> [String: Any] {
         }
         return ["ok": true]
     case "binds":
-        // {"op":"binds","dirs":{"name":"/path",...}}: the directories the bind device shows from now on, all
-        // writable (a `:ro` bind is made read-only in the guest).
-        //
-        // A directory that stays keeps its VZSharedDirectory object. The framework tells directories apart by
-        // the object, not by the path: with a new object for the same path, every bind a running container
-        // has from that directory answers "No such file or directory" from then on (seen on a real VM: the
-        // second `docker run -v` took the first container's folder away).
-        let dirs = (request["dirs"] as? [String: String]) ?? [:]
-        let done = DispatchSemaphore(value: 0)
-        var found = false
-        DispatchQueue.main.async {
-            var wanted: [String: VZSharedDirectory] = [:]
-            var kept: [String: (path: String, directory: VZSharedDirectory)] = [:]
-            for (name, path) in dirs {
-                var directory = VZSharedDirectory(url: URL(fileURLWithPath: path), readOnly: false)
-                if let held = bindsShown[name], held.path == path { directory = held.directory }
-                wanted[name] = directory
-                kept[name] = (path, directory)
-            }
-            for device in vm.directorySharingDevices {
-                if let fs = device as? VZVirtioFileSystemDevice, fs.tag == "doze-binds" {
-                    fs.share = VZMultipleDirectoryShare(directories: wanted)
-                    bindsShown = kept
-                    found = true
-                }
-            }
-            done.signal()
+        do { try showBinds(request["dirs"] as? [String: String] ?? [:], gone: Set(request["gone"] as? [String] ?? [])) } catch {
+            return ["ok": false, "error": (error as? Refused)?.why ?? "\(error)"]
         }
-        _ = done.wait(timeout: .now() + 5)
-        return ["ok": found]
+        return ["ok": true, "keeps": true]
     case "heartbeat":
         // {"op":"heartbeat","every_ms":N,"request":"stream"|"connect"|"none"}: for the measurements.
         let every = (request["every_ms"] as? Int) ?? heartbeatMs
@@ -629,10 +646,9 @@ func serveAdmin(_ path: String) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             Thread.detachNewThread {
-                var line = Data()
-                var byte: UInt8 = 0
-                while line.count < 4096, readWaiting(client, &byte, 1) == 1, byte != 10 { line.append(byte) }
-                var answer = (try? JSONSerialization.data(withJSONObject: admin(line))) ?? Data("{\"ok\":false}".utf8)
+                let line = requestLine { readWaiting(client, $0, $1) }
+                let said = line.map(admin) ?? ["ok": false, "error": "the request is over \(longestRequest) bytes"]
+                var answer = (try? JSONSerialization.data(withJSONObject: said)) ?? Data("{\"ok\":false}".utf8)
                 answer.append(10)
                 answer.withUnsafeBytes { _ = write(client, $0.baseAddress, answer.count) }
                 close(client)

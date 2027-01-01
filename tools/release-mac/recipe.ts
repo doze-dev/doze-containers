@@ -24,6 +24,7 @@ const FORMULA = "the Homebrew formula installs, and dzc is on the PATH";
 export const recipe: Recipe = {
   repository: REPOSITORY,
   workflow: WORKFLOW,
+  team: "Z9AK4CUVYU",
   version: (tag) => /^engine\/v(\d+\.\d+\.\d+)$/.exec(tag)?.[1],
   tag: (v) => `engine/v${v}`,
   treeVersion: (repo) => /^version = "(.*)"$/m.exec(readFileSync(join(repo, "crates/doze-containers/Cargo.toml"), "utf8"))?.[1] ?? "",

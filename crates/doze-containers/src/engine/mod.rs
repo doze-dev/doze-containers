@@ -165,6 +165,8 @@ pub struct Engine<F: Fs> {
     /// replaced whole, so two changes that each sent "the whole set" in the other order took a folder away from
     /// under a container (`binds.rs`). Taken before `inner`, never with it held.
     pub(crate) binds_sync: Mutex<()>,
+    /// The shared folders whose disk has not answered (`binds/look.rs`).
+    pub(crate) looks: binds::Looks,
     /// FSEvents on the shared directories, told to the agent.
     pub(crate) watch: Mutex<watch::Watch>,
     /// The builder BuildKit builds are relayed to (`build/kit`).
@@ -298,6 +300,7 @@ impl<F: Fs> Engine<F> {
             clock: clock::Clock::default(),
             shared_stats: Mutex::new(None),
             binds_sync: Mutex::new(()),
+            looks: binds::Looks::default(),
             watch: Mutex::new(watch::Watch::default()),
             kit: crate::build::kit::Kit::default(),
             names: Mutex::new(names::Names::new(

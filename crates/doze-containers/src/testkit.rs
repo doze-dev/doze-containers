@@ -9,7 +9,7 @@
     unreachable_pub
 )]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, mpsc::Sender};
 use std::time::Duration;
 use std::{io::Write, os::unix::net::UnixStream, path::Path};
@@ -515,13 +515,16 @@ impl Vmm for FakeVmm {
     fn balloon(&self, target_mb: Option<u32>) {
         self.0.state.lock().unwrap().balloons.push(target_mb);
     }
-    fn set_binds(&self, dirs: &BTreeMap<String, String>) -> Result<(), Fault> {
+    fn set_binds(
+        &self,
+        dirs: &BTreeMap<String, String>,
+        gone: &BTreeSet<String>,
+    ) -> Result<bool, Fault> {
         let then = self.0.state.lock().unwrap().at_binds.take();
         if let Some(then) = then {
             then();
         }
-        self.0.state.lock().unwrap().shares.set(dirs);
-        Ok(())
+        self.0.state.lock().unwrap().shares.set(dirs, gone)
     }
 }
 

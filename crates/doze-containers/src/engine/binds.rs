@@ -4,7 +4,9 @@
 //! What a container can reach of the Mac is what it was given; what the VM can reach is the union of what its
 //! containers were given. A share is the directory bound (a file's directory for a file), or one already shared
 //! that holds it; it is taken away when no container that may run again binds from it. A directory that was taken
-//! away on the Mac and made again is another one, and is shared as such at the next start ([`folder`]).
+//! away on the Mac and made again is another one, and is shared as such at the next start ([`folder`]). One that is
+//! gone leaves the set, unless a container runs from it, before anything new is added ([`look`]): macOS refuses a set
+//! with such a folder in it, and says nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -19,13 +21,16 @@ use super::{Engine, fault};
 use crate::agent::Agent;
 use crate::config::Config;
 use crate::state::Phase;
+use look::Found;
 
 mod folder;
+mod look;
 mod replaced;
 mod rule;
 mod slow;
 mod volume;
 
+pub(crate) use look::Looks;
 pub(crate) use replaced::Bound;
 pub(crate) use rule::asked_for;
 pub(crate) use volume::{check_options, said_elsewhere};
@@ -230,6 +235,7 @@ impl<F: Fs> Engine<F> {
             });
             return missing.map_or(Ok(()), Err);
         }
+        let found = self.look_at_folders(request);
         // One change of the set at a time, from reading it to the device showing it (`Engine::binds_sync`).
         let _one = self
             .binds_sync
@@ -247,20 +253,62 @@ impl<F: Fs> Engine<F> {
                     return Ok(());
                 }
                 Ok(change) => {
-                    self.make(agent, &change)?;
+                    if let Err(why) = self.make(agent, &change, &found) {
+                        // One of its own folders that went away meanwhile is said in the words for that.
+                        return Err(self.change_for(request).err().unwrap_or(why));
+                    }
                     last = change;
                 }
                 Err(why) => {
-                    self.take_back(agent, &last);
+                    self.take_back(agent, &last, &found);
                     return Err(why);
                 }
             }
         }
-        self.take_back(agent, &last);
+        self.take_back(agent, &last, &found);
         Err(fault(
             ErrorCode::Conflict,
             "a folder this container binds is being replaced on the Mac again and again; start it when that has ended",
         ))
+    }
+
+    /// Before a change of the set, and before its lock is taken, since a disk that has died may never answer: which of
+    /// the shared folders are gone. The container's own are asked for first; one that does not answer holds this start
+    /// and no other.
+    fn look_at_folders(&self, request: &ContainerRequest) -> Found {
+        let mut any = false;
+        for mount in &request.mounts {
+            if let Mount::Bind { source, .. } = mount
+                && !is_engine_socket(source)
+            {
+                any = true;
+                let _ = std::fs::metadata(source);
+            }
+        }
+        if !any {
+            return Found::default();
+        }
+        let shared = self.lock().shares.keys().cloned().collect();
+        self.looks.at(shared)
+    }
+
+    /// Takes the folders that are gone out of the set. One that a container runs from stays: files it has open there are
+    /// still written to, and are lost to it once the device shows the folder no more.
+    fn leave_out(&self, agent: &Arc<dyn Agent>, gone: &BTreeSet<String>) -> Result<(), Fault> {
+        for dir in gone {
+            // It may have come back since it was looked at.
+            if !self.lock().shares.contains_key(dir) || look::is_gone(dir) != Some(true) {
+                continue;
+            }
+            let host_path = dir.clone();
+            match agent.call_within(Op::ShareRemove { host_path }, AGENT_PATIENCE) {
+                Err(why) if why.code == ErrorCode::Conflict => continue,
+                Err(why) if why.code != ErrorCode::NotFound => return Err(why),
+                _ => {}
+            }
+            self.lock().shares.remove(dir);
+        }
+        Ok(())
     }
 
     /// What the set lacks for a start of `request`.
@@ -292,14 +340,15 @@ impl<F: Fs> Engine<F> {
     }
 
     /// The folders this start had shown are shown no more: one of them may not be what was looked at.
-    fn take_back(&self, agent: &Arc<dyn Agent>, change: &Change) {
+    fn take_back(&self, agent: &Arc<dyn Agent>, change: &Change, found: &Found) {
         if change.add.is_empty() {
             return;
         }
         for (dir, _) in &change.add {
             let _ = self.let_go(agent, dir);
         }
-        let _ = self.vmm.set_binds(&self.without(change));
+        let dirs = self.without(change);
+        let _ = self.vmm.set_binds(&dirs, &found.names(&dirs));
     }
 
     /// The set without what a change added: what the device is to show then.
@@ -313,20 +362,22 @@ impl<F: Fs> Engine<F> {
 
     /// Makes a change of the set: the agent lets go of what is gone, and the device and then the agent are told of
     /// what is new.
-    fn make(&self, agent: &Arc<dyn Agent>, change: &Change) -> Result<(), Fault> {
+    fn make(&self, agent: &Arc<dyn Agent>, change: &Change, found: &Found) -> Result<(), Fault> {
         for dir in &change.gone {
             self.let_go(agent, dir)?;
             self.lock().shares.remove(dir);
         }
         if !change.add.is_empty() {
+            self.leave_out(agent, &found.gone)?;
             let dirs = {
                 let mut inner = self.lock();
                 inner.shares.extend(change.add.iter().cloned());
                 device_set(&inner.shares)
             };
-            if let Err(why) = self.add_shares(agent, &dirs, &change.add) {
+            if let Err(why) = self.add_shares(agent, &dirs, &change.add, found) {
                 // The device may show what was just taken back: it is made the engine's set again.
-                let _ = self.vmm.set_binds(&self.without(change));
+                let dirs = self.without(change);
+                let _ = self.vmm.set_binds(&dirs, &found.names(&dirs));
                 return Err(why);
             }
         }
@@ -338,8 +389,12 @@ impl<F: Fs> Engine<F> {
         agent: &Arc<dyn Agent>,
         dirs: &BTreeMap<String, String>,
         new: &[(String, String)],
+        found: &Found,
     ) -> Result<(), Fault> {
-        self.vmm.set_binds(dirs)?;
+        let gone = dirs.values().find(|dir| found.gone.contains(*dir));
+        if let (false, Some(dir)) = (self.vmm.set_binds(dirs, &found.names(dirs))?, gone) {
+            return Err(self.in_its_place(agent, dir));
+        }
         for (dir, name) in new {
             let spec = ShareSpec {
                 host_path: dir.clone(),
@@ -370,37 +425,40 @@ impl<F: Fs> Engine<F> {
         match agent.call_within(Op::ShareRemove { host_path }, AGENT_PATIENCE) {
             Ok(_) => Ok(()),
             Err(f) if f.code == ErrorCode::NotFound => Ok(()),
-            Err(f) if f.code == ErrorCode::Conflict => {
-                let users = match agent.call_within(Op::ShareList, AGENT_PATIENCE) {
-                    Ok(Answer::Shares(all)) => all
-                        .into_iter()
-                        .find(|s| s.spec.host_path == dir)
-                        .map(|s| s.used_by)
-                        .unwrap_or_default(),
-                    _ => Vec::new(),
-                };
-                let inner = self.lock();
-                let mut names = Vec::new();
-                for user in users.iter().filter_map(|id| inner.store.containers.get(id)) {
-                    if matches!(user.phase, Phase::Running | Phase::Paused) {
-                        names.push(user.name.as_str());
-                    }
-                }
-                // An agent from before 0.1.11 also keeps it for a container that has ended.
-                let first = if names.is_empty() {
-                    "stop the engine".to_owned()
-                } else {
-                    format!("stop {}", names.join(" and "))
-                };
-                Err(fault(
-                    ErrorCode::Conflict,
-                    format!(
-                        "{dir} was taken away or replaced on the Mac while a container was using it: {first}, then start this one again"
-                    ),
-                ))
-            }
+            Err(f) if f.code == ErrorCode::Conflict => Err(self.in_its_place(agent, dir)),
             Err(f) => Err(f),
         }
+    }
+
+    /// Why a folder that is gone is in the way of a start: a container still runs from it.
+    fn in_its_place(&self, agent: &Arc<dyn Agent>, dir: &str) -> Fault {
+        let users = match agent.call_within(Op::ShareList, AGENT_PATIENCE) {
+            Ok(Answer::Shares(all)) => all
+                .into_iter()
+                .find(|s| s.spec.host_path == dir)
+                .map(|s| s.used_by)
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let inner = self.lock();
+        let mut names = Vec::new();
+        for user in users.iter().filter_map(|id| inner.store.containers.get(id)) {
+            if matches!(user.phase, Phase::Running | Phase::Paused) {
+                names.push(user.name.as_str());
+            }
+        }
+        // An agent from before 0.1.11 also keeps it for a container that has ended.
+        let first = if names.is_empty() {
+            "stop the engine".to_owned()
+        } else {
+            format!("stop {}", names.join(" and "))
+        };
+        fault(
+            ErrorCode::Conflict,
+            format!(
+                "{dir} was taken away or replaced on the Mac while a container was using it: {first}, then start this one again"
+            ),
+        )
     }
 
     /// A daemon that takes over a VM another daemon left: the device still shows what that daemon shared, and
@@ -494,7 +552,7 @@ impl<F: Fs> Engine<F> {
             device_set(&inner.shares)
         };
         if agent.is_some() {
-            let _ = self.vmm.set_binds(&dirs);
+            let _ = self.vmm.set_binds(&dirs, &self.looks.known().names(&dirs));
         }
         self.rewatch();
     }
